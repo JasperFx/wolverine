@@ -9,7 +9,7 @@ namespace Wolverine.Http.CodeGen;
 ///     Supplies the current UTC time for an endpoint parameter named <c>now</c>, matching the long standing
 ///     message handler convention documented at <c>/guide/handlers/#the-current-time</c>. The value itself comes
 ///     from whatever <see cref="IVariableSource" /> is registered for the parameter's type -- normally JasperFx's
-///     <c>NowTimeVariableSource</c>, added to <c>WolverineOptions.CodeGeneration.Sources</c> at bootstrapping --
+///     <c>ApplicationClockVariableSource</c> (the registered <c>TimeProvider</c>, GH-6739), added to <c>WolverineOptions.CodeGeneration.Sources</c> at bootstrapping --
 ///     so HTTP and message handlers cannot drift, and a custom clock registered as a variable source is honored
 ///     by both.
 /// </summary>

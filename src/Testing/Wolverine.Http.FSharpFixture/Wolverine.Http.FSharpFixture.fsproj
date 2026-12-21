@@ -26,6 +26,8 @@
         <Compile Include="Generated.fs" />
         <!-- GH-5401: the Marten-backed [WaitForProjection<T>] endpoints, rendered from a host with Marten -->
         <Compile Include="ReadYourWritesGenerated.fs" />
+        <!-- GH-6753: a message handler whose Validate returns ProblemDetails -->
+        <Compile Include="MessageHandlerGenerated.fs" />
     </ItemGroup>
 
     <ItemGroup>

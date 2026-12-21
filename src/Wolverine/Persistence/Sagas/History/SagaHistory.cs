@@ -79,7 +79,9 @@ public static class SagaHistory
             Handler = handler,
             Outcome = outcome,
             CompletesSaga = completed && step != SagaHistoryStep.NotFound,
-            SentMessages = sentMessagesOf(context)
+            SentMessages = sentMessagesOf(context),
+            // GH-6821: the application's clock, which the retention sweep's cutoff reads too
+            RecordedAt = context.Runtime.Options.Durability.Clock.GetUtcNow()
         };
 
         await writeAsync(context, record, token).ConfigureAwait(false);

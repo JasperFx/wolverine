@@ -9,6 +9,7 @@ using Xunit;
 
 namespace PolecatIncidentService.Tests;
 
+#region sample_polecat_incident_test_harness
 public class AppFixture : IAsyncLifetime
 {
     public IAlbaHost? Host { get; private set; }
@@ -66,6 +67,7 @@ public abstract class IntegrationContext : IAsyncLifetime
         return Host.Scenario(configure);
     }
 
+    // This method sends an HTTP request, and waits until all the messages it caused are handled too
     protected async Task<(ITrackedSession, IScenarioResult)> TrackedHttpCall(Action<Scenario> configuration)
     {
         IScenarioResult result = null!;
@@ -78,3 +80,5 @@ public abstract class IntegrationContext : IAsyncLifetime
         return (tracked, result);
     }
 }
+
+#endregion

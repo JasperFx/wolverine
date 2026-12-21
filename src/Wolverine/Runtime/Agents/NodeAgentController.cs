@@ -119,7 +119,7 @@ public partial class NodeAgentController
 
         if (_runtime.DurabilitySettings.NodeAssignmentHealthCheckTraceSamplingPeriod.HasValue)
         {
-            var now = DateTimeOffset.UtcNow;
+            var now = TimeProvider.GetUtcNow();
             if (_lastNodeAssignmentHealthCheckTrace.HasValue)
             {
                 var elapsed = now - _lastNodeAssignmentHealthCheckTrace.Value;
@@ -143,6 +143,11 @@ public partial class NodeAgentController
 
         _runtime = runtime;
         _persistence = persistence;
+
+        // GH-6821: heartbeats, stale-node cutoffs and the pending-assignment ledger all run on the application's clock.
+        // Read through TimeProvider each time, so a test that swaps it moves both
+        TimeProvider = runtime.DurabilitySettings?.Clock ?? TimeProvider.System;
+        Clock = () => TimeProvider.GetUtcNow();
         foreach (var agentController in agentControllers)
         {
             _agentFamilies[agentController.Scheme] = agentController;
@@ -488,7 +493,7 @@ public partial class NodeAgentController
         }
 
         var selfId = _runtime.Options.UniqueNodeId;
-        var staleTime = DateTimeOffset.UtcNow.Subtract(_runtime.Options.Durability.StaleNodeTimeout);
+        var staleTime = TimeProvider.GetUtcNow().Subtract(_runtime.Options.Durability.StaleNodeTimeout);
 
         // StopRemoteAgent runs the stop in process when the destination is this node, so its control URI is moot
         var destinations = nodes
@@ -1133,7 +1138,7 @@ public partial class NodeAgentController
             return;
         }
 
-        var staleTime = DateTimeOffset.UtcNow.Subtract(_runtime.Options.Durability.StaleNodeTimeout);
+        var staleTime = TimeProvider.GetUtcNow().Subtract(_runtime.Options.Durability.StaleNodeTimeout);
         var selfId = _runtime.Options.UniqueNodeId;
         var peers = nodes
             .Where(x => x.NodeId != selfId && x.LastHealthCheck >= staleTime)

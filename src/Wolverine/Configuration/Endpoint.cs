@@ -1016,8 +1016,10 @@ public abstract partial class Endpoint : ICircuitParameters, IDescribesPropertie
         {
             // GH-4199: the meter and the endpoint tag come in here so the suppression counters are reported
             // per endpoint, alongside the GH-4048 lease instruments.
+            // GH-6821: the generations rotate on the application's clock, like every other deduplication window
+            var clock = runtime.DurabilitySettings.Clock;
             IdempotencyGuard = new GenerationalIdempotencyGuard(InMemoryIdempotency,
-                runtime.DurabilitySettings.MessageIdentity, () => DateTimeOffset.UtcNow, runtime.Meter, Uri);
+                runtime.DurabilitySettings.MessageIdentity, () => clock.GetUtcNow(), runtime.Meter, Uri);
         }
     }
 

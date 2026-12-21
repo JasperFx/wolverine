@@ -29,6 +29,9 @@ public static class PendingMigrationsProbe
         Uri subjectUri,
         CancellationToken token)
     {
+        // GH-6821: stamped from the application's clock. Wolverine always registers a TimeProvider
+        var clock = services.GetService<TimeProvider>() ?? TimeProvider.System;
+
         try
         {
             var source = services
@@ -40,7 +43,7 @@ public static class PendingMigrationsProbe
                 return new PendingMigrationsReported(
                     subjectUri,
                     Array.Empty<string>(),
-                    DateTimeOffset.UtcNow,
+                    clock.GetUtcNow(),
                     $"No IDbContextUsageSource registered for subject '{subjectUri}'");
             }
 
@@ -54,7 +57,7 @@ public static class PendingMigrationsProbe
                 return new PendingMigrationsReported(
                     subjectUri,
                     Array.Empty<string>(),
-                    DateTimeOffset.UtcNow,
+                    clock.GetUtcNow(),
                     $"Source type {sourceType.Name} doesn't expose a DbContext type argument");
             }
 
@@ -67,7 +70,7 @@ public static class PendingMigrationsProbe
                 return new PendingMigrationsReported(
                     subjectUri,
                     Array.Empty<string>(),
-                    DateTimeOffset.UtcNow,
+                    clock.GetUtcNow(),
                     $"Could not resolve {dbContextType.Name} from the request scope");
             }
 
@@ -75,7 +78,7 @@ public static class PendingMigrationsProbe
             return new PendingMigrationsReported(
                 subjectUri,
                 pending.ToArray(),
-                DateTimeOffset.UtcNow,
+                clock.GetUtcNow(),
                 Error: null);
         }
         catch (Exception ex)
@@ -83,7 +86,7 @@ public static class PendingMigrationsProbe
             return new PendingMigrationsReported(
                 subjectUri,
                 Array.Empty<string>(),
-                DateTimeOffset.UtcNow,
+                clock.GetUtcNow(),
                 ex.Message);
         }
     }

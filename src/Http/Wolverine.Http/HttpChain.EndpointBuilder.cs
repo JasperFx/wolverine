@@ -314,6 +314,28 @@ public partial class HttpChain : IEndpointConventionBuilder
         }
     }
 
+    /// <summary>
+    ///     GH-6751. The status a <see cref="ProblemDetails" /> without one is written with when a before-type method
+    ///     returns it: the one ProblemDetails status the method declares with <c>[ProducesResponseType]</c>, otherwise
+    ///     400, which is what <see cref="describeProblemDetailsContinuations" /> puts in the OpenAPI document
+    /// </summary>
+    internal static int DefaultProblemStatusFor(MethodInfo method)
+    {
+        var declared = responseMetadataOf(method)
+            .Where(declaresProblemDetails)
+            .Select(x => x switch
+            {
+                IProducesResponseTypeMetadata produces => produces.StatusCode,
+                IApiResponseMetadataProvider provider => provider.StatusCode,
+                _ => 0
+            })
+            .Where(x => x >= 400)
+            .Distinct()
+            .ToArray();
+
+        return declared.Length == 1 ? declared[0] : StatusCodes.Status400BadRequest;
+    }
+
     private static object[] responseMetadataOf(MethodInfo method)
     {
         return method.GetCustomAttributes(true)

@@ -5,6 +5,7 @@ using Weasel.Oracle;
 using Wolverine.Configuration;
 using Wolverine.Oracle.Util;
 using Wolverine.RDBMS;
+using Wolverine.RDBMS.Transport;
 using Wolverine.Runtime;
 using Wolverine.Runtime.Serialization;
 using Wolverine.Transports;
@@ -334,21 +335,21 @@ internal class OracleQueueListener : IListener, IFencedListener
         return count;
     }
 
-    private async Task<IReadOnlyList<Envelope>> popAsync(CancellationToken token)
+    private async Task<PoppedBatch> popAsync(CancellationToken token)
     {
         if (_fence == null)
         {
             if (BeforePollForTesting != null) await BeforePollForTesting(token);
 
             return _queue.Mode == EndpointMode.Durable
-                ? await TryPopDurablyAsync(_queue.MaximumMessagesToReceive, _settings, _logger, token)
-                : await TryPopAsync(_queue.MaximumMessagesToReceive, _logger, token);
+                ? await tryPopDurablyAsync(_queue.MaximumMessagesToReceive, _settings, _logger, null, token)
+                : await tryPopAsync(_queue.MaximumMessagesToReceive, _logger, null, token);
         }
 
         // GH-6340. No lock, no poll: another session holds it, most likely the node that owned this listener
         // before, and it may still be reading the queue. The polling interval paces the next attempt.
         var connection = await _fence.EnterAsync(token);
-        if (connection == null) return Array.Empty<Envelope>();
+        if (connection == null) return PoppedBatch.Empty;
 
         Exception? failure = null;
         try
@@ -385,31 +386,27 @@ internal class OracleQueueListener : IListener, IFencedListener
                     await ReleaseUnconfirmedPopAsync(_cancellation.Token);
                 }
 
-                var messages = await popAsync(_cancellation.Token);
+                var popped = await popAsync(_cancellation.Token);
 
                 failedCount = 0;
 
-                TimeSpan pause;
-                if (messages.Any())
+                if (popped.Envelopes.Count > 0)
                 {
                     // GH-5087. The whole batch goes to the receiver even if a stop arrives part way through:
                     // these rows have already left the queue table. StopAsync waits for this, and the receiver
                     // is not latched until it returns, so a shutdown drain defers whatever it is still holding.
-                    await _receiver.ReceivedAsync(this, messages.ToArray());
-
-                    // GH-5413: a full batch means more is probably waiting, so poll again shortly. This was
-                    // `>`, which a pop limited to MaximumMessagesToReceive can never satisfy, so every batch
-                    // waited the whole polling interval and a backlog drained one batch per interval
-                    pause = messages.Count >= _queue.MaximumMessagesToReceive
-                        ? 250.Milliseconds()
-                        : _pollingInterval;
+                    await _receiver.ReceivedAsync(this, popped.Envelopes.ToArray());
                 }
-                else
+
+                // GH-5413: a full batch means more is probably waiting, so poll again without the polling interval.
+                // GH-6777: counted by the rows that left the queue, so a discarded duplicate does not make a full
+                // batch look like the last one, and paced by the handlers rather than a flat 250ms after each batch
+                if (popped.RowCount >= _queue.MaximumMessagesToReceive)
                 {
-                    pause = _pollingInterval;
+                    await FullBatchPacing.PaceAfterFullBatchAsync(_receiver, _queue.BufferingLimits,
+                        _cancellation.Token);
                 }
-
-                if (!await pauseAsync(pause))
+                else if (!await pauseAsync(_pollingInterval))
                 {
                     break;
                 }
@@ -434,13 +431,13 @@ internal class OracleQueueListener : IListener, IFencedListener
         }
     }
 
-    public Task<IReadOnlyList<Envelope>> TryPopDurablyAsync(int count, DurabilitySettings settings,
+    public async Task<IReadOnlyList<Envelope>> TryPopDurablyAsync(int count, DurabilitySettings settings,
         ILogger logger, CancellationToken cancellationToken)
     {
-        return tryPopDurablyAsync(count, settings, logger, null, cancellationToken);
+        return (await tryPopDurablyAsync(count, settings, logger, null, cancellationToken)).Envelopes;
     }
 
-    private async Task<IReadOnlyList<Envelope>> tryPopDurablyAsync(int count, DurabilitySettings settings,
+    private async Task<PoppedBatch> tryPopDurablyAsync(int count, DurabilitySettings settings,
         ILogger logger, OracleConnection? fencedConnection, CancellationToken cancellationToken)
     {
         // GH-6340: a fenced pop runs on the lock's connection, which outlives the pop
@@ -457,13 +454,9 @@ internal class OracleQueueListener : IListener, IFencedListener
                 return cmd;
             }
 
-            // First, delete any messages that are already in the incoming table (deduplication).
-            // GH-4316: rows this can legitimately hit were put in the inbox by this queue's own
-            // earlier pop, which always stamps received_at with this listener's address — scope
-            // the probe instead of correlating against the entire inbox.
-            await using var dedupCmd = CreateCmd($"DELETE FROM {_queueTableName} WHERE id IN (SELECT id FROM {_schemaName}.{DatabaseConstants.IncomingTable} WHERE {DatabaseConstants.ReceivedAt} = :receivedAt)");
-            dedupCmd.With("receivedAt", Address.ToString());
-            await dedupCmd.ExecuteNonQueryAsync(cancellationToken);
+            // GH-6778: there used to be a delete here of every queue row whose id the inbox already held for this
+            // address. Nothing serves received_at alone, so it scanned the whole inbox, Handled rows included, on
+            // every poll. The GH-5411 probe below finds the same rows by looking up only this batch's ids.
 
             // Select messages to process with lock. See the constructor for why this reads at most
             // `count` rows rather than using FETCH FIRST
@@ -491,69 +484,108 @@ internal class OracleQueueListener : IListener, IFencedListener
             if (ids.Count == 0)
             {
                 await transaction.RollbackAsync(cancellationToken);
-                return Array.Empty<Envelope>();
+                return PoppedBatch.Empty;
             }
 
             var list = new List<Envelope>();
-
-            // GH-5411: matches the inbox's identity, where received_at counts only under IdAndDestination
-            var heldSql = $"SELECT COUNT(*) FROM {_schemaName}.{DatabaseConstants.IncomingTable} WHERE id = :id" +
-                          (_settings.MessageIdentity == MessageIdentity.IdAndDestination
-                              ? $" AND {DatabaseConstants.ReceivedAt} = :receivedAt"
-                              : "");
             var inserted = new List<Guid>();
 
-            for (int i = 0; i < ids.Count; i++)
+            // GH-6787: one DELETE, one probe and one INSERT ALL for the batch, where each envelope took three round
+            // trips of its own. Chunked for Oracle's 1,000-entry IN list, though a batch is MaximumMessagesToReceive
+            for (var start = 0; start < ids.Count; start += MaximumIdsPerStatement)
             {
-                // Delete from queue
-                await using var deleteCmd = CreateCmd($"DELETE FROM {_queueTableName} WHERE id = :id");
-                deleteCmd.With("id", ids[i]);
-                await deleteCmd.ExecuteNonQueryAsync(cancellationToken);
+                var chunk = Enumerable.Range(start, Math.Min(MaximumIdsPerStatement, ids.Count - start)).ToList();
+
+                await using (var deleteCmd = CreateCmd(
+                                 $"DELETE FROM {_queueTableName} WHERE id IN ({placeholders("id", chunk.Count)})"))
+                {
+                    deleteCmd.BindByName = true;
+                    for (var i = 0; i < chunk.Count; i++) deleteCmd.With("id" + i, ids[chunk[i]]);
+                    await deleteCmd.ExecuteNonQueryAsync(cancellationToken);
+                }
 
                 // GH-5411: an envelope the inbox already holds (say, handled after being received at another
-                // address) would fail the INSERT below with ORA-00001 and roll the whole batch back onto the
-                // queue on every poll. It has left the queue; skip it.
-                await using (var heldCmd = CreateCmd(heldSql))
+                // address) would fail the INSERT below with ORA-00001 and roll the whole batch back onto the queue on
+                // every poll. It has left the queue; skip it. Matches the inbox's identity, where received_at counts
+                // only under IdAndDestination
+                var held = new HashSet<Guid>();
+                await using (var heldCmd = CreateCmd(
+                                 $"SELECT id FROM {_schemaName}.{DatabaseConstants.IncomingTable} WHERE id IN ({placeholders("id", chunk.Count)})" +
+                                 (_settings.MessageIdentity == MessageIdentity.IdAndDestination
+                                     ? $" AND {DatabaseConstants.ReceivedAt} = :receivedAt"
+                                     : "")))
                 {
-                    heldCmd.With("id", ids[i]);
+                    heldCmd.BindByName = true;
+                    for (var i = 0; i < chunk.Count; i++) heldCmd.With("id" + i, ids[chunk[i]]);
                     if (_settings.MessageIdentity == MessageIdentity.IdAndDestination)
                     {
                         heldCmd.With("receivedAt", Address.ToString());
                     }
 
-                    if (Convert.ToInt64(await heldCmd.ExecuteScalarAsync(cancellationToken)) > 0)
+                    await using var reader = await heldCmd.ExecuteReaderAsync(cancellationToken);
+                    while (await reader.ReadAsync(cancellationToken))
                     {
-                        logger.LogInformation(
-                            "Discarding a duplicate delivery of envelope {EnvelopeId} at {Uri}, which the inbox already holds",
-                            ids[i], Address);
-                        continue;
+                        held.Add(await OracleEnvelopeReader.ReadGuidAsync(reader, 0, cancellationToken));
                     }
                 }
 
-                inserted.Add(ids[i]);
-
-                // Insert into incoming
-                await using var insertCmd = CreateCmd(
-                    $"INSERT INTO {_schemaName}.{DatabaseConstants.IncomingTable} (id, status, owner_id, body, message_type, received_at, keep_until) " +
-                    "VALUES (:id, 'Incoming', :ownerId, :body, :messageType, :receivedAt, :keepUntil)");
-                insertCmd.With("id", ids[i]);
-                insertCmd.With("ownerId", settings.AssignedNodeNumber);
-                insertCmd.Parameters.Add(new OracleParameter("body", OracleDbType.Blob) { Value = bodyList[i] });
-                insertCmd.With("messageType", messageTypeList[i]);
-                insertCmd.With("receivedAt", Address.ToString());
-                insertCmd.Parameters.Add(new OracleParameter("keepUntil", OracleDbType.TimeStampTZ) { Value = (object?)keepUntilList[i] ?? DBNull.Value });
-                await insertCmd.ExecuteNonQueryAsync(cancellationToken);
-
-                try
+                var fresh = new List<int>(chunk.Count);
+                foreach (var index in chunk)
                 {
-                    var e = EnvelopeSerializer.Deserialize(bodyList[i]);
-                    list.Add(e);
+                    if (held.Contains(ids[index]))
+                    {
+                        logger.LogInformation(
+                            "Discarding a duplicate delivery of envelope {EnvelopeId} at {Uri}, which the inbox already holds",
+                            ids[index], Address);
+                        continue;
+                    }
+
+                    fresh.Add(index);
                 }
-                catch (Exception e)
+
+                if (fresh.Count == 0) continue;
+
+                var insertSql = new System.Text.StringBuilder("INSERT ALL");
+                for (var i = 0; i < fresh.Count; i++)
                 {
-                    logger.LogError(e, "Error trying to deserialize Envelope data in Oracle Transport Queue {Queue}, discarding", _queueName);
-                    var ping = Envelope.ForPing(Address);
-                    list.Add(ping);
+                    insertSql.Append(
+                        $" INTO {_schemaName}.{DatabaseConstants.IncomingTable} (id, status, owner_id, body, message_type, received_at, keep_until) " +
+                        $"VALUES (:id{i}, 'Incoming', :ownerId, :body{i}, :messageType{i}, :receivedAt, :keepUntil{i})");
+                }
+
+                insertSql.Append(" SELECT 1 FROM DUAL");
+
+                await using (var insertCmd = CreateCmd(insertSql.ToString()))
+                {
+                    insertCmd.BindByName = true;
+                    insertCmd.With("ownerId", settings.AssignedNodeNumber);
+                    insertCmd.With("receivedAt", Address.ToString());
+                    for (var i = 0; i < fresh.Count; i++)
+                    {
+                        var index = fresh[i];
+                        insertCmd.With("id" + i, ids[index]);
+                        insertCmd.Parameters.Add(new OracleParameter("body" + i, OracleDbType.Blob) { Value = bodyList[index] });
+                        insertCmd.With("messageType" + i, messageTypeList[index]);
+                        insertCmd.Parameters.Add(new OracleParameter("keepUntil" + i, OracleDbType.TimeStampTZ)
+                            { Value = (object?)keepUntilList[index] ?? DBNull.Value });
+                    }
+
+                    await insertCmd.ExecuteNonQueryAsync(cancellationToken);
+                }
+
+                foreach (var index in fresh)
+                {
+                    inserted.Add(ids[index]);
+
+                    try
+                    {
+                        list.Add(EnvelopeSerializer.Deserialize(bodyList[index]));
+                    }
+                    catch (Exception e)
+                    {
+                        logger.LogError(e, "Error trying to deserialize Envelope data in Oracle Transport Queue {Queue}, discarding", _queueName);
+                        list.Add(Envelope.ForPing(Address));
+                    }
                 }
             }
 
@@ -571,7 +603,8 @@ internal class OracleQueueListener : IListener, IFencedListener
                 throw;
             }
 
-            return list;
+            // The rows that left the queue, duplicates included, which is what the listener paces on
+            return new PoppedBatch(list, ids.Count);
         }
         finally
         {
@@ -580,6 +613,21 @@ internal class OracleQueueListener : IListener, IFencedListener
                 await conn.DisposeAsync();
             }
         }
+    }
+
+    // The most entries Oracle takes in one IN list (ORA-01795)
+    private const int MaximumIdsPerStatement = 1000;
+
+    private static string placeholders(string prefix, int count)
+    {
+        var text = new System.Text.StringBuilder();
+        for (var i = 0; i < count; i++)
+        {
+            if (i > 0) text.Append(", ");
+            text.Append(':').Append(prefix).Append(i);
+        }
+
+        return text.ToString();
     }
 
     private async Task releaseAfterFailedCommitAsync(List<Guid> ids, int nodeNumber, Exception commitFailure,
@@ -660,13 +708,13 @@ internal class OracleQueueListener : IListener, IFencedListener
 
     internal bool HasUnconfirmedPop => _unconfirmedPop != null;
 
-    public Task<IReadOnlyList<Envelope>> TryPopAsync(int count, ILogger logger,
+    public async Task<IReadOnlyList<Envelope>> TryPopAsync(int count, ILogger logger,
         CancellationToken cancellationToken)
     {
-        return tryPopAsync(count, logger, null, cancellationToken);
+        return (await tryPopAsync(count, logger, null, cancellationToken)).Envelopes;
     }
 
-    private async Task<IReadOnlyList<Envelope>> tryPopAsync(int count, ILogger logger,
+    private async Task<PoppedBatch> tryPopAsync(int count, ILogger logger,
         OracleConnection? fencedConnection, CancellationToken cancellationToken)
     {
         // GH-6340: a fenced pop runs on the lock's connection, which outlives the pop
@@ -721,7 +769,7 @@ internal class OracleQueueListener : IListener, IFencedListener
 
             await transaction.CommitAsync(cancellationToken);
 
-            return list;
+            return PoppedBatch.Of(list);
         }
         finally
         {
@@ -749,12 +797,18 @@ internal class OracleQueueListener : IListener, IFencedListener
 
         try
         {
+            // GH-6821: keep_until is computed from the application's clock (envelope.DeliverBy), so it expires as
+            // that clock reads it rather than as SYSTIMESTAMP does
+            var now = _settings.Clock.GetUtcNow();
+
             await using var cmd1 = conn.CreateCommand(
-                $"DELETE FROM {_queueTableName} WHERE {DatabaseConstants.KeepUntil} IS NOT NULL AND {DatabaseConstants.KeepUntil} <= SYSTIMESTAMP AT TIME ZONE 'UTC'");
+                $"DELETE FROM {_queueTableName} WHERE {DatabaseConstants.KeepUntil} IS NOT NULL AND {DatabaseConstants.KeepUntil} <= :now");
+            cmd1.Parameters.Add(new OracleParameter("now", OracleDbType.TimeStampTZ) { Value = now });
             await cmd1.ExecuteNonQueryAsync(cancellationToken);
 
             await using var cmd2 = conn.CreateCommand(
-                $"DELETE FROM {_scheduledTableName} WHERE {DatabaseConstants.KeepUntil} IS NOT NULL AND {DatabaseConstants.KeepUntil} <= SYSTIMESTAMP AT TIME ZONE 'UTC'");
+                $"DELETE FROM {_scheduledTableName} WHERE {DatabaseConstants.KeepUntil} IS NOT NULL AND {DatabaseConstants.KeepUntil} <= :now");
+            cmd2.Parameters.Add(new OracleParameter("now", OracleDbType.TimeStampTZ) { Value = now });
             await cmd2.ExecuteNonQueryAsync(cancellationToken);
         }
         finally

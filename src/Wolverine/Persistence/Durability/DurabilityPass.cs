@@ -125,7 +125,8 @@ public class DurabilityPassContext
     /// <summary>
     ///     GH-6181. "Now" for deciding whether a scheduled message is due: the application's clock
     ///     (<see cref="DurabilitySettings.Clock" />), which every scheduled time, including the retries Wolverine
-    ///     schedules itself, was computed from. Stale-time cutoffs and the pass deadline stay on <see cref="Now" />
+    ///     schedules itself, was computed from. GH-6821: handled-envelope and dead letter expiry read it too. Stale-time
+    ///     cutoffs (compared with timestamps the databases write) and the pass deadline stay on <see cref="Now" />
     /// </summary>
     internal DateTimeOffset ScheduledNow => Runtime.DurabilitySettings.Clock.GetUtcNow();
 

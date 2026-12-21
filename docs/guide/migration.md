@@ -1,5 +1,24 @@
 # Migration Guide
 
+## Key Changes in 7.3
+
+7.3 needs no code change. Behaviour you might notice:
+
+* **New inbox and outbox indexes on MySQL, Oracle and SQLite.** The first start after the upgrade adds the indexes
+  that recovery, the scheduled-message poll, the expired-handled cleanup and the orphan sweep read, which PostgreSQL
+  and SQL Server already had. MySQL and Oracle get `idx_wolverine_incoming_envelopes_recover` (status, owner_id,
+  received_at), `..._scheduled` (status, execution_time) and `idx_wolverine_outgoing_envelopes_recover`
+  (owner_id, destination); Oracle also gets `..._keep_until` (status, keep_until). SQLite gets partial `owner`,
+  `recover`, `keep_until` and `scheduled` indexes on the inbox, `owner` and `recover` on the outbox, and a
+  `lower(id)` index on both, which the id lookups this store makes can use. Nothing else changes and no row is
+  rewritten. Building them read a one-million-row inbox in about 8 seconds on MySQL (online, writes continue),
+  2.3 seconds on Oracle (writes to the table wait) and 1.8 seconds on SQLite, on a laptop. With a much larger inbox,
+  trim the handled rows first or create the indexes ahead of the deployment.
+* **Oracle keeps handled inbox rows for `KeepAfterMessageHandling`**, as every other store does. They were written
+  with no `keep_until`, so the cleanup never removed them and the table only grew. Handled rows already in an Oracle
+  inbox keep their empty `keep_until`; delete them by hand (`status = 'Handled' and keep_until is null`) if the
+  table has grown.
+
 ## Key Changes in 7.2
 
 7.2 is a minor release and needs no code change for most applications. Behaviour you might notice:
@@ -202,6 +221,7 @@ value, so `RestoreV6Defaults()` leaves it alone. If you still call `RestoreV5Def
 | `WolverineHttpOptions.RejectUnparseableHeaderValues` | `false`: an unparseable `[FromHeader]` value binds the parameter's default | `true`: it answers 400 with ProblemDetails, matching `RejectUnparseableQueryValues` | `opts.RejectUnparseableHeaderValues = false` in `MapWolverineEndpoints()` | `restore_v6_http_defaults` |
 | `WolverineHttpOptions.RejectNullRequestBodies` | `false`: a non-nullable body sent as JSON `null` binds null and the endpoint runs | `true`: it answers 400 with ProblemDetails, as an empty body does (422 from 7.2) | `opts.RejectNullRequestBodies = false` in `MapWolverineEndpoints()` | `restore_v6_http_defaults` |
 | `WolverineHttpOptions.InvalidRequestBodyStatusCode` | `400`: a malformed, empty or wrong-typed JSON body answers 400 with ProblemDetails | `422` from 7.2 (400 in 7.0 and 7.1), described in OpenAPI on every endpoint that reads a JSON body | `opts.InvalidRequestBodyStatusCode = 400` in `MapWolverineEndpoints()` | `http_status_defaults_6619` |
+| `WolverineHttpOptions.ApplyGlobalErrorPolicies` | off: the application-wide `opts.Policies.OnException()` rules never apply to an HTTP endpoint | `true` from 7.2 (GH-6575): they apply to every endpoint after the HTTP-specific ones, within its `RetryBudget`, so a global retry rule now retries a request | `opts.ApplyGlobalErrorPolicies = false` in `MapWolverineEndpoints()` | `restore_v6_global_error_policies_6772` |
 | `WolverineHttpOptions.OpenApiNaming` | `GeneratedFileNames`: the generated code file name (`POST_orders`) is the OpenAPI `operationId`, `summary` and `description` of an endpoint that names none of them, and the class's full name its default tag | `HandlerNames`: the `operationId` comes from the handler method (`Search`, `PlaceOrderEndpoint_Post`), there is no summary or description unless the endpoint supplies one, and the default tag is the class name. Only the OpenAPI document changes | `opts.OpenApiNaming = OpenApiNamingStyle.GeneratedFileNames` in `MapWolverineEndpoints()` | `restore_v6_openapi_names` |
 | FluentValidation ProblemDetails for HTTP (`WolverineFx.Http.FluentValidation`) | off unless `UseFluentValidationProblemDetailMiddleware()` is called as well as `UseFluentValidation()` | on wherever `UseFluentValidation()` is called: a failed validator answers 400 with `ValidationProblemDetails`. `UseFluentValidationProblemDetailMiddleware()` still works and is no longer needed | `opts.DoNotUseFluentValidationProblemDetailMiddleware()` in `MapWolverineEndpoints()` | `restore_v6_http_defaults` |
 | `WolverineOptions.EnableRelayOfUserName` | `false` | `true`: the authenticated HTTP user is relayed onto the message context, the outboxed Marten, Polecat or Fisher session, and **the `user-name` header of every message sent, to every transport**. `WolverineHttpOptions.UserNameClaimType` names the claim when `Identity.Name` is null | `opts.EnableRelayOfUserName = false` | `restore_v6_defaults_tests` |
@@ -225,6 +245,8 @@ value, so `RestoreV6Defaults()` leaves it alone. If you still call `RestoreV5Def
 | `DurabilitySettings.DeadLetterQueueExpirationEnabled` | `false`: database dead letters are kept until replayed or deleted | `true`: a dead letter expires `DeadLetterQueueExpiration` (10 days) after it is stored. The relational stores add the dead letter `expires` column and its index, an additive migration | `opts.Durability.DeadLetterQueueExpirationEnabled = false` | `restore_v6_defaults_tests` |
 | `DurabilitySettings.InboxStaleTime` / `OutboxStaleTime` | `null` (except under `ServerlessWithOutbox`: 5 minutes / 60 seconds) | 1 hour each outside `ServerlessWithOutbox`, which keeps its own values | `opts.Durability.InboxStaleTime = null;` and `opts.Durability.OutboxStaleTime = null;` | `restore_v6_defaults_tests` |
 | `DurabilitySettings.ScheduledJobMaxBatchesPerPoll` | not there: a scheduled job poll promotes one batch of `RecoveryBatchSize` due messages and waits for the next `ScheduledJobPollingTime` tick, about 20 a second per message store at the defaults | `100`: a poll keeps taking batches while each comes back full, until it runs out of due messages, batches or `ScheduledJobPollingTime`, or a local queue it fed is full. See [draining a burst of due messages](/guide/durability/leadership-and-troubleshooting#draining-a-burst-of-due-messages) | `opts.Durability.ScheduledJobMaxBatchesPerPoll = 1;` | `restore_v6_defaults_tests` |
+| `DurabilitySettings.OutboxRecoveryMaxPagesPerPass` | not there (new in 7.3): outbox recovery sends one page of `RecoveryBatchSize` envelopes per destination and waits for the next `ScheduledJobPollingTime` tick, about 20 a second per destination at the defaults | `100`: a pass keeps taking pages while each comes back full, until it runs out of pages, of `ScheduledJobPollingTime`, or the sending agent latches; it waits while the agent holds `OutboxRecoveryMaxInFlight` (1,000) envelopes. See [draining a recovery backlog](/guide/durability/leadership-and-troubleshooting#draining-a-recovery-backlog) | `opts.Durability.OutboxRecoveryMaxPagesPerPass = 1;` | `restore_v6_defaults_tests` |
+| `DurabilitySettings.InboxRecoveryMaxPagesPerPass` | not there (new in 7.3): the relational stores (and Marten, Polecat, Fisher, EF Core) took inbox pages while the listener had room, up to the count their poll saw, with no page limit, and stopped as soon as the listener was full until the next `ScheduledJobPollingTime` tick; RavenDB and CosmosDB took one page per pass | `1000`: a pass keeps taking pages while each comes back full, waiting within `ScheduledJobPollingTime` for a full listener to come down to its `BufferingLimits.Restart`, for every store. See [draining a recovery backlog](/guide/durability/leadership-and-troubleshooting#draining-a-recovery-backlog) | `RestoreV6Defaults()` reads `null` (no page limit) for the relational stores and one page per pass for RavenDB and CosmosDB; set `opts.Durability.InboxRecoveryMaxPagesPerPass` to choose for every store | `restore_v6_defaults_tests` |
 
 ### Deploying 7.0 to production
 
@@ -308,9 +330,9 @@ It only affects code compiled at runtime, so it has nothing to do with ReadyToRu
 
 ### Wolverine.Http defaults that changed in 7.0
 
-Nine Wolverine.Http defaults flipped in 7.0 (GH-5195, GH-5520, GH-5976, GH-6291). They are the rows of the table above
-that name `WolverineHttpOptions`, `PushReceiverOptions` or FluentValidation ProblemDetails, and `RestoreV6Defaults()` puts
-back all nine. The user name relay, a core setting, is [below](#the-user-name-travels-with-every-message-by-default).
+Eleven Wolverine.Http defaults flipped in 7.x (GH-5195, GH-5520, GH-5976, GH-6291, GH-6575, GH-6619). They are the rows
+of the table above that name `WolverineHttpOptions`, `PushReceiverOptions` or FluentValidation ProblemDetails, and
+`RestoreV6Defaults()` puts back all eleven. The user name relay, a core setting, is [below](#the-user-name-travels-with-every-message-by-default).
 
 - **Strict query string binding.** A query string value that is present but cannot be parsed, such as `?page=abc` on an
   `int page` parameter, now answers 400 with a ProblemDetails naming the parameter, as MVC and minimal APIs do. In 6.x it
@@ -353,6 +375,13 @@ back all nine. The user name relay, a core setting, is [below](#the-user-name-tr
 - **Push receivers deduplicate with the inbox.** When the application has a message store, a push receiver now claims
   each message id in the durable inbox, so a redelivery is recognized instead of run again. See
   [serverless](/guide/serverless).
+- **A bad request body answers 422.** From 7.2 a malformed, empty or wrong-typed JSON body answers 422 with
+  ProblemDetails instead of 400 (GH-6619). See [exception handling](/guide/http/exception-handling).
+- **Global error policies apply to HTTP endpoints.** From 7.2 the application-wide `opts.Policies.OnException()` rules
+  apply to every HTTP endpoint too, after its HTTP-specific ones (GH-6575). In 6.x they only applied to message handlers,
+  so a global rule such as `opts.Policies.OnException<TimeoutException>().RetryTimes(3)` now retries the HTTP request as
+  well. To keep the 6.x behaviour, set `opts.ApplyGlobalErrorPolicies = false` in `MapWolverineEndpoints()`, or call
+  `RestoreV6Defaults()`. See [error policies on HTTP endpoints](/guide/http/exception-handling#error-policies-on-http-endpoints).
 
 Three more changes in Wolverine.Http are not covered by `RestoreV6Defaults()`. A `[DeduplicatedWithResponse]` endpoint on Marten that
 returns `UpdatedAggregate` or `UpdatedAggregate<T>` and claims inside its transaction, with `ClaimInTransaction = true`

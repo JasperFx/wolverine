@@ -36,14 +36,26 @@ public static class EventModelTags
     ///     to the event, rules on its base types and interfaces included, are reported beside the <c>[DcbTag]</c> ones.
     ///     An untyped rule (<c>TagWith&lt;TEvent&gt;</c> / <c>TagEventsBy</c>) is a delegate returning
     ///     <c>object</c> and can't be read, so its tags are left out.
+    ///     <para>
+    ///         GH-6741. The store infers tags from an event's registered-type properties only when the event carries
+    ///         no tags of its own (<c>EventBoundary</c> appends with inferred tags when <c>[DcbTag]</c> members and the
+    ///         tag rules gave none), so an event with a <c>[DcbTag]</c> member or a typed tag rule is tagged with those
+    ///         alone. <c>FolioSent([DcbTag] BookingId, GuestEmail Email, ...)</c> is tagged by its booking, not by its
+    ///         guest's email.
+    ///     </para>
     /// </summary>
     public static IReadOnlyList<string> TagsOf(Type eventType, EventModelDerivation derivation)
-        => DcbTagMembers.TagTypesOf(eventType)
+    {
+        var declared = DcbTagMembers.TagTypesOf(eventType)
             .Concat(derivation.TagTypesFromRules(eventType))
             .Select(EventTagDescriptor.NameFor)
-            .Concat(TagMembersOf(eventType, derivation).Select(x => x.Tag))
             .Distinct(StringComparer.Ordinal)
             .ToList();
+
+        return declared.Count > 0
+            ? declared
+            : TagMembersOf(eventType, derivation).Select(x => x.Tag).Distinct(StringComparer.Ordinal).ToList();
+    }
 
     /// <summary>
     ///     GH-6189. The tags <paramref name="eventType" />'s <c>[DcbTag]</c> members declare, which the store writes

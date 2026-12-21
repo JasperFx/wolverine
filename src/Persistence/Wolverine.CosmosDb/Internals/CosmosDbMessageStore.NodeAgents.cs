@@ -93,7 +93,8 @@ public partial class CosmosDbMessageStore : INodeAgentPersistence
             }
         }
 
-        var nodeDoc = new CosmosWolverineNode(node);
+        // GH-6821: the first heartbeat is the application's clock, like every later one
+        var nodeDoc = new CosmosWolverineNode(node) { LastHealthCheck = _options.Durability.Clock.GetUtcNow() };
         await _container.UpsertItemAsync(nodeDoc, new PartitionKey(DocumentTypes.SystemPartition),
             cancellationToken: cancellationToken);
 
@@ -371,7 +372,7 @@ public partial class CosmosDbMessageStore : INodeAgentPersistence
                 $"node|{node.NodeId}", new PartitionKey(DocumentTypes.SystemPartition),
                 cancellationToken: cancellationToken);
             var doc = response.Resource;
-            doc.LastHealthCheck = DateTimeOffset.UtcNow;
+            doc.LastHealthCheck = _options.Durability.Clock.GetUtcNow();
 
             // GH-4593: the other two write paths rebuild the whole document from the node, but this one
             // edits the document it just read -- so without this the advertisement would be written once
@@ -395,7 +396,7 @@ public partial class CosmosDbMessageStore : INodeAgentPersistence
         // Upsert the node document with its preserved AssignedNodeNumber WITHOUT incrementing the
         // CosmosNodeSequence (unlike PersistAsync, which allocates a fresh number). The caller restores the
         // agent-assignment documents separately.
-        var doc = new CosmosWolverineNode(node) { LastHealthCheck = DateTimeOffset.UtcNow };
+        var doc = new CosmosWolverineNode(node) { LastHealthCheck = _options.Durability.Clock.GetUtcNow() };
         await _container.UpsertItemAsync(doc, new PartitionKey(DocumentTypes.SystemPartition),
             cancellationToken: cancellationToken);
     }

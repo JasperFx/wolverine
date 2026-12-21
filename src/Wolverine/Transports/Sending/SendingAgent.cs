@@ -10,7 +10,7 @@ using Wolverine.Util;
 
 namespace Wolverine.Transports.Sending;
 
-public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCircuit, IAsyncDisposable
+public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCircuit, IAsyncDisposable, ISendingQueueDepth
 {
     private readonly SemaphoreSlim _failureCountLock = new(1, 1);
     private readonly ILogger _logger;
@@ -25,10 +25,17 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
     // GH-6708. The timer of a pause a PauseSending rule started, so resuming early can stop it from resuming again
     // later, in the middle of whatever happens next
     private CancellationTokenSource? _pause;
+    // wall clock: liveness of real I/O, read by health monitoring and idle-sender cleanup on the real clock
     private DateTimeOffset _lastMessageSentAt = DateTimeOffset.UtcNow;
 
     private readonly IWolverineRuntime? _runtime;
     private readonly SendingFailurePolicies? _sendingFailurePolicies;
+
+    // GH-6779. Envelopes handed to the send loop that it has not finished with, counted here unless the sender
+    // counts them itself (a BatchedSender holds them long after the send loop has handed them over)
+    private int _sendingNow;
+    private readonly bool _countsOwnSends;
+    private readonly ISendingQueueDepth? _senderDepth;
 
     public SendingAgent(ILogger logger, IMessageTracker messageLogger, ISender sender, DurabilitySettings settings,
         Endpoint endpoint) : this(logger, messageLogger, sender, settings, endpoint, null, null)
@@ -51,9 +58,78 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
             : sendWithExplicitHandlingAsync;
 
         _sending = new RetryBlock<Envelope>(senderDelegate, logger, _settings.Cancellation);
+
+        _senderDepth = _sender as ISendingQueueDepth;
+        _countsOwnSends = !(_sender is ISenderRequiresCallback && _senderDepth != null);
     }
 
     public ISender Sender => _sender;
+
+    /// <summary>
+    ///     GH-6779. The envelopes this agent holds in memory and in flight: handed to it and not yet sent, failed for
+    ///     good or set aside for retry. See <see cref="ISendingQueueDepth" />
+    /// </summary>
+    public int QueueDepth => Volatile.Read(ref _sendingNow) + (_senderDepth?.QueueDepth ?? 0);
+
+    /// <summary>
+    ///     GH-6779. Hand an envelope to the send loop from outside it, counted in <see cref="QueueDepth" /> until the
+    ///     loop is done with it. The send loop's own re-post of a failed send is the same envelope, still counted by
+    ///     the call that handed it over, so it posts to the loop directly
+    /// </summary>
+    protected Task postToSendingAsync(Envelope envelope)
+    {
+        if (!_countsOwnSends) return _sending.PostAsync(envelope);
+
+        Interlocked.Increment(ref _sendingNow);
+        Task posted;
+        try
+        {
+            posted = _sending.PostAsync(envelope);
+        }
+        catch
+        {
+            Interlocked.Decrement(ref _sendingNow);
+            throw;
+        }
+
+        if (posted.IsCompleted)
+        {
+            Interlocked.Decrement(ref _sendingNow);
+            return posted;
+        }
+
+        return countUntilDoneAsync(posted);
+    }
+
+    private async Task countUntilDoneAsync(Task posted)
+    {
+        try
+        {
+#pragma warning disable VSTHRD003 // started by postToSendingAsync for exactly this method to finish
+            await posted.ConfigureAwait(false);
+#pragma warning restore VSTHRD003
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _sendingNow);
+        }
+    }
+
+    /// <summary>
+    ///     GH-6779. Count a send that bypasses the send loop, like a serverless inline send, while it runs
+    /// </summary>
+    protected async Task countWhileSendingAsync(Func<Task> send)
+    {
+        Interlocked.Increment(ref _sendingNow);
+        try
+        {
+            await send().ConfigureAwait(false);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _sendingNow);
+        }
+    }
 
     public virtual async ValueTask DisposeAsync()
     {
@@ -188,8 +264,9 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
         var pooled = envelope.FromPool;
         if (pooled) _messageLogger.Sent(envelope);
 
-        await _sending.PostAsync(envelope);
+        await postToSendingAsync(envelope);
 
+        // wall clock: liveness of real I/O, read by health monitoring and idle-sender cleanup on the real clock
         _lastMessageSentAt = DateTimeOffset.UtcNow;
         if (!pooled) _messageLogger.Sent(envelope);
     }
@@ -215,6 +292,7 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
 
         await storeAndForwardAsync(envelope);
 
+        // wall clock: liveness of real I/O, read by health monitoring and idle-sender cleanup on the real clock
         _lastMessageSentAt = DateTimeOffset.UtcNow;
         if (!pooled) _messageLogger.Sent(envelope);
     }

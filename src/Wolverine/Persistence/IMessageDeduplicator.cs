@@ -118,7 +118,7 @@ internal class MessageDeduplicator : IMessageDeduplicator
         // Stored rather than computed at read time, so that shortening the window later cannot
         // retroactively un-claim ids that were recorded under the longer one.
         var lifetime = window ?? _runtime.Options.Durability.DeduplicationWindow;
-        var expires = DateTimeOffset.UtcNow.Add(lifetime);
+        var expires = _runtime.Options.Durability.Clock.GetUtcNow().Add(lifetime);
 
         var claimed = envelopeId.HasValue && envelopeId.Value != Guid.Empty &&
                       store is IEnvelopeAwareDeduplicationStore envelopeAware
@@ -138,6 +138,78 @@ internal class MessageDeduplicator : IMessageDeduplicator
         }
 
         return claimed;
+    }
+
+    /// <summary>
+    /// GH-6809. The lease this claim is made with: <paramref name="lease" />, else
+    /// <see cref="DurabilitySettings.DeduplicationLease" />. Null for no lease, including a lease at least as long as
+    /// the window, which would hold the key no shorter than the plain claim does.
+    /// </summary>
+    private TimeSpan? leaseFor(TimeSpan? lease, TimeSpan lifetime)
+    {
+        var resolved = lease ?? _runtime.Options.Durability.DeduplicationLease;
+        return resolved.HasValue && resolved.Value < lifetime ? resolved : null;
+    }
+
+    /// <summary>
+    /// GH-6809. Claim <paramref name="deduplicationId" /> with a lease, which <see cref="ExtendLeasedClaimAsync" />
+    /// extends to the window once the work succeeds. An expired claim is taken over. Without a lease (neither
+    /// <paramref name="lease" /> nor <see cref="DurabilitySettings.DeduplicationLease" />), or on a store that does
+    /// not implement <see cref="ILeasedDeduplicationStore" />, this is the ordinary claim for the whole window.
+    /// </summary>
+    internal async ValueTask<bool> TryClaimWithLeaseAsync(string deduplicationId, TimeSpan? lease, TimeSpan? window,
+        Type? ancillaryStoreMarker, CancellationToken cancellation)
+    {
+        var lifetime = window ?? _runtime.Options.Durability.DeduplicationWindow;
+        var resolved = leaseFor(lease, lifetime);
+        var store = storeFor(ancillaryStoreMarker);
+
+        if (resolved == null || !store.Enabled || store is not ILeasedDeduplicationStore leased)
+        {
+            return await tryClaimAsync(deduplicationId, null, window, ancillaryStoreMarker, cancellation)
+                .ConfigureAwait(false);
+        }
+
+        var now = _runtime.Options.Durability.Clock.GetUtcNow();
+        var claimed = await leased.TryClaimWithLeaseAsync(deduplicationId, now.Add(resolved.Value), now, cancellation)
+            .ConfigureAwait(false);
+
+        if (!claimed)
+        {
+            // As tryClaimAsync: a refused duplicate is a business event worth a line
+            _logger.LogInformation(
+                "Discarding duplicate work for logical deduplication id '{DeduplicationId}'; it is already claimed, by a call that is still within its {Lease} lease or that succeeded within the {Window} deduplication window",
+                deduplicationId, resolved.Value, lifetime);
+        }
+
+        return claimed;
+    }
+
+    /// <summary>
+    /// GH-6809. The work behind a leased claim succeeded: hold the id for the whole window from now. A no-op when
+    /// <see cref="TryClaimWithLeaseAsync" /> made no lease. A failure is logged rather than thrown, because the work
+    /// it would fail is already done.
+    /// </summary>
+    internal async ValueTask ExtendLeasedClaimAsync(string deduplicationId, TimeSpan? lease, TimeSpan? window,
+        Type? ancillaryStoreMarker)
+    {
+        var lifetime = window ?? _runtime.Options.Durability.DeduplicationWindow;
+        if (leaseFor(lease, lifetime) == null) return;
+
+        try
+        {
+            if (storeFor(ancillaryStoreMarker) is not ILeasedDeduplicationStore leased) return;
+
+            // Not the call's token: a caller that cancels after the work succeeded must not leave the id on a lease
+            var expires = _runtime.Options.Durability.Clock.GetUtcNow().Add(lifetime);
+            await leased.ExtendClaimAsync(deduplicationId, expires, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e,
+                "Failed to extend the leased logical deduplication claim '{DeduplicationId}' to the deduplication window after the work succeeded. A repeat of this work will be accepted once the lease runs out",
+                deduplicationId);
+        }
     }
 
     public async ValueTask ReleaseAsync(string deduplicationId, Type? ancillaryStoreMarker,
@@ -207,5 +279,39 @@ public static class MessageDeduplicatorExtensions
         return window.HasValue
             ? deduplicator.TryClaimAsync(deduplicationId, window, ancillaryStoreMarker, cancellation)
             : deduplicator.TryClaimAsync(deduplicationId, ancillaryStoreMarker, cancellation);
+    }
+
+    /// <summary>
+    /// GH-6809. The claim generated gRPC <c>[Deduplicated]</c> methods make. Claim <paramref name="deduplicationId" />
+    /// with a lease of <paramref name="lease" />, or of <see cref="DurabilitySettings.DeduplicationLease" /> when that
+    /// is null, taking over a claim whose lease has run out. Without a lease, with a custom
+    /// <see cref="IMessageDeduplicator" />, or on a store that does not implement
+    /// <see cref="ILeasedDeduplicationStore" />, this is the ordinary claim for the whole window.
+    /// </summary>
+    public static ValueTask<bool> TryClaimWithLeaseAsync(this IMessageDeduplicator deduplicator,
+        string deduplicationId, TimeSpan? lease, TimeSpan? window, Type? ancillaryStoreMarker,
+        CancellationToken cancellation)
+    {
+        if (deduplicator is MessageDeduplicator builtIn)
+        {
+            return builtIn.TryClaimWithLeaseAsync(deduplicationId, lease, window, ancillaryStoreMarker, cancellation);
+        }
+
+        return window.HasValue
+            ? deduplicator.TryClaimAsync(deduplicationId, window, ancillaryStoreMarker, cancellation)
+            : deduplicator.TryClaimAsync(deduplicationId, ancillaryStoreMarker, cancellation);
+    }
+
+    /// <summary>
+    /// GH-6809. Called by generated gRPC <c>[Deduplicated]</c> methods once the call has succeeded: extend the claim
+    /// <see cref="TryClaimWithLeaseAsync" /> made on a lease to the whole deduplication window. A no-op when that claim
+    /// was not leased, and for a custom <see cref="IMessageDeduplicator" />, whose claim was made for the window.
+    /// </summary>
+    public static ValueTask ExtendLeasedClaimAsync(this IMessageDeduplicator deduplicator, string deduplicationId,
+        TimeSpan? lease, TimeSpan? window, Type? ancillaryStoreMarker)
+    {
+        return deduplicator is MessageDeduplicator builtIn
+            ? builtIn.ExtendLeasedClaimAsync(deduplicationId, lease, window, ancillaryStoreMarker)
+            : ValueTask.CompletedTask;
     }
 }

@@ -232,6 +232,7 @@ The first argument always has to be the message type, but after that, you can ac
 * `IMessageContext` or `IMessageBus` from Wolverine scoped to the current message being handled
 * `CancellationToken` for the current message execution to check for timeouts or system shut down
 * `DateTime now` or `DateTimeOffset now` for the current time. Don't laugh, I like doing this for testability's sake. Wolverine.HTTP endpoints [support this same convention](/guide/http/endpoints#the-current-time) as of 6.28.
+  <Badge type="tip" text="7.3" /> The time comes from the registered `TimeProvider`, so a test clock such as `FakeTimeProvider` controls it (see [the current time in tests](#the-current-time-in-tests)).
 
 Some add ons or middleware add other possibilities as well.
 
@@ -348,6 +349,30 @@ So, what can be injected as an argument to your message handler?
 1. `Envelope`
 1. The current time in UTC if you have a parameter like `DateTime now` or `DateTimeOffset now`
 1. Services or variables that match a registered code generation strategy. 
+
+### The current time in tests <Badge type="tip" text="7.3" />
+
+A `DateTimeOffset now` or `DateTime now` argument is read from the application's registered `TimeProvider`, the same
+clock Wolverine schedules messages on. Register a `FakeTimeProvider` (or let Bobcat's spec clock do it) and a handler
+written in the pure style gets the test's time:
+
+<!-- snippet: sample_now_argument_from_the_time_provider -->
+<a id='snippet-sample_now_argument_from_the_time_provider'></a>
+```cs
+public static class StampHandler6739
+{
+    // Both come from the registered TimeProvider, so a test clock controls them
+    public static Stamped6739 Handle(Stamp6739 command, DateTimeOffset now, DateTime today)
+        => new(now, today);
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/CoreTests/Runtime/now_argument_reads_the_application_clock_6739.cs#L78-L87' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_now_argument_from_the_time_provider' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+The provider is resolved once for the generated handler, so the cost per message is a single `GetUtcNow()` call. When
+the application registers no `TimeProvider`, Wolverine registers `TimeProvider.System`, so `now` is the real clock just as
+it was. Before Wolverine 7.3 it was always `DateTimeOffset.UtcNow`, which no test clock could reach, and injecting
+`TimeProvider` itself was the workaround.
 
 ## Cascading Messages from Actions
 

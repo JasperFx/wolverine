@@ -13,6 +13,7 @@ using Wolverine.Http.CodeGen;
 using Wolverine.Http.FSharpContracts;
 using Wolverine.Http.Runtime;
 using Wolverine.Http.Runtime.MultiTenancy;
+using Wolverine.Middleware;
 using Wolverine.Runtime;
 
 namespace Wolverine.Http.FSharpTests;
@@ -58,11 +59,18 @@ public static class HttpFSharpCodegenSample
 
         var container = new ServiceContainer(registry, registry.BuildServiceProvider());
         // GH-4741: exercise the F# emit of the user relay.
-        var httpGraph = new HttpGraph(new WolverineOptions
+        var wolverineOptions = new WolverineOptions
         {
             ApplicationAssembly = typeof(ThingEndpoints).Assembly,
             EnableRelayOfUserName = true
-        }, container);
+        };
+
+        // GH-6753: what MapWolverineEndpoints() registers, so middleware returning ProblemDetails or IResult is woven
+        // into these chains by its conventions rather than by hand
+        wolverineOptions.CodeGeneration.AddContinuationStrategy<ProblemDetailsContinuationPolicy>();
+        wolverineOptions.CodeGeneration.AddContinuationStrategy<ResultContinuationPolicy>();
+
+        var httpGraph = new HttpGraph(wolverineOptions, container);
 
         // GET (static string response) + POST (JSON body bind + JSON response). The JSON path calls
         // the inherited instance HttpHandler methods ReadJsonAsync/WriteJsonAsync, now qualified with
@@ -165,13 +173,26 @@ public static class HttpFSharpCodegenSample
         // GH-6323: a route pattern holding a backtick and a regex constraint's backslash
         var routePatternChain = HttpChain.ChainFor<RoutePatternEndpoints>(x => x.Get(null!), httpGraph);
 
+        // GH-6753: middleware conventions that stop the request -- Validate returning ProblemDetails,
+        // IEnumerable<string> or RequirementResult, and Before returning IResult -- and an int status code return
+        var middlewareChains = new[]
+        {
+            HttpChain.ChainFor(typeof(ProblemDetailsEndpoints), nameof(ProblemDetailsEndpoints.Post), httpGraph),
+            HttpChain.ChainFor(typeof(SimpleValidationEndpoints), nameof(SimpleValidationEndpoints.Post), httpGraph),
+            HttpChain.ChainFor(typeof(RequirementResultEndpoints), nameof(RequirementResultEndpoints.Put), httpGraph),
+            HttpChain.ChainFor(typeof(IResultMiddlewareEndpoints), nameof(IResultMiddlewareEndpoints.Post), httpGraph),
+            HttpChain.ChainFor(typeof(StatusCodeEndpoints), nameof(StatusCodeEndpoints.Post), httpGraph)
+        };
+        new ProblemDetailsFromMiddleware().Apply(middlewareChains, httpGraph.Rules, container);
+
         var chains = new[]
         {
             helloChain, createChain, getByIdChain, searchChain, getItemsChain,
             pagedChain, resultChain, deleteChain, publishChain, filterChain, uploadChain, dedupChain,
             dedupWithoutBodyChain, onceChain, onceQuietlyChain, thingIdChain, thingCodeChain, authedChain,
             routePatternChain
-        }.Concat(queryCollectionChains).Concat(strictQueryCollectionChains).Concat(bindingNameChains).ToArray();
+        }.Concat(queryCollectionChains).Concat(strictQueryCollectionChains).Concat(bindingNameChains)
+            .Concat(middlewareChains).ToArray();
 
         // TagHttpHandlerFrame.GenerateFSharpCode — applied to all chains via TagHttpHandlerPolicy.
         // DetectTenantIdFrame.GenerateFSharpCode — applied to all chains when at least one
@@ -203,7 +224,9 @@ public static class HttpFSharpCodegenSample
         var allEndpointTypes = new[]
         {
             typeof(ThingEndpoints), typeof(AuthedEndpoints), typeof(QueryCollectionEndpoints),
-            typeof(StrictQueryCollectionEndpoints), typeof(BindingNameEndpoints), typeof(RoutePatternEndpoints)
+            typeof(StrictQueryCollectionEndpoints), typeof(BindingNameEndpoints), typeof(RoutePatternEndpoints),
+            typeof(ProblemDetailsEndpoints), typeof(SimpleValidationEndpoints), typeof(RequirementResultEndpoints),
+            typeof(IResultMiddlewareEndpoints), typeof(StatusCodeEndpoints)
         };
         var registryFile = new HttpEndpointRegistryCodeFile(allEndpointTypes,
             generatedEndpointTypeNames: chains.Select(x => ((ICodeFile)x).FileName))
@@ -270,6 +293,43 @@ public static class HttpFSharpCodegenSample
         }
 
         return generatedAssembly.GenerateFSharpCode(host.Services.GetService<IServiceVariableSource>());
+    }
+
+    /// <summary>
+    ///     GH-6753. A MESSAGE handler whose Validate method returns ProblemDetails, in an application that uses
+    ///     Wolverine.Http: the ProblemDetails continuation logs the problems and stops the handler. Rendered from a host
+    ///     that is built but never started, as the Core gate does.
+    /// </summary>
+    public static string GenerateMessageHandlerCode()
+    {
+        using var host = Host.CreateDefaultBuilder()
+            .UseWolverine(opts =>
+            {
+                opts.Discovery.DisableConventionalDiscovery();
+                opts.Discovery.IncludeType(typeof(CheckedMessageHandler));
+
+                // What MapWolverineEndpoints() registers
+                opts.CodeGeneration.AddContinuationStrategy<ProblemDetailsContinuationPolicy>();
+            })
+            .Build();
+
+        // Resolving the code file collections compiles the handler graph without starting the host
+        _ = host.Services.GetServices<ICodeFileCollection>().ToArray();
+        var handlerGraph = host.Services.GetRequiredService<Wolverine.Runtime.Handlers.HandlerGraph>();
+
+        var chain = handlerGraph.ChainFor<CheckedMessage>()!;
+        var generatedAssembly = handlerGraph.StartAssembly(handlerGraph.Rules);
+        generatedAssembly.TargetLanguage = CodegenLanguage.fsharp;
+        ((ICodeFile)chain).AssembleTypes(generatedAssembly);
+
+        return generatedAssembly.GenerateFSharpCode(host.Services.GetService<IServiceVariableSource>());
+    }
+
+    public static string MessageHandlerGeneratedFilePath([CallerFilePath] string thisFile = "")
+    {
+        var testProjectDir = Path.GetDirectoryName(thisFile)!;
+        var srcTestingDir = Path.GetDirectoryName(testProjectDir)!;
+        return Path.Combine(srcTestingDir, "Wolverine.Http.FSharpFixture", "MessageHandlerGenerated.fs");
     }
 
     public static string ReadYourWritesGeneratedFilePath([CallerFilePath] string thisFile = "")

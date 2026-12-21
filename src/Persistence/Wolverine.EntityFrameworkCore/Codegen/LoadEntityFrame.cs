@@ -93,4 +93,34 @@ internal class LoadEntityFrame : AsyncFrame
 
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>GH-6753. An F# saga, actor or [Entity] loaded through EF Core</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteLine("");
+
+        var keyValues = _compositeKey
+            ? $"[| box {_sagaId.FSharpUsage}; box {_tenantId!.FSharpUsage}.{nameof(TenantId.Value)} |]"
+            : $"[| box {_sagaId.FSharpUsage} |]";
+
+        var entityType = Saga.VariableType.FSharpName();
+        var find = $"{_context!.FSharpUsage}.{nameof(DbContext.FindAsync)}<{entityType}>({keyValues})";
+
+        if (InMemoryActor)
+        {
+            writer.WriteComment(
+                "The actor's copy kept in memory by its slot, attached to this DbContext at the version it was read at, or else the stored entity");
+            writer.Write(
+                $"let {Saga.Usage}_inMemory = {typeof(EfCoreActorMemory).FSharpName()}.{nameof(EfCoreActorMemory.AttachInMemory)}<{entityType}>({_messageContext!.FSharpUsage}, {_context.FSharpUsage})");
+            writer.Write(
+                $"let! {Saga.Usage} = if isNull (box {Saga.Usage}_inMemory) then {find}.AsTask() else System.Threading.Tasks.Task.FromResult({Saga.Usage}_inMemory)");
+        }
+        else
+        {
+            writer.WriteComment("Trying to load the existing Saga data");
+            writer.Write($"let! {Saga.Usage} = {find}");
+        }
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }

@@ -11,10 +11,12 @@ public class DatabaseEnvelopeTransaction : IEnvelopeTransaction, ISagaHistoryTra
 {
     private readonly IMessageDatabase _database;
     private readonly DbTransaction _tx;
+    private readonly DbConnection? _connection;
 
     public DatabaseEnvelopeTransaction(IMessageDatabase database, DbTransaction tx)
     {
         _tx = tx;
+        _connection = tx.Connection;
         _database = database;
     }
 
@@ -53,7 +55,7 @@ public class DatabaseEnvelopeTransaction : IEnvelopeTransaction, ISagaHistoryTra
     public async Task<bool> TryMakeEagerIdempotencyCheckAsync(Envelope envelope, DurabilitySettings settings,
         CancellationToken cancellation)
     {
-        var copy = Envelope.ForPersistedHandled(envelope, DateTimeOffset.UtcNow, settings);
+        var copy = Envelope.ForPersistedHandled(envelope, settings.Clock.GetUtcNow(), settings);
         try
         {
             await PersistIncomingAsync(copy);
@@ -70,9 +72,14 @@ public class DatabaseEnvelopeTransaction : IEnvelopeTransaction, ISagaHistoryTra
         }
     }
 
+    /// <summary>
+    ///     Does nothing once the transaction is over. A failed message is rolled back again after its handler has
+    ///     released the connection, and Npgsql reuses one transaction object per pooled physical connection -- so by
+    ///     then this object can be the live transaction of another handler, recognizable by its connection.
+    /// </summary>
     public ValueTask RollbackAsync()
     {
-        return new ValueTask(_tx.RollbackAsync());
+        return ReferenceEquals(_tx.Connection, _connection) ? new ValueTask(_tx.RollbackAsync()) : ValueTask.CompletedTask;
     }
 
     // GH-5665: the saga's history row goes into the saga's own transaction

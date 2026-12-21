@@ -391,7 +391,7 @@ public static class EnvelopeSerializer
 
         for (var j = 0; j < headerCount; j++)
         {
-            ReadDataElement(envelope, br.ReadString(), br.ReadString());
+            readHeader(br, envelope);
         }
 
         var byteCount = br.ReadInt32();
@@ -409,6 +409,57 @@ public static class EnvelopeSerializer
         }
 
         envelope.Data = br.ReadBytes(byteCount);
+    }
+
+    private static void readHeader(BinaryReader br, Envelope envelope)
+    {
+        var key = RepeatedWireStrings.ReadString(br);
+        switch (key)
+        {
+            // The same value on every message of a type, or between the same two nodes
+            case EnvelopeConstants.SourceKey:
+            case EnvelopeConstants.MessageTypeKey:
+            case EnvelopeConstants.ContentTypeKey:
+            case EnvelopeConstants.AcceptedContentTypesKey:
+            case EnvelopeConstants.ReplyRequestedKey:
+            case EnvelopeConstants.AckRequestedKey:
+            case EnvelopeConstants.IsResponseKey:
+            case EnvelopeConstants.AttemptsKey:
+            case EnvelopeConstants.TopicNameKey:
+                ReadDataElement(envelope, key, RepeatedWireStrings.ReadString(br));
+                break;
+
+            case EnvelopeConstants.DestinationKey:
+            case EnvelopeConstants.ReplyUriKey:
+                RepeatedWireStrings.ReadUri(br, out var uri, out var text);
+                if (uri == null)
+                {
+                    // Fails the way it always has, naming the header and its value
+                    ReadDataElement(envelope, key, text);
+                }
+                else if (key == EnvelopeConstants.DestinationKey)
+                {
+                    envelope.Destination = uri;
+                }
+                else
+                {
+                    envelope.ReplyUri = uri;
+                }
+
+                break;
+
+            case EnvelopeConstants.IdKey:
+                if (RepeatedWireStrings.TryReadGuid(br, out var id)) envelope.Id = id;
+                break;
+
+            case EnvelopeConstants.ConversationIdKey:
+                if (RepeatedWireStrings.TryReadGuid(br, out var conversationId)) envelope.ConversationId = conversationId;
+                break;
+
+            default:
+                ReadDataElement(envelope, key, br.ReadString());
+                break;
+        }
     }
 
     // GH-4327: generous fixed allowance for the header/metadata portion of a serialized envelope.

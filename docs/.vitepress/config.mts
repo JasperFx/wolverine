@@ -106,6 +106,7 @@ const config: UserConfig<DefaultTheme.Config> = {
                     collapsed: true,
                     items: [                    
                         {text: 'Wolverine as Mediator', link: '/tutorials/mediator'},
+                        {text: 'One Handler for HTTP and Messaging', link: '/tutorials/http-and-messaging'},
                         {text: 'Ping/Pong Messaging', link: '/tutorials/ping-pong'},
                         {text: 'Custom Middleware', link: '/tutorials/middleware'},                                  
                         {text: 'Vertical Slice Architecture', link: '/tutorials/vertical-slice-architecture'},
@@ -118,6 +119,11 @@ const config: UserConfig<DefaultTheme.Config> = {
                         {text: 'Interoperability with Non-Wolverine Systems', link: '/tutorials/interop'},
                         {text: 'Leader Election and Agents', link: '/tutorials/leader-election'},
                         {text: 'Dealing with Concurrency', link:'/tutorials/concurrency'},
+                        {text: 'Actors: One Thing at a Time', link: '/tutorials/actors'},
+                        {text: 'Event Sourcing with Dynamic Consistency Boundaries', link: 'https://jasperfx.net/news/event-sourcing-with-dynamic-consistency-boundaries'},
+                        {text: 'Testing a Critter Stack Application', link: 'https://jasperfx.net/tutorials/testing/'},
+                        {text: 'Wolverine with EF Core, Start to Finish', link: '/tutorials/efcore'},
+                        {text: 'Building a Resilient System', link: '/tutorials/resiliency'},
                         {text: 'Dead Letter Queues', link: '/tutorials/dead-letter-queues'},
                         {text: 'Idempotency in Messaging', link: '/tutorials/idempotency'},
                         {text: 'Multi-Tenancy', link: '/tutorials/multi-tenancy'},
@@ -299,6 +305,7 @@ const config: UserConfig<DefaultTheme.Config> = {
                                     ]},
                                 {text: 'Amazon SNS', link: '/guide/messaging/transports/sns'},
                                 {text: 'TCP', link: '/guide/messaging/transports/tcp'},
+                                {text: 'gRPC', link: '/guide/messaging/transports/grpc'},
                                 {text: 'Google PubSub', link: '/guide/messaging/transports/gcp-pubsub/', items: [
                                         {text: 'Publishing', link:'/guide/messaging/transports/gcp-pubsub/publishing'},
                                         {text: 'Listening', link:'/guide/messaging/transports/gcp-pubsub/listening'},
@@ -400,6 +407,7 @@ const config: UserConfig<DefaultTheme.Config> = {
                     collapsed: true,
                     items: [
                         {text: 'Durable Inbox and Outbox Messaging', link: '/guide/durability/'},
+                        {text: 'The Application Clock (TimeProvider)', link: '/guide/durability/time-provider'},
                         {text: 'Troubleshooting and Leadership Election', link: '/guide/durability/leadership-and-troubleshooting'},
                         {text: 'Connection Budgets', link: '/guide/durability/connection-budgets'},
                         {text: 'Node Roles: HTTP, Messaging and Durability Nodes', link: '/guide/durability/node-roles'},
@@ -488,7 +496,13 @@ const config: UserConfig<DefaultTheme.Config> = {
     },
     ignoreDeadLinks: [/^https?:\/\/localhost/, /^https?:\/\//],
     vite: {
-        plugins: [llmstxt()]
+        plugins: [llmstxt()],
+        // mermaid 11.17 imports fastdom, which is CommonJS. The mermaid plugin's own list of
+        // dependencies to pre-bundle predates it, so the dev server would serve it raw and the
+        // browser would fail on its missing default export, leaving every page blank
+        optimizeDeps: {
+            include: ['mermaid > fastdom', 'mermaid > fastdom/extensions/fastdom-promised.js']
+        }
     }
 }
 

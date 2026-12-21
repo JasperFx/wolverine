@@ -40,7 +40,8 @@ internal class ContextVariable : Variable
     }
 }
 
-public class HandlerChain : Chain<HandlerChain, ModifyHandlerChainAttribute>, IWithFailurePolicies, ICodeFile
+public class HandlerChain : Chain<HandlerChain, ModifyHandlerChainAttribute>, IWithFailurePolicies, ICodeFile,
+    IHasEntryPointMethods
 {
     public const string HandlerSuffix = "Handler";
     public const string ConsumerSuffix = "Consumer";
@@ -890,6 +891,20 @@ public class HandlerChain : Chain<HandlerChain, ModifyHandlerChainAttribute>, IW
     public override MethodCall[] HandlerCalls()
     {
         return Handlers.ToArray();
+    }
+
+    // GH-6790. A message handler method of the class is never middleware of the class's other handlers, whatever its
+    // name: one marked [WolverineHandler], this chain's own, or one any other chain in the graph handles (a custom
+    // discovery rule can make a Validate or Load method a handler). Compared by metadata definition, as HttpChain does,
+    // because the MethodInfos can be reflected off different types
+    bool IHasEntryPointMethods.IsEntryPoint(MethodInfo method)
+    {
+        if (method.HasAttribute<WolverineHandlerAttribute>()) return true;
+
+        if (Handlers.Any(x => x.Method.HasSameMetadataDefinitionAs(method))) return true;
+
+        return _parent != null && _parent.Chains.Any(chain =>
+            chain != this && chain.Handlers.Any(x => x.Method.HasSameMetadataDefinitionAs(method)));
     }
 
     /// <summary>

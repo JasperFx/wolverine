@@ -137,10 +137,8 @@ public static class ConflictMapping
     public const int ConflictStatusCode = 409;
 
     /// <summary>
-    /// True when the aggregate is non-empty and every leaf exception, however deeply nested, is one this mapping
-    /// answers with a 409 on its own: a <see cref="ConcurrencyException"/>, an
-    /// <see cref="ExistingStreamIdCollisionException"/>, a <see cref="DuplicateNaturalKeyException"/> or (GH-6619) EF
-    /// Core's <c>DbUpdateConcurrencyException</c>.
+    /// True when the aggregate is non-empty and every leaf exception, however deeply nested, is a conflict
+    /// according to <see cref="IsConflict(Exception)"/>.
     /// </summary>
     public static bool IsConflict(AggregateException ex)
     {
@@ -152,8 +150,8 @@ public static class ConflictMapping
     /// GH-6619. True for every exception this mapping answers with a 409: a <see cref="ConcurrencyException"/>
     /// (<c>DcbConcurrencyException</c>, <c>SagaConcurrencyException</c>, <see cref="StreamLockedException"/> and the
     /// stores' own version violations among them), an <see cref="ExistingStreamIdCollisionException"/>, a
-    /// <see cref="DuplicateNaturalKeyException"/>, EF Core's <c>DbUpdateConcurrencyException</c>, and an
-    /// <see cref="AggregateException"/> made of nothing else.
+    /// <see cref="DuplicateNaturalKeyException"/>, EF Core's <c>DbUpdateConcurrencyException</c>, RavenDB's
+    /// <c>ConcurrencyException</c>, and an <see cref="AggregateException"/> made of nothing else.
     /// </summary>
     public static bool IsConflict(Exception ex)
     {
@@ -163,18 +161,18 @@ public static class ConflictMapping
     private static bool isConflictLeaf(Exception ex)
     {
         return ex is ConcurrencyException or ExistingStreamIdCollisionException or DuplicateNaturalKeyException
-               || isEfCoreConcurrencyFailure(ex);
+               || isProviderConcurrencyFailure(ex);
     }
 
-    // Wolverine.Http does not reference EF Core, so its optimistic concurrency failure is recognized by name: a
-    // DbUpdateConcurrencyException, or a subclass of one
+    // Wolverine.Http references neither EF Core nor RavenDB. Match their exceptions and subclasses by name.
     private const string DbUpdateConcurrencyExceptionName = "Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException";
+    private const string RavenConcurrencyExceptionName = "Raven.Client.Exceptions.ConcurrencyException";
 
-    private static bool isEfCoreConcurrencyFailure(Exception ex)
+    private static bool isProviderConcurrencyFailure(Exception ex)
     {
         for (var type = ex.GetType(); type != null && type != typeof(Exception); type = type.BaseType)
         {
-            if (type.FullName == DbUpdateConcurrencyExceptionName) return true;
+            if (type.FullName is DbUpdateConcurrencyExceptionName or RavenConcurrencyExceptionName) return true;
         }
 
         return false;

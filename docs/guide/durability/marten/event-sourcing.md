@@ -1771,6 +1771,12 @@ For more details on how natural keys work at the Marten level, see the [Marten n
 The [Dynamic Consistency Boundary](https://dcb.events/) pattern enables event-sourced handlers to work across **multiple event streams simultaneously** within a single consistency boundary. This is essential for domain logic that naturally spans multiple entities.
 :::
 
+::: info Tutorial
+For a complete application built this way, see the jasperfx.net tutorial
+[Event Sourcing with Dynamic Consistency Boundaries](https://jasperfx.net/news/event-sourcing-with-dynamic-consistency-boundaries), which walks through the HotelManagement sample with
+Wolverine, Marten and Bobcat.
+:::
+
 Traditional aggregate handlers work with a single event stream at a time. But some business decisions require state from multiple streams -- for example, subscribing a student to a course requires checking both the student's enrollment history and the course's capacity. The DCB pattern solves this by loading events from multiple streams based on **event tags**, projecting them into a single aggregate state, and appending new events atomically.
 
 ### How It Works
@@ -2292,6 +2298,54 @@ discovered from projection identities. A tag rule's tag is reported when the rul
 typed `TagWith<TEvent, TTag>(...)`, such as `TagWith<SeatReserved, AttendeeId>(e => new AttendeeId(e.Attendee))`.
 An untyped rule, `TagWith<TEvent>(...)` or `TagEventsBy(...)`, is a delegate returning `object`, so the tag it adds
 can't be read from the code and is left out of the model.
+
+### Date Tags and Date Ids <Badge type="tip" text="7.3" />
+
+A tag can be a date. A `DateOnly` member marked `[DcbTag]`, or a strong-typed wrapper around one, tags the event by
+that day, and a projection can keep one document per day with `IdentityFromTag<T>()`. A document can also use a raw
+`DateOnly` as its id, so an `[Entity]` parameter loads it straight from a `{day}` route value. This takes Marten 10.5
+(JasperFx 3.32) or later; Polecat and Fisher get the same support in their next releases.
+
+```cs
+public readonly record struct BookingDay(DateOnly Value);
+
+// Tagged by the room and by the day the booking starts
+public record RoomBooked([property: DcbTag] RoomNumber Room, [property: DcbTag] BookingDay Day, string Guest);
+
+// One document per day, identified by the tag
+public class DailyOccupancyProjection : MultiStreamProjection<DailyOccupancy, BookingDay>
+{
+    public DailyOccupancyProjection()
+    {
+        // The document's id is the BookingDay tag each event carries
+        IdentityFromTag<BookingDay>();
+    }
+
+    public void Apply(DailyOccupancy view, RoomBooked e) => view.Booked++;
+}
+
+public class DailyRate
+{
+    public DateOnly Id { get; set; }
+    public decimal Rate { get; set; }
+}
+
+public static class DailyRateEndpoint
+{
+    // GET /rates/2026-12-24
+    [WolverineGet("/rates/{id}")]
+    public static DailyRate Get([Entity] DailyRate rate) => rate;
+}
+```
+
+Register the tag type as you would any other, with `RegisterTagType<BookingDay>()`. A few things to know:
+
+* `DateTime`, `DateTimeOffset` and `TimeOnly` are still not supported as tag values or ids. A store refuses them when
+  the tag type is registered.
+* Wolverine.HTTP parses a `DateOnly` route value, or a wrapper's, with `DateOnly.TryParse(value,
+  CultureInfo.InvariantCulture, ...)`. That reads the ISO form `2026-12-24`, but it also reads `12/01/2026` as
+  December 1. Send ISO dates in routes.
+* A saga can't be keyed by a date. Saga ids stay `Guid`, `string`, `int`, `long` and their strong-typed wrappers.
 
 ### The Boundary on the Trace <Badge type="tip" text="7.0" />
 

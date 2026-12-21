@@ -19,7 +19,9 @@ public class EnvelopeRecord
         // GH-6673: read now, so only the records made after the handler stopped carry it
         StoppedBecause = envelope?.StoppedBecause;
 
-        WasScheduled = envelope?.IsScheduledForLater(DateTimeOffset.UtcNow) ?? false;
+        // GH-6821: the application's clock the runtime stamped on the envelope.
+        // wall clock: only for an envelope the runtime never touched
+        WasScheduled = envelope?.IsScheduledForLater(envelope.Clock?.GetUtcNow() ?? DateTimeOffset.UtcNow) ?? false;
 
         var activity = Activity.Current;
         if (activity != null)

@@ -121,6 +121,7 @@ internal class BufferedLocalQueue : BufferedReceiver, ISendingAgent, IListenerCi
 
     public bool SupportsNativeScheduledSend => true;
 
+    // wall clock: liveness of real I/O, read by health monitoring and idle-sender cleanup on the real clock
     public DateTimeOffset LastMessageSentAt => DateTimeOffset.UtcNow;
 
     internal void EnqueueDirectly(Envelope envelope)

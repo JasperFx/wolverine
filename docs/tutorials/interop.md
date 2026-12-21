@@ -1,10 +1,8 @@
 # Interoperability with Non Wolverine Systems
 
-::: warning
-We greatly expanded the interoperability options in Wolverine for 5.0, but some of the integrations may not have widely been used
-in real applications outside of testing by the time you try to use especially the MassTransit or NServiceBus for transports besides
-Rabbit MQ or CloudEvents with any transport. Please feel free to post issues to GitHub or use the Discord server to report
-any issues.
+::: tip
+Interoperability depends on the exact versions and settings of the system on the other side, so test it against the real thing early. Please feel free to post issues to GitHub or use the Discord server
+to report any issues.
 :::
 
 It's a complicated world, Wolverine is a relative newcomer in the asynchronous messaging space in the .NET ecosystem,
@@ -98,9 +96,9 @@ tries to handle an incoming `Envelope` in its execution pipeline, it will:
    upstream publisher and the current message execution. You don't *have* to support this in your custom mapper, but you'd ideally *like* to have this.
 2. Checks if the `Envelope` has expired based on its `DeliverBy` property, and discards the `Envelope` if so
 3. Tries to choose a [message serializer](/guide/messages) based on the `Envelope.Serializer`, then the matching serializer based on `Envelope.ContentType` if that exists, then it falls through to
-   the default serializer for the application (SystemTextJson by default) just in case the default serializer.
+   the default serializer for the application (SystemTextJson by default).
 
-As is hopefully clear from that series of steps above, when you are writing to the incoming `Envelope` in a custom message,
+As is hopefully clear from that series of steps above, when you are writing to the incoming `Envelope` in a custom mapper,
 you have to set the binary data for the incoming message, you'd ideally like to set the correlation information on `Envelope`
 to reflect the incoming data, and you need to either set at least `Envelope.MessageType` so Wolverine knows what
 message type to try to deserialize to, or just set a specific `IMessageSerializer` on `Envelope.Serializer` that Wolverine
@@ -199,7 +197,7 @@ builder.UseWolverine(opts =>
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/Azure/Wolverine.AzureServiceBus.Tests/DocumentationSamples.cs#L763-L799' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_customized_envelope_mapping' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-That code isn't necessarily for the feint of heart, but that will sometimes be an easier recipe than trying to write
+That code isn't necessarily for the faint of heart, but that will sometimes be an easier recipe than trying to write
 a custom mapper from scratch. The NServiceBus interoperability for everything but Amazon SQS/SNS transports uses this 
 approach:
 
@@ -340,7 +338,7 @@ Wolverine.
 
 ## Interop with MassTransit
 
-AWS SQS, Azure Service Bus, or Rabbit MQ can interoperate with MassTransit by opting into this setting on an endpoint
+Amazon SQS, Amazon SNS, Azure Service Bus, or Rabbit MQ can interoperate with MassTransit by opting into this setting on an endpoint
 by endpoint basis as shown in this sample with Rabbit MQ:
 
 <!-- snippet: sample_rabbitmq_interop_with_masstransit -->
@@ -735,3 +733,9 @@ A few things to note:
 See the [PostgreSQL transport guide](/guide/durability/postgresql.html#masstransit-interoperability) for the full set of
 options. The Wolverine-side configuration shown above is the complete setup; MassTransit owns and migrates its own
 `transport` schema.
+
+## Next Steps
+
+* Moving to Wolverine for good? Migrate one endpoint at a time, and use the interoperability in the meantime. The [JasperFx AI Skills](https://ai-skills.jasperfx.net) include conversions from MassTransit and NServiceBus
+* [Idempotency in Messaging](/tutorials/idempotency), because other systems may send a message twice
+* [Message Serialization](/guide/messages)

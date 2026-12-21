@@ -32,6 +32,16 @@ public interface IPersistenceFrameProvider
     SagaRetentionSupport SagaRetentionSupportFor(Type sagaType, IServiceContainer container) =>
         SagaRetentionSupport.NotSupported;
 
+    /// <summary>
+    ///     GH-6740. Called for a saga type that takes part in parent/child links (it starts child sagas, reports to a
+    ///     parent, or both), so a provider whose storage only keeps <see cref="Saga.SagaLinks" /> when the application
+    ///     maps it can refuse the saga type at bootstrap with an <see cref="Wolverine.Persistence.Sagas.InvalidSagaException" />
+    ///     instead of letting the workflow stall. The default does nothing: document stores keep the whole saga.
+    /// </summary>
+    void AssertSagaLinksAreStored(Type sagaType, IServiceContainer container)
+    {
+    }
+
     void ApplyTransactionSupport(IChain chain, IServiceContainer container);
     void ApplyTransactionSupport(IChain chain, IServiceContainer container, Type entityType);
     bool CanApply(IChain chain, IServiceContainer container);

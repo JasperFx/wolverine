@@ -3,6 +3,8 @@ namespace WolverineMartenFSharpSample
 open System
 open Marten
 open Wolverine.Attributes
+open Wolverine.Persistence
+open Wolverine.Persistence.Requirements
 
 /// A Marten document transactional message handler written in F#. [<Transactional>] + the command +
 /// an injected IDocumentSession: store a document and return an event that Wolverine sends as a
@@ -17,9 +19,21 @@ type CreateProductHandler =
         { Id = product.Id }
 // end-snippet
 
-/// Renames a Product. F# cannot apply a generic attribute, so [DocumentExists<Product>] cannot sit
-/// on Handle here; the F# codegen sample (Wolverine.Marten.FSharpTests) applies it to this chain from
-/// a handler policy instead, which exercises the existence check's F# emitter.
+/// Renames a Product, but only one that exists. F# cannot apply a generic attribute, so this is the
+/// non-generic [DocumentExists] that takes the document type as an argument (GH-6753).
+// begin-snippet: sample_fsharp_document_exists
 type RenameProductHandler =
+    [<DocumentExists(typeof<Product>)>]
     static member Handle(command: RenameProductCommand, session: IDocumentSession) : unit =
         session.Store<Product>({ Id = command.ProductId; Name = command.Name })
+// end-snippet
+
+/// GH-6753. A unit of work: several storage actions on one document type, applied to the Marten session in turn
+// begin-snippet: sample_fsharp_unit_of_work
+type ImportProductsHandler =
+    static member Handle(command: ImportProducts) : UnitOfWork<Product> =
+        let work = UnitOfWork<Product>()
+        for name in command.Names do
+            work.Insert({ Id = Guid.NewGuid(); Name = name }) |> ignore
+        work
+// end-snippet

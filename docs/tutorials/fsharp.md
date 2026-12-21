@@ -15,8 +15,8 @@ projects) and the behavioural test under
 
 For every message handler, Wolverine generates a small adapter class (a `MessageHandler`) that pulls the
 message off the envelope, resolves dependencies, runs your handler, applies middleware (transactions,
-validation, the outbox, OpenTelemetry tagging, cascading messages…), and saves changes. By default that
-adapter is generated and compiled **at startup** with Roslyn (`TypeLoadMode.Dynamic`). Wolverine can also
+validation, the outbox, OpenTelemetry tagging, cascading messages…), and saves changes. During
+development, that adapter is generated and compiled **at startup** with Roslyn (`TypeLoadMode.Dynamic`). Wolverine can also
 emit that adapter as **F#** and load it from your already-compiled assembly at runtime
 (`TypeLoadMode.Static`) -- so an F# app can ship with zero runtime compilation.
 
@@ -24,6 +24,11 @@ There are therefore two ways to run an F# Wolverine app:
 
 1. **Dynamic code generation** -- quickest to get going; needs the Roslyn runtime compiler.
 2. **Pre-generated (static) code** -- commit the generated F# and load it under `TypeLoadMode.Static`.
+
+::: warning
+In the `Production` environment, `TypeLoadMode.Static` has been the default since Wolverine 7.0. Either ship the pre-generated code as shown below, or
+opt back into dynamic code generation. See [deploying 7.0 to production](/guide/migration#deploying-7-0-to-production).
+:::
 
 ## Writing a handler in F#
 
@@ -79,7 +84,7 @@ let host =
 <!-- endSnippet -->
 
 ::: warning Dynamic code generation needs the runtime compiler
-Core Wolverine no longer ships the Roslyn compiler ([GH-2876](https://github.com/JasperFx/wolverine/issues/2876)).
+Core Wolverine does not include the Roslyn compiler.
 To run via **dynamic** code generation, reference the `WolverineFx.RuntimeCompilation` package and call
 `opts.UseRuntimeCompilation()` as shown above. Apps that run on pre-generated code (below) do not need it.
 :::
@@ -129,7 +134,7 @@ type BehaviouralPingHandler1244766258() =
 ## Generating the F# code from the command line
 
 Wolverine apps answer the JasperFx command line (the final `RunJasperFxCommands(args)` in your
-`Program`). As of JasperFx 2.4.1 the `codegen` command takes a `--language` flag, so you can write the
+`Program`). The `codegen` command takes a `--language` flag, so you can write the
 pre-generated code out as **F#** instead of C#:
 
 ```bash
@@ -203,10 +208,15 @@ a loud, useful signal to regenerate.
 
 ## What Wolverine can generate as F# <Badge type="tip" text="7.0" />
 
-<!-- Jeremy to review -->
 Not every code generation frame in Wolverine has an F# rendering yet. When a handler uses something that doesn't,
 generating its F# code fails with a `NotSupportedException` that names the frame or read, rather than writing F#
-that won't compile. Wolverine 7.0 fills in the reads and middleware that F# handlers reach for most often, on Marten,
+that won't compile. To see exactly which frames render F# in your application, run:
+
+```bash
+dotnet run -- wolverine-diagnostics fsharp-coverage
+```
+
+Wolverine 7.0 fills in the reads and middleware that F# handlers reach for most often, on Marten,
 Polecat and Fisher alike:
 
 * **Batched reads.** A handler with two or more batchable reads, like an aggregate load plus an `[All]` read, shares
@@ -249,9 +259,139 @@ type ReserveSeatHandler =
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineMartenFSharpSample/Deduplication.fs#L25-L30' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_deduplicated_handler' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-A few frames still have no F# rendering. To see exactly which frames render F# in your application, run
-`dotnet run -- wolverine-diagnostics fsharp-coverage`. And since F# can't apply a generic attribute, name a natural
-key's type with `NaturalKey = typeof<LedgerCode>` instead of `[ReadAggregate<LedgerCode>]`.
+### Middleware and persistence in F# <Badge type="tip" text="7.3" />
+
+Wolverine 7.3 renders the rest of the middleware and persistence usages this documentation shows as F#, and each one
+was checked by running an F# port of the C# sample on its pre-generated F# under `TypeLoadMode.Static`:
+
+* **Middleware that stops a message or request**: a `Before`, `Validate`, `Load` or `Authorize` method returning
+  `ProblemDetails`, `IResult`, `IEnumerable<string>` or `RequirementResult`, on message handlers and HTTP endpoints
+  alike, plus `HandlerContinuation` and the tuples that carry one
+* **`OnException` methods** on handlers and endpoints, including one that returns `ProblemDetails` or `OutgoingMessages`,
+  with or without a `Finally`
+* **HTTP responses**: `CreationResponse` and `AcceptResponse`, an `int` status code return, middleware that returns the
+  request type to replace it, `[FromClaim]`, and a `TenantId` argument
+* **Middleware classes** written as `type Middleware = static member Before(...)`. Before 7.3 these were refused as
+  invalid middleware, because an F# type with only static members is a class with no constructor rather than a C# static
+  class
+* **Persistence**: `[DcbModel]` on Marten, Polecat and Fisher, `IEnumerable<IMartenOp>` (and the Polecat and Fisher
+  equivalents), `UnitOfWork<T>`, EF Core sagas and `[Transactional(Mode = TransactionMiddlewareMode.Lightweight)]`
+
+::: warning Upgrade any F# endpoint that stops a request
+Before 7.3, the F# that Wolverine wrote for an endpoint whose `Before` method returned an `IResult` (and for the
+tenant id, paging and `validateOnly` checks) compiled cleanly but did not stop the request. F# has no early `return`:
+a `return ()` inside a `task { }` does not leave it. The response was written, and the endpoint still ran. Regenerate
+your F# code with `codegen write --language fsharp` after upgrading.
+:::
+
+Here's an F# endpoint whose middleware stops the request:
+
+<!-- snippet: sample_fsharp_before_returning_iresult -->
+<a id='snippet-sample_fsharp_before_returning_iresult'></a>
+```fs
+type GateEndpoint =
+    // Anything but WolverineContinue.Result() stops the request
+    static member Before(request: GateRequest) : IResult =
+        if request.Open then WolverineContinue.Result() else Results.Unauthorized()
+
+    [<WolverinePost("/fsharp/gate")>]
+    static member Post(request: GateRequest) =
+        HttpSink.record "gate"
+        "passed"
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.Behavioural.FSharpHttpApp/Endpoints.fs#L20-L30' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_before_returning_iresult' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+And one whose `Validate` method answers with a `ProblemDetails`:
+
+<!-- snippet: sample_fsharp_validate_returning_problem_details -->
+<a id='snippet-sample_fsharp_validate_returning_problem_details'></a>
+```fs
+type ProblemDetailsEndpoint =
+    static member Validate(request: NumberRequest) : ProblemDetails =
+        if request.Number > 5 then
+            ProblemDetails(Status = 400, Detail = "Number is bigger than 5")
+        else
+            WolverineContinue.NoProblems
+
+    [<WolverinePost("/fsharp/problems")>]
+    static member Post(request: NumberRequest) =
+        HttpSink.record "problems"
+        "accepted"
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.Behavioural.FSharpHttpApp/Endpoints.fs#L34-L46' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_validate_returning_problem_details' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+## What F# can't write, and what to write instead <Badge type="tip" text="7.3" />
+
+Some of what the C# samples show depends on C# language features or a C# source generator. Wolverine supports every one
+of these from F#, but you spell them differently:
+
+| What the C# samples write | What to write in F# |
+|---------------------------|---------------------|
+| A generic attribute: `[DocumentExists<User>]`, `[DocumentDoesNotExist<User>]`, `[WaitForProjection<PointsView>]`. F# refuses these with `FS0010: Unexpected type application in attribute list` | The non-generic form (7.3): `[<DocumentExists(typeof<User>)>]`, `[<DocumentDoesNotExist(typeof<User>, "Email")>]`, `[<WaitForProjection(typeof<PointsView>)>]` |
+| `[WriteAggregate<Sku>]`, `[ReadAggregate<Sku>]`, `[Aggregate<Sku>]`, `[WriteModel<Sku>]`, `[ReadModel<Sku>]` | `NaturalKey = typeof<Sku>`: `[<WriteAggregate(NaturalKey = typeof<Sku>)>]` |
+| `[MappedNaturalKey<Product>]` | `[<NaturalKey(SourceProjection = typeof<Product>)>]` |
+| `[FromQuerySpecification<Spec>]` | `[<FromQuerySpecification(typeof<Spec>)>]` |
+| `[ProducesResponseType<ProblemDetails>(409)]` | `[<ProducesResponseType(typeof<ProblemDetails>, 409)>]` |
+| `Create`, `Apply` and `ShouldDelete` methods on an aggregate or a snapshot, which the C#-only JasperFx.Events source generator dispatches | A projection class that overrides `Evolve`, registered explicitly (see [Marten event sourcing](#marten-event-sourcing)) |
+| `record OrderTimeout(Guid Id) : TimeoutMessage(1.Minutes())` | An F# record can't inherit, and `TimeoutMessage` is an abstract C# record, so a class that inherits it also implements its clone method: `override this.``<Clone>$``() = OrderTimeout(id) :> TimeoutMessage` |
+| `session.Insert(document)` or `session.Update(document)` on a Marten `IDocumentSession` | `session.Insert<Todo>([| document |])`, or `session.Store(document)`. F# binds the single-document `Insert<T>(T)` of JasperFx's store-agnostic interface, which Marten doesn't implement, so it compiles and then throws `NotSupportedException` |
+| A nullable annotation such as `[Entity] Todo? todo` to make a load optional | `[<Entity(Required = false)>] todo: Todo`, then check `isNull (box todo)` |
+| `[AsParameters]` or a `[FromQuery]` type that is a `[<CLIMutable>]` record | A class with settable properties. A `[<CLIMutable>]` record has two public constructors, and Wolverine refuses to bind to a type with more than one |
+
+A few other things to know:
+
+* Tuples work either way. A middleware method or handler can return F#'s own `HandlerContinuation * Account` or a
+  struct tuple `struct (HandlerContinuation.Continue, account)`; Wolverine reads both as separate values
+* `[<SagaIdentity>]` on an F# record field works as it does on a C# property
+* The usual handler naming conventions apply: a handler type's name ends in `Handler` or `Consumer`
+* A custom `Frame` you write yourself (like the `StopwatchFrame` in [middleware](/guide/handlers/middleware)) has to
+  override `GenerateFSharpCode` to be used in an F# application
+
+Two more of the non-generic forms, from the F# Marten sample:
+
+<!-- snippet: sample_fsharp_document_exists -->
+<a id='snippet-sample_fsharp_document_exists'></a>
+```fs
+type RenameProductHandler =
+    [<DocumentExists(typeof<Product>)>]
+    static member Handle(command: RenameProductCommand, session: IDocumentSession) : unit =
+        session.Store<Product>({ Id = command.ProductId; Name = command.Name })
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineMartenFSharpSample/Handlers.fs#L24-L29' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_document_exists' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+<!-- snippet: sample_fsharp_unit_of_work -->
+<a id='snippet-sample_fsharp_unit_of_work'></a>
+```fs
+type ImportProductsHandler =
+    static member Handle(command: ImportProducts) : UnitOfWork<Product> =
+        let work = UnitOfWork<Product>()
+        for name in command.Names do
+            work.Insert({ Id = Guid.NewGuid(); Name = name }) |> ignore
+        work
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineMartenFSharpSample/Handlers.fs#L32-L39' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_unit_of_work' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+## What F# can't do yet
+
+These still have no F# code generation, so an F# application can't use them on pre-generated code:
+
+* **RavenDB**: none of the RavenDB frames render F# yet
+  ([GH-6841](https://github.com/JasperFx/wolverine/issues/6841))
+* **Event-sourced sagas**: an F# `EventSourcedSaga` can't be folded. Without the C# source generator, Wolverine's own
+  snapshot registration for the saga fails at startup, and a projection with an `Evolve` override is refused because
+  the base type has `Apply` methods ([GH-6842](https://github.com/JasperFx/wolverine/issues/6842))
+* **HTTP parameters parsed from the query string or a header** under the 7.0 default of
+  `RejectUnparseableQueryValues` / `RejectUnparseableHeaderValues`, nullable or enum values parsed from either, and
+  `[AsParameters]` ([GH-6843](https://github.com/JasperFx/wolverine/issues/6843)). Until then, set
+  `RejectUnparseableQueryValues` (or `RejectUnparseableHeaderValues`) to `false` for an F# application, or bind a
+  `string` and parse it yourself
+* **`IAsyncEnumerable<T>` returns** from an aggregate handler, and **C# `union` response types**: F# has no
+  `IAsyncEnumerable` builder without a library like FSharp.Control.TaskSeq, and an F# discriminated union is not a
+  C# union. Neither has been tried in F#
 
 ## Persistence and middleware in F#
 
@@ -272,7 +412,7 @@ type CreateProductHandler =
         session.Store<Product>(product)
         { Id = product.Id }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineMartenFSharpSample/Handlers.fs#L11-L18' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_marten_document_handler' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineMartenFSharpSample/Handlers.fs#L13-L20' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_marten_document_handler' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ### Marten event sourcing
@@ -349,10 +489,21 @@ type CreateThingHandler =
 
 ## F# gotchas, summarized
 
-- **Dynamic codegen** needs `WolverineFx.RuntimeCompilation` + `opts.UseRuntimeCompilation()` (GH-2876).
+- **Dynamic codegen** needs `WolverineFx.RuntimeCompilation` + `opts.UseRuntimeCompilation()`.
   Pre-generated/static apps don't.
 - **Entities & documents**: use `[<CLIMutable>]` records so the persistence tooling can construct/populate them.
 - **Marten aggregates**: override `Evolve` rather than using convention `Create`/`Apply` (the source
   generator is C#-only).
 - **FluentValidation**: F# auto-quotes `RuleFor` lambdas to expression trees -- no special handling needed.
 - **Static loading**: set `opts.ApplicationAssembly` to the assembly carrying the committed F# adapters.
+- **Generic attributes**: use the non-generic form, as in `[<DocumentExists(typeof<User>)>]` (see the table above).
+- **Saga timeouts**: a `TimeoutMessage` subclass is a class that overrides ``<Clone>$``.
+- **Marten `Insert` / `Update` from F#**: `session.Insert<T>([| doc |])`, never `session.Insert(doc)`.
+- **Regenerate after changing policies**: the generated F# carries the middleware your policies added, and a stale
+  adapter keeps its old middleware under `TypeLoadMode.Static` without complaint.
+
+## Next Steps
+
+- [Code Generation](/guide/codegen)
+- [Vertical Slice Architecture](/tutorials/vertical-slice-architecture) -- pure functions are just as natural a fit here as they are in C#
+- [Railway Programming](/tutorials/railway-programming) -- and how it differs from what you may be used to in F#

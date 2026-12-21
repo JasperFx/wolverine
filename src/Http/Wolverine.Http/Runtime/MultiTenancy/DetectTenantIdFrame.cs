@@ -63,10 +63,11 @@ internal class DetectTenantIdFrame : AsyncFrame
 
         if (_options.ShouldAssertTenantIdExists(_chain))
         {
-            writer.Write($"BLOCK:if System.String.{nameof(string.IsNullOrEmpty)}({TenantId.Usage}) then");
-            writer.Write($"do! this.{nameof(HttpHandler.WriteTenantIdNotFound)}({_httpContext.Usage})");
-            writer.Write("return ()");
-            writer.FinishBlock();
+            // GH-6753. No early return in F#: the rest of the chain goes in the else branch
+            Wolverine.Configuration.FSharpEmitHelpers.WriteAbortGuardAfter(writer, method,
+                $"System.String.{nameof(string.IsNullOrEmpty)}({TenantId.Usage})",
+                [$"do! this.{nameof(HttpHandler.WriteTenantIdNotFound)}({_httpContext.Usage})"], Next);
+            return;
         }
 
         Next?.GenerateFSharpCode(method, writer);

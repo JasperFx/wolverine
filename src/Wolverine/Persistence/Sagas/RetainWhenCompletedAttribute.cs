@@ -121,9 +121,16 @@ public static class SagaRetention
     ///     did, is kept with it while it is retained. This is the one place a retained saga is marked, so a later
     ///     completion style (a compensated saga, say) can add to it here.
     /// </remarks>
-    public static void MarkCompleted(Saga saga)
+    // wall clock: kept for code generated before 7.3; regenerated code passes the application's TimeProvider
+    public static void MarkCompleted(Saga saga) => MarkCompleted(saga, TimeProvider.System);
+
+    /// <summary>
+    ///     GH-6821. Marks a retained saga completed at the time of <paramref name="clock" />, the application's
+    ///     registered <see cref="TimeProvider" />. Called by generated code.
+    /// </summary>
+    public static void MarkCompleted(Saga saga, TimeProvider clock)
     {
-        saga.CompletedAt ??= DateTimeOffset.UtcNow;
+        saga.CompletedAt ??= clock.GetUtcNow();
     }
 
     /// <summary>

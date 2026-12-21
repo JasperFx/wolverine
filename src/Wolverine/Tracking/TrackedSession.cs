@@ -147,7 +147,7 @@ internal partial class TrackedSession : ITrackedSession
         return false;
     }
 
-    // GH-6555. IgnoreEnvelopesFromBeforeTheSession(): when the session started, on the real clock an envelope's SentAt is
+    // GH-6555. IgnoreEnvelopesFromBeforeTheSession(): when the session started, on the clock an envelope's SentAt is
     // stamped from, and the conversations of the envelopes it ignored for being older, whose cascades it ignores too
     private bool _ignoreFromBeforeTheSession;
     private DateTimeOffset _startedAt = DateTimeOffset.MinValue;
@@ -640,8 +640,9 @@ internal partial class TrackedSession : ITrackedSession
         if (clock.SharedWithApplication) return time;
 
         // A time already in the past (DateTimeOffset.MinValue is a common "right away") is due now
+        // GH-6821: the time was computed from the application's clock, so the delay left is measured on it
         var now = clock.Now;
-        var remaining = time - DateTimeOffset.UtcNow;
+        var remaining = time - _primaryLogger.DurabilitySettings.Clock.GetUtcNow();
         return remaining <= TimeSpan.Zero ? now : addWithoutOverflow(now, remaining);
     }
 

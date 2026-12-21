@@ -230,7 +230,7 @@ public class Order : CompensatingSaga, IRevisioned
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaWorkflows/OrderApproval.cs#L55-L144' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_discard_if_saga_missing' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaWorkflows/OrderApproval.cs#L51-L140' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_discard_if_saga_missing' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 The order approval shows all three options:

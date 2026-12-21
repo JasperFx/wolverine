@@ -5,8 +5,14 @@ namespace Wolverine.Pulsar;
 internal class PulsarHealthCheck : WolverineTransportHealthCheck
 {
     private readonly PulsarTransport _transport;
+    private readonly TimeProvider _clock;
 
-    public PulsarHealthCheck(PulsarTransport transport) => _transport = transport;
+    // GH-6821. Each result is stamped on the application's clock
+    public PulsarHealthCheck(PulsarTransport transport, TimeProvider? clock = null)
+    {
+        _transport = transport;
+        _clock = clock ?? TimeProvider.System;
+    }
 
     public override string TransportName => "Pulsar";
     public override string Protocol => _transport.Protocol;
@@ -27,6 +33,6 @@ internal class PulsarHealthCheck : WolverineTransportHealthCheck
         }
 
         return Task.FromResult(new TransportHealthResult(TransportName, Protocol, status, message,
-            DateTimeOffset.UtcNow, data));
+            _clock.GetUtcNow(), data));
     }
 }

@@ -92,6 +92,7 @@ internal sealed class ClaimCheckSweeper : BackgroundService
             int deleted;
             try
             {
+                // wall clock: payload ages come from external clocks (blob/file mtimes, NATS MTime, the stores' created stamps)
                 var cutoff = DateTimeOffset.UtcNow - _settings.TimeToLive;
                 deleted = await expiring.DeleteExpiredPayloadsAsync(cutoff, _settings.BatchSize, stoppingToken)
                     .ConfigureAwait(false);

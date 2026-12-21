@@ -416,6 +416,8 @@ public class HandlerPipeline : IHandlerPipeline
             return new MoveToErrorQueue(unknownTenant);
         }
 
+        // GH-6821: expiry reads the application's clock, also for an envelope recovered from a store
+        envelope.Clock ??= _clock;
         if (envelope.IsExpired())
         {
             return new DiscardEnvelope(new EnvelopeExpiredException(envelope));

@@ -1,3 +1,4 @@
+using System.Net;
 using Microsoft.Azure.Cosmos;
 using Wolverine.Logging;
 using Wolverine.Persistence.Durability;
@@ -56,6 +57,7 @@ public partial class CosmosDbMessageStore : IMessageStoreAdmin
         await DeleteByDocTypeAsync(DocumentTypes.NodeRecord);
         await DeleteByDocTypeAsync(DocumentTypes.AgentRestriction);
         await DeleteByDocTypeAsync(DocumentTypes.NodeSequence);
+        await DeleteByDocTypeAsync(DocumentTypes.IdempotencyClaim);
     }
 
     public Task RebuildAsync()
@@ -216,8 +218,29 @@ public partial class CosmosDbMessageStore : IMessageStoreAdmin
 
         // The store's own container rather than the default name, so that a container configured through
         // CosmosDbConfiguration.UseContainer() is the one created
-        var containerProperties = new ContainerProperties(_container.Id, DocumentTypes.PartitionKeyPath);
-        await database.CreateContainerIfNotExistsAsync(containerProperties);
+        // GH-6826: time to live turned on with no default (-1), so nothing expires unless it says so. Only an Eager
+        // idempotency claim does, so CosmosDB can remove a claim no copy of its message ever came back for
+        var containerProperties = new ContainerProperties(_container.Id, DocumentTypes.PartitionKeyPath)
+        {
+            DefaultTimeToLive = -1
+        };
+        var response = await database.CreateContainerIfNotExistsAsync(containerProperties);
+
+        // A container created before 7.3 has time to live off, which leaves those claims in place. Nothing depends on
+        // their removal (a claim's lease is judged by its own expiry), so a container this application may not change
+        // is left as it is
+        if (response.StatusCode != HttpStatusCode.Created && response.Resource is { DefaultTimeToLive: null } existing)
+        {
+            try
+            {
+                existing.DefaultTimeToLive = -1;
+                await response.Container.ReplaceContainerAsync(existing);
+            }
+            catch (CosmosException)
+            {
+                // Not allowed to change the container, or not supported here
+            }
+        }
     }
 
     private async Task<int> CountByQueryAsync(string queryText, string docType,

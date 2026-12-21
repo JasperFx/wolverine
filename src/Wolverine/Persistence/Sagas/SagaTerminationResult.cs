@@ -63,10 +63,17 @@ public static class SagaTermination
     /// Marks a saga of a retained type completed, now, and stamps <see cref="Saga.LastModified" /> as the saga storages
     /// do on every save.
     /// </summary>
-    public static void MarkRetainedCompleted(Saga saga)
+    // wall clock: kept for callers outside Wolverine; Wolverine's own stores pass the application's TimeProvider
+    public static void MarkRetainedCompleted(Saga saga) => MarkRetainedCompleted(saga, TimeProvider.System);
+
+    /// <summary>
+    /// GH-6821. <see cref="MarkRetainedCompleted(Saga)" /> on the application's clock, the registered
+    /// <see cref="TimeProvider" />
+    /// </summary>
+    public static void MarkRetainedCompleted(Saga saga, TimeProvider clock)
     {
-        SagaRetention.MarkCompleted(saga);
-        saga.LastModified = DateTimeOffset.UtcNow;
+        SagaRetention.MarkCompleted(saga, clock);
+        saga.LastModified = clock.GetUtcNow();
     }
 
     /// <summary>

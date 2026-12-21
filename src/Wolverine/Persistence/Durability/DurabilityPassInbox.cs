@@ -125,6 +125,7 @@ internal class DurabilityPassInbox : ISendingAgent
 
     public Endpoint Endpoint { get; }
 
+    // wall clock: a placeholder for a sending agent that never sends; nothing compares it
     public DateTimeOffset LastMessageSentAt => DateTimeOffset.UtcNow;
 
     // The envelope was already written by the outbox transaction it was persisted with. The pass runs it

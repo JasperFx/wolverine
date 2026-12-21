@@ -81,7 +81,7 @@ public sealed class DeduplicatedResponses
         var id = StorageIdFor(deduplicationId);
 
         // Stored rather than computed at read time, as for [Deduplicated].
-        var expires = DateTimeOffset.UtcNow.Add(window ?? _runtime.Options.Durability.DeduplicationWindow);
+        var expires = _runtime.DurabilitySettings.Clock.GetUtcNow().Add(window ?? _runtime.Options.Durability.DeduplicationWindow);
 
         for (var attempt = 0; attempt < ClaimAttempts; attempt++)
         {
@@ -143,7 +143,7 @@ public sealed class DeduplicatedResponses
         if (string.IsNullOrWhiteSpace(deduplicationId) || !HttpHandler.IsDeduplicatedWorkDone(context)) return null;
 
         // Stored rather than computed at read time, as in TryClaimAsync.
-        var expires = DateTimeOffset.UtcNow.Add(window ?? _runtime.Options.Durability.DeduplicationWindow);
+        var expires = _runtime.DurabilitySettings.Clock.GetUtcNow().Add(window ?? _runtime.Options.Durability.DeduplicationWindow);
 
         return new PendingDeduplicatedResponseClaim(StorageIdFor(deduplicationId), fingerprint!,
             Guid.NewGuid().ToString(), expires, response);

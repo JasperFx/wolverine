@@ -136,7 +136,7 @@ public partial class Envelope : IHasTenantId
                 throw new ArgumentNullException(nameof(value));
             }
 
-            DeliverBy = DateTimeOffset.UtcNow.Add(value.Value);
+            DeliverBy = applicationNow().Add(value.Value);
             _deliverWithin = value;
         }
         get => _deliverWithin;
@@ -153,7 +153,7 @@ public partial class Envelope : IHasTenantId
             _scheduleDelay = value;
             if (value != null)
             {
-                ScheduledTime = DateTimeOffset.UtcNow.Add(value.Value);
+                ScheduledTime = applicationNow().Add(value.Value);
             }
         }
         get => _scheduleDelay;
@@ -386,6 +386,7 @@ public partial class Envelope : IHasTenantId
     /// </remarks>
     public int? BrokerDeliveryCount { get; set; }
 
+    // wall clock: a bare envelope has no runtime yet; MessageRoute.CreateForSending restamps SentAt from the application's clock (GH-6821)
     public DateTimeOffset SentAt { get; set; } = DateTimeOffset.UtcNow;
 
     /// <summary>
@@ -585,7 +586,7 @@ public partial class Envelope : IHasTenantId
     /// <returns></returns>
     public Envelope ScheduleDelayed(TimeSpan delay)
     {
-        ScheduledTime = DateTimeOffset.UtcNow.Add(delay);
+        ScheduledTime = applicationNow().Add(delay);
         return this;
     }
     
@@ -696,7 +697,17 @@ public partial class Envelope : IHasTenantId
     /// <returns></returns>
     public bool IsExpired()
     {
-        return DeliverBy.HasValue && DeliverBy <= DateTimeOffset.UtcNow;
+        // The clock is only read when there is a DeliverBy to compare with
+        return DeliverBy.HasValue && DeliverBy <= applicationNow();
+    }
+
+    /// <summary>
+    ///     GH-6821. Has this envelope expired at <paramref name="utcNow" />, the application's clock
+    ///     (<see cref="DurabilitySettings.Clock" />)
+    /// </summary>
+    internal bool IsExpired(DateTimeOffset utcNow)
+    {
+        return DeliverBy.HasValue && DeliverBy <= utcNow;
     }
 
     internal string GetMessageTypeName()

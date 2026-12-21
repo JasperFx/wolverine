@@ -12,5 +12,13 @@ public static class MessageDeduplicationOutcomes
     /// <param name="outcome">How it ended</param>
     /// <param name="handlerType">The chain's handler type(s), as the <c>message.handler</c> span tag names them</param>
     public static void Record(MessageContext context, DeduplicatedExecutionOutcome outcome, string handlerType)
-        => (context.Runtime as WolverineRuntime)?.RecordDeduplicationOutcome(context.Envelope, outcome, handlerType);
+    {
+        (context.Runtime as WolverineRuntime)?.RecordDeduplicationOutcome(context.Envelope, outcome, handlerType);
+
+        // GH-6759. A gRPC call whose request was discarded here answers AlreadyExists instead of a bare null
+        if (outcome == DeduplicatedExecutionOutcome.Duplicate)
+        {
+            InlineInvocationObservation.MarkDiscardedAsDuplicate(context.Envelope?.Message);
+        }
+    }
 }

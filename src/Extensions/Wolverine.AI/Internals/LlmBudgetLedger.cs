@@ -1,5 +1,3 @@
-using System.Diagnostics;
-
 namespace Wolverine.AI.Internals;
 
 /// <summary>
@@ -30,18 +28,20 @@ internal class LlmBudgetLedger : ILlmBudgetLedger
     private readonly long[] _bucketSeconds;
     private readonly int _windowSeconds;
     private readonly object _lock = new();
+    private readonly TimeProvider _clock;
 
-    public LlmBudgetLedger(LlmBudget budget)
+    public LlmBudgetLedger(LlmBudget budget, TimeProvider? clock = null)
     {
+        _clock = clock ?? TimeProvider.System;
         _windowSeconds = Math.Max(1, (int)Math.Ceiling(budget.Window.TotalSeconds));
         _buckets = new long[_windowSeconds];
         _bucketSeconds = new long[_windowSeconds];
     }
 
-    // Stopwatch rather than the wall clock: the ledger only ever compares two of its own readings, and
-    // a clock adjustment mid-window would otherwise either strand spend inside the window forever or
-    // wipe it early.
-    private static long NowSeconds() => Stopwatch.GetTimestamp() / Stopwatch.Frequency;
+    // The application clock's timestamp rather than its wall clock: the ledger only ever compares two of its own
+    // readings, and a clock adjustment mid-window would otherwise either strand spend inside the window forever or
+    // wipe it early. For TimeProvider.System that is the Stopwatch; GH-6821: a test's FakeTimeProvider moves the window.
+    private long NowSeconds() => _clock.GetTimestamp() / _clock.TimestampFrequency;
 
     public long TokensInWindow()
     {

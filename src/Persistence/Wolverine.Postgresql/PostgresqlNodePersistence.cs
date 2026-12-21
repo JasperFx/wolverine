@@ -63,8 +63,9 @@ internal class PostgresqlNodePersistence : DatabaseConstants, INodeAgentPersiste
     public async Task<int> PersistAsync(WolverineNode node, CancellationToken cancellationToken)
     {
         await using var cmd = _dataSource.CreateCommand(
-                $"insert into {_nodeTable} (id, uri, capabilities, description, version) values (:id, :uri, :capabilities, :description, :version) returning node_number")
+                $"insert into {_nodeTable} (id, uri, capabilities, description, version, health_check) values (:id, :uri, :capabilities, :description, :version, :now) returning node_number")
             .With("id", node.NodeId)
+            .With("now", _durability.Clock.GetUtcNow())
             .With("uri", (node.ControlUri ?? TransportConstants.LocalUri).ToString())
             .With("description", node.Description)
             .With("version", node.Version.ToString());
@@ -309,9 +310,10 @@ internal class PostgresqlNodePersistence : DatabaseConstants, INodeAgentPersiste
         // leader never places agents against a reading older than one HealthCheckPollingTime.
         var cmd = _dataSource
             .CreateCommand(advertisesLoad
-                ? $"update {_nodeTable} set health_check = now(), {LoadFactor} = :load where id = :id"
-                : $"update {_nodeTable} set health_check = now() where id = :id")
-            .With("id", node.NodeId);
+                ? $"update {_nodeTable} set health_check = :now, {LoadFactor} = :load where id = :id"
+                : $"update {_nodeTable} set health_check = :now where id = :id")
+            .With("id", node.NodeId)
+            .With("now", _durability.Clock.GetUtcNow());
 
         if (advertisesLoad)
         {
@@ -336,8 +338,9 @@ internal class PostgresqlNodePersistence : DatabaseConstants, INodeAgentPersiste
         var loadUpdate = advertisesLoad ? $", {LoadFactor} = :load" : string.Empty;
 
         var cmd = _dataSource.CreateCommand(
-                $"insert into {_nodeTable} (id, node_number, uri, capabilities, description, version, health_check{loadColumn}) values (:id, :number, :uri, :capabilities, :description, :version, now(){loadValue}) on conflict (id) do update set node_number = :number, uri = :uri, capabilities = :capabilities, description = :description, version = :version, health_check = now(){loadUpdate}")
+                $"insert into {_nodeTable} (id, node_number, uri, capabilities, description, version, health_check{loadColumn}) values (:id, :number, :uri, :capabilities, :description, :version, :now{loadValue}) on conflict (id) do update set node_number = :number, uri = :uri, capabilities = :capabilities, description = :description, version = :version, health_check = :now{loadUpdate}")
             .With("id", node.NodeId)
+            .With("now", _durability.Clock.GetUtcNow())
             .With("number", node.AssignedNodeNumber)
             .With("uri", (node.ControlUri ?? TransportConstants.LocalUri).ToString())
             .With("capabilities", strings)

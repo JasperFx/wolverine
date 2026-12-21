@@ -33,6 +33,12 @@ public class MiddlewareAttribute : ModifyChainAttribute
         Justification = "The middleware types come from the attribute's own typeof() arguments in a Type[], which cannot be annotated; a native image that uses [Middleware] roots the types' public methods with [DynamicDependency]. See GH-6013.")]
     public override void Modify(IChain chain, GenerationRules rules, IServiceContainer container)
     {
+        // GH-6749. Scoping was documented and never read, so the middleware was applied to every kind of chain
+        if (Scoping != MiddlewareScoping.Anywhere && Scoping != chain.Scoping)
+        {
+            return;
+        }
+
         var applications = _frameTypes.Select(type => new MiddlewarePolicy.Application(chain, type, _ => true)).ToList();
         MiddlewarePolicy.ApplyToChain(applications, rules, chain);
     }

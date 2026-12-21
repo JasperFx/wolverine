@@ -108,7 +108,7 @@ public class DatabaseSagaSchema<TId, TSaga> : IDatabaseSagaSchema<TId, TSaga> wh
     public async Task InsertAsync(TSaga saga, DbTransaction transaction, CancellationToken cancellationToken)
     {
         // GH-5345: the storage, not user code, owns LastModified. Set before the body is serialized.
-        saga.LastModified = DateTimeOffset.UtcNow;
+        saga.LastModified = (_settings.Durability?.Clock ?? TimeProvider.System).GetUtcNow();
         var id = IdSource(saga);
         if (id == null || id.Equals(default(TId))) throw new LightweightSagaStorageException(nameof(saga));
         
@@ -126,7 +126,7 @@ public class DatabaseSagaSchema<TId, TSaga> : IDatabaseSagaSchema<TId, TSaga> wh
     public async Task UpdateAsync(TSaga saga, DbTransaction transaction, CancellationToken cancellationToken)
     {
         // GH-5345: the storage, not user code, owns LastModified. Set before the body is serialized.
-        saga.LastModified = DateTimeOffset.UtcNow;
+        saga.LastModified = (_settings.Durability?.Clock ?? TimeProvider.System).GetUtcNow();
         await ensureStorageExistsAsync(cancellationToken);
 
         var id = IdSource(saga);

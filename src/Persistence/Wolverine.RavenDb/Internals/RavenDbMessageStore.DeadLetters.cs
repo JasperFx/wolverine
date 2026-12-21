@@ -382,7 +382,7 @@ public partial class RavenDbMessageStore : IDeadLetters
 
     public Task<DeadLetterOperationResult> ArchiveMatchingAsync(DeadLetterEnvelopeQuery query, CancellationToken token)
     {
-        var now = DateTimeOffset.UtcNow;
+        var now = _options.Durability.Clock.GetUtcNow();
         return executeMatchingAsync(query, DeadLetterArchiveFilter.Exclude,
             (session, id) =>
             {

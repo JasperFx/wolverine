@@ -440,7 +440,7 @@ WHEN NOT MATCHED THEN INSERT  ({DatabaseConstants.Id}, {DatabaseConstants.Body},
             SqlServerQueueSql.MoveScheduledToReadyQueue(this, ScheduledPromotionBatchSize);
 
         _deleteExpiredSql =
-            $"delete from {QueueTable.Identifier} where {DatabaseConstants.KeepUntil} IS NOT NULL and {DatabaseConstants.KeepUntil} <= SYSDATETIMEOFFSET();delete from {ScheduledTable.Identifier} where {DatabaseConstants.KeepUntil} IS NOT NULL and {DatabaseConstants.KeepUntil} <= SYSDATETIMEOFFSET()";
+            $"delete from {QueueTable.Identifier} where {DatabaseConstants.KeepUntil} IS NOT NULL and {DatabaseConstants.KeepUntil} <= @now;delete from {ScheduledTable.Identifier} where {DatabaseConstants.KeepUntil} IS NOT NULL and {DatabaseConstants.KeepUntil} <= @now";
 
         _tryPopMessagesDirectlySql = SqlServerQueueSql.TryPopDirectly(this);
         _durablePop = new SqlServerDurablePop(this, Parent.Settings, Uri);
@@ -522,6 +522,10 @@ WHEN NOT MATCHED THEN INSERT  ({DatabaseConstants.Id}, {DatabaseConstants.Body},
         await using var conn = Parent.Settings.CreateSqlConnection();
         await conn.OpenAsync(cancellationToken);
         await using var cmd = conn.CreateCommand(_deleteExpiredSql!);
+
+        // GH-6821: keep_until is computed from the application's clock (envelope.DeliverBy), so it expires as that
+        // clock reads it rather than as SYSDATETIMEOFFSET() does
+        cmd.With("now", Parent.Clock.GetUtcNow());
         await cmd.ExecuteNonQueryAsync(cancellationToken);
         await conn.CloseAsync();
     }

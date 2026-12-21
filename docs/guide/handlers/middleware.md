@@ -126,6 +126,10 @@ Alright, let's talk about what's happening in the code samples above:
 * You'll notice that I took in `ILogger` instead of any specific `ILogger<T>`. Wolverine is quietly using the `ILogger<Message Type>` for the current handler when it generates the code. 
 * Wolverine places the `Before()` method to be called in front of the actual message handler method
 * Because there is a `Finally()` method, Wolverine wraps a `try/finally` block around the code running after the `Before()` method and calls `Finally()` within that `finally` block
+* When a middleware type has more than one before method (say `Before` and `Load`), the `try/finally` block starts
+  after the first of them, and each `Finally` method runs once per message <Badge type="tip" text="7.3" />. Up to 7.2,
+  `Finally` ran once per before method. If the first before method throws, `Finally` doesn't run, which is the same
+  as for a middleware type with a single `Before`
 
 ::: tip
 Note that the method name matching is case sensitive.
@@ -139,6 +143,13 @@ Here's the conventions:
 | After the Handler(s)                                     | `After`, `AfterAsync`, `PostProcess`, `PostProcessAsync` |
 | After the transactional commit                           | `AfterCommit`, `AfterCommitAsync` |
 | In `finally` blocks after the Handlers & "After" methods | `Finally`, `FinallyAsync`   |
+
+A method that is itself a message handler is never one of these middleware methods, whatever its name
+<Badge type="tip" text="7.3" />. A `[WolverineHandler] public static void Validate(ValidateAddress command)` is the
+handler for `ValidateAddress` and nothing else: the other handlers in its class don't run it as a before method. A
+`Validate` method without `[WolverineHandler]` is middleware of its class, as it always was. HTTP endpoints follow the
+same rule (see [HTTP middleware](/guide/http/middleware)), and so do gRPC services (see
+[gRPC handlers](/guide/grpc/handlers#validate-convention)).
 
 ### `Before`, `Validate` and `Authorize` are the same thing <Badge type="tip" text="7.2" /> {#before-validate-and-authorize}
 
@@ -331,7 +342,6 @@ by the incoming message and aborts the message processing if it is not found:
 // looks for Before/BeforeAsync, Load/LoadAsync, or After/AfterAsync
 public static class AccountLookupMiddleware
 {
-    // The message *has* to be first in the parameter list
     // Load or LoadAsync tells Wolverine this method should be called before the actual action
     public static async Task<(HandlerContinuation, Account?, OutgoingMessages)> LoadAsync(
         IAccountCommand command,
@@ -342,22 +352,21 @@ public static class AccountLookupMiddleware
 
         CancellationToken cancellation)
     {
-        var messages = new OutgoingMessages();
         var account = await session.LoadAsync<Account>(command.AccountId, cancellation);
         if (account == null)
         {
             logger.LogInformation("Unable to find an account for {AccountId}, aborting the requested operation", command.AccountId);
 
-            messages.RespondToSender(new InvalidAccount(command.AccountId));
-            return (HandlerContinuation.Stop, null, messages);
+            // Stop here, and publish a message to tell the rest of the system about it
+            return (HandlerContinuation.Stop, null, [new InvalidAccount(command.AccountId)]);
         }
 
-        // messages would be empty here
-        return (HandlerContinuation.Continue, account, messages);
+        // Keep going, with no extra messages
+        return (HandlerContinuation.Continue, account, []);
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/Middleware/Account.cs#L84-L115' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_accountlookupmiddleware' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Middleware/Account.cs#L93-L122' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_accountlookupmiddleware' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Notice that the middleware above uses a tuple as the return value so that it can both pass an `Account` entity to the inner handler and also
@@ -444,7 +453,7 @@ public interface IAccountCommand
     Guid AccountId { get; }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/Middleware/Account.cs#L44-L49' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_iaccountcommand' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Middleware/Account.cs#L53-L58' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_iaccountcommand' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 We can apply the `AccountMiddleware` from the section above to only these message types by telling Wolverine to only apply this middleware 
@@ -453,33 +462,18 @@ to any message that implements the `IAccountCommand` interface like this:
 <!-- snippet: sample_registering_middleware_by_message_type -->
 <a id='snippet-sample_registering_middleware_by_message_type'></a>
 ```cs
-builder.Host.UseWolverine(opts =>
-{
-    // This middleware should be applied to all handlers where the
-    // command type implements the IAccountCommand interface that is the
-    // "detected" message type of the middleware
-    opts.Policies.ForMessagesOfType<IAccountCommand>().AddMiddleware(typeof(AccountLookupMiddleware));
+// Inside of UseWolverine(opts => { ... })
 
-    opts.UseFluentValidation();
+// This middleware should be applied to all handlers where the
+// command type implements the IAccountCommand interface that is the
+// "detected" message type of the middleware
+opts.Policies.ForMessagesOfType<IAccountCommand>().AddMiddleware(typeof(AccountLookupMiddleware));
 
-    // Every handler that touches Marten runs in a Marten transaction,
-    // with Wolverine's outbox, and without a [Transactional] attribute
-    opts.Policies.AutoApplyTransactions();
-
-    // Explicit routing for the AccountUpdated
-    // message handling. This has precedence over conventional routing
-    opts.PublishMessage<AccountUpdated>()
-        .ToLocalQueue("signalr")
-
-        // Throw the message away if it's not successfully
-        // delivered within 10 seconds
-        .DeliverWithin(10.Seconds())
-
-        // Not durable
-        .BufferedInMemory();
-});
+// Every handler that touches Marten runs in a Marten transaction,
+// with Wolverine's outbox, and without a [Transactional] attribute
+opts.Policies.AutoApplyTransactions();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/Middleware/Program.cs#L48-L74' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_registering_middleware_by_message_type' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Middleware/Program.cs#L71-L82' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_registering_middleware_by_message_type' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Wolverine determines the message type for a middleware class method by assuming that the first
@@ -511,6 +505,94 @@ public static class SomeHandler
 
 Note that this attribute will accept multiple middleware types. Also note that the `[Middleware]` attribute can be placed either
 on an individual handler method or apply to all handler methods on the same handler class if the attribute is at the class level.
+
+### Scoping middleware to HTTP endpoints or message handlers <Badge type="tip" text="7.3" />
+
+A method that is both an [HTTP endpoint and a message handler](/guide/http/endpoints#http-endpoint-message-handler-combo)
+gets separately generated code for each side. Middleware can be limited to one side in two ways.
+
+`[Middleware]` takes a `Scoping` that restricts the whole middleware class:
+
+<!-- snippet: sample_middleware_attribute_with_scoping -->
+<a id='snippet-sample_middleware_attribute_with_scoping'></a>
+```cs
+public static class AttributeScoped6749Endpoint
+{
+    [WolverinePost("/gh-6749/http-only")]
+    [Middleware(typeof(HttpOnlyMiddleware6749), Scoping = MiddlewareScoping.HttpEndpoints)]
+    public static void Handle(AttributeScoped6749Command command) => ScopedMiddleware6750.Record("handled:6749");
+
+    [WolverinePost("/gh-6749/message-only")]
+    [Middleware(typeof(MessageOnlyMiddleware6749), Scoping = MiddlewareScoping.MessageHandlers)]
+    public static void Handle(AttributeScoped6749OtherCommand command) => ScopedMiddleware6750.Record("handled:6749-other");
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Tests/middleware_scoping_6749_6750.cs#L229-L242' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_middleware_attribute_with_scoping' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+Or put `MiddlewareScoping` on individual methods of the middleware class with `[WolverineBefore]`, `[WolverineAfter]`,
+`[WolverineAfterCommit]`, `[WolverineFinally]`, `[WolverineOnException]` or `[WolverineOnCommitFailed]`. A method without
+an attribute applies to both sides:
+
+<!-- snippet: sample_middleware_methods_scoped_to_each_side -->
+<a id='snippet-sample_middleware_methods_scoped_to_each_side'></a>
+```cs
+public static class ScopedMiddleware6750
+{
+    public static readonly List<string> Calls = [];
+
+    public static void Record(string call)
+    {
+        lock (Calls)
+        {
+            Calls.Add(call);
+        }
+    }
+
+    [WolverineBefore(MiddlewareScoping.HttpEndpoints)]
+    public static void BeforeHttp() => Record("before:http");
+
+    [WolverineBefore(MiddlewareScoping.MessageHandlers)]
+    public static void BeforeMessage() => Record("before:message");
+
+    public static void Before() => Record("before:any");
+
+    [WolverineAfter(MiddlewareScoping.HttpEndpoints)]
+    public static void AfterHttp() => Record("after:http");
+
+    [WolverineAfter(MiddlewareScoping.MessageHandlers)]
+    public static void AfterMessage() => Record("after:message");
+
+    public static void After() => Record("after:any");
+
+    [WolverineFinally(MiddlewareScoping.HttpEndpoints)]
+    public static void FinallyHttp() => Record("finally:http");
+
+    [WolverineFinally(MiddlewareScoping.MessageHandlers)]
+    public static void FinallyMessage() => Record("finally:message");
+
+    public static void Finally() => Record("finally:any");
+
+    [WolverineOnException(MiddlewareScoping.HttpEndpoints)]
+    public static void OnExceptionHttp(Scoped6750Failure failure) => Record("on-exception:http");
+
+    [WolverineOnException(MiddlewareScoping.MessageHandlers)]
+    public static void OnExceptionMessage(Scoped6750Failure failure) => Record("on-exception:message");
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Tests/middleware_scoping_6749_6750.cs#L159-L204' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_middleware_methods_scoped_to_each_side' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+The method scoping is honored however the middleware class is applied: with `[Middleware]`, with
+`opts.Policies.AddMiddleware()`, with `opts.Policies.ForMessagesOfType<T>().AddMiddleware()`, or with `AddMiddleware()`
+on `MapWolverineEndpoints()`. A method scoped to the other side is left out of the generated code altogether, so it can
+safely take arguments like `HttpContext` or `Envelope` that only one side can supply.
+
+::: warning
+Before Wolverine 7.3, `[Middleware(Scoping = ...)]` had no effect, and a middleware class registered through any of the
+policies above had *all* of its methods applied to both sides, whatever their scoping. If you relied on that by
+accident, middleware that used to run on both sides now only runs on the side it is scoped to.
+:::
 
 
 ## Custom Code Generation
@@ -690,7 +772,7 @@ public class WrapWithSimple : IHandlerPolicy
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/CoreTests/BootstrappingSamples.cs#L57-L66' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_wrapwithsimple' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/CoreTests/BootstrappingSamples.cs#L56-L65' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_wrapwithsimple' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Then register your custom `IHandlerPolicy` with a Wolverine application like this:

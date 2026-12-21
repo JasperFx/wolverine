@@ -73,6 +73,24 @@ public class MartenFSharpCompileGate
         code.ShouldContain("documentSession.UpdateRevision(shipmentSaga_sagaId, expectedSagaRevision)");
     }
 
+    // GH-6753: the F# sample applies [<DocumentExists(typeof<Product>)>] itself, rather than a policy doing it for
+    // it, and returns a UnitOfWork<Product>, whose storage actions are applied in a loop. Marten's Insert takes an
+    // array in F#: the single document Insert<T>(T) F# would otherwise bind is a JasperFx default member that throws
+    [Fact]
+    public void the_fsharp_document_exists_attribute_and_a_unit_of_work_render()
+    {
+        var code = MartenFSharpCodegenSample.GenerateCode();
+
+        code.ShouldContain("documentSession.CheckExistsAsync<WolverineMartenFSharpSample.Product>(");
+        code.ShouldContain("raise (Wolverine.Persistence.RequiredDataMissingException(\"No Product with the specified identity exists\"))");
+
+        code.ShouldMatch(@"for \w+ in \w+ do");
+        code.ShouldContain("WolverineMartenFSharpSample.ImportProductsHandler.Handle(");
+
+        // A saga insert passes an array, binding Marten's own Insert<T>(params T[])
+        code.ShouldContain("documentSession.Insert<WolverineMartenFSharpSample.ShipmentSaga>([| ");
+    }
+
     // GH-6438: a required [Entity] guards the handler in F#, stopping it or throwing when the document is missing
     [Fact]
     public void a_required_entity_guards_the_handler_in_fsharp()

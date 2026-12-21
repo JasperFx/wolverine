@@ -163,7 +163,7 @@ internal class SagaRetentionAgent : IAgent
         long total = 0;
         foreach (var sagaType in SagaTypes)
         {
-            var cutoff = DateTimeOffset.UtcNow.Subtract(sagaType.Retention);
+            var cutoff = _runtime.Options.Durability.Clock.GetUtcNow().Subtract(sagaType.Retention);
             try
             {
                 var deleted = await _sweeper.DeleteCompletedSagasAsync(sagaType.SagaType, cutoff, token);

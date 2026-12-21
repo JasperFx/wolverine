@@ -107,6 +107,7 @@ internal class StubEndpoint : Endpoint, ISendingAgent, ISender, IListener
 
     public bool SupportsNativeScheduledSend => true;
 
+    // wall clock: liveness of real I/O, read by health monitoring and idle-sender cleanup on the real clock
     public DateTimeOffset LastMessageSentAt => DateTimeOffset.UtcNow;
 
     public void Dispose()

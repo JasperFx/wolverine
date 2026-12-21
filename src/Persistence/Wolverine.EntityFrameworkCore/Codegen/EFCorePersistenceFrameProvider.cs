@@ -66,6 +66,24 @@ internal partial class EFCorePersistenceFrameProvider : IPersistenceFrameProvide
         return SagaRetentionSupport.Supported;
     }
 
+    /// <summary>
+    ///     GH-6740. <see cref="Saga.SagaLinks" /> is [NotMapped] unless the DbContext calls <c>MapSagaLinks()</c>. Without
+    ///     it nothing failed: a reloaded child never reported to its parent, a reloaded parent forgot its children, and
+    ///     the workflow stalled with no error.
+    /// </summary>
+    public void AssertSagaLinksAreStored(Type sagaType, IServiceContainer container)
+    {
+        var dbContextType = DetermineDbContextType(sagaType, container);
+
+        using var nested = container.Services.CreateScope();
+        var context = resolveDbContext(nested, dbContextType);
+        if (context.Model.FindEntityType(sagaType)?.FindProperty(nameof(Saga.SagaLinks)) is null)
+        {
+            throw new InvalidSagaException(
+                $"Saga type {sagaType.FullNameInCode()} takes part in parent/child saga links, but {nameof(Saga.SagaLinks)} is not mapped for it in DbContext {dbContextType.FullNameInCode()}, so the links would be lost every time the saga is saved and the workflow would stall. Call {nameof(CompensatingSagaMapping.MapSagaLinks)}() on the saga's entity in {dbContextType.NameInCode()}.OnModelCreating(), and add a migration.");
+        }
+    }
+
     public const string UsingEfCoreTransaction = "uses_efcore_transaction";
     public const string TransactionModeKey = "TransactionMiddlewareMode";
     private ImHashMap<Type, Type?> _dbContextTypes = ImHashMap<Type, Type?>.Empty;
@@ -1422,6 +1440,17 @@ internal partial class EFCorePersistenceFrameProvider : IPersistenceFrameProvide
 
             Next?.GenerateCode(method, writer);
         }
+
+        /// <summary>GH-6753. The F# form of <see cref="GenerateCode" /></summary>
+        public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+        {
+            writer.WriteLine("");
+            writer.WriteComment("If the saga state changed, then increment its version to support optimistic concurrency");
+            writer.WriteLine(
+                $"if {_context!.FSharpUsage}.Entry<{_saga.VariableType.FSharpName()}>({_saga.FSharpUsage}).State = {typeof(EntityState).FullName}.Modified then {_saga.FSharpUsage}.Version <- {_saga.FSharpUsage}.Version + 1");
+
+            Next?.GenerateFSharpCode(method, writer);
+        }
     }
 
     public class WrapSagaConcurrencyException : SyncFrame
@@ -1458,6 +1487,32 @@ internal partial class EFCorePersistenceFrameProvider : IPersistenceFrameProvide
             writer.FinishBlock();
 
             Next?.GenerateCode(method, writer);
+        }
+
+        /// <summary>
+        ///     GH-6753. The F# form of <see cref="GenerateCode" />. An exception the guarded arm does not match is
+        ///     rethrown by the try/with itself.
+        /// </summary>
+        public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+        {
+            writer.Write("BLOCK:try");
+            _frame.GenerateFSharpCode(method, writer);
+
+            // The wrapped commit may end on a `let!`, which cannot be the last line of the try
+            writer.Write("()");
+            writer.FinishBlock();
+
+            writer.Write("BLOCK:with");
+            writer.WriteComment("Only intercepts concurrency error on the saga itself");
+            writer.Write(
+                $"BLOCK:| :? {typeof(DbUpdateConcurrencyException).FullNameInCode()} as error when {typeof(Enumerable).FullNameInCode()}.Any(error.Entries, fun e -> obj.ReferenceEquals(e.Entity, {_saga.FSharpUsage})) ->");
+            // The C# names the saga id variable, which a chain starting the saga does not declare in F#
+            writer.WriteLine(
+                $"raise ({typeof(SagaConcurrencyException).FSharpName()}(\"Saga of type {_saga.VariableType.FSharpName()} cannot be updated because of optimistic concurrency violations\"))");
+            writer.FinishBlock();
+            writer.FinishBlock();
+
+            Next?.GenerateFSharpCode(method, writer);
         }
 
     }

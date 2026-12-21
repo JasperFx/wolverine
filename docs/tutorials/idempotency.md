@@ -15,10 +15,17 @@ As usual, we're going to reach for the EIP book and what they described as an [I
 In practical terms, this means that Wolverine is able to use its incoming message storage to "know" whether it has
 already processed an incoming message and discard any duplicate message with the same Wolverine message id that *somehow, some way*
 manages to arrive twice from an external transport. The mechanism is a little bit different depending on the [Wolverine listening endpoint
-mode](/guide/runtime.html#endpoint-types), it's always keying off the message id assigned by Wolverine.
+mode](/guide/runtime.html#endpoint-types), but it's always keying off the message id assigned by Wolverine.
 
-Unless of course you're pursuing a [modular monolith architecture](/tutorials/modular-monolith) where you might be expecting the same identified
-message to arrive and be processed separately in separate endpoints. In which case, this setting:
+::: warning
+That protects you from the *same message* being delivered twice. It does nothing about two *different* messages that mean the same thing, like when a user clicks a button twice.
+See [The Same Request, Sent Twice](#the-same-request-sent-twice) for that.
+:::
+
+## Receiving One Message at Several Endpoints
+
+You might be pursuing a [modular monolith architecture](/tutorials/modular-monolith) where you might be expecting the same identified
+message to arrive and be processed separately in separate endpoints. In that case, use this setting:
 
 <!-- snippet: sample_configuring_message_identity_to_use_id_and_destination -->
 <a id='snippet-sample_configuring_message_identity_to_use_id_and_destination'></a>
@@ -36,7 +43,7 @@ var host = await Host.CreateDefaultBuilder()
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/SqlServerTests/Persistence/SqlServerMessageStore_with_IdAndDestination_Identity.cs#L54-L65' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_configuring_message_identity_to_use_id_and_destination' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-Means that the uniqueness is the message id + the endpoint destination, which Wolverine stores as a `Uri` string in the 
+It means that the uniqueness is the message id + the endpoint destination, which Wolverine stores as a `Uri` string in the 
 various envelope storage databases. In all cases, Wolverine simply detects a [primary key](https://en.wikipedia.org/wiki/Primary_key) violation on the incoming envelope
 storage to "know" that the message has already been handled. 
 
@@ -48,19 +55,13 @@ first copy is being marked handled. See [PostgreSQL](/guide/durability/postgresq
 :::
 
 ::: info
-There are built in error policies in Wolverine (introduced in 5.3) to automatically [discard](/guide/handlers/error-handling.html#discarding-messages) any message that is determined to be a duplicate.
+There are built in error policies in Wolverine to automatically [discard](/guide/handlers/error-handling.html#discarding-messages) any message that is determined to be a duplicate.
 This is done through exception filters and matching based on exceptions thrown by the underlying message storage database, and there's
 certainly a chance you *might* have to occasionally help Wolverine out with more exception filter rules to discard these messages
 that can never be successfully processed.
 :::
 
 ## In Durable Endpoints
-
-::: info
-Wolverine 5.2 and 5.3 both included improvements to the idempotency tracking and this documentation reflects those versions.
-Before 5.2, Wolverine would try to mark the message as `Handled` after the full message was handled, but outside of any transaction
-during the message handling. 
-:::
 
 Idempotency checking is turned on by default with `Durable` endpoints. When messages are received at a `Durable` endpoint, 
 this is the sequence of steps:
@@ -72,13 +73,14 @@ this is the sequence of steps:
 4. Assuming the message is correctly stored in the inbox storage, Wolverine "acks" the message with the broker and puts the message into the in memory channel
    for processing
 5. With at least the Marten or EF Core transactional middleware support, Wolverine will try to update the storage for the current message
-   with the status `Handled` as part of the message handling transaction
+   with the status `Handled` as part of the message handling transaction. RavenDB does this too from 7.3 on, in the handler's own
+   `SaveChangesAsync()`. CosmosDB can't, so a handler on CosmosDB that finished just before its process died runs again
 6. If the envelope was not previously marked as `Handled`, the Wolverine listener will try to mark the stored message as `Handled` after the message
    completely succeeds
 
 Also see the later section on message retention.
 
-## Buffered or Inline Endpoints <Badge type="tip" text="5.3" />
+## Buffered or Inline Endpoints
 
 ::: tip
 The idempotency checking is only possible within message handlers that have the transactional middleware applied.
@@ -89,12 +91,6 @@ For `Buffered` or `Inline` endpoints, Wolverine is **only** storing metadata abo
 or `Envelope`. It's just enough information to feed the idempotency checks and to satisfy expected database data constraints.
 :::
 
-::: warning
-As of 5.4.1, **every** usage of explicit idempotency outside of durable listeners will
-use `Eager` checking regardless of the configuration. The `Optimistic` mode has thus far
-proven to be too buggy to be useful.
-:::
-
 Idempotency checking within message handlers executing within `Buffered` or more likely `Inline` listeners will require
 you to "opt in." First though, the idempotency check in this case can be done in one of two modes:
 
@@ -103,9 +99,7 @@ you to "opt in." First though, the idempotency check in this case can be done in
 
 ::: info
 The `Eager` placeholder is written into the **same** transaction as your handler's own work, so it commits or rolls back right
-along with everything else. That matters more than it sounds. Before this, the placeholder was committed up front on its own, so
-a handler that failed and got requeued or retried came back to find a "handled" record for work that never actually committed --
-and Wolverine refused the retry as a duplicate of itself. Now a failed attempt leaves nothing behind, and only an attempt that really
+along with everything else. That matters more than it sounds. A failed attempt leaves nothing behind, and only an attempt that really
 committed makes the next copy a duplicate.
 
 Marten goes one step further and takes the placeholder row as soon as the check runs, so a second copy of the same message arriving
@@ -114,13 +108,30 @@ open their transaction that early, so two copies landing at exactly the same mom
 can commit.
 :::
 
-`Optimistic` was the more optimal of the two on paper, but as the warning above says, it is **not currently reachable**. Every
+`Optimistic` was the more optimal of the two on paper, but it is **not currently reachable**. Every
 provider -- EF Core, Marten, Polecat, and Fisher alike -- emits the `Eager` check for any handler configured with either style,
 so `IdempotencyStyle.Optimistic` behaves exactly like `IdempotencyStyle.Eager` at runtime. Treat the two as one option until
 that changes; nothing in your code has to change if it does.
 
-On RavenDB and CosmosDB the `Eager` check detects duplicates from 7.0 on. Before that, their write of the handled row <!-- Jeremy to review -->
-was an upsert that never reported one (GH-6316).
+::: warning
+On RavenDB and CosmosDB, this check only runs for handlers using the transactional middleware on Wolverine 7.3 or later.
+:::
+
+### On RavenDB and CosmosDB <Badge type="tip" text="7.3" />
+
+RavenDB saves the `Eager` placeholder in the same `SaveChangesAsync()` as your handler's session, along with the
+outgoing messages and, from 7.3 on, the mark of a durable endpoint's message as `Handled`. Like Polecat and Fisher, it
+can't hold a lock on the placeholder while your handler runs, so two copies landing at exactly the same moment can both
+run the handler, but only one of them can commit.
+
+CosmosDB has no transaction that spans your handler at all, so its `Eager` check is a claim on a lease
+(`DurabilitySettings.IdempotencyLease`, five minutes by default) that becomes the `Handled` record when your handler
+commits. A second copy that shows up while the claim is held is retried once the lease runs out instead of being run or
+thrown away, so a process that dies in the middle of your handler delays that message rather than losing it. Outgoing
+messages are written at the commit, after your handler's own writes, but they and the mark as `Handled` still aren't in
+one transaction with those writes. See
+[what commits together on RavenDB](/guide/durability/ravendb#what-commits-together) and
+[on CosmosDB](/guide/durability/cosmosdb#what-commits-together) for the details.
 
 `Eager` is also the mode you actually want in most cases: if your message handler involves a web service call to an external
 system or really any kind of action that potentially makes state changes outside of the current transaction, the check has to
@@ -158,7 +169,7 @@ using var host = await Host.CreateDefaultBuilder()
 
 ::: tip
 The idempotency check and the process of marking an incoming envelope are themselves "idempotent" within Wolverine
-to avoid Wolverine from making unnecessary database calls.
+to keep Wolverine from making unnecessary database calls.
 :::
 
 ## Idempotency on Non Transactional Handlers
@@ -174,7 +185,7 @@ Wolverine's inbox functionality
 :::
 
 Every usage you've seen so far has featured utilizing Wolverine's transactional middleware support on handlers that
-use [EF Core](/guide/durability/efcore/transactional-middleware) or [Marten](/guide/durability/marten/transactional-middleware).
+use [EF Core](/guide/durability/efcore/transactional-middleware), [Marten](/guide/durability/marten/transactional-middleware), or one of the other persistence integrations.
 
 But of course, you may have message handlers that don't need to touch your underlying storage at all. For example, a message
 handler might do nothing but call an external web service. You may want to make this message handler be idempotent to protect
@@ -225,6 +236,34 @@ least making that your default practice.
 You can also opt into this behavior on a message type by message type basis by decorating the
 message handler type or handler method with the Wolverine `[Idempotent]` attribute. 
 
+## The Same Request, Sent Twice
+
+Everything so far is about one message being delivered more than once. But what if a user clicks *Pay* twice, or an HTTP client retries a `POST` after a timeout? Those are two different
+messages with two different ids, so the inbox lets both of them through.
+
+For that you need an id for what the sender *wants*, and that has to come from your application. It's called the deduplication id. Put the `[Deduplicated]` attribute
+on a message handler or an HTTP endpoint, and Wolverine runs it only once for each id:
+
+<!-- snippet: sample_deduplicated_message_handler -->
+<a id='snippet-sample_deduplicated_message_handler'></a>
+```cs
+public static class RebuildProjectionHandler
+{
+    // Wolverine will refuse to run this handler twice for the same
+    // Envelope.DeduplicationId within the deduplication window
+    [Deduplicated]
+    public static void Handle(RebuildProjection command)
+    {
+        // rebuild the projection...
+    }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/PersistenceTests/Samples/DeduplicationSamples.cs#L60-L73' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_deduplicated_message_handler' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+The id comes from the message, an HTTP header or route argument, or `DeliveryOptions.DeduplicationId`. When the handler fails, the id is released so that a retry can still work. See
+[Logical Message Deduplication](/guide/durability/idempotency#logical-message-deduplication) for the details.
+
 ## Handled Message Retention
 
 The way that the idempotency checks work is to keep track of messages that have already been processed in the persisted
@@ -247,6 +286,10 @@ using var host = await Host.CreateDefaultBuilder()
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/PersistenceTests/Samples/DocumentationSamples.cs#L204-L214' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_configuring_keepaftermessagehandling' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-The default is to keep messages for at least 5 minutes. 
+The default is to keep messages for at least 5 minutes. If your message broker can redeliver a message later than that, keep them for longer.
 
+## Next Steps
 
+* [Idempotent Message Delivery](/guide/durability/idempotency) is the full reference, including [messages from producers that aren't Wolverine](/guide/durability/idempotency#messages-from-producers-that-aren-t-wolverine)
+* [Dealing with Concurrency](/tutorials/concurrency)
+* [Dead Letter Queues](/tutorials/dead-letter-queues)

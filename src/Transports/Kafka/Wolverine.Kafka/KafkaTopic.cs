@@ -338,7 +338,8 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
             headers.Select(pair => pair.Value == null
                 ? new Header(pair.Key, ReadOnlyMemory<byte>.Empty, true)
                 : new Header(pair.Key, Encoding.UTF8.GetBytes(pair.Value))).ToList(),
-            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            // GH-6821. A synthetic record "received now", never produced to a broker: its timestamp becomes SentAt
+            (runtime?.DurabilitySettings?.Clock ?? TimeProvider.System).GetUtcNow().ToUnixTimeMilliseconds(),
             TimestampType.CreateTime,
             null,
             Serializers.String, Serializers.ByteArray,

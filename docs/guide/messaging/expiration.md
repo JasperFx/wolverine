@@ -99,7 +99,7 @@ on the message type as in this sample:
 [DeliverWithin(5)]
 public record AccountUpdated(Guid AccountId, decimal Balance);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/Middleware/Account.cs#L166-L171' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_deliver_within_attribute' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Middleware/Account.cs#L173-L178' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_deliver_within_attribute' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 The full sample is [Middleware](https://github.com/JasperFx/CritterStackSamples/tree/main/Middleware) in the CritterStackSamples repository.

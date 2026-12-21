@@ -42,62 +42,71 @@ builder.UseWolverine(opts =>
 <!-- endSnippet -->
 
 Of course though, sometimes you are opting into a more stringent form of optimistic concurrency where the handler should
-fail fast if an event stream has advanced beyond a specific version number, as in the usage of this command message:
+fail fast if an event stream has advanced beyond a specific version number. In the command below, `Version` is the version of the order that the
+user was looking at. If the order has changed since then, there's absolutely no value in retrying the message, so use a different policy for that one handler:
 
-```csharp
-public record MarkItemReady(Guid OrderId, string ItemName, int Version);
-```
-
-In that case, there's absolutely no value in retrying the message, so we should use a different error handling policy to
-move that message off immediately like one of these:
-
-<!-- snippet: sample_showing_concurrency_exception_moving_directly_to_dlq -->
-<a id='snippet-sample_showing_concurrency_exception_moving_directly_to_dlq'></a>
+<!-- snippet: sample_concurrency_stale_version_to_dead_letter_queue -->
+<a id='snippet-sample_concurrency_stale_version_to_dead_letter_queue'></a>
 ```cs
+public record MarkItemReady(Guid OrderId, string ItemName, int Version);
+
 public static class MarkItemReadyHandler
 {
-    // This will let us specify error handling policies specific
-    // to only this message handler
+    // Error handling policies for only this message handler
     public static void Configure(HandlerChain chain)
     {
-        // Can't ever process this message, so send it directly 
-        // to the DLQ
-        // Do not pass Go, do not collect $200...
-        chain.OnException<ConcurrencyException>()
-            .MoveToErrorQueue();
-        
-        // Or instead...
-        // Can't ever process this message, so just throw it away
-        // Do not pass Go, do not collect $200...
-        chain.OnException<ConcurrencyException>()
-            .Discard();
+        // The order has moved on, so trying again can't ever work.
+        // Send the message straight to the dead letter queue,
+        // or use Discard() to just throw it away
+        chain.OnException<ConcurrencyException>().MoveToErrorQueue();
     }
-    
-    public static IEnumerable<object> Post(
-        MarkItemReady command, 
-        
+
+    public static ItemReady Handle(
+        MarkItemReady command,
+
         // Wolverine + Marten will assert that the Order stream
         // in question has not advanced from command.Version
         [WriteAggregate] Order order)
-    {
-        // process the message and emit events
-        yield break;
-    }
+        => new(command.ItemName);
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/WolverineWebApi/Marten/Orders.cs#L463-L495' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_showing_concurrency_exception_moving_directly_to_dlq' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Concurrency/MarkItemReady.cs#L21-L43' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_concurrency_stale_version_to_dead_letter_queue' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
+
+### In HTTP Endpoints
+
+The same exception in an HTTP endpoint is a `409 Conflict` with a `ProblemDetails` body, with no code from you. See [Concurrency Conflicts as 409](/guide/http/exception-handling#concurrency-conflicts-as-409).
+
+As of Wolverine 7.2, [error policies also apply to HTTP endpoints](/guide/http/exception-handling#error-policies-on-http-endpoints). With a retry policy, the endpoint
+runs again on fresh data, and only answers with a 409 when the retries run out.
+
+### Other Persistence Tools
+
+The other integrations work the same way, but the exceptions have different names. Retry these too if you use them:
+
+| Persistence | Exception |
+| --- | --- |
+| Marten, Polecat, Fisher | `JasperFx.ConcurrencyException` |
+| EF Core | `DbUpdateConcurrencyException`, if the entity has a concurrency token |
+| Wolverine sagas in lightweight storage | `SagaConcurrencyException`, which is a `ConcurrencyException` too |
 
 ## Exclusive Locks or Serializable Transactions
 
-You can try to deal with concurrency problems by utilizing whatever database tooling you're using for
-whatever exclusive locks or serializable transaction support they might have. The integration with Marten has
-an option for exclusive locks with the "Aggregate Handler Workflow." With EF Core, you should be able to opt into starting
+You can also use the locks or serializable transactions of your database. With Marten, Polecat, or Fisher the aggregate handler workflow has
+[an option for that](/guide/durability/marten/event-sourcing#exclusive-loads):
+
+```csharp
+public static ItemReady Handle(
+    MarkItemReady command,
+    [WriteAggregate(LoadStyle = ConcurrencyStyle.Exclusive)] Order order)
+```
+
+The stream is locked from the time it's loaded until the transaction is finished, so a second command for the same order waits instead of failing. With EF Core, you can start
 your own serializable transaction.
 
-The Wolverine team considers these approaches to maybe a necessary evil, but hopefully a temporary solution. We would
+The price is that waiting commands hold on to a database connection, and that the wrong order of locks is a deadlock. The Wolverine team would
 probably recommend in most cases that you protect your system from concurrent access through selective queueing as much as
-possible as discussed in the next section.
+possible, as discussed in the next section.
 
 ## Using Queueing
 
@@ -138,10 +147,36 @@ More likely though, to both protect against concurrent access against resources 
 *and* allow for greater throughput, you may want to reach for either:
 
 * [Session Identifier and FIFO queue support for Azure Service Bus](/guide/messaging/transports/azureservicebus/session-identifiers)
-* Wolverine's [Partitioned Sequential Messaging](/guide/messaging/partitioning) feature introduced in Wolverine 5.0 that was designed specifically to alleviate problems with concurrency within
-  Wolverine systems.
+* Wolverine's [Partitioned Sequential Messaging](/guide/messaging/partitioning) feature that was designed specifically to alleviate problems with concurrency within
+  Wolverine systems. Messages with the same group id, such as an order number, are handled one at a time and in order, while different groups run in parallel
 
 If you are on **Kafka**, the idiomatic way to scale out concurrency is to run more nodes in the same
 consumer group and let Kafka assign partitions across them (one consumer per partition at a time), rather
 than reaching for in-process parallelism. See [Kafka -- Scaling Out / Concurrency](/guide/messaging/transports/kafka#scaling-out-concurrency)
 for the recommended cooperative-sticky + static-membership configuration.
+
+## Sagas and Actors
+
+A [saga](/guide/durability/sagas) is a common place for concurrency problems, because the answers to several messages it sent may all come back at the same time.
+Wolverine's saga storage has optimistic concurrency checks, and you can have Wolverine handle
+[one message at a time per saga](/guide/durability/sagas#one-message-at-a-time-per-saga). See [Saga Concurrency](/guide/durability/sagas#saga-concurrency).
+
+An [actor](/guide/durability/actors) goes one step further. Each actor lives on one node of the cluster at a time, and handles
+its messages one by one, so there's nothing to retry. Consider that for things with a lot of messages each, like a device, a game, or a bidding process.
+
+## Choosing
+
+| Your situation | Try |
+| --- | --- |
+| Conflicts are rare | Optimistic concurrency with a few retries |
+| The user decided based on a certain version | Optimistic concurrency with that version, and no retries |
+| Conflicts are common, for the same id | [Partitioned Sequential Messaging](/guide/messaging/partitioning) |
+| One long-lived thing with a lot of messages | [Actors](/guide/durability/actors) |
+| Everything has to be in strict order | A strictly ordered queue on a single node |
+| A conflict is expensive, and you can't use a queue | An exclusive lock |
+
+## Next Steps
+
+* [Error Handling](/guide/handlers/error-handling) for all of the retry options
+* [Idempotency in Messaging](/tutorials/idempotency), for the same message arriving twice
+* [Leader Election and Agents](/tutorials/leader-election), for work that must run on only one node

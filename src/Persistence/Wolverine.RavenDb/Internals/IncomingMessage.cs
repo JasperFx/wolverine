@@ -26,7 +26,7 @@ public class IncomingMessage
         // deletes it once this has passed
         if (envelope.Status == EnvelopeStatus.Handled)
         {
-            KeepUntil = (envelope.KeepUntil ?? DateTimeOffset.UtcNow.Add(store.KeepAfterMessageHandling))
+            KeepUntil = (envelope.KeepUntil ?? store.Clock.GetUtcNow().Add(store.KeepAfterMessageHandling))
                 .ToUniversalTime();
         }
     }
@@ -72,6 +72,10 @@ public class IncomingMessage
         envelope.Status = Status;
         envelope.Attempts = Attempts;
         envelope.ScheduledTime = ExecutionTime;
+
+        // GH-6754 / GH-6755: how long a Handled document is kept, which the admin reads reported as null
+        if (KeepUntil.HasValue) envelope.KeepUntil = KeepUntil;
+
         return envelope;
     }
 }

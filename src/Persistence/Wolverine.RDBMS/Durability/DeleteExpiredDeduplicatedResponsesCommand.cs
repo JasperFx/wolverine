@@ -30,7 +30,7 @@ internal class DeleteExpiredDeduplicatedResponsesCommand : IAgentCommand
 
         try
         {
-            var deleted = await store.DeleteExpiredAsync(DateTimeOffset.UtcNow, cancellationToken)
+            var deleted = await store.DeleteExpiredAsync(runtime.Options.Durability.Clock.GetUtcNow(), cancellationToken)
                 .ConfigureAwait(false);
 
             if (deleted > 0)

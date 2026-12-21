@@ -19,7 +19,8 @@ Within Wolverine itself, there are a couple types of "agents" that Wolverine dis
 2. "Exclusive Listeners" within Wolverine when you direct Wolverine to only listen to a queue, topic, or message subscription 
    on a single node. This happens when you use the [strictly ordered listening](/guide/messaging/listeners.html#strictly-ordered-listeners) option. 
 3. In conjunction with [Marten](https://martendb.io), the [Wolverine managed projection and subscription distribution](/guide/durability/marten/distribution) uses Wolverine's agent assignment
-   capability to make sure each projection or subscription is running on exactly one node.
+   capability to make sure each projection or subscription is running on exactly one node. [Polecat](/guide/durability/polecat/distribution) has the same feature
+4. [Actors](/guide/durability/actors). Wolverine divides all actors into "slots", and runs each slot on one node at a time
 
 ## Enabling Leader Election
 
@@ -107,7 +108,7 @@ builder.Services.AddMarten(opts =>
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/OrderEventSourcingSample/Program.cs#L14-L26' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_the_marten_persistence_integration' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-or by RavenDb:
+or by RavenDb, [among others](/guide/durability/):
 
 <!-- snippet: sample_bootstrapping_with_ravendb -->
 <a id='snippet-sample_bootstrapping_with_ravendb'></a>
@@ -143,8 +144,17 @@ send messages to "control" agent assignments.
 
 If you're using any of the message persistence options above, there's a fallback mechanism using the associated
 databases to act as a simplistic message queue between nodes. For better results though, some of the transports in Wolverine
-can instead use a non-durable queue for each node that will probably provide for better results. At the time this guide
-was written, the [Rabbit MQ transport](/guide/messaging/transports/rabbitmq/), the [Azure Service Bus transport](/guide/messaging/transports/azureservicebus/), and the [Amazon SQS transport](/guide/messaging/transports/sqs/) support this feature. 
+can instead use a non-durable queue for each node that will probably provide for better results. The [Rabbit MQ transport](/guide/messaging/transports/rabbitmq/), the [Azure Service Bus transport](/guide/messaging/transports/azureservicebus/), and the [Amazon SQS transport](/guide/messaging/transports/sqs/) support this feature. 
+
+See [Troubleshooting and Leadership Election](/guide/durability/leadership-and-troubleshooting) for how to turn those control queues on, and for the health check settings.
+
+## Choosing What Runs Where
+
+By default, every node can run every kind of agent, and the leader distributes them evenly. If that's not what you want:
+
+* [Node Roles](/guide/durability/node-roles) <Badge type="tip" text="7.0" /> lets you say that some nodes only serve HTTP requests, while others handle messages, or run the projections
+* [Capacity-Aware Agent Assignment](/guide/durability/leadership-and-troubleshooting#capacity-aware-agent-assignment) <Badge type="tip" text="6.40" /> takes the
+  load of each node into account
 
 ## Disabling Leader Election
 
@@ -329,7 +339,7 @@ your DI container against that `IAgentFamily` interface (`services.AddSingleton<
 Wolverine does a simple `IServiceProvider.GetServices<IAgentFamily>()` during its bootstrapping to find them.
 
 As you can probably guess, the `Scheme` should be unique, and the `Uri` structure needs to be unique across all of your agents. 
-`EvaluateAssignmentsAsync()` is your hook to create distribution strategies, with a simple “just distribute these things evenly across my cluster” 
+`EvaluateAssignmentsAsync()` is your hook to create distribution strategies, with a simple "just distribute these things evenly across my cluster" 
 strategy possible like this example from Wolverine itself:
 
 ```csharp
@@ -339,10 +349,10 @@ public ValueTask EvaluateAssignmentsAsync(AssignmentGrid assignments)
     return ValueTask.CompletedTask;
 }
 ```
-If you go looking for it, the equivalent in Wolverine’s distribution of Marten projections and subscriptions is a 
+If you go looking for it, the equivalent in Wolverine's distribution of Marten projections and subscriptions is a 
 tiny bit more complicated in that it uses knowledge of node capabilities to support blue/green semantics to 
-only distribute work to the servers that “know” how to use particular agents 
-(like version 3 of a projection that doesn’t exist on “blue” nodes):
+only distribute work to the servers that "know" how to use particular agents 
+(like version 3 of a projection that doesn't exist on "blue" nodes):
 
 ```csharp
 public ValueTask EvaluateAssignmentsAsync(AssignmentGrid assignments)
@@ -356,18 +366,18 @@ The `AssignmentGrid` tells you the current state of your application in terms of
 all the currently running nodes are, and which agents are running on which nodes. Beyond the even distribution, 
 the `AssignmentGrid` has fine grained API methods to start, stop, or reassign individual agents to specific running nodes.
 
-To wrap this up, I’m trying to guess at the questions you might have and see if I can cover all the bases:
+To wrap this up, I'm trying to guess at the questions you might have and see if I can cover all the bases:
 
-* **Is some kind of persistence necessary?** Yes, absolutely. Wolverine has to have some way to “know” what nodes are running and which agents are really running on each node.
-* **How does Wolverine do health checks for each node?** If you look in the wolverine_nodes table when using PostgreSQL or Sql Server, you’ll see a heartbeat column with a timestamp. Each Wolverine application is running a polling operation that updates its heartbeat timestamp and also checks that there is a known leader node. In normal shutdown, Wolverine tries to gracefully mark the current node as offline and send a message to the current leader node if there is one telling the leader that the node is shutting down. In real world usage though, Kubernetes or who knows what is frequently killing processes without a clean shutdown. In that case, the leader node will be able to detect stale nodes that are offline, eject them from the node persistence, and redistribute agents.
-* **Can Wolverine switch over the leadership role?** Yes, and that should be relatively quick. Plus Wolverine would keep trying to start a leader election if none is found. But yet, it’s an imperfect world where things can go wrong and there will 100% be the ability to either kickstart or assign the leader role from the forthcoming CritterWatch user interface.
-* **How does the leadership election work?** Crudely and relatively effectively. All of the storage mechanics today have some kind of sequential node number assignment for all newly persisted nodes. In a kind of simplified “Bully Algorithm,” Wolverine will always try to send “try assume leadership” messages to the node with the lowest sequential node number which will always be the longest running node. When a node does try to take leadership, it uses whatever kind of global, advisory lock function the current persistence uses to get sole access to write the leader node assignment to itself, but will back out if the current node detects from storage that the leadership is already running on another active node.
+* **Is some kind of persistence necessary?** Yes, absolutely. Wolverine has to have some way to "know" what nodes are running and which agents are really running on each node.
+* **How does Wolverine do health checks for each node?** If you look in the wolverine_nodes table when using PostgreSQL or Sql Server, you'll see a heartbeat column with a timestamp. Each Wolverine application is running a polling operation that updates its heartbeat timestamp and also checks that there is a known leader node. In normal shutdown, Wolverine tries to gracefully mark the current node as offline and send a message to the current leader node if there is one telling the leader that the node is shutting down. In real world usage though, Kubernetes or who knows what is frequently killing processes without a clean shutdown. In that case, the leader node will be able to detect stale nodes that are offline, eject them from the node persistence, and redistribute agents.
+* **Can Wolverine switch over the leadership role?** Yes, and that should be relatively quick. Plus Wolverine would keep trying to start a leader election if none is found. The new leader is normally in place within one or two health checks. [CritterWatch](https://jasperfx.net/our-products/critterwatch/) shows you the nodes, which one is the leader, and where every agent is running.
+* **How does the leadership election work?** Crudely and effectively. As part of its regular health check, every node that's allowed to be the leader tries to get one global lock from the message store. That's an advisory lock in PostgreSQL, and whatever is the closest thing in the other databases. The node that gets the lock is the leader for as long as it can hold on to it. A leader that finds out it lost the lock steps down, and one of the other nodes gets the lock at its next health check.
 
 ## Singular Agent <Badge type="tip" text="5.14" />
 
 ::: info
 `SingularAgent` is trying to assign itself to the "first" node that is not the leader, but will
-choose the leader if there is only one node. `SingularAgent` will not reassign the itself to other 
+choose the leader if there is only one node. `SingularAgent` will not reassign itself to other 
 nodes as long as it is running anywhere. If you need more sophisticated assignment logic, you will need
 to write a custom `IAgentFamily` and register that in your DI container.
 :::
@@ -435,12 +445,11 @@ opts.Services.AddSingularAgent<SimpleSingularAgent>();
 <!-- endSnippet -->
 
 In the end, what you need is an `IAgentFamily` that can assign a singular `IAgent` to one and only
-one node within your system. `SingularAgent` just makes that a little bit simpler. 
+one node within your system. `SingularAgent` just makes that a little bit simpler.
 
+## Next Steps
 
-
-
-
-
-
-
+* [Troubleshooting and Leadership Election](/guide/durability/leadership-and-troubleshooting)
+* [Recurring Messages](/guide/messaging/recurring), if your background process is really just a message on a schedule
+* [Actors](/guide/durability/actors), if you need one of something per order, device, or customer instead of one per application
+* [Dealing with Concurrency](/tutorials/concurrency)

@@ -30,14 +30,15 @@ namespace Wolverine.Persistence.Durability;
 /// </remarks>
 internal sealed class TenantWriteBrake
 {
-    private readonly TimeSpan _cycle;
-
+    private readonly long _cycleTimestamps;
     private long _nextProbeTicks;
     private volatile bool _tripped;
 
     public TenantWriteBrake(TimeSpan cycle)
     {
-        _cycle = cycle;
+        // GH-6821: a cool-down that paces real database probes, so it runs on the monotonic system timestamp rather than
+        // the application's clock (which a test may freeze)
+        _cycleTimestamps = (long)(cycle.Ticks * ((double)TimeProvider.System.TimestampFrequency / TimeSpan.TicksPerSecond));
     }
 
     /// <summary>
@@ -51,7 +52,7 @@ internal sealed class TenantWriteBrake
             return true;
         }
 
-        var now = DateTimeOffset.UtcNow.Ticks;
+        var now = TimeProvider.System.GetTimestamp();
         var next = Interlocked.Read(ref _nextProbeTicks);
 
         if (now < next)
@@ -61,13 +62,13 @@ internal sealed class TenantWriteBrake
 
         // Exactly one caller per cycle wins the probe; the losers of the race are refused for free, which
         // is the whole point when a hundred stranded messages are all spinning at once.
-        return Interlocked.CompareExchange(ref _nextProbeTicks, now + _cycle.Ticks, next) == next;
+        return Interlocked.CompareExchange(ref _nextProbeTicks, now + _cycleTimestamps, next) == next;
     }
 
     /// <summary>The store refused a write. Hold its writes for a cycle.</summary>
     public void Trip()
     {
-        Interlocked.Exchange(ref _nextProbeTicks, DateTimeOffset.UtcNow.Ticks + _cycle.Ticks);
+        Interlocked.Exchange(ref _nextProbeTicks, TimeProvider.System.GetTimestamp() + _cycleTimestamps);
         _tripped = true;
     }
 

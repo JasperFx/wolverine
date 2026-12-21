@@ -1468,6 +1468,22 @@ partial class Build
             RunTestProject(tests);
         });
 
+    /// <summary>
+    /// The sample code in the documentation's tutorials (docs/tutorials), and the tests that run it, so a published
+    /// sample that stops working fails a build. net10.0 only.
+    /// </summary>
+    Target CITutorialSamples => _ => _
+        .Executes(() =>
+        {
+            var tests = RootDirectory / "src" / "Samples" / "TutorialSamples" / "TutorialSamples.csproj";
+
+            LaunchDockerServices("postgresql", "sqlserver");
+            BuildTestProjectsWithFramework("net10.0", tests);
+            AwaitDockerServices("postgresql", "sqlserver");
+
+            RunTestProject(tests, frameworkOverride: "net10.0");
+        });
+
     Target CIHttpAspVersioning => _ => _
         .Executes(() =>
         {

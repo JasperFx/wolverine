@@ -222,7 +222,7 @@ public partial class CosmosDbMessageStore : IDeadLetters
 
     public Task<DeadLetterOperationResult> ArchiveMatchingAsync(DeadLetterEnvelopeQuery query, CancellationToken token)
     {
-        var now = DateTimeOffset.UtcNow;
+        var now = _options.Durability.Clock.GetUtcNow();
         return replaceMatchesAsync(query, DeadLetterArchiveFilter.Exclude, x =>
         {
             x.ArchivedAt = now;

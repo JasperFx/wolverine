@@ -471,7 +471,7 @@ internal sealed class ActorRegistry : IActorRegistry
     private WolverineNode? ownerAmong(IReadOnlyList<WolverineNode> nodes, ActorSlot slot)
     {
         var agent = ExclusiveListenerAgent.AgentUriFor(slot.External);
-        var staleTime = DateTimeOffset.UtcNow.Subtract(_runtime.Options.Durability.StaleNodeTimeout);
+        var staleTime = _runtime.DurabilitySettings.Clock.GetUtcNow().Subtract(_runtime.Options.Durability.StaleNodeTimeout);
 
         return nodes.Where(x => x.ActiveAgents.Contains(agent))
             .OrderByDescending(x => x.LastHealthCheck >= staleTime)
@@ -640,7 +640,7 @@ internal sealed class ActorRegistry : IActorRegistry
         }
 
         // The registry row first, so a slot that starts on another node from now on holds the actor too
-        if (!await actors.Store.PauseAsync(identity, reason, DateTimeOffset.UtcNow, token))
+        if (!await actors.Store.PauseAsync(identity, reason, actors.Clock.GetUtcNow(), token))
         {
             return new ActorControlResult(actor, ActorControlOutcome.NotFound, $"No actor {identity} is registered");
         }
@@ -673,7 +673,7 @@ internal sealed class ActorRegistry : IActorRegistry
             return new ActorControlResult(actor, ActorControlOutcome.Refused, $"Actor {identity} is not paused");
         }
 
-        await actors.Store.ResumeAsync(identity, DateTimeOffset.UtcNow, token);
+        await actors.Store.ResumeAsync(identity, actors.Clock.GetUtcNow(), token);
         var unreached = await applyOnOwnerAsync(identity, false, null, token);
 
         _runtime.Logger.LogInformation("Resumed actor {Actor}", identity);
@@ -923,7 +923,7 @@ public static class ActorControlHandler
 
         if (actors.Store.Enabled)
         {
-            await actors.Store.SetStatusAsync(command.ActorUri, ActorStatus.Passivated, DateTimeOffset.UtcNow,
+            await actors.Store.SetStatusAsync(command.ActorUri, ActorStatus.Passivated, actors.Clock.GetUtcNow(),
                 cancellation);
         }
     }
