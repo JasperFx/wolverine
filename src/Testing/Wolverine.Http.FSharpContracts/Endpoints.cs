@@ -256,12 +256,6 @@ public class StrictQueryCollectionEndpoints
         => $"{ids.Length} {keys.Count} {tags.Length}";
 }
 
-public enum ThingColor
-{
-    Red,
-    Blue
-}
-
 /// <summary>GH-6843: an [AsParameters] type mixing constructor and settable-property binding</summary>
 public class StrictThingParameters
 {

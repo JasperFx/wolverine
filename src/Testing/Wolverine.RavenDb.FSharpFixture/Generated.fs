@@ -144,9 +144,10 @@ type DeleteDocCommandHandler1612903082(documentStore: Raven.Client.Documents.IDo
         }
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
-type FinishDocSagaHandler2069784165(documentStore: Raven.Client.Documents.IDocumentStore) =
+type FinishDocSagaHandler2069784165(documentStore: Raven.Client.Documents.IDocumentStore, timeProvider: System.TimeProvider) =
     inherit Wolverine.Runtime.Handlers.MessageHandler()
     let _documentStore = documentStore
+    let _timeProvider = timeProvider
 
     override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
         task {
@@ -186,7 +187,7 @@ type FinishDocSagaHandler2069784165(documentStore: Raven.Client.Documents.IDocum
                 if docSaga.IsCompleted() then
                     asyncDocumentSession.Delete(docSaga)
                 else
-                    (docSaga :> Wolverine.Saga).LastModified <- System.DateTimeOffset.UtcNow
+                    (docSaga :> Wolverine.Saga).LastModified <- _timeProvider.GetUtcNow()
                     do! asyncDocumentSession.StoreAsync(docSaga, cancellation)
                 // Mark the incoming envelope Handled in the same RavenDb save as the saga
                 Wolverine.RavenDb.Internals.RavenDbInboxMarking.QueueInboxMark(context, asyncDocumentSession)
@@ -301,9 +302,10 @@ type RenameDocHandler1468334582(loggerForMessage: Microsoft.Extensions.Logging.I
         }
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
-type StartDocSagaHandler1463017984(documentStore: Raven.Client.Documents.IDocumentStore) =
+type StartDocSagaHandler1463017984(documentStore: Raven.Client.Documents.IDocumentStore, timeProvider: System.TimeProvider) =
     inherit Wolverine.Runtime.Handlers.MessageHandler()
     let _documentStore = documentStore
+    let _timeProvider = timeProvider
 
     override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
         task {
@@ -331,7 +333,7 @@ type StartDocSagaHandler1463017984(documentStore: Raven.Client.Documents.IDocume
                 (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.id", startDocSaga.Id.ToString()) |> ignore
                 (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.type", "Wolverine.RavenDb.FSharpContracts.DocSaga") |> ignore
             if not (outgoing1.IsCompleted()) then
-                (outgoing1 :> Wolverine.Saga).LastModified <- System.DateTimeOffset.UtcNow
+                (outgoing1 :> Wolverine.Saga).LastModified <- _timeProvider.GetUtcNow()
                 do! asyncDocumentSession.StoreAsync(outgoing1, cancellation)
             // Mark the incoming envelope Handled in the same RavenDb save as the saga
             Wolverine.RavenDb.Internals.RavenDbInboxMarking.QueueInboxMark(context, asyncDocumentSession)
@@ -376,9 +378,10 @@ type StoreDocCommandHandler813138620(documentStore: Raven.Client.Documents.IDocu
         }
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
-type TouchDocSagaHandler315937899(documentStore: Raven.Client.Documents.IDocumentStore) =
+type TouchDocSagaHandler315937899(documentStore: Raven.Client.Documents.IDocumentStore, timeProvider: System.TimeProvider) =
     inherit Wolverine.Runtime.Handlers.MessageHandler()
     let _documentStore = documentStore
+    let _timeProvider = timeProvider
 
     override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
         task {
@@ -418,7 +421,7 @@ type TouchDocSagaHandler315937899(documentStore: Raven.Client.Documents.IDocumen
                 if docSaga.IsCompleted() then
                     asyncDocumentSession.Delete(docSaga)
                 else
-                    (docSaga :> Wolverine.Saga).LastModified <- System.DateTimeOffset.UtcNow
+                    (docSaga :> Wolverine.Saga).LastModified <- _timeProvider.GetUtcNow()
                     do! asyncDocumentSession.StoreAsync(docSaga, cancellation)
                 // Mark the incoming envelope Handled in the same RavenDb save as the saga
                 Wolverine.RavenDb.Internals.RavenDbInboxMarking.QueueInboxMark(context, asyncDocumentSession)

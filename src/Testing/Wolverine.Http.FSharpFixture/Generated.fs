@@ -71,7 +71,7 @@ type GET_fsharp_things_id(wolverineHttpOptions: Wolverine.Http.WolverineHttpOpti
             // 1. Tenant Id is request header 'x-tenant-id'
             let! tenantId = this.TryDetectTenantId(httpContext)
             let id = (httpContext.GetRouteValue("id") :?> string)
-            if isNull id then
+            if isNull (id) then
                 httpContext.Response.StatusCode <- 404
                 ()
             else
@@ -117,7 +117,7 @@ type GET_fsharp_things_id_items_count(wolverineHttpOptions: Wolverine.Http.Wolve
             // 1. Tenant Id is request header 'x-tenant-id'
             let! tenantId = this.TryDetectTenantId(httpContext)
             let id = (httpContext.GetRouteValue("id") :?> string)
-            if isNull id then
+            if isNull (id) then
                 httpContext.Response.StatusCode <- 404
                 ()
             else
@@ -152,7 +152,8 @@ type GET_fsharp_paged(wolverineHttpOptions: Wolverine.Http.WolverineHttpOptions)
             // 1. Tenant Id is request header 'x-tenant-id'
             let! tenantId = this.TryDetectTenantId(httpContext)
             let page_rawValue = httpContext.Request.Query.["page"].ToString()
-            let page = match System.Int32.TryParse(page_rawValue, System.Globalization.CultureInfo.InvariantCulture) with | true, v -> v | _ -> Unchecked.defaultof<int>
+            let page_parsed = System.Int32.TryParse(page_rawValue, System.Globalization.CultureInfo.InvariantCulture)
+            let page = if fst page_parsed then snd page_parsed else Unchecked.defaultof<int>
             let thingEndpoints = Wolverine.Http.FSharpContracts.ThingEndpoints()
             
             // The actual HTTP request handler execution
@@ -174,7 +175,7 @@ type GET_fsharp_result_id(wolverineHttpOptions: Wolverine.Http.WolverineHttpOpti
             // 1. Tenant Id is request header 'x-tenant-id'
             let! tenantId = this.TryDetectTenantId(httpContext)
             let id = (httpContext.GetRouteValue("id") :?> string)
-            if isNull id then
+            if isNull (id) then
                 httpContext.Response.StatusCode <- 404
                 ()
             else
@@ -199,7 +200,7 @@ type DELETE_fsharp_things_id(wolverineHttpOptions: Wolverine.Http.WolverineHttpO
             // 1. Tenant Id is request header 'x-tenant-id'
             let! tenantId = this.TryDetectTenantId(httpContext)
             let id = (httpContext.GetRouteValue("id") :?> string)
-            if isNull id then
+            if isNull (id) then
                 httpContext.Response.StatusCode <- 404
                 ()
             else
@@ -255,7 +256,8 @@ type GET_fsharp_filter(wolverineHttpOptions: Wolverine.Http.WolverineHttpOptions
     override this.Handle(httpContext: Microsoft.AspNetCore.Http.HttpContext) : System.Threading.Tasks.Task =
         task {
             let MaxResults_rawValue = httpContext.Request.Query.["MaxResults"].ToString()
-            let MaxResults = match System.Int32.TryParse(MaxResults_rawValue, System.Globalization.CultureInfo.InvariantCulture) with | true, v -> v | _ -> Unchecked.defaultof<int>
+            let MaxResults_parsed = System.Int32.TryParse(MaxResults_rawValue, System.Globalization.CultureInfo.InvariantCulture)
+            let MaxResults = if fst MaxResults_parsed then snd MaxResults_parsed else Unchecked.defaultof<int>
             let Name = httpContext.Request.Query.["Name"].ToString()
             if not (isNull (Wolverine.Http.HttpHandler.RequestActivity(httpContext))) then (Wolverine.Http.HttpHandler.RequestActivity(httpContext)).SetTag("handler.type", "Wolverine.Http.FSharpContracts.ThingEndpoints").SetTag("http.route", "/fsharp/filter").SetTag("http.request.method", "GET") |> ignore
 
@@ -548,7 +550,8 @@ type GET_fsharp_things_by_code(wolverineHttpOptions: Wolverine.Http.WolverineHtt
             // 1. Tenant Id is request header 'x-tenant-id'
             let! tenantId = this.TryDetectTenantId(httpContext)
             let code_rawValue = httpContext.Request.Query.["code"].ToString()
-            let code = match Wolverine.Http.HttpHandler.TryParseSingleValue<Wolverine.Http.FSharpContracts.ThingCode>(code_rawValue, System.Func<string, Wolverine.Http.FSharpContracts.ThingCode>(fun inner -> Wolverine.Http.FSharpContracts.ThingCode(inner))) with | true, v -> v | _ -> Unchecked.defaultof<Wolverine.Http.FSharpContracts.ThingCode>
+            let code_parsed = Wolverine.Http.HttpHandler.TryParseSingleValue<Wolverine.Http.FSharpContracts.ThingCode>(code_rawValue, System.Func<string, Wolverine.Http.FSharpContracts.ThingCode>(fun inner -> Wolverine.Http.FSharpContracts.ThingCode(inner)))
+            let code = if fst code_parsed then snd code_parsed else Unchecked.defaultof<Wolverine.Http.FSharpContracts.ThingCode>
             let thingEndpoints = Wolverine.Http.FSharpContracts.ThingEndpoints()
             
             // The actual HTTP request handler execution
@@ -595,7 +598,7 @@ type GET_fsharp_tick_d_id(wolverineHttpOptions: Wolverine.Http.WolverineHttpOpti
             // 1. Tenant Id is request header 'x-tenant-id'
             let! tenantId = this.TryDetectTenantId(httpContext)
             let id = (httpContext.GetRouteValue("id") :?> string)
-            if isNull id then
+            if isNull (id) then
                 httpContext.Response.StatusCode <- 404
                 ()
             else
@@ -725,7 +728,8 @@ type GET_fsharp_query_labels(wolverineHttpOptions: Wolverine.Http.WolverineHttpO
                     | _ -> ()
             let labels = labels_List.ToArray()
             let label_rawValue = httpContext.Request.Query.["label"].ToString()
-            let label = match Wolverine.Http.FSharpContracts.Labeled<int>.TryParse(label_rawValue, System.Globalization.CultureInfo.InvariantCulture) with | true, v -> v | _ -> Unchecked.defaultof<Wolverine.Http.FSharpContracts.Labeled<int>>
+            let label_parsed = Wolverine.Http.FSharpContracts.Labeled<int>.TryParse(label_rawValue, System.Globalization.CultureInfo.InvariantCulture)
+            let label = if fst label_parsed then snd label_parsed else Unchecked.defaultof<Wolverine.Http.FSharpContracts.Labeled<int>>
             let queryCollectionEndpoints = Wolverine.Http.FSharpContracts.QueryCollectionEndpoints()
             
             // The actual HTTP request handler execution
@@ -871,6 +875,194 @@ type GET_fsharp_strict_mixed(wolverineHttpOptions: Wolverine.Http.WolverineHttpO
         }
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type GET_fsharp_strict_scalars_id(wolverineHttpOptions: Wolverine.Http.WolverineHttpOptions) =
+    inherit Wolverine.Http.HttpHandler(wolverineHttpOptions)
+    let _wolverineHttpOptions = wolverineHttpOptions
+
+    override this.Handle(httpContext: Microsoft.AspNetCore.Http.HttpContext) : System.Threading.Tasks.Task =
+        task {
+            if not (isNull (Wolverine.Http.HttpHandler.RequestActivity(httpContext))) then (Wolverine.Http.HttpHandler.RequestActivity(httpContext)).SetTag("handler.type", "Wolverine.Http.FSharpContracts.StrictScalarEndpoints").SetTag("http.route", "/fsharp/strict/scalars/{id}").SetTag("http.request.method", "GET") |> ignore
+
+            // Tenant Id detection
+            // 1. Tenant Id is request header 'x-tenant-id'
+            let! tenantId = this.TryDetectTenantId(httpContext)
+            let id_rawValue = (httpContext.GetRouteValue("id") :?> string)
+            if isNull id_rawValue then
+                httpContext.Response.StatusCode <- 404
+                ()
+            else
+                match System.Guid.TryParse(id_rawValue, System.Globalization.CultureInfo.InvariantCulture) with
+                    | true, id ->
+                        let page_rawValue = httpContext.Request.Query.["page"].ToString()
+                        let page_parsed = System.Int32.TryParse(page_rawValue, System.Globalization.CultureInfo.InvariantCulture)
+                        if not (fst page_parsed) && not (System.String.IsNullOrEmpty(page_rawValue)) then
+                            do! Wolverine.Http.HttpHandler.WriteQueryValueParsingProblem(httpContext, "page", page_rawValue, "int")
+                        else
+                            let page = if fst page_parsed then snd page_parsed else Unchecked.defaultof<int>
+                            let size_rawValue = httpContext.Request.Query.["size"].ToString()
+                            let size_parsed = System.Int32.TryParse(size_rawValue, System.Globalization.CultureInfo.InvariantCulture)
+                            if not (fst size_parsed) && not (System.String.IsNullOrEmpty(size_rawValue)) then
+                                do! Wolverine.Http.HttpHandler.WriteQueryValueParsingProblem(httpContext, "size", size_rawValue, "int")
+                            else
+                                let size = if fst size_parsed then System.Nullable<int>(snd size_parsed) else System.Nullable<int>()
+                                let color_rawValue = httpContext.Request.Query.["color"].ToString()
+                                let color_parsed = System.Enum.TryParse<Wolverine.Http.FSharpContracts.ThingColor>(color_rawValue, true)
+                                if not (fst color_parsed) && not (System.String.IsNullOrEmpty(color_rawValue)) then
+                                    do! Wolverine.Http.HttpHandler.WriteQueryValueParsingProblem(httpContext, "color", color_rawValue, "Wolverine.Http.FSharpContracts.ThingColor")
+                                else
+                                    let color = if fst color_parsed then snd color_parsed else Unchecked.defaultof<Wolverine.Http.FSharpContracts.ThingColor>
+                                    let count_rawValue = Wolverine.Http.HttpHandler.ReadSingleHeaderValue(httpContext, "x-count")
+                                    let count_parsed = System.Int32.TryParse(count_rawValue, System.Globalization.CultureInfo.InvariantCulture)
+                                    if not (fst count_parsed) && not (System.String.IsNullOrEmpty(count_rawValue)) then
+                                        do! Wolverine.Http.HttpHandler.WriteHeaderValueParsingProblem(httpContext, "x-count", count_rawValue, "int")
+                                    else
+                                        let count = if fst count_parsed then snd count_parsed else Unchecked.defaultof<int>
+                                        let limit_rawValue = Wolverine.Http.HttpHandler.ReadSingleHeaderValue(httpContext, "x-limit")
+                                        let limit_parsed = System.Int64.TryParse(limit_rawValue, System.Globalization.CultureInfo.InvariantCulture)
+                                        if not (fst limit_parsed) && not (System.String.IsNullOrEmpty(limit_rawValue)) then
+                                            do! Wolverine.Http.HttpHandler.WriteHeaderValueParsingProblem(httpContext, "x-limit", limit_rawValue, "long")
+                                        else
+                                            let limit = if fst limit_parsed then System.Nullable<int64>(snd limit_parsed) else System.Nullable<int64>()
+                                            let strictScalarEndpoints = Wolverine.Http.FSharpContracts.StrictScalarEndpoints()
+                                            
+                                            // The actual HTTP request handler execution
+                                            let result_of_Scalars = strictScalarEndpoints.Scalars(id, page, size, color, count, limit)
+
+                                            do! Wolverine.Http.HttpHandler.WriteString(httpContext, result_of_Scalars, 404)
+                    | _ ->
+                        httpContext.Response.StatusCode <- 404
+                        ()
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type GET_fsharp_strict_optional_number(wolverineHttpOptions: Wolverine.Http.WolverineHttpOptions) =
+    inherit Wolverine.Http.HttpHandler(wolverineHttpOptions)
+    let _wolverineHttpOptions = wolverineHttpOptions
+
+    override this.Handle(httpContext: Microsoft.AspNetCore.Http.HttpContext) : System.Threading.Tasks.Task =
+        task {
+            if not (isNull (Wolverine.Http.HttpHandler.RequestActivity(httpContext))) then (Wolverine.Http.HttpHandler.RequestActivity(httpContext)).SetTag("handler.type", "Wolverine.Http.FSharpContracts.StrictScalarEndpoints").SetTag("http.route", "/fsharp/strict/optional/{number?}").SetTag("http.request.method", "GET") |> ignore
+
+            // Tenant Id detection
+            // 1. Tenant Id is request header 'x-tenant-id'
+            let! tenantId = this.TryDetectTenantId(httpContext)
+            let number_rawValue = (httpContext.GetRouteValue("number") :?> string)
+            let number_parsed = System.Int32.TryParse(number_rawValue, System.Globalization.CultureInfo.InvariantCulture)
+            if not (fst number_parsed) && not (System.String.IsNullOrWhiteSpace(number_rawValue)) then
+                httpContext.Response.StatusCode <- 404
+                ()
+            else
+                let number = if fst number_parsed then System.Nullable<int>(snd number_parsed) else System.Nullable<int>()
+                let strictScalarEndpoints = Wolverine.Http.FSharpContracts.StrictScalarEndpoints()
+                
+                // The actual HTTP request handler execution
+                let result_of_Optional = strictScalarEndpoints.Optional(number)
+
+                do! Wolverine.Http.HttpHandler.WriteString(httpContext, result_of_Optional, 404)
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type GET_fsharp_strict_parameters(wolverineHttpOptions: Wolverine.Http.WolverineHttpOptions) =
+    inherit Wolverine.Http.HttpHandler(wolverineHttpOptions)
+    let _wolverineHttpOptions = wolverineHttpOptions
+
+    override this.Handle(httpContext: Microsoft.AspNetCore.Http.HttpContext) : System.Threading.Tasks.Task =
+        task {
+            if not (isNull (Wolverine.Http.HttpHandler.RequestActivity(httpContext))) then (Wolverine.Http.HttpHandler.RequestActivity(httpContext)).SetTag("handler.type", "Wolverine.Http.FSharpContracts.StrictScalarEndpoints").SetTag("http.route", "/fsharp/strict/parameters").SetTag("http.request.method", "GET") |> ignore
+
+            // Tenant Id detection
+            // 1. Tenant Id is request header 'x-tenant-id'
+            let! tenantId = this.TryDetectTenantId(httpContext)
+            // Binding Form & Querystring values to the argument marked with [AsParameters]
+            let page_rawValue = httpContext.Request.Query.["page"].ToString()
+            let page_parsed = System.Int32.TryParse(page_rawValue, System.Globalization.CultureInfo.InvariantCulture)
+            if not (fst page_parsed) && not (System.String.IsNullOrEmpty(page_rawValue)) then
+                do! Wolverine.Http.HttpHandler.WriteQueryValueParsingProblem(httpContext, "page", page_rawValue, "int")
+            else
+                let page = if fst page_parsed then snd page_parsed else Unchecked.defaultof<int>
+                let region = Wolverine.Http.HttpHandler.ReadSingleHeaderValue(httpContext, "x-region")
+                let strictThingParameters : Wolverine.Http.FSharpContracts.StrictThingParameters = Wolverine.Http.FSharpContracts.StrictThingParameters(page, region)
+                let Size_rawValue = httpContext.Request.Query.["Size"].ToString()
+                let Size_parsed = System.Int32.TryParse(Size_rawValue, System.Globalization.CultureInfo.InvariantCulture)
+                if not (fst Size_parsed) && not (System.String.IsNullOrEmpty(Size_rawValue)) then
+                    do! Wolverine.Http.HttpHandler.WriteQueryValueParsingProblem(httpContext, "Size", Size_rawValue, "int")
+                else
+                    if fst Size_parsed then strictThingParameters.Size <- System.Nullable<int>(snd Size_parsed)
+                    let Color_rawValue = httpContext.Request.Query.["Color"].ToString()
+                    let Color_parsed = System.Enum.TryParse<Wolverine.Http.FSharpContracts.ThingColor>(Color_rawValue, true)
+                    if not (fst Color_parsed) && not (System.String.IsNullOrEmpty(Color_rawValue)) then
+                        do! Wolverine.Http.HttpHandler.WriteQueryValueParsingProblem(httpContext, "Color", Color_rawValue, "Wolverine.Http.FSharpContracts.ThingColor")
+                    else
+                        if fst Color_parsed then strictThingParameters.Color <- snd Color_parsed
+                        let Count_rawValue = Wolverine.Http.HttpHandler.ReadSingleHeaderValue(httpContext, "x-count")
+                        let Count_parsed = System.Int32.TryParse(Count_rawValue, System.Globalization.CultureInfo.InvariantCulture)
+                        if not (fst Count_parsed) && not (System.String.IsNullOrEmpty(Count_rawValue)) then
+                            do! Wolverine.Http.HttpHandler.WriteHeaderValueParsingProblem(httpContext, "x-count", Count_rawValue, "int")
+                        else
+                            if fst Count_parsed then strictThingParameters.Count <- snd Count_parsed
+                            let Ids_List = System.Collections.Generic.List<int>()
+                            let Ids_Unparseable = System.Collections.Generic.List<string>()
+                            for idsValue in httpContext.Request.Query.["Ids"] do
+                                match System.Int32.TryParse(idsValue, System.Globalization.CultureInfo.InvariantCulture) with
+                                    | true, idsValueParsed -> Ids_List.Add(idsValueParsed)
+                                    | _ -> if not (System.String.IsNullOrEmpty(idsValue)) then Ids_Unparseable.Add(idsValue)
+                            if Ids_Unparseable.Count > 0 then
+                                do! Wolverine.Http.HttpHandler.WriteQueryValueParsingProblem(httpContext, "Ids", Ids_Unparseable.[0], "int")
+                            else
+                                if Ids_List.Count > 0 then strictThingParameters.Ids <- Ids_List.ToArray()
+                                let Keys_List = System.Collections.Generic.List<System.Guid>()
+                                let KeysValue_Unparseable = System.Collections.Generic.List<string>()
+                                for keysValue in httpContext.Request.Query.["Keys"] do
+                                    match System.Guid.TryParse(keysValue, System.Globalization.CultureInfo.InvariantCulture) with
+                                        | true, keysValueParsed -> Keys_List.Add(keysValueParsed)
+                                        | _ -> if not (System.String.IsNullOrEmpty(keysValue)) then KeysValue_Unparseable.Add(keysValue)
+                                if KeysValue_Unparseable.Count > 0 then
+                                    do! Wolverine.Http.HttpHandler.WriteQueryValueParsingProblem(httpContext, "Keys", KeysValue_Unparseable.[0], "System.Guid")
+                                else
+                                    strictThingParameters.Keys <- Keys_List
+                                    let strictScalarEndpoints = Wolverine.Http.FSharpContracts.StrictScalarEndpoints()
+                                    
+                                    // The actual HTTP request handler execution
+                                    let result_of_Parameters = strictScalarEndpoints.Parameters(strictThingParameters)
+
+                                    do! Wolverine.Http.HttpHandler.WriteString(httpContext, result_of_Parameters, 404)
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type GET_fsharp_strict_query(wolverineHttpOptions: Wolverine.Http.WolverineHttpOptions) =
+    inherit Wolverine.Http.HttpHandler(wolverineHttpOptions)
+    let _wolverineHttpOptions = wolverineHttpOptions
+
+    override this.Handle(httpContext: Microsoft.AspNetCore.Http.HttpContext) : System.Threading.Tasks.Task =
+        task {
+            if not (isNull (Wolverine.Http.HttpHandler.RequestActivity(httpContext))) then (Wolverine.Http.HttpHandler.RequestActivity(httpContext)).SetTag("handler.type", "Wolverine.Http.FSharpContracts.StrictScalarEndpoints").SetTag("http.route", "/fsharp/strict/query").SetTag("http.request.method", "GET") |> ignore
+
+            // Tenant Id detection
+            // 1. Tenant Id is request header 'x-tenant-id'
+            let! tenantId = this.TryDetectTenantId(httpContext)
+            // Binding QueryString values to the argument marked with [FromQuery]
+            let strictThingQuery : Wolverine.Http.FSharpContracts.StrictThingQuery = Wolverine.Http.FSharpContracts.StrictThingQuery()
+            let Page_rawValue = httpContext.Request.Query.["Page"].ToString()
+            let Page_parsed = System.Int32.TryParse(Page_rawValue, System.Globalization.CultureInfo.InvariantCulture)
+            if not (fst Page_parsed) && not (System.String.IsNullOrEmpty(Page_rawValue)) then
+                do! Wolverine.Http.HttpHandler.WriteQueryValueParsingProblem(httpContext, "Page", Page_rawValue, "int")
+            else
+                if fst Page_parsed then strictThingQuery.Page <- snd Page_parsed
+                let Color_rawValue = httpContext.Request.Query.["Color"].ToString()
+                let Color_parsed = System.Enum.TryParse<Wolverine.Http.FSharpContracts.ThingColor>(Color_rawValue, true)
+                if not (fst Color_parsed) && not (System.String.IsNullOrEmpty(Color_rawValue)) then
+                    do! Wolverine.Http.HttpHandler.WriteQueryValueParsingProblem(httpContext, "Color", Color_rawValue, "Wolverine.Http.FSharpContracts.ThingColor")
+                else
+                    if fst Color_parsed then strictThingQuery.Color <- System.Nullable<Wolverine.Http.FSharpContracts.ThingColor>(snd Color_parsed)
+                    let strictScalarEndpoints = Wolverine.Http.FSharpContracts.StrictScalarEndpoints()
+                    
+                    // The actual HTTP request handler execution
+                    let result_of_Query = strictScalarEndpoints.Query(strictThingQuery)
+
+                    do! Wolverine.Http.HttpHandler.WriteString(httpContext, result_of_Query, 404)
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
 type GET_fsharp_names_query(wolverineHttpOptions: Wolverine.Http.WolverineHttpOptions) =
     inherit Wolverine.Http.HttpHandler(wolverineHttpOptions)
     let _wolverineHttpOptions = wolverineHttpOptions
@@ -999,7 +1191,8 @@ type GET_fsharp_names_keyword(wolverineHttpOptions: Wolverine.Http.WolverineHttp
             let! tenantId = this.TryDetectTenantId(httpContext)
             let let_ = httpContext.Request.Query.["let"].ToString()
             let kind_rawValue = httpContext.Request.Query.["type"].ToString()
-            let kind = match System.Int32.TryParse(kind_rawValue, System.Globalization.CultureInfo.InvariantCulture) with | true, v -> v | _ -> Unchecked.defaultof<int>
+            let kind_parsed = System.Int32.TryParse(kind_rawValue, System.Globalization.CultureInfo.InvariantCulture)
+            let kind = if fst kind_parsed then snd kind_parsed else Unchecked.defaultof<int>
             let bindingNameEndpoints = Wolverine.Http.FSharpContracts.BindingNameEndpoints()
             
             // The actual HTTP request handler execution
@@ -1204,5 +1397,5 @@ type POST_fsharp_status(wolverineHttpOptions: Wolverine.Http.WolverineHttpOption
 type GeneratedHttpEndpointRegistry() =
     inherit Wolverine.Http.HttpEndpointRegistry()
     override this.EndpointTypes() : System.Type[] =
-        [| "Wolverine.Http.FSharpContracts.AuthedEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.BindingNameEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.IResultMiddlewareEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.ProblemDetailsEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.QueryCollectionEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.RequirementResultEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.RoutePatternEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.SimpleValidationEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.StatusCodeEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.StrictQueryCollectionEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.ThingEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null" |] |> Array.choose (fun n -> System.Type.GetType(n) |> Option.ofObj)
+        [| "Wolverine.Http.FSharpContracts.AuthedEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.BindingNameEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.IResultMiddlewareEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.ProblemDetailsEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.QueryCollectionEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.RequirementResultEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.RoutePatternEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.SimpleValidationEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.StatusCodeEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.StrictQueryCollectionEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.StrictScalarEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.ThingEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null" |] |> Array.choose (fun n -> System.Type.GetType(n) |> Option.ofObj)
 
