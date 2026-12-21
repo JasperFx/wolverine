@@ -1095,23 +1095,43 @@ public class DurabilitySettings : IDescribeMyself
     private int? _outboxRecoveryMaxPagesPerPass;
 
     /// <summary>
-    ///     GH-6779. The most pages one pass of inbox recovery claims for a listener. For a listener that may run on any
-    ///     node, a page is <see cref="RecoveryBatchSize" /> incoming envelopes; for a listener that only runs on one node
-    ///     (<c>ListenerScope.Exclusive</c> or <c>PinnedToLeader</c>), a page is one sweep of as many as the listener has
-    ///     room for. A pass keeps taking pages while each one comes back full and the listener has room, waiting within
-    ///     <see cref="ScheduledJobPollingTime" /> for a full listener to work its queue down to
-    ///     <see cref="Wolverine.Transports.BufferingLimits.Restart" />.
+    ///     GH-6779. The most pages one pass of inbox recovery claims for a listener, or null for no page limit. For a
+    ///     listener that may run on any node, a page is <see cref="RecoveryBatchSize" /> incoming envelopes; for a listener
+    ///     that only runs on one node (<c>ListenerScope.Exclusive</c> or <c>PinnedToLeader</c>), a page is one sweep of as
+    ///     many as the listener has room for. A pass keeps taking pages while each one comes back full and the listener
+    ///     has room, waiting within <see cref="ScheduledJobPollingTime" /> for a full listener to work its queue down to
+    ///     <see cref="Wolverine.Transports.BufferingLimits.Restart" />. The relational stores also stop at the count of
+    ///     waiting envelopes their recovery poll saw.
     ///
-    ///     <para>Default is 100. 1 is one page per pass, which <see cref="WolverineOptions.RestoreV6Defaults" /> puts
-    ///     back. A value set explicitly always wins.</para>
+    ///     <para>Default is 1,000. <see cref="WolverineOptions.RestoreV6Defaults" /> puts back 6.x's behaviour, which
+    ///     differed by store: the relational stores (and Marten, Polecat, Fisher and EF Core) and listeners that only run
+    ///     on one node had no page limit, so this reads null; RavenDB and CosmosDB took one page per pass, and still do
+    ///     under <see cref="WolverineOptions.RestoreV6Defaults" />. A value set explicitly, null included, always wins, for
+    ///     every store.</para>
     /// </summary>
-    public int InboxRecoveryMaxPagesPerPass
+    public int? InboxRecoveryMaxPagesPerPass
     {
-        get => _inboxRecoveryMaxPagesPerPass ?? (V6DefaultsRestored ? 1 : 100);
-        set => _inboxRecoveryMaxPagesPerPass = value;
+        get => _inboxRecoveryMaxPagesPerPassIsSet
+            ? _inboxRecoveryMaxPagesPerPass
+            : V6DefaultsRestored ? null : 1000;
+        set
+        {
+            _inboxRecoveryMaxPagesPerPass = value;
+            _inboxRecoveryMaxPagesPerPassIsSet = true;
+        }
     }
 
+    /// <summary>
+    ///     GH-6779. The inbox page cap for RavenDB and CosmosDB, which took one page per pass in 6.x:
+    ///     <see cref="InboxRecoveryMaxPagesPerPass" />, except that <see cref="WolverineOptions.RestoreV6Defaults" /> makes
+    ///     it 1 rather than no limit
+    /// </summary>
+    internal int? DocumentStoreInboxRecoveryMaxPagesPerPass => _inboxRecoveryMaxPagesPerPassIsSet
+        ? _inboxRecoveryMaxPagesPerPass
+        : V6DefaultsRestored ? 1 : 1000;
+
     private int? _inboxRecoveryMaxPagesPerPass;
+    private bool _inboxRecoveryMaxPagesPerPassIsSet;
 
     /// <summary>
     ///     GH-6779. How many envelopes a sending agent may hold in memory (waiting, batching or being sent, see
@@ -1865,7 +1885,8 @@ public class DurabilitySettings : IDescribeMyself
         desc.AddValue(nameof(ScheduledJobMaxBatchesPerPoll), ScheduledJobMaxBatchesPerPoll);
         desc.AddValue(nameof(OutboxRecoveryMaxPagesPerPass), OutboxRecoveryMaxPagesPerPass);
         desc.AddValue(nameof(OutboxRecoveryMaxInFlight), OutboxRecoveryMaxInFlight);
-        desc.AddValue(nameof(InboxRecoveryMaxPagesPerPass), InboxRecoveryMaxPagesPerPass);
+        desc.AddValue(nameof(InboxRecoveryMaxPagesPerPass),
+            InboxRecoveryMaxPagesPerPass?.ToString() ?? "no limit");
         desc.AddValue(nameof(HealthCheckPollingTime), HealthCheckPollingTime);
         desc.AddValue(nameof(TransientFailureRestartMaxBackoff), TransientFailureRestartMaxBackoff);
         desc.AddValue(nameof(StaleNodeTimeout), StaleNodeTimeout);

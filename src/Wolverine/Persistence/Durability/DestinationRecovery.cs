@@ -58,16 +58,21 @@ internal static class DestinationRecovery
     /// <see cref="DurabilitySettings.ScheduledJobPollingTime" /> in all, for the listener to work its queue down to its
     /// <see cref="BufferingLimits.Restart" /> and then goes on, instead of stopping and leaving the rest for the next
     /// recovery poll. With handlers slower than the claim loop that held recovery near one buffer's worth per poll. A
-    /// pass takes at most <see cref="DurabilitySettings.InboxRecoveryMaxPagesPerPass" /> pages.
+    /// pass takes at most <paramref name="maxPages"/> pages.
     /// </remarks>
     /// <param name="maxCount">
     /// How many envelopes the recovery poll counted for this destination, which bounds the pass. Null for a store whose
     /// poll does not count them (RavenDB, CosmosDB): the pass then goes on until a page comes back short, or another
     /// stop condition of the drain
     /// </param>
+    /// <param name="maxPages">
+    /// The most pages the pass takes, or null for no page limit: <see cref="DurabilitySettings.InboxRecoveryMaxPagesPerPass"/>
+    /// for the relational stores, <see cref="DurabilitySettings.DocumentStoreInboxRecoveryMaxPagesPerPass"/> for RavenDB
+    /// and CosmosDB
+    /// </param>
     /// <param name="pageSizeFor">The size of the next page, given how many envelopes are left to recover</param>
     public static async Task<RecoveryDrainResult> RecoverIncomingAsync(IMessageStore store, Uri destination,
-        IListenerCircuit circuit, int? maxCount, Func<int, int> pageSizeFor, DurabilitySettings settings,
+        IListenerCircuit circuit, int? maxCount, int? maxPages, Func<int, int> pageSizeFor, DurabilitySettings settings,
         ILogger logger, RecoveryLanes? lanes, CancellationToken token)
     {
         var remaining = maxCount;
@@ -113,7 +118,7 @@ internal static class DestinationRecovery
                 if (remaining.HasValue) remaining -= pageSize;
 
                 return new RecoveryPage(pageSize, loaded);
-            }, settings.InboxRecoveryMaxPagesPerPass, settings.ScheduledJobPollingTime, room.Check, token)
+            }, maxPages, settings.ScheduledJobPollingTime, room.Check, token)
             .ConfigureAwait(false);
 
         if (result.StoppedBy is RecoveryDrainStop.NoRoom or RecoveryDrainStop.Closed ||

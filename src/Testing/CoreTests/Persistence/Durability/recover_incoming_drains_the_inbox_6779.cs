@@ -63,7 +63,7 @@ public class recover_incoming_drains_the_inbox_6779
     private Task<RecoveryDrainResult> recoverAsync(int count)
     {
         return DestinationRecovery.RecoverIncomingAsync(theStore, theDestination, theListener, count,
-            remaining => RecoverIncomingMessagesCommand.PageSizeFor(theListener, remaining, theSettings), theSettings,
+            theSettings.InboxRecoveryMaxPagesPerPass, remaining => RecoverIncomingMessagesCommand.PageSizeFor(theListener, remaining, theSettings), theSettings,
             NullLogger.Instance, null, TestContext.Current.CancellationToken);
     }
 
@@ -109,17 +109,68 @@ public class recover_incoming_drains_the_inbox_6779
     }
 
     [Fact]
-    public async Task restoring_the_6x_defaults_brings_back_one_page_per_pass()
+    public async Task with_the_6x_defaults_a_relational_pass_has_no_page_limit_and_stops_on_a_short_page()
+    {
+        // 6.x relational inbox recovery took page after page while the listener had room, up to the poll's count
+        store(57);
+        theListener.HandlesEverythingAtOnce = true;
+        theSettings.V6DefaultsRestored = true;
+        theSettings.InboxRecoveryMaxPagesPerPass.ShouldBeNull();
+
+        var result = await recoverAsync(100);
+
+        result.ShouldBe(new RecoveryDrainResult(6, 57, RecoveryDrainStop.ShortPage));
+        theListener.Received.Count.ShouldBe(57);
+    }
+
+    [Fact]
+    public async Task with_the_6x_defaults_a_relational_pass_still_stops_when_the_listener_has_no_room()
+    {
+        store(100);
+        theSettings.V6DefaultsRestored = true;
+
+        var result = await recoverAsync(100);
+
+        // Past one page, filling the listener to its maximum of 30, then nothing more for the polling time
+        result.Pages.ShouldBeGreaterThan(1);
+        result.StoppedBy.ShouldBe(RecoveryDrainStop.NoRoom);
+        theListener.Received.Count.ShouldBe(30);
+    }
+
+    [Fact]
+    public async Task with_the_6x_defaults_ravendb_and_cosmosdb_take_one_page_per_pass()
     {
         store(57);
         theListener.HandlesEverythingAtOnce = true;
         theSettings.V6DefaultsRestored = true;
-        theSettings.InboxRecoveryMaxPagesPerPass.ShouldBe(1);
+        theSettings.DocumentStoreInboxRecoveryMaxPagesPerPass.ShouldBe(1);
 
-        var result = await recoverAsync(57);
+        var result = await DestinationRecovery.RecoverIncomingAsync(theStore, theDestination, theListener, null,
+            theSettings.DocumentStoreInboxRecoveryMaxPagesPerPass,
+            remaining => RecoverIncomingMessagesCommand.PageSizeFor(theListener, remaining, theSettings), theSettings,
+            NullLogger.Instance, null, TestContext.Current.CancellationToken);
 
         result.StoppedBy.ShouldBe(RecoveryDrainStop.PageCap);
         theListener.Received.Count.ShouldBe(PageSize);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(3)]
+    public void an_explicit_inbox_page_cap_wins_for_every_store_over_the_6x_defaults(int? explicitCap)
+    {
+        theSettings.V6DefaultsRestored = true;
+        theSettings.InboxRecoveryMaxPagesPerPass = explicitCap;
+
+        theSettings.InboxRecoveryMaxPagesPerPass.ShouldBe(explicitCap);
+        theSettings.DocumentStoreInboxRecoveryMaxPagesPerPass.ShouldBe(explicitCap);
+    }
+
+    [Fact]
+    public void the_inbox_page_cap_is_1000_by_default_for_every_store()
+    {
+        theSettings.InboxRecoveryMaxPagesPerPass.ShouldBe(1000);
+        theSettings.DocumentStoreInboxRecoveryMaxPagesPerPass.ShouldBe(1000);
     }
 
     [Fact]
@@ -130,7 +181,7 @@ public class recover_incoming_drains_the_inbox_6779
         theListener.HandlesEverythingAtOnce = true;
 
         var result = await DestinationRecovery.RecoverIncomingAsync(theStore, theDestination, theListener, null,
-            remaining => RecoverIncomingMessagesCommand.PageSizeFor(theListener, remaining, theSettings), theSettings,
+            theSettings.DocumentStoreInboxRecoveryMaxPagesPerPass, remaining => RecoverIncomingMessagesCommand.PageSizeFor(theListener, remaining, theSettings), theSettings,
             NullLogger.Instance, null, TestContext.Current.CancellationToken);
 
         result.ShouldBe(new RecoveryDrainResult(6, 57, RecoveryDrainStop.ShortPage));
@@ -228,7 +279,7 @@ public class recover_incoming_drains_the_inbox_6779
         });
 
         var result = await DestinationRecovery.RecoverIncomingAsync(theStore, theDestination, exclusive, 10,
-            remaining => RecoverIncomingMessagesCommand.PageSizeFor(exclusive, remaining, theSettings), theSettings,
+            theSettings.InboxRecoveryMaxPagesPerPass, remaining => RecoverIncomingMessagesCommand.PageSizeFor(exclusive, remaining, theSettings), theSettings,
             NullLogger.Instance, null, TestContext.Current.CancellationToken);
 
         result.StoppedBy.ShouldBe(RecoveryDrainStop.Closed);

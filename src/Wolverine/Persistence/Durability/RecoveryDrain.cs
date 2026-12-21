@@ -106,12 +106,12 @@ internal static class RecoveryDrain
     ///     Drain pages until one of the stop conditions above, waiting for room within <paramref name="budget" />
     /// </summary>
     /// <param name="takePage">Claim and hand over one page</param>
-    /// <param name="maxPages">The most pages one drain takes; anything below 1 is 1</param>
+    /// <param name="maxPages">The most pages one drain takes; anything below 1 is 1, and null is no page limit</param>
     /// <param name="budget">How long the drain may run, including any time spent waiting for room</param>
     /// <param name="hasRoom">Whether another page may be claimed right now</param>
     /// <param name="token">Cancellation</param>
     public static Task<RecoveryDrainResult> RunAsync(Func<CancellationToken, Task<RecoveryPage>> takePage,
-        int maxPages, TimeSpan budget, Func<RecoveryRoom> hasRoom, CancellationToken token)
+        int? maxPages, TimeSpan budget, Func<RecoveryRoom> hasRoom, CancellationToken token)
     {
         return RunAsync(takePage, maxPages, budget, hasRoom, true, TimeProvider.System, null, token);
     }
@@ -122,10 +122,10 @@ internal static class RecoveryDrain
     /// <param name="time">The clock the budget is measured on</param>
     /// <param name="delay">How to wait between room checks. Task.Delay on <paramref name="time" /> by default; tests replace it</param>
     internal static async Task<RecoveryDrainResult> RunAsync(Func<CancellationToken, Task<RecoveryPage>> takePage,
-        int maxPages, TimeSpan budget, Func<RecoveryRoom> hasRoom, bool waitForRoom, TimeProvider time,
+        int? maxPages, TimeSpan budget, Func<RecoveryRoom> hasRoom, bool waitForRoom, TimeProvider time,
         Func<TimeSpan, CancellationToken, Task>? delay, CancellationToken token)
     {
-        maxPages = Math.Max(1, maxPages);
+        if (maxPages.HasValue) maxPages = Math.Max(1, maxPages.Value);
         delay ??= (wait, t) => Task.Delay(wait, time, t);
 
         var started = time.GetTimestamp();
@@ -166,7 +166,7 @@ internal static class RecoveryDrain
 
             if (page.Halted) return stop(RecoveryDrainStop.Halted);
             if (!page.IsFull) return stop(RecoveryDrainStop.ShortPage);
-            if (pages >= maxPages) return stop(RecoveryDrainStop.PageCap);
+            if (maxPages.HasValue && pages >= maxPages.Value) return stop(RecoveryDrainStop.PageCap);
             if (time.GetElapsedTime(started) >= budget) return stop(RecoveryDrainStop.Budget);
         }
     }

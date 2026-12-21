@@ -537,9 +537,9 @@ before it is handed over, so two nodes never send or run the same message. A pas
 comes back full, and stops at the first of these:
 
 * A page comes back short, so nothing is left
-* It has taken `opts.Durability.OutboxRecoveryMaxPagesPerPass` pages for an outbox destination, or
-  `opts.Durability.InboxRecoveryMaxPagesPerPass` pages for a listener (default: 100 each). For a listener that only runs
-  on one node, a page is one sweep of as many messages as the listener has room for
+* It has taken `opts.Durability.OutboxRecoveryMaxPagesPerPass` pages for an outbox destination (default: 100), or
+  `opts.Durability.InboxRecoveryMaxPagesPerPass` pages for a listener (default: 1,000; null for no limit). For a listener
+  that only runs on one node, a page is one sweep of as many messages as the listener has room for
 * Inbox only: it has recovered as many messages as the recovery poll counted for that listener
 * It has run for `ScheduledJobPollingTime`. That one setting is the time budget of the scheduled job poll, of each
   outbox recovery pass, and of each inbox recovery pass
@@ -580,12 +580,16 @@ using var host = await Host.CreateDefaultBuilder()
         // memory before outbox recovery waits for it to send some of them
         opts.Durability.OutboxRecoveryMaxInFlight = 5000;
 
-        // The default is 100 pages per pass for each listener's inbox recovery
-        opts.Durability.InboxRecoveryMaxPagesPerPass = 20;
+        // The default is 1,000 pages per pass for each listener's inbox
+        // recovery. null takes away the page limit altogether
+        opts.Durability.InboxRecoveryMaxPagesPerPass = 200;
     }).StartAsync();
 ```
 
-Calling `opts.RestoreV6Defaults()` brings back one page per pass, for the outbox and the inbox alike. This applies to every message store:
+Calling `opts.RestoreV6Defaults()` brings back what 6.x did. The outbox goes back to one page per pass. The inbox gets no
+page limit on the relational stores (PostgreSQL, SQL Server, MySQL, Oracle, SQLite, and Marten, Polecat, Fisher and EF
+Core on top of them) or for listeners that only run on one node, and one page per pass on RavenDB and CosmosDB. A value
+you set yourself applies to every store. This applies to every message store:
 PostgreSQL, SQL Server, MySQL, Oracle, SQLite, Marten, Polecat, Fisher, EF Core, RavenDB and CosmosDB, and to the inbox
 recovery of listeners that only run on one node (`ListenerScope.Exclusive` and `PinnedToLeader`).
 
