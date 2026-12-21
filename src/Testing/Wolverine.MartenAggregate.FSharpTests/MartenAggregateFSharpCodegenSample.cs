@@ -46,7 +46,15 @@ public static class MartenAggregateFSharpCodegenSample
         typeof(AuditLedgerAndCounter),
 
         // GH-6411: an aggregate load beside an [All] read
-        typeof(DepositBesideEveryLedger)
+        typeof(DepositBesideEveryLedger),
+
+        // GH-6842: an F# event-sourced saga, started, moved along and completed
+        typeof(RequestReturn),
+        typeof(ReceiveReturnedItems),
+        typeof(CloseReturn),
+
+        // The undo reply chain every compensating saga gets, which an F# application pre-generates too
+        typeof(Wolverine.Persistence.Sagas.UndoReply<ReturnRequest>)
     ];
 
     public static string GenerateCode()
@@ -66,6 +74,9 @@ public static class MartenAggregateFSharpCodegenSample
                         {
                             m.Connection(ConnectionString);
                             m.Projections.Add(new LedgerProjection(), ProjectionLifecycle.Inline);
+
+                            // GH-6842: the F# saga's own Evolve projection replaces Wolverine's snapshot of it
+                            m.Projections.Add(new ReturnRequestProjection(), ProjectionLifecycle.Inline);
                         })
                         .IntegrateWithWolverine();
 
@@ -74,6 +85,7 @@ public static class MartenAggregateFSharpCodegenSample
                     opts.Discovery.DisableConventionalDiscovery();
                     opts.Discovery.IncludeType<IncrementHandler>();
                     opts.Discovery.IncludeType<LedgerHandler>();
+                    opts.Discovery.IncludeType<ReturnRequest>();
 
                     // GH-5401: read-your-writes on the aggregate handler
                     opts.Policies.Add(new WaitForTheCounterProjection());

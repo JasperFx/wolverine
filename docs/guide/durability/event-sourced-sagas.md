@@ -260,6 +260,66 @@ See [Build Diagnostics](https://shared-libs.jasperfx.net/codegen/diagnostics) in
 `JFXEVT` diagnostics the generator reports at build time.
 :::
 
+## Writing the saga in F# <Badge type="tip" text="7.3" />
+
+The source generator that dispatches `Apply` methods, and runs the inherited ones before your `Evolve`, only reads C#.
+An F# saga is folded by a projection instead: register a `SingleStreamProjection` that overrides `Evolve`, and your
+registration replaces Wolverine's own snapshot of the saga (see [Snapshots](#snapshots)). The override applies every
+event, Wolverine's own included, so hand each event to `ApplyWolverineEvent` first. It applies `SagaCompleted`,
+`Archived` and the compensation, timeout and child saga events to the base type, and returns `false` for any other
+event:
+
+<!-- snippet: sample_fsharp_event_sourced_saga -->
+<a id='snippet-sample_fsharp_event_sourced_saga'></a>
+```fs
+type ReturnRequest() =
+    inherit EventSourcedSaga()
+    member val Id = Guid.Empty with get, set
+    member val Amount = 0m with get, set
+    member val ItemsReceived = false with get, set
+
+    static member Start(request: RequestReturn) : ReturnRequested = { Amount = request.Amount }
+
+    member this.Handle(received: ReceiveReturnedItems) : ReturnedItemsReceived = { At = DateTimeOffset.UtcNow }
+
+    member this.Handle(close: CloseReturn) : unit = this.MarkCompleted()
+
+type ReturnRequestProjection() =
+    inherit SingleStreamProjection<ReturnRequest, Guid>()
+
+    override this.Evolve(snapshot: ReturnRequest, id: Guid, e: IEvent) : ReturnRequest =
+        let saga = if isNull (box snapshot) then ReturnRequest(Id = id) else snapshot
+
+        // Wolverine's own events first; false for any event of the application's
+        if not (saga.ApplyWolverineEvent e) then
+            match e.Data with
+            | :? ReturnRequested as requested -> saga.Amount <- requested.Amount
+            | :? ReturnedItemsReceived -> saga.ItemsReceived <- true
+            | _ -> ()
+
+        saga
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineMartenAggregateFSharpSample/Sagas.fs#L19-L46' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_event_sourced_saga' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+It needs JasperFx.Events 3.34.0 or later, which Wolverine 7.3 brings: earlier versions refuse a projection that
+overrides `Evolve` when the aggregate's base type declares `Apply` methods
+([jasperfx#1463](https://github.com/JasperFx/jasperfx/pull/1463)). The F# Marten aggregate sample
+(`src/Samples/WolverineMartenAggregateFSharpSample`) runs this saga, and its compile gate renders the saga's handlers as
+F#.
+
+Register the projection `Inline` (or `Live`) when you configure the store:
+
+```fsharp
+opts.Services.AddMarten(fun (m: StoreOptions) ->
+    m.Connection(connectionString)
+    m.Projections.Add<ReturnRequestProjection>(ProjectionLifecycle.Inline))
+    .IntegrateWithWolverine() |> ignore
+```
+
+A C# saga never needs `ApplyWolverineEvent`: its `Apply` methods or its own `Evolve` method are dispatched by the source
+generator, which applies Wolverine's events for you.
+
 ## Snapshots
 
 Wolverine registers each event-sourced saga as an Inline snapshot in the store the saga type belongs to. If you
@@ -377,4 +437,5 @@ for event-sourced sagas include `ThenTheSagaIsCompleted`, `ThenTheSagaSnapshot`,
 * `IdNotProvided` methods are not supported on an event-sourced saga yet.
 * No Dynamic Consistency Boundary (`[DcbModel]`, or `[BoundaryModel]`) in an event-sourced saga's handlers: a saga's
   consistency boundary is its own stream. Send a command to a `[DcbModel]` handler instead.
-* F# code generation does not support event-sourced sagas yet.
+* An F# event-sourced saga is folded by an `Evolve` projection rather than `Apply` methods (see
+  [Writing the saga in F#](#writing-the-saga-in-f)).

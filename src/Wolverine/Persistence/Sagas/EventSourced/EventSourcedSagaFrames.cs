@@ -64,8 +64,33 @@ internal class EventSourcedSagaGuardFrame : Frame
         Next?.GenerateCode(method, writer);
     }
 
+    /// <summary>
+    ///     GH-6842. The F# form. Each branch ends on <c>()</c>, so a branch with no frames, or one ending on a
+    ///     <c>let!</c>, is still a unit expression.
+    /// </summary>
     public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
-        => throw new NotSupportedException("Event-sourced sagas are not supported in F# generated code yet (GH-5415).");
+    {
+        writer.WriteComment("The event-sourced saga is the aggregate of its own stream");
+        writer.Write($"let {Saga.FSharpUsage} = {_stream.FSharpUsage}.{nameof(IEventStream<string>.Aggregate)}");
+
+        writer.Write($"BLOCK:if isNull (box {Saga.FSharpUsage}) then");
+        foreach (var frame in _nullPath) frame.GenerateFSharpCode(method, writer);
+        writer.Write("()");
+        writer.FinishBlock();
+
+        writer.WriteComment("A completed saga keeps its stream, and is treated like one that no longer exists");
+        writer.Write($"BLOCK:elif {Saga.FSharpUsage}.{nameof(global::Wolverine.Saga.IsCompleted)}() then");
+        foreach (var frame in _completedPath) frame.GenerateFSharpCode(method, writer);
+        writer.Write("()");
+        writer.FinishBlock();
+
+        writer.Write("BLOCK:else");
+        foreach (var frame in _existsPath) frame.GenerateFSharpCode(method, writer);
+        writer.Write("()");
+        writer.FinishBlock();
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
 
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
@@ -87,18 +112,8 @@ internal class EventSourcedSagaGuardFrame : Frame
 }
 
 /// <summary>After the saga's methods ran: <see cref="EventSourcedSagaSupport.AfterHandling{TSaga}" /></summary>
-[FSharpEmit(Skip = true, Reason = UnsupportedInFSharp)]
 internal class AfterEventSourcedSagaHandlingFrame : SyncFrame
 {
-    /// <summary>
-    /// Why the event-sourced saga frames have no F# emitter: event-sourced sagas are not supported in F# generated
-    /// code in 7.0 (a documented limitation), and <see cref="EventSourcedSagaGuardFrame" /> refuses F# before any of
-    /// these frames could be reached
-    /// </summary>
-    internal const string UnsupportedInFSharp =
-        "Event-sourced sagas are not supported in F# generated code yet (GH-5415, documented limitation); " +
-        "EventSourcedSagaGuardFrame refuses F# first, so this frame is unreachable from F#.";
-
     private readonly Variable _stream;
     private readonly Variable _saga;
     private readonly bool _archiveWhenCompleted;
@@ -119,10 +134,18 @@ internal class AfterEventSourcedSagaHandlingFrame : SyncFrame
             $"{typeof(EventSourcedSagaSupport).FullNameInCode()}.{nameof(EventSourcedSagaSupport.AfterHandling)}({_stream.Usage}, {_saga.Usage}, {(_archiveWhenCompleted ? "true" : "false")});");
         Next?.GenerateCode(method, writer);
     }
+
+    // GH-6842
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment("A saga completed with MarkCompleted() gets a SagaCompleted event");
+        writer.Write(
+            $"{typeof(EventSourcedSagaSupport).FSharpName()}.{nameof(EventSourcedSagaSupport.AfterHandling)}({_stream.FSharpUsage}, {_saga.FSharpUsage}, {(_archiveWhenCompleted ? "true" : "false")})");
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }
 
 /// <summary>A message that only starts the saga, for a saga that already exists</summary>
-[FSharpEmit(Skip = true, Reason = AfterEventSourcedSagaHandlingFrame.UnsupportedInFSharp)]
 internal class RefuseStartOfExistingSagaFrame : SyncFrame
 {
     private readonly Type _sagaType;
@@ -141,13 +164,20 @@ internal class RefuseStartOfExistingSagaFrame : SyncFrame
             $"throw {typeof(EventSourcedSagaSupport).FullNameInCode()}.{nameof(EventSourcedSagaSupport.StartOfExistingSaga)}(typeof({_sagaType.FullNameInCode()}), {_sagaId.Usage});");
         Next?.GenerateCode(method, writer);
     }
+
+    // GH-6842
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.Write(
+            $"raise ({typeof(EventSourcedSagaSupport).FSharpName()}.{nameof(EventSourcedSagaSupport.StartOfExistingSaga)}(typeof<{_sagaType.FSharpName()}>, box {_sagaId.FSharpUsage}))");
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }
 
 /// <summary>
 /// The commit of a saga's new stream: a store's refusal to start a stream another message started first is reported
 /// as the <see cref="SagaConcurrencyException" /> a duplicate saga start is
 /// </summary>
-[FSharpEmit(Skip = true, Reason = AfterEventSourcedSagaHandlingFrame.UnsupportedInFSharp)]
 internal class TranslateStreamCollisionFrame : Frame
 {
     private readonly Frame _commit;
@@ -181,10 +211,30 @@ internal class TranslateStreamCollisionFrame : Frame
         writer.FinishBlock();
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>
+    ///     GH-6842. The F# form. The guard is a pattern guard, so an exception that is no stream collision matches no
+    ///     rule and is rethrown unaltered, as C#'s exception filter leaves it.
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        var support = typeof(EventSourcedSagaSupport).FSharpName();
+        writer.Write("BLOCK:try");
+        _commit.GenerateFSharpCode(method, writer);
+
+        // The wrapped commit may end on a `let!`, which cannot be the last line of the try
+        writer.Write("()");
+        writer.FinishBlock();
+        writer.Write(
+            $"BLOCK:with streamCollision when {support}.{nameof(EventSourcedSagaSupport.IsStreamCollision)}(streamCollision) ->");
+        writer.Write(
+            $"raise ({support}.{nameof(EventSourcedSagaSupport.StreamCollision)}(typeof<{_sagaType.FSharpName()}>, box {_sagaId.FSharpUsage}, streamCollision))");
+        writer.FinishBlock();
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }
 
 /// <summary>In an event-sourced saga's <c>Fault&lt;T&gt;</c> chain, compensate the failed message onto the stream</summary>
-[FSharpEmit(Skip = true, Reason = AfterEventSourcedSagaHandlingFrame.UnsupportedInFSharp)]
 internal class CompensateEventSourcedSagaFrame : AsyncFrame
 {
     private readonly Variable _stream;
@@ -216,6 +266,17 @@ internal class CompensateEventSourcedSagaFrame : AsyncFrame
         writer.Write(
             $"await {typeof(EventSourcedSagaSupport).FullNameInCode()}.{nameof(EventSourcedSagaSupport.CompensateAsync)}<{sagaType.FullNameInCode()}, {failedType.FullNameInCode()}>({_stream.Usage}, {_fault!.Usage}, {_context!.Usage}).ConfigureAwait(false);");
         Next?.GenerateCode(method, writer);
+    }
+
+    // GH-6842
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        var sagaType = _stream.VariableType.GetGenericArguments()[0];
+        var failedType = SagaCompensations.FaultMessageType(_faultType)!;
+        writer.WriteComment("Compensate the failed message with the saga's best matching Compensate method, onto its stream");
+        writer.Write(
+            $"do! {typeof(EventSourcedSagaSupport).FSharpName()}.{nameof(EventSourcedSagaSupport.CompensateAsync)}<{sagaType.FSharpName()}, {failedType.FSharpName()}>({_stream.FSharpUsage}, {_fault!.FSharpUsage}, {_context!.FSharpUsage})");
+        Next?.GenerateFSharpCode(method, writer);
     }
 }
 

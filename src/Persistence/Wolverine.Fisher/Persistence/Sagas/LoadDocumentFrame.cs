@@ -52,7 +52,7 @@ internal class LoadDocumentFrame : AsyncFrame, Wolverine.Fisher.Codegen.IBatchab
     ///     GH-6729. Whether this load can join a batched query: Fisher's batched <c>Load&lt;T&gt;</c> takes a
     ///     <c>Guid</c>, <c>string</c>, <c>int</c> or <c>long</c>, so an id of another type (a nullable one, say) stays a
     ///     standalone <c>LoadAsync</c>, and so does an actor, whose copy in memory comes first. GH-6747: a <c>DateOnly</c>
-    ///     id stays standalone as well until the Fisher release with DateOnly identities adds a batched overload for it.
+    ///     id stays standalone as well: Fisher 2.2.0 stores DateOnly ids, but its batched query has no Load&lt;T&gt;(DateOnly).
     /// </summary>
     public bool CanBatch => !InMemoryActor && _batchableIdTypes.Contains(rawIdType);
 

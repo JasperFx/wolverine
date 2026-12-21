@@ -166,8 +166,10 @@ internal class ChildReportGuardFrame : Frame
     public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
     {
         writer.WriteLine("// GH-5669: a report for a child the parent is no longer waiting for is a duplicate");
-        writer.Write(
-            $"BLOCK:if {typeof(ChildSagaLinks).FSharpName()}.{nameof(ChildSagaLinks.Finish)}({_saga.FSharpUsage}, {_message!.Usage}) then");
+        // GH-6842: an event-sourced saga appends the link event to its stream, as the C# form does
+        writer.Write(_stream == null
+            ? $"BLOCK:if {typeof(ChildSagaLinks).FSharpName()}.{nameof(ChildSagaLinks.Finish)}({_saga.FSharpUsage}, {_message!.Usage}) then"
+            : $"BLOCK:if {typeof(ChildSagaLinks).FSharpName()}.{nameof(ChildSagaLinks.FinishEventSourced)}({_stream.FSharpUsage}, {_saga.FSharpUsage}, {_message!.Usage}) then");
         foreach (var frame in _inner) frame.GenerateFSharpCode(method, writer);
         writer.FinishBlock();
         Next?.GenerateFSharpCode(method, writer);
@@ -178,7 +180,6 @@ internal class ChildReportGuardFrame : Frame
 /// GH-6731. In an event-sourced parent or child saga's chains: one of the <see cref="ChildSagaLinks" /> methods that
 /// append Wolverine's own link events to the saga's stream, and send the reports and cancellations those links call for
 /// </summary>
-[FSharpEmit(Skip = true, Reason = Wolverine.Persistence.Sagas.AfterEventSourcedSagaHandlingFrame.UnsupportedInFSharp)]
 internal class EventSourcedSagaLinksFrame : AsyncFrame
 {
     private readonly string _method;
@@ -228,5 +229,14 @@ internal class EventSourcedSagaLinksFrame : AsyncFrame
         writer.Write(
             $"await {typeof(ChildSagaLinks).FullNameInCode()}.{_method}<{_saga.VariableType.FullNameInCode()}>({_stream.Usage}, {_saga.Usage}, {_sagaId.Usage}, {_context!.Usage}).ConfigureAwait(false);");
         Next?.GenerateCode(method, writer);
+    }
+
+    // GH-6842
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteLine($"// {_comment}");
+        writer.Write(
+            $"do! {typeof(ChildSagaLinks).FSharpName()}.{_method}<{_saga.VariableType.FSharpName()}>({_stream.FSharpUsage}, {_saga.FSharpUsage}, box {_sagaId.FSharpUsage}, {_context!.FSharpUsage})");
+        Next?.GenerateFSharpCode(method, writer);
     }
 }

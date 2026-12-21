@@ -90,6 +90,10 @@
     <PackageVersion Include="JsonSchema.Net" Version="9.7.0" />
   </ItemGroup>
   <ItemGroup>
+    <!-- JasperFx 3.34.0: an Evolve override wins over the Apply methods a base type declares (jasperfx#1463), so an F#
+         EventSourcedSaga is folded by an Evolve projection (GH-6842); the source generator infers an identity-less
+         boundary aggregate from [DcbModel]/[BoundaryModel]/[ReadDcbModel] use and registers it for
+         BoundaryAggregates.IsBoundaryAggregate (jasperfx#1462), which the scaffold and describe-event-model read (GH-6748). -->
     <!-- JasperFx 3.30.0 (jasperfx#1445, PR #1448): a DCB read declares the events it selects, .ByTag<...>(...).Of<E1, E2>(),
          on BoundaryReadDescriptor.EventTypes; the derived members DerivedEventTypes / DerivedEventTypesUnknown, which
          Wolverine fills from what the [DcbModel] model folds; the computed EventModelSliceDescriptor.BoundaryDisagreements
@@ -140,19 +144,19 @@
          of the rc.4 stores; 3.20.1 (jasperfx#1325) holds a per-identity rebuild requested before the shard's first
          commit is recorded instead of refusing it. JasperFx 3.19 (jasperfx#1307, #1308): Example Mapping (rules and questions) and .Inferred() hints on the
          event-model descriptor, GH-6047. 3.18 (jasperfx#1300) brought specification bodies, GH-6019 -->
-    <PackageVersion Include="JasperFx" Version="3.33.0" />
-    <PackageVersion Include="JasperFx.Events" Version="3.33.0" />
-    <PackageVersion Include="JasperFx.Events.SourceGenerator" Version="3.33.0" />
-    <PackageVersion Include="JasperFx.Events.InMemory" Version="3.33.0" />
+    <PackageVersion Include="JasperFx" Version="3.34.0" />
+    <PackageVersion Include="JasperFx.Events" Version="3.34.0" />
+    <PackageVersion Include="JasperFx.Events.SourceGenerator" Version="3.34.0" />
+    <PackageVersion Include="JasperFx.Events.InMemory" Version="3.34.0" />
     <!-- Opt-in (GH-6596): no WolverineFx package references it. Only the test projects that exercise saga or document
          Where / OrderBy text do, as an application that wants those filters would. -->
-    <PackageVersion Include="JasperFx.DynamicLinq" Version="3.33.0" />
+    <PackageVersion Include="JasperFx.DynamicLinq" Version="3.34.0" />
     <!-- RuntimeCompiler is on its own line (the Roslyn compiler package), not the JasperFx one:
          6.0.0 goes with JasperFx 3.0 (net10.0;net11.0, Roslyn 5.9). 5.0.1 was jasperfx#1086,
          AssemblyGenerator sharing one Roslyn MetadataReference per assembly path across
          compilations instead of re-reading every referenced PE image into native memory each time. -->
     <PackageVersion Include="JasperFx.RuntimeCompiler" Version="6.0.0" />
-    <PackageVersion Include="JasperFx.SourceGenerator" Version="3.33.0" />
+    <PackageVersion Include="JasperFx.SourceGenerator" Version="3.34.0" />
     <PackageVersion Include="Lamar.Microsoft.DependencyInjection" Version="16.0.0" />
     <!-- Marten 10.5.0 (marten#6341, with JasperFx 3.33.0 and Weasel 10.3.0): DateOnly document identities, so an
          [Entity] keyed by a {day} route value loads a document stored under a DateOnly id (GH-6747).
@@ -162,22 +166,25 @@
          event and tenant-partitioned inline projection fixes, and needs Weasel 10.2.0 (see the Weasel pins). -->
     <PackageVersion Include="Marten" Version="10.5.0" />
     <PackageVersion Include="Microsoft.Data.SqlClient" Version="7.1.2" />
-    <!-- Polecat 6.1 adds StoreOptions.ConfigureConnections() and its ConnectionConfiguration getter (polecat#1206),
+    <!-- Polecat 6.3.0 (polecat#1239): DateOnly document identities, so an [Entity] keyed by a {day} route value loads a
+         document stored under a DateOnly id (GH-6747).
+         Polecat 6.1 adds StoreOptions.ConfigureConnections() and its ConnectionConfiguration getter (polecat#1206),
          which Wolverine.Polecat hands on to the message stores it builds (GH-6474), and
          PolecatDatabase.ExistingTableForAsync() (polecat#1204), which the saga storage probe now asks instead of
          rebuilding Polecat's table naming rule. Since 6.0.0-rc.3 Polecat serves mapped natural keys and starts a new
          stream for an unknown natural key on FetchForWriting (polecat#1150), which Wolverine.Polecat reads (GH-5901). -->
-    <PackageVersion Include="Polecat" Version="6.2.0" />
-    <!-- Fisher 2.0.0-rc.3 starts a new stream for an unknown natural key on FetchForWriting (fisher#695), as Marten
+    <PackageVersion Include="Polecat" Version="6.3.0" />
+    <!-- Fisher 2.2.0 (fisher#779): DateOnly document identities, the same GH-6747 [Entity] loads as Polecat 6.3.0.
+         Fisher 2.0.0-rc.3 starts a new stream for an unknown natural key on FetchForWriting (fisher#695), as Marten
          and Polecat do, so Wolverine.Fisher no longer catches UnknownNaturalKeyException (GH-5948). -->
-    <PackageVersion Include="Fisher" Version="2.1.0" />
+    <PackageVersion Include="Fisher" Version="2.2.0" />
     <PackageVersion Include="Microsoft.Azure.Cosmos" Version="3.63.2" />
     <PackageVersion Include="Marten.AspNetCore" Version="10.5.0" />
     <!-- GH-6581: the Polecat and Fisher JSON streaming results (StreamOne<T>, StreamMany<T>, StreamAggregate<T>) as
          Wolverine.HTTP return values. Referenced by PolecatTests and FisherTests only: unlike Wolverine.Http.Marten,
          neither WolverineFx.Http.Polecat nor WolverineFx.Http.Fisher needs anything from them. -->
-    <PackageVersion Include="Polecat.AspNetCore" Version="6.2.0" />
-    <PackageVersion Include="Fisher.AspNetCore" Version="2.1.0" />
+    <PackageVersion Include="Polecat.AspNetCore" Version="6.3.0" />
+    <PackageVersion Include="Fisher.AspNetCore" Version="2.2.0" />
     <PackageVersion Include="Marten.Newtonsoft" Version="10.5.0" />
     <PackageVersion Include="MemoryPack" Version="1.21.3" />
     <PackageVersion Include="MessagePack" Version="3.1.12" />
