@@ -98,6 +98,11 @@ public sealed partial class WolverineOptions
         // 100), one batch per poll in 6.x. Nothing to assign: the getter reads Durability.V6DefaultsRestored, set above, so
         // an explicit setting still wins.
 
+        // GH-6779: outbox recovery drains a destination page after page in 7.3 (Durability.OutboxRecoveryMaxPagesPerPass, 100),
+        // one page per pass in 6.x. Nothing to assign: the getter reads Durability.V6DefaultsRestored, set above, so an
+        // explicit setting still wins. Durability.InboxRecoveryMaxPagesPerPass (100 in 7.3) does the same for inbox
+        // recovery: 1 page per pass.
+
         // Add one line here for each core default 7.x flips, a row to the 7.0 defaults
         // table in docs/guide/migration.md and an entry to restore_v6_defaults_tests.
         // Defaults owned by extension packages read V6DefaultsRestored instead.

@@ -21,26 +21,27 @@ public class RecoverOutgoingMessagesCommand : IAgentCommand
     public async Task<AgentCommands> ExecuteAsync(IWolverineRuntime runtime,
         CancellationToken cancellationToken)
     {
-        var nodeNumber = runtime.Options.Durability.AssignedNodeNumber;
+        var settings = runtime.Options.Durability;
 
         // GH-5587. Sent on this destination's own lane, in the background, so a destination that is slow to accept
         // sends holds up neither the agents queue this command runs on nor any other destination's recovery. A
-        // destination whose lane is still busy with an earlier pass is skipped, and nothing more is claimed for it
-        // until it has taken what it already has.
+        // destination whose lane is still busy with an earlier pass gets no second lane, and nothing more is claimed
+        // for it until it has taken what it already has; the busy lane goes on with this pass when it finishes. GH-6779: a pass drains the destination page after page while the
+        // sending agent has room, rather than sending one page per poll.
         var lanes = DestinationRecovery.LanesFor(runtime);
         if (lanes == null)
         {
-            await DestinationRecovery.RecoverOutgoingAsync(_store, _sendingAgent, nodeNumber, _logger, null,
+            await DestinationRecovery.DrainOutgoingAsync(_store, _sendingAgent, settings, _logger, null,
                 cancellationToken);
             return AgentCommands.Empty;
         }
 
-        var token = runtime.Options.Durability.Cancellation;
+        var token = settings.Cancellation;
         if (!lanes.TryStart(RecoveryDirection.Outgoing, _sendingAgent.Destination,
-                () => DestinationRecovery.RecoverOutgoingAsync(_store, _sendingAgent, nodeNumber, _logger, lanes, token)))
+                () => DestinationRecovery.DrainOutgoingAsync(_store, _sendingAgent, settings, _logger, lanes, token)))
         {
             _logger.LogDebug(
-                "Skipping outbox recovery for {Destination} on this pass, because it is still sending the messages recovered for it earlier",
+                "Outbox recovery for {Destination} is still running from an earlier pass, which goes on with this one when it finishes",
                 _sendingAgent.Destination);
         }
 

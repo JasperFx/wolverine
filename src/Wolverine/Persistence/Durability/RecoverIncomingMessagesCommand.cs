@@ -30,8 +30,10 @@ public class RecoverIncomingMessagesCommand : IAgentCommand
     {
         // GH-5587. The recovery runs on this destination's own lane, in the background, so a listener that is slow
         // to take what is recovered for it holds up neither the agents queue this command runs on nor any other
-        // destination's recovery. A destination whose lane is still busy with an earlier pass is skipped, and nothing
-        // more is claimed for it until it has taken what it already has.
+        // destination's recovery. A destination whose lane is still busy with an earlier pass gets no second lane, and
+        // nothing more is claimed for it until it has taken what it already has; the busy lane goes on with this pass
+        // when it finishes. GH-6779: a pass drains the listener's share
+        // page after page, waiting within the polling time for a full listener to come down to its restart limit.
         var lanes = DestinationRecovery.LanesFor(runtime);
         if (lanes == null)
         {
@@ -43,7 +45,7 @@ public class RecoverIncomingMessagesCommand : IAgentCommand
                 () => recoverAsync(lanes, _settings.Cancellation)))
         {
             _logger.LogDebug(
-                "Skipping inbox recovery for {Destination} on this pass, because it has not yet taken the messages recovered for it earlier",
+                "Inbox recovery for {Destination} is still running from an earlier pass, which goes on with this one when it finishes",
                 _count.Destination);
         }
 

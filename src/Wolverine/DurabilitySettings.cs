@@ -998,7 +998,13 @@ public class DurabilitySettings : IDescribeMyself
     public TimeSpan ScheduledJobFirstExecution { get; set; } = Random.Shared.Next(500, 5000).Milliseconds();
 
     /// <summary>
-    ///     Polling interval for executing scheduled messages
+    ///     Polling interval for executing scheduled messages, and for the recovery of persisted incoming and outgoing
+    ///     messages.
+    ///
+    ///     <para>It is also the time budget of each drain (GH-6002, GH-6779): one scheduled job poll, one pass of outbox
+    ///     recovery for a destination and one pass of inbox recovery for a listener each keep taking pages for at most
+    ///     this long, including any time spent waiting for the sending agent or the listener to have room. Raising it
+    ///     lets one pass run longer as well as making the polls less frequent.</para>
     /// </summary>
     public TimeSpan ScheduledJobPollingTime { get; set; } = 5.Seconds();
 
@@ -1020,6 +1026,57 @@ public class DurabilitySettings : IDescribeMyself
     }
 
     private int? _scheduledJobMaxBatchesPerPoll;
+
+    /// <summary>
+    ///     GH-6779. The most pages of <see cref="RecoveryBatchSize" /> outgoing envelopes one pass of outbox recovery
+    ///     claims for a destination. A pass keeps taking pages while each one comes back full, so the messages an
+    ///     interruption left in the outbox go out at the speed of the destination rather than one page every
+    ///     <see cref="ScheduledJobPollingTime" />.
+    ///
+    ///     <para>A pass also stops once it has run for <see cref="ScheduledJobPollingTime" />, when the sending agent
+    ///     latches, and while the sending agent holds <see cref="OutboxRecoveryMaxInFlight" /> envelopes or more it waits
+    ///     for room before it claims another page. Default is 100. 1 is the 6.x behaviour of one page per pass, which
+    ///     <see cref="WolverineOptions.RestoreV6Defaults" /> puts back. A value set explicitly always wins.</para>
+    /// </summary>
+    public int OutboxRecoveryMaxPagesPerPass
+    {
+        get => _outboxRecoveryMaxPagesPerPass ?? (V6DefaultsRestored ? 1 : 100);
+        set => _outboxRecoveryMaxPagesPerPass = value;
+    }
+
+    private int? _outboxRecoveryMaxPagesPerPass;
+
+    /// <summary>
+    ///     GH-6779. The most pages one pass of inbox recovery claims for a listener. For a listener that may run on any
+    ///     node, a page is <see cref="RecoveryBatchSize" /> incoming envelopes; for a listener that only runs on one node
+    ///     (<c>ListenerScope.Exclusive</c> or <c>PinnedToLeader</c>), a page is one sweep of as many as the listener has
+    ///     room for. A pass keeps taking pages while each one comes back full and the listener has room, waiting within
+    ///     <see cref="ScheduledJobPollingTime" /> for a full listener to work its queue down to
+    ///     <see cref="Wolverine.Transports.BufferingLimits.Restart" />.
+    ///
+    ///     <para>Default is 100. 1 is one page per pass, which <see cref="WolverineOptions.RestoreV6Defaults" /> puts
+    ///     back. A value set explicitly always wins.</para>
+    /// </summary>
+    public int InboxRecoveryMaxPagesPerPass
+    {
+        get => _inboxRecoveryMaxPagesPerPass ?? (V6DefaultsRestored ? 1 : 100);
+        set => _inboxRecoveryMaxPagesPerPass = value;
+    }
+
+    private int? _inboxRecoveryMaxPagesPerPass;
+
+    /// <summary>
+    ///     GH-6779. How many envelopes a sending agent may hold in memory (waiting, batching or being sent, see
+    ///     <see cref="Wolverine.Transports.Sending.ISendingQueueDepth" />) before outbox recovery stops claiming more of
+    ///     that destination's outbox and waits for it to send what it has. Recovery claims a page only while the agent
+    ///     holds fewer than this, so it never puts much more than this plus one page of <see cref="RecoveryBatchSize" />
+    ///     into a destination's memory, however far behind the destination is. Messages your own code publishes count
+    ///     against the limit too, so recovery gives way to them. Default is 1,000, the same as a listener's default
+    ///     <see cref="Wolverine.Transports.BufferingLimits" />.
+    ///
+    ///     <para>Only outbox recovery reads this. Sending your own messages is never held back by it.</para>
+    /// </summary>
+    public int OutboxRecoveryMaxInFlight { get; set; } = 1000;
 
     public int AssignedNodeNumber { get; internal set; } = Guid.NewGuid().ToString().GetDeterministicHashCode();
 
@@ -1758,6 +1815,9 @@ public class DurabilitySettings : IDescribeMyself
         desc.AddValue(nameof(MetricsCollectionSamplingInterval), MetricsCollectionSamplingInterval);
         desc.AddValue(nameof(ScheduledJobPollingTime), ScheduledJobPollingTime);
         desc.AddValue(nameof(ScheduledJobMaxBatchesPerPoll), ScheduledJobMaxBatchesPerPoll);
+        desc.AddValue(nameof(OutboxRecoveryMaxPagesPerPass), OutboxRecoveryMaxPagesPerPass);
+        desc.AddValue(nameof(OutboxRecoveryMaxInFlight), OutboxRecoveryMaxInFlight);
+        desc.AddValue(nameof(InboxRecoveryMaxPagesPerPass), InboxRecoveryMaxPagesPerPass);
         desc.AddValue(nameof(HealthCheckPollingTime), HealthCheckPollingTime);
         desc.AddValue(nameof(TransientFailureRestartMaxBackoff), TransientFailureRestartMaxBackoff);
         desc.AddValue(nameof(StaleNodeTimeout), StaleNodeTimeout);
