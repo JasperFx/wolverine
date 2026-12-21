@@ -124,10 +124,12 @@ outgoing messages and, from 7.3 on, the mark of a durable endpoint's message as 
 can't hold a lock on the placeholder while your handler runs, so two copies landing at exactly the same moment can both
 run the handler, but only one of them can commit.
 
-CosmosDB has no transaction that spans your handler at all. It creates the placeholder before your handler runs,
-which refuses a second copy right away, and from 7.3 on deletes it again when the attempt fails so the retry still
-runs. But if the process dies while your handler is running, the placeholder stays, and a redelivery of that message
-is refused. Outgoing messages and the mark as `Handled` aren't in a transaction with your handler's writes either. See
+CosmosDB has no transaction that spans your handler at all, so its `Eager` check is a claim on a lease
+(`DurabilitySettings.IdempotencyLease`, five minutes by default) that becomes the `Handled` record when your handler
+commits. A second copy that shows up while the claim is held is retried once the lease runs out instead of being run or
+thrown away, so a process that dies in the middle of your handler delays that message rather than losing it. Outgoing
+messages are written at the commit, after your handler's own writes, but they and the mark as `Handled` still aren't in
+one transaction with those writes. See
 [what commits together on RavenDB](/guide/durability/ravendb#what-commits-together) and
 [on CosmosDB](/guide/durability/cosmosdb#what-commits-together) for the details.
 

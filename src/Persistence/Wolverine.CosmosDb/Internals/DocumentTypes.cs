@@ -12,6 +12,9 @@ public static class DocumentTypes
     public const string AgentRestriction = "agent-restriction";
     public const string NodeSequence = "node-sequence";
 
+    // GH-6826: an Eager idempotency check's claim on a message while its handler runs
+    public const string IdempotencyClaim = "idempotency-claim";
+
     public const string ContainerName = "wolverine";
     public const string PartitionKeyPath = "/partitionKey";
     public const string PartitionKeyProperty = "partitionKey";

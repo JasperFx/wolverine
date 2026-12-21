@@ -14,14 +14,18 @@ public static class CosmosDbOutboxFlushing
     /// <see cref="DurabilityMode.ServerlessWithOutbox"/> the messages are sent right now and their outbox
     /// documents deleted in one batch. A failed send stays in the outbox for the next durability pass
     /// </summary>
-    public static Task FlushOutgoingMessagesAsync(MessageContext context)
+    public static async Task FlushOutgoingMessagesAsync(MessageContext context)
     {
-        // GH-6827: the unit of work reached its commit, so a later failure keeps what it wrote
-        if (context.Transaction is CosmosDbEnvelopeTransaction transaction) transaction.Committed();
+        // GH-6826: the unit of work's commit. Its outgoing and scheduled envelopes are written now, after the handler's
+        // own writes, and its Eager claim becomes the Handled record
+        if (context.Transaction is CosmosDbEnvelopeTransaction transaction)
+        {
+            await transaction.CommitAsync();
+        }
 
         // GH-5886: the flush after the chain's own commit, so it sends everything enqueued since an earlier flush.
         // Under ServerlessWithOutbox it sends inline
-        return context.FlushOutgoingMessagesFromPipelineAsync();
+        await context.FlushOutgoingMessagesFromPipelineAsync();
     }
 
     [UnconditionalSuppressMessage("Trimming", "IL2026",

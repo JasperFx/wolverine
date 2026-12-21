@@ -403,6 +403,9 @@ public sealed partial class WolverineOptions
 
         this.OnException<DuplicateIncomingEnvelopeException>().Discard();
 
+        // GH-6826: a copy that finds the message claimed under a live lease is not a duplicate yet
+        this.OnException<IdempotencyLeaseHeldException>().ContinueWith(new RetryAfterIdempotencyLeaseSource());
+
         // GH-3289: a batch handler can throw ApplyItemException to isolate poison items from a batch.
         // Throwing the exception is the opt-in; this built-in rule resolves it on every attempt.
         this.OnException<ApplyItemException>().ContinueWith(new Runtime.Batching.ApplyItemContinuationSource());

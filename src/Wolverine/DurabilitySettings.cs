@@ -753,6 +753,17 @@ public class DurabilitySettings : IDescribeMyself
     public TimeSpan KeepAfterMessageHandling { get; set; } = 5.Minutes();
 
     /// <summary>
+    ///     GH-6826. How long an <c>Eager</c> idempotency check holds its claim on a message while the handler runs, on a
+    ///     store that cannot hold a lock for that long (CosmosDB). The claim becomes the message's Handled record when the
+    ///     handler commits and is given back when it fails. A process that dies in between leaves the claim, which a copy
+    ///     of the message can take over once the lease runs out; a copy that arrives sooner is retried when the lease ends,
+    ///     not discarded. Too short, and a copy of a slow handler that is still running is let through as though the first
+    ///     had died, so the work runs twice; too long, and a message whose handler died waits that much longer. Set it
+    ///     comfortably above your slowest handler. Expiry is judged by <see cref="Clock" />. The default is five minutes.
+    /// </summary>
+    public TimeSpan IdempotencyLease { get; set; } = 5.Minutes();
+
+    /// <summary>
     ///     Polling interval for the background cleanup of expired, successfully handled incoming
     ///     envelopes (the idempotency records). This cleanup runs on its own timer in a dedicated
     ///     transaction, separate from the main recovery loop, so a slow cleanup cannot block inbox
