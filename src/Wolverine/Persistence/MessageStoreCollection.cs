@@ -746,6 +746,70 @@ public class MessageStoreCollection : IAgentFamily, IAsyncDisposable
         await EjectedNodeRelease.ReleaseAsync(others, nodeNumber, logger);
     }
 
+    /// <summary>
+    ///     GH-6863. Release this node's outbox rows (<c>owner_id = 0</c>) in every message database, or in only the
+    ///     databases given, after it found that it had been ejected while it was still alive. The inbox rows are left
+    ///     alone wherever the store can release the outbox on its own (<see cref="IReleaseOutgoingOwnership" />).
+    ///     Best-effort and in parallel; answers the databases it could not release, for the caller to retry.
+    /// </summary>
+    internal async Task<IReadOnlyList<IMessageStore>> ReleaseOutgoingOwnershipAsync(int nodeNumber,
+        IReadOnlyList<IMessageStore>? only, ILogger logger)
+    {
+        IReadOnlyList<IMessageStore> targets;
+        if (only != null)
+        {
+            targets = only;
+        }
+        else
+        {
+            try
+            {
+                targets = await FindAllAsync();
+            }
+            catch (Exception e)
+            {
+                logger.LogWarning(e,
+                    "Could not refresh the tenant database lists while releasing the outbox rows of node {NodeNumber}; releasing them in the databases already known",
+                    nodeNumber);
+                targets = _services.Enumerate().Select(x => x.Value).ToArray();
+            }
+        }
+
+        var databases = targets.Where(x => x is not NullMessageStore)
+            .Distinct(ReferenceEqualityComparer.Instance).Cast<IMessageStore>().ToArray();
+
+        var failed = new System.Collections.Concurrent.ConcurrentBag<IMessageStore>();
+        await Parallel.ForEachAsync(databases,
+            new ParallelOptions { MaxDegreeOfParallelism = EjectedNodeRelease.MaxParallelism },
+            async (database, _) =>
+            {
+                try
+                {
+                    if (database is IReleaseOutgoingOwnership outgoing)
+                    {
+                        await outgoing.ReleaseOutgoingOwnershipAsync(nodeNumber);
+                    }
+                    else
+                    {
+                        await database.Admin.ReleaseAllOwnershipAsync(nodeNumber);
+                    }
+                }
+                catch (ObjectDisposedException)
+                {
+                    // Shutting down, and the shutdown releases everything this node owns anyway
+                }
+                catch (Exception e)
+                {
+                    failed.Add(database);
+                    logger.LogWarning(e,
+                        "Could not release the outbox rows of node {NodeNumber} in message store {Store}; trying again on the next heartbeat",
+                        nodeNumber, database.Uri);
+                }
+            });
+
+        return failed.ToArray();
+    }
+
     public async Task ReleaseAllOwnershipAsync(int nodeNumber)
     {
         // Best-effort, per store. This runs during teardown — including after a FAILED or partial

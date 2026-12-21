@@ -5,7 +5,7 @@ using Wolverine.Persistence.Durability;
 
 namespace Wolverine.CosmosDb.Internals;
 
-public partial class CosmosDbMessageStore : IMessageStoreAdmin
+public partial class CosmosDbMessageStore : IMessageStoreAdmin, IReleaseOutgoingOwnership
 {
     /// <summary>
     /// GH-4509. Used to throw <c>NotSupportedException</c>, so the built-in <c>clear-handled</c> command
@@ -202,6 +202,12 @@ public partial class CosmosDbMessageStore : IMessageStoreAdmin
     {
         await ReleaseOwnershipByDocTypeAsync(DocumentTypes.Incoming, ownerId);
         await ReleaseOwnershipByDocTypeAsync(DocumentTypes.Outgoing, ownerId);
+    }
+
+    // GH-6863. The outgoing half of ReleaseAllOwnershipAsync(int), for a node that was ejected while it was still alive
+    Task IReleaseOutgoingOwnership.ReleaseOutgoingOwnershipAsync(int ownerId)
+    {
+        return ReleaseOwnershipByDocTypeAsync(DocumentTypes.Outgoing, ownerId);
     }
 
     public async Task CheckConnectivityAsync(CancellationToken token)
