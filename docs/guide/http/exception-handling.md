@@ -287,6 +287,7 @@ transactional, an endpoint calling a service that throws one. Every exception th
 
 - `DcbConcurrencyException` and `SagaConcurrencyException`, which are `ConcurrencyException`s
 - EF Core's `DbUpdateConcurrencyException`, recognized by name since Wolverine.Http does not reference EF Core
+- RavenDB's `Raven.Client.Exceptions.ConcurrencyException` and its subclasses, also recognized by name <Badge type="tip" text="7.3" />
 - an `AggregateException` made of nothing but these
 
 The ProblemDetails factory passed to `MapConcurrencyFailuresToConflict(toProblemDetails: ...)` shapes these 409s too.
