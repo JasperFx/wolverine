@@ -138,6 +138,14 @@ internal class ForEachMartenOpFrame : SyncFrame
         writer.Write($"foreach (var item_of_{_collection.Usage} in {_collection.Usage}) item_of_{_collection.Usage}.{nameof(IMartenOp.Execute)}({_session.Usage});");
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>GH-6753. A handler returning a sequence of Marten ops, in F#</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment("Apply each Marten op to the current document session");
+        writer.Write($"for item_of_{_collection.Usage} in {_collection.FSharpUsage} do item_of_{_collection.Usage}.{nameof(IMartenOp.Execute)}({_session.FSharpUsage})");
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }
 
 /// <summary>

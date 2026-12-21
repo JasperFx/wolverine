@@ -278,7 +278,10 @@ public class MiddlewarePolicy : IChainPolicy
 
             _chain = chain;
 
-            if (!middlewareType.IsStatic())
+            // GH-6753. F#'s `type Middleware = static member Before(...)` is a class with no constructor at all, not a C#
+            // static class (abstract sealed). With nothing to construct and nothing but static methods, it is used the
+            // way a static class is
+            if (!middlewareType.IsStatic() && !hasOnlyStaticMethodsAndNoConstructor(middlewareType))
             {
                 var constructors = middlewareType.GetConstructors();
                 if (constructors.Length != 1)
@@ -323,6 +326,14 @@ public class MiddlewarePolicy : IChainPolicy
         public Type MiddlewareType { get; }
         public Func<IChain, bool> Filter { get; }
 
+        private static bool hasOnlyStaticMethodsAndNoConstructor(
+            [DynamicallyAccessedMembers(MiddlewareMembers)] Type middlewareType)
+        {
+            return middlewareType.GetConstructors().Length == 0 &&
+                   middlewareType.GetMethods(BindingFlags.Public | BindingFlags.Instance)
+                       .All(x => x.DeclaringType == typeof(object));
+        }
+
         // GH-6750. Only the methods whose MiddlewareScoping matches this chain
         private static MethodInfo[] scopedTo(IChain chain, MethodInfo[] methods)
         {
@@ -334,7 +345,7 @@ public class MiddlewarePolicy : IChainPolicy
         public IEnumerable<Frame> BuildBeforeCalls(IChain chain, GenerationRules rules)
         {
             var frames = buildBefores(chain, rules).ToArray();
-            if (frames.Length != 0 && !MiddlewareType.IsStatic())
+            if (frames.Length != 0 && _constructor != null)
             {
                 var constructorFrame = new ConstructorFrame(MiddlewareType, _constructor!);
                 if (MiddlewareType.CanBeCastTo<IDisposable>() || MiddlewareType.CanBeCastTo<IAsyncDisposable>())
@@ -450,7 +461,7 @@ public class MiddlewarePolicy : IChainPolicy
         {
             var afters = buildAfters(chain).ToArray();
 
-            if (afters.Length != 0 && !MiddlewareType.IsStatic())
+            if (afters.Length != 0 && _constructor != null)
             {
                 if (chain.Middleware.OfType<ConstructorFrame>().All(x => x.Variable.VariableType != MiddlewareType))
                 {
@@ -469,7 +480,7 @@ public class MiddlewarePolicy : IChainPolicy
         {
             var afterCommits = buildAfterCommits(chain).ToArray();
 
-            if (afterCommits.Length != 0 && !MiddlewareType.IsStatic())
+            if (afterCommits.Length != 0 && _constructor != null)
             {
                 if (chain.Middleware.OfType<ConstructorFrame>().All(x => x.Variable.VariableType != MiddlewareType))
                 {

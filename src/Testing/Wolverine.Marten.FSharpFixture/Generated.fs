@@ -62,14 +62,46 @@ type RenameProductCommandHandler878548494(loggerForMessage: Microsoft.Extensions
                 (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenFSharpSample.RenameProductHandler") |> ignore
                 (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenFSharpSample.RenameProductHandler") |> ignore
             // Verify that WolverineMartenFSharpSample.Product exists
-            let! docExists4 = documentSession.CheckExistsAsync<WolverineMartenFSharpSample.Product>((context.Envelope.Message :?> WolverineMartenFSharpSample.RenameProductCommand).ProductId, cancellation)
-            if not docExists4 then
+            let! docExists2 = documentSession.CheckExistsAsync<WolverineMartenFSharpSample.Product>((context.Envelope.Message :?> WolverineMartenFSharpSample.RenameProductCommand).ProductId, cancellation)
+            if not docExists2 then
                 Microsoft.Extensions.Logging.LoggerExtensions.LogWarning((_loggerForMessage :> Microsoft.Extensions.Logging.ILogger), "Marten data requirement failure: {Message}", [| box "No Product with the specified identity exists" |])
                 raise (Wolverine.Persistence.RequiredDataMissingException("No Product with the specified identity exists"))
             
             // The actual message execution
             WolverineMartenFSharpSample.RenameProductHandler.Handle(renameProductCommand, documentSession)
 
+            
+            // Save all pending changes to this Marten session
+            do! documentSession.SaveChangesAsync(cancellation)
+
+            
+            // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
+            do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
+
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type ImportProductsHandler182857729(outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _outboxedSessionFactory = outboxedSessionFactory
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            // Building the Marten session
+            use documentSession = _outboxedSessionFactory.OpenSession(context)
+            // The actual message body
+            let importProducts = context.Envelope.Message :?> WolverineMartenFSharpSample.ImportProducts
+
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenFSharpSample.ImportProductsHandler") |> ignore
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenFSharpSample.ImportProductsHandler") |> ignore
+            
+            // The actual message execution
+            let outgoing1 = WolverineMartenFSharpSample.ImportProductsHandler.Handle(importProducts)
+
+            if not (isNull (box outgoing1)) then
+                for item_of_outgoing1 in outgoing1 do
+                    Wolverine.Marten.Persistence.Sagas.MartenStorageActionApplier.ApplyAction<WolverineMartenFSharpSample.Product>(documentSession, item_of_outgoing1)
             
             // Save all pending changes to this Marten session
             do! documentSession.SaveChangesAsync(cancellation)
@@ -343,10 +375,10 @@ type RequireProductsBesideSuppliersHandler1403440886(loggerForMessage: Microsoft
             let martenDataRequirementIEnumerable = WolverineMartenFSharpSample.RequireProductsBesideSuppliersHandler.Before(requireProductsBesideSuppliers)
             let batchedQuery = documentSession.CreateBatchQuery()
 
-            let materializedDataReqs10 = System.Collections.Generic.List<Wolverine.Marten.Requirements.IMartenDataRequirement>()
-            for dataReq10 in martenDataRequirementIEnumerable do
-                dataReq10.RegisterInBatch(batchedQuery)
-                materializedDataReqs10.Add(dataReq10)
+            let materializedDataReqs4 = System.Collections.Generic.List<Wolverine.Marten.Requirements.IMartenDataRequirement>()
+            for dataReq4 in martenDataRequirementIEnumerable do
+                dataReq4.RegisterInBatch(batchedQuery)
+                materializedDataReqs4.Add(dataReq4)
 
             let suppliers_BatchItem = batchedQuery.Query<WolverineMartenFSharpSample.Supplier>().ToList()
 
@@ -354,8 +386,8 @@ type RequireProductsBesideSuppliersHandler1403440886(loggerForMessage: Microsoft
 
 
             // Evaluate Marten data requirement(s)
-            for dataReqCheck10 in materializedDataReqs10 do
-                do! dataReqCheck10.CheckFromBatch((_loggerForMessage :> Microsoft.Extensions.Logging.ILogger))
+            for dataReqCheck4 in materializedDataReqs4 do
+                do! dataReqCheck4.CheckFromBatch((_loggerForMessage :> Microsoft.Extensions.Logging.ILogger))
             if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
                 (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenFSharpSample.RequireProductsBesideSuppliersHandler") |> ignore
                 (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenFSharpSample.RequireProductsBesideSuppliersHandler") |> ignore
@@ -449,9 +481,8 @@ type ShowProductOrFailHandler666615721(outboxedSessionFactory: Wolverine.Marten.
         }
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
-type StartShipmentHandler1178198926(timeProvider: System.TimeProvider, outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+type StartShipmentHandler1178198926(outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
     inherit Wolverine.Runtime.Handlers.MessageHandler()
-    let _timeProvider = timeProvider
     let _outboxedSessionFactory = outboxedSessionFactory
 
     override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
@@ -476,10 +507,10 @@ type StartShipmentHandler1178198926(timeProvider: System.TimeProvider, outboxedS
                 (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.id", startShipment.ShipmentSagaId.ToString()) |> ignore
                 (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.type", "WolverineMartenFSharpSample.ShipmentSaga") |> ignore
             if not (outgoing1.IsCompleted()) then
-                (outgoing1 :> Wolverine.Saga).LastModified <- _timeProvider.GetUtcNow()
+                (outgoing1 :> Wolverine.Saga).LastModified <- System.DateTimeOffset.UtcNow
                 
                 // Register the document operation with the current session
-                documentSession.Insert<WolverineMartenFSharpSample.ShipmentSaga>(outgoing1)
+                documentSession.Insert<WolverineMartenFSharpSample.ShipmentSaga>([| outgoing1 |])
             
             // Save all pending changes to this Marten session
             do! documentSession.SaveChangesAsync(cancellation)
@@ -487,9 +518,8 @@ type StartShipmentHandler1178198926(timeProvider: System.TimeProvider, outboxedS
         }
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
-type ShipShipmentHandler439051440(timeProvider: System.TimeProvider, outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+type ShipShipmentHandler439051440(outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
     inherit Wolverine.Runtime.Handlers.MessageHandler()
-    let _timeProvider = timeProvider
     let _outboxedSessionFactory = outboxedSessionFactory
 
     override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
@@ -534,7 +564,7 @@ type ShipShipmentHandler439051440(timeProvider: System.TimeProvider, outboxedSes
                     // Register the document operation with the current session
                     documentSession.Delete<WolverineMartenFSharpSample.ShipmentSaga>(shipmentSaga_sagaId)
                 else
-                    (shipmentSaga_sagaId :> Wolverine.Saga).LastModified <- _timeProvider.GetUtcNow()
+                    (shipmentSaga_sagaId :> Wolverine.Saga).LastModified <- System.DateTimeOffset.UtcNow
                     
                     // Register the document operation with the current session against the expected *final* revision
                     documentSession.UpdateRevision(shipmentSaga_sagaId, expectedSagaRevision)
@@ -545,9 +575,8 @@ type ShipShipmentHandler439051440(timeProvider: System.TimeProvider, outboxedSes
         }
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
-type AuditShipmentHandler890834557(timeProvider: System.TimeProvider, outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+type AuditShipmentHandler890834557(outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
     inherit Wolverine.Runtime.Handlers.MessageHandler()
-    let _timeProvider = timeProvider
     let _outboxedSessionFactory = outboxedSessionFactory
 
     override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
@@ -594,7 +623,7 @@ type AuditShipmentHandler890834557(timeProvider: System.TimeProvider, outboxedSe
                     // Register the document operation with the current session
                     documentSession.Delete<WolverineMartenFSharpSample.ShipmentSaga>(shipmentSaga_sagaId)
                 else
-                    (shipmentSaga_sagaId :> Wolverine.Saga).LastModified <- _timeProvider.GetUtcNow()
+                    (shipmentSaga_sagaId :> Wolverine.Saga).LastModified <- System.DateTimeOffset.UtcNow
                     
                     // Register the document operation with the current session against the expected *final* revision
                     documentSession.UpdateRevision(shipmentSaga_sagaId, expectedSagaRevision)

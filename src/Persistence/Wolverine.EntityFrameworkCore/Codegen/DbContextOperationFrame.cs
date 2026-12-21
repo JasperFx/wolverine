@@ -1,6 +1,7 @@
 using JasperFx.CodeGeneration;
 using JasperFx.CodeGeneration.Frames;
 using JasperFx.CodeGeneration.Model;
+using JasperFx.Core.Reflection;
 
 namespace Wolverine.EntityFrameworkCore.Codegen;
 
@@ -30,5 +31,17 @@ internal class DbContextOperationFrame : SyncFrame
         writer.WriteComment("Registering the Saga entity change");
         writer.Write($"{_context!.Usage}.{_methodName}({_saga.Usage});");
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>
+    ///     GH-6753. An F# saga stored through EF Core. The type argument picks Add&lt;TEntity&gt; / Remove&lt;TEntity&gt;
+    ///     over the object overloads, which F# cannot choose between, and the EntityEntry they return is discarded.
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteLine("");
+        writer.WriteComment("Registering the Saga entity change");
+        writer.Write($"{_context!.FSharpUsage}.{_methodName}<{_saga.VariableType.FSharpName()}>({_saga.FSharpUsage}) |> ignore");
+        Next?.GenerateFSharpCode(method, writer);
     }
 }

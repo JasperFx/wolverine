@@ -65,4 +65,13 @@ internal sealed class CaptureCascadingMessagesInCatch : AsyncFrame
             $"await {_context!.Usage}.{nameof(MessageContext.EnqueueCascadingAsync)}({_cascaded.Usage}).ConfigureAwait(false);");
         Next?.GenerateCode(method, writer);
     }
+
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        // GH-6753. An OnException method returning OutgoingMessages, a message, or messages
+        writer.WriteComment("Cascade the message returned from the exception handler");
+        writer.Write(
+            $"do! {_context!.FSharpUsage}.{nameof(MessageContext.EnqueueCascadingAsync)}({_cascaded.FSharpUsage})");
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }

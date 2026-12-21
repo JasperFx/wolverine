@@ -1440,6 +1440,17 @@ internal partial class EFCorePersistenceFrameProvider : IPersistenceFrameProvide
 
             Next?.GenerateCode(method, writer);
         }
+
+        /// <summary>GH-6753. The F# form of <see cref="GenerateCode" /></summary>
+        public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+        {
+            writer.WriteLine("");
+            writer.WriteComment("If the saga state changed, then increment its version to support optimistic concurrency");
+            writer.WriteLine(
+                $"if {_context!.FSharpUsage}.Entry<{_saga.VariableType.FSharpName()}>({_saga.FSharpUsage}).State = {typeof(EntityState).FullName}.Modified then {_saga.FSharpUsage}.Version <- {_saga.FSharpUsage}.Version + 1");
+
+            Next?.GenerateFSharpCode(method, writer);
+        }
     }
 
     public class WrapSagaConcurrencyException : SyncFrame
@@ -1476,6 +1487,32 @@ internal partial class EFCorePersistenceFrameProvider : IPersistenceFrameProvide
             writer.FinishBlock();
 
             Next?.GenerateCode(method, writer);
+        }
+
+        /// <summary>
+        ///     GH-6753. The F# form of <see cref="GenerateCode" />. An exception the guarded arm does not match is
+        ///     rethrown by the try/with itself.
+        /// </summary>
+        public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+        {
+            writer.Write("BLOCK:try");
+            _frame.GenerateFSharpCode(method, writer);
+
+            // The wrapped commit may end on a `let!`, which cannot be the last line of the try
+            writer.Write("()");
+            writer.FinishBlock();
+
+            writer.Write("BLOCK:with");
+            writer.WriteComment("Only intercepts concurrency error on the saga itself");
+            writer.Write(
+                $"BLOCK:| :? {typeof(DbUpdateConcurrencyException).FullNameInCode()} as error when {typeof(Enumerable).FullNameInCode()}.Any(error.Entries, fun e -> obj.ReferenceEquals(e.Entity, {_saga.FSharpUsage})) ->");
+            // The C# names the saga id variable, which a chain starting the saga does not declare in F#
+            writer.WriteLine(
+                $"raise ({typeof(SagaConcurrencyException).FSharpName()}(\"Saga of type {_saga.VariableType.FSharpName()} cannot be updated because of optimistic concurrency violations\"))");
+            writer.FinishBlock();
+            writer.FinishBlock();
+
+            Next?.GenerateFSharpCode(method, writer);
         }
 
     }

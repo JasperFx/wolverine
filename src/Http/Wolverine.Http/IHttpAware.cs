@@ -68,6 +68,15 @@ internal class ApplyHttpAware : SyncFrame
         writer.Write($"{nameof(HttpHandler.ApplyHttpAware)}({_target.Usage}, {_httpContext!.Usage});");
         Next?.GenerateCode(method, writer);
     }
+
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        // GH-6753. CreationResponse, AcceptResponse and the other IHttpAware responses. ApplyHttpAware is an inherited
+        // instance method on HttpHandler, so it needs the generated member's `this` self identifier (jasperfx#393)
+        writer.WriteComment("This response type customizes the HTTP response");
+        writer.Write($"this.{nameof(HttpHandler.ApplyHttpAware)}({_target.FSharpUsage}, {_httpContext!.FSharpUsage})");
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }
 
 public static class EndpointBuilderExtensions

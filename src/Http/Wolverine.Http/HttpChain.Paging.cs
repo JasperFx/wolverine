@@ -131,12 +131,9 @@ internal class ReadPageRequestFrame : AsyncFrame
         writer.WriteComment("GH-6281: bind the page and pageSize query string values, 400 when out of range");
         writer.Write(
             $"let! {PageRequest.FSharpUsage} = {typeof(PageRequest).FSharpName()}.{nameof(Paging.PageRequest.ReadAsync)}({_context!.FSharpUsage}, {defaultSize}, {max})");
-        writer.Write($"BLOCK:if isNull {PageRequest.FSharpUsage} then");
-        writer.Write("return ()");
-        writer.FinishBlock();
-        writer.BlankLine();
-
-        Next?.GenerateFSharpCode(method, writer);
+        // GH-6753. F# has no early return: a `return ()` inside task { } does not leave it, so the rest of the
+        // chain goes in the else branch
+        Wolverine.Configuration.FSharpEmitHelpers.WriteAbortGuard(writer, method, $"isNull {PageRequest.FSharpUsage}", Next);
     }
 }
 
