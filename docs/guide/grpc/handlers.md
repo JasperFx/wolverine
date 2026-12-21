@@ -220,6 +220,12 @@ proto-first stub or hand-written service class. Wolverine weaves it into the gen
 that one service automatically -- no registration required. See [Validate convention](#validate-convention)
 for the full rules and an example.
 
+An RPC method is never one of these hooks, whatever its name <Badge type="tip" text="7.3" />. A service whose contract
+has an RPC called `Authorize`, `Validate` or `Load` serves that RPC and nothing else: Wolverine doesn't run it in front
+of the service's other RPCs, or a second time in front of itself. That holds for proto-first stubs and hand-written
+services alike, and on a code-first service's handler classes a `[WolverineHandler]` method named like a hook is a
+handler, not a hook.
+
 ### `opts.AddMiddleware<T>()` (gRPC-scoped, all chains)
 
 For middleware that should apply across multiple gRPC services but not leak into Wolverine's

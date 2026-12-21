@@ -244,11 +244,13 @@ public class MiddlewarePolicy : IChainPolicy
         where T : ScopedMiddlewareAttribute
     {
         // MatchesScope watches out for null chain. GH-6773: another entry point of the class, such as an HTTP endpoint
-        // named Authorize, is never middleware, whatever its name
+        // named Authorize, is never middleware, whatever its name. GH-6776 / GH-6790: gRPC RPC methods, message
+        // handlers and endpoints routed only through HttpGraph.Add are entry points too. That question is asked last,
+        // so only a method that would otherwise be middleware pays for it
         return methods
             .Where(x => !x.HasAttribute<WolverineIgnoreAttribute>() && chain!.MatchesScope(x))
-            .Where(x => chain is not IHasEntryPointMethods entryPoints || !entryPoints.IsEntryPoint(x))
-            .Where(x => validNames.Contains(x.Name) || x.HasAttribute<T>());
+            .Where(x => validNames.Contains(x.Name) || x.HasAttribute<T>())
+            .Where(x => chain is not IHasEntryPointMethods entryPoints || !entryPoints.IsEntryPoint(x));
     }
 
     public class Application
@@ -359,9 +361,13 @@ public class MiddlewarePolicy : IChainPolicy
             foreach (var frame in frames) yield return frame;
         }
 
-        private IEnumerable<Frame> wrapBeforeFrame(IChain chain, MethodCall call, GenerationRules rules)
+        private IEnumerable<Frame> wrapBeforeFrame(IChain chain, MethodCall call, GenerationRules rules,
+            bool wrapWithFinals)
         {
-            var scopedFinals = scopedTo(chain, _finals);
+            // GH-6791. Only the first before method of this middleware type is wrapped: its try block holds the rest
+            // of the chain, the middleware type's other before methods included, so wrapping each one ran every
+            // Finally method once per before method
+            var scopedFinals = wrapWithFinals ? scopedTo(chain, _finals) : [];
             if (scopedFinals.Length == 0)
             {
                 yield return call;
@@ -424,6 +430,7 @@ public class MiddlewarePolicy : IChainPolicy
                 yield break;
             }
 
+            var wrapped = false;
             foreach (var before in befores)
             {
                 var call = buildCallForBefore(chain, before);
@@ -433,7 +440,8 @@ public class MiddlewarePolicy : IChainPolicy
 
                     chain.ApplyParameterMatching(call);
 
-                    foreach (var frame in wrapBeforeFrame(chain, call, rules)) yield return frame;
+                    foreach (var frame in wrapBeforeFrame(chain, call, rules, !wrapped)) yield return frame;
+                    wrapped = true;
                 }
             }
         }
