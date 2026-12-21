@@ -113,6 +113,15 @@ public abstract partial class MessageDatabase<T> : ISagaHistoryDatabase
     /// <summary>GH-5665. The paging of a history read, after its <c>order by</c></summary>
     protected virtual void writeSagaHistoryPaging(DbCommandBuilder builder, int skip, int take)
     {
+        writeSkipTake(builder, skip, take);
+    }
+
+    /// <summary>
+    ///     This provider's paging of a read, after its <c>order by</c>: the saga history and the outbox and inbox
+    ///     listings
+    /// </summary>
+    protected virtual void writeSkipTake(DbCommandBuilder builder, int skip, int take)
+    {
         builder.Append($" limit {take} offset {skip}");
     }
 

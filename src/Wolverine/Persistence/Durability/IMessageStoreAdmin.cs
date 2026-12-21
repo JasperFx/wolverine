@@ -1,5 +1,6 @@
 ﻿using JasperFx;
 using Wolverine.Logging;
+using Wolverine.Persistence.Durability.EnvelopeManagement;
 
 namespace Wolverine.Persistence.Durability;
 
@@ -33,6 +34,52 @@ public interface IMessageStoreAdmin
     /// </summary>
     Task<IReadOnlyList<StoredMessageTypeCount>?> FetchStoredMessageTypesAsync(CancellationToken token) =>
         Task.FromResult<IReadOnlyList<StoredMessageTypeCount>?>(null);
+
+    /// <summary>
+    ///     What waits in the outbox: the rows counted by destination and owner, with the oldest and newest stored
+    ///     timestamp of each group. One grouped read that never reads a message body, never claims or locks a row and
+    ///     never changes an owner, so any process may call it, whichever node holds the rows. A multi-tenanted store
+    ///     answers for every database it serves
+    /// </summary>
+    /// <exception cref="NotSupportedException">The message store cannot list its outbox</exception>
+    Task<IReadOnlyList<OutgoingEnvelopeGroup>> SummarizeOutgoingAsync(CancellationToken token)
+    {
+        throw new NotSupportedException($"{GetType().FullName} does not support {nameof(SummarizeOutgoingAsync)}()");
+    }
+
+    /// <summary>
+    ///     One page of the outbox rows that match the query, oldest stored timestamp first, read from their columns
+    ///     alone. Read-only and body-free like <see cref="SummarizeOutgoingAsync" />, and a page is never larger than
+    ///     <see cref="StoredEnvelopeQuery.MaxPageSize" />
+    /// </summary>
+    /// <exception cref="NotSupportedException">The message store cannot list its outbox</exception>
+    Task<OutgoingEnvelopeResults> QueryOutgoingAsync(OutgoingEnvelopeQuery query, CancellationToken token)
+    {
+        throw new NotSupportedException($"{GetType().FullName} does not support {nameof(QueryOutgoingAsync)}()");
+    }
+
+    /// <summary>
+    ///     What waits in the inbox: the <see cref="EnvelopeStatus.Incoming" /> and <see cref="EnvelopeStatus.Scheduled" />
+    ///     rows counted by listener address, owner and status, with the oldest and newest stored timestamp of each group.
+    ///     Read-only and body-free like <see cref="SummarizeOutgoingAsync" />. A multi-tenanted store answers for every
+    ///     database it serves
+    /// </summary>
+    /// <exception cref="NotSupportedException">The message store cannot list its inbox</exception>
+    Task<IReadOnlyList<IncomingEnvelopeGroup>> SummarizeIncomingAsync(CancellationToken token)
+    {
+        throw new NotSupportedException($"{GetType().FullName} does not support {nameof(SummarizeIncomingAsync)}()");
+    }
+
+    /// <summary>
+    ///     One page of the inbox rows that match the query, oldest stored timestamp first, read from their columns
+    ///     alone. Read-only and body-free like <see cref="SummarizeOutgoingAsync" />, and a page is never larger than
+    ///     <see cref="StoredEnvelopeQuery.MaxPageSize" />
+    /// </summary>
+    /// <exception cref="NotSupportedException">The message store cannot list its inbox</exception>
+    Task<IncomingEnvelopeResults> QueryIncomingAsync(IncomingEnvelopeQuery query, CancellationToken token)
+    {
+        throw new NotSupportedException($"{GetType().FullName} does not support {nameof(QueryIncomingAsync)}()");
+    }
 
     /// <summary>
     ///     Fetch all persisted incoming envelopes

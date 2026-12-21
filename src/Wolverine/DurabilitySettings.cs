@@ -402,7 +402,9 @@ public class DurabilitySettings : IDescribeMyself
     /// </summary>
     /// <remarks>
     /// Only the schema is unconditional; the behaviour stays opt-in, and no statement reads or writes these
-    /// objects unless its own setting is on. Set this to false, or call
+    /// objects unless its own setting is on. The one exception is the read-only listing of the outbox and inbox
+    /// (<see cref="Wolverine.Persistence.Durability.IMessageStoreAdmin.SummarizeOutgoingAsync"/> and its siblings),
+    /// which reports the <c>timestamp</c> column whenever it exists. Set this to false, or call
     /// <see cref="WolverineOptions.RestoreV6Defaults"/>, for the Wolverine 6.x layout: each column is created
     /// only when its setting is on, and the outgoing timestamp index is not created. A value set explicitly wins
     /// over <see cref="WolverineOptions.RestoreV6Defaults"/>, whichever is called first. The document stores

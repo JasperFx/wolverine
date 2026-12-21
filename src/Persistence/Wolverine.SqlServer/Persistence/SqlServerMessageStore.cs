@@ -331,8 +331,8 @@ public partial class SqlServerMessageStore : MessageDatabase<SqlConnection>, ICo
         return $"update top ({batchSize}) {table} set {owner} = 0 where {owner} in ({deadOwnerList});";
     }
 
-    // GH-5665
-    protected override void writeSagaHistoryPaging(DbCommandBuilder builder, int skip, int take)
+    // GH-5665: the saga history, and the outbox and inbox listings
+    protected override void writeSkipTake(DbCommandBuilder builder, int skip, int take)
     {
         builder.Append($" offset {skip} rows fetch next {take} rows only");
     }

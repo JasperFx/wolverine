@@ -10,6 +10,7 @@ using JasperFx.MultiTenancy;
 using Microsoft.Extensions.Logging;
 using Wolverine.Logging;
 using Wolverine.Persistence.Durability.DeadLetterManagement;
+using Wolverine.Persistence.Durability.EnvelopeManagement;
 using Wolverine.Persistence.Durability.ScheduledMessageManagement;
 using Wolverine.Persistence.Sagas;
 using Wolverine.Runtime;
@@ -1113,6 +1114,47 @@ public partial class MultiTenantedMessageStore : IMessageStore, IMessageInbox, I
         }
 
         return list;
+    }
+
+    // Every database groups its own rows, and each group names the database it came from
+
+    async Task<IReadOnlyList<OutgoingEnvelopeGroup>> IMessageStoreAdmin.SummarizeOutgoingAsync(CancellationToken token)
+    {
+        var groups = new List<OutgoingEnvelopeGroup>();
+        foreach (var database in databases())
+        {
+            groups.AddRange(await database.Admin.SummarizeOutgoingAsync(token));
+        }
+
+        return groups;
+    }
+
+    async Task<IReadOnlyList<IncomingEnvelopeGroup>> IMessageStoreAdmin.SummarizeIncomingAsync(CancellationToken token)
+    {
+        var groups = new List<IncomingEnvelopeGroup>();
+        foreach (var database in databases())
+        {
+            groups.AddRange(await database.Admin.SummarizeIncomingAsync(token));
+        }
+
+        return groups;
+    }
+
+    // A page comes from one database: the query's TenantId routes it to the tenant's database, and without one the
+    // main database answers, as ScheduledMessageQuery.TenantId does
+
+    async Task<OutgoingEnvelopeResults> IMessageStoreAdmin.QueryOutgoingAsync(OutgoingEnvelopeQuery query,
+        CancellationToken token)
+    {
+        var database = await GetDatabaseAsync(query.TenantId);
+        return await database.Admin.QueryOutgoingAsync(query, token);
+    }
+
+    async Task<IncomingEnvelopeResults> IMessageStoreAdmin.QueryIncomingAsync(IncomingEnvelopeQuery query,
+        CancellationToken token)
+    {
+        var database = await GetDatabaseAsync(query.TenantId);
+        return await database.Admin.QueryIncomingAsync(query, token);
     }
 
     Task IMessageStoreAdmin.ReleaseAllOwnershipAsync()

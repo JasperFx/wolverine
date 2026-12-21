@@ -3,6 +3,7 @@ using JasperFx.Core;
 using JasperFx.Descriptors;
 using Wolverine.Logging;
 using Wolverine.Persistence.Durability.DeadLetterManagement;
+using Wolverine.Persistence.Durability.EnvelopeManagement;
 using Wolverine.Persistence.Durability.ScheduledMessageManagement;
 using Wolverine.Runtime;
 using Wolverine.Runtime.Agents;
@@ -225,6 +226,34 @@ public class NullMessageStore : IMessageStore, IMessageInbox, IMessageOutbox, IM
     {
         // Nothing to do, but keeps the metrics from blowing up
         return Task.FromResult(new PersistedCounts());
+    }
+
+    // Nothing is ever stored here, so the outbox and the inbox are empty rather than unsupported
+
+    public Task<IReadOnlyList<OutgoingEnvelopeGroup>> SummarizeOutgoingAsync(CancellationToken token)
+    {
+        return Task.FromResult<IReadOnlyList<OutgoingEnvelopeGroup>>([]);
+    }
+
+    public Task<OutgoingEnvelopeResults> QueryOutgoingAsync(OutgoingEnvelopeQuery query, CancellationToken token)
+    {
+        return Task.FromResult(new OutgoingEnvelopeResults
+        {
+            PageNumber = query.EffectivePageNumber, PageSize = query.EffectivePageSize, DatabaseUri = Uri
+        });
+    }
+
+    public Task<IReadOnlyList<IncomingEnvelopeGroup>> SummarizeIncomingAsync(CancellationToken token)
+    {
+        return Task.FromResult<IReadOnlyList<IncomingEnvelopeGroup>>([]);
+    }
+
+    public Task<IncomingEnvelopeResults> QueryIncomingAsync(IncomingEnvelopeQuery query, CancellationToken token)
+    {
+        return Task.FromResult(new IncomingEnvelopeResults
+        {
+            PageNumber = query.EffectivePageNumber, PageSize = query.EffectivePageSize, DatabaseUri = Uri
+        });
     }
 
     public Task DeleteAllHandledAsync()
