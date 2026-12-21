@@ -1200,9 +1200,9 @@ which sets Wolverine users up for being able to export their system’s performa
 | wolverine.effective.time | Histogram | `Milliseconds` | Effective time between a message being sent and being completely handled in milliseconds. Right now this works between Wolverine to Wolverine application sending and from NServiceBus applications sending to Wolverine applications through Wolverine’s NServiceBus interoperability. |
 | wolverine.execution.failure | Counter | `Messages` | Number of message execution failures. Tagged by `exception.type`, the exception's full type name <Badge type="tip" text="7.1" /> |
 | wolverine.messages.received | Counter | `Messages` | Number of messages received from external transports |
-| wolverine.inbox.count | [Observable Gauge](https://opentelemetry.io/docs/specs/otel/metrics/api/#asynchronous-gauge) | `Messages` | Current number of persisted incoming (inbox) messages. Tagged by `source` and `database` (the message database's name; RavenDB and Cosmos DB stores leave it off) only |
-| wolverine.outbox.count | Observable Gauge | `Messages` | Current number of persisted outgoing (outbox) messages. Tagged by `source` and `database` (the message database's name; RavenDB and Cosmos DB stores leave it off) only |
-| wolverine.scheduled.count | Observable Gauge | `Messages` | Current number of persisted scheduled messages. Tagged by `source` and `database` (the message database's name; RavenDB and Cosmos DB stores leave it off) only |
+| wolverine.inbox.count | [Observable Gauge](https://opentelemetry.io/docs/specs/otel/metrics/api/#asynchronous-gauge) | `Messages` | Current number of persisted incoming (inbox) messages. Tagged by `source` and, when available, `database` |
+| wolverine.outbox.count | Observable Gauge | `Messages` | Current number of persisted outgoing (outbox) messages. Tagged by `source` and, when available, `database` |
+| wolverine.scheduled.count | Observable Gauge | `Messages` | Current number of persisted scheduled messages. Tagged by `source` and, when available, `database` |
 | wolverine.sagas.open <Badge type="tip" text="7.0" /> | Observable Gauge | `Sagas` | Current number of open (stored, not completed) saga instances, per saga type, summed over the tenants counted against the database. Tagged by `source`, `database` and `wolverine.saga.type` only. See [Open Saga Counts](#open-saga-counts) |
 | wolverine.actors.loaded <Badge type="tip" text="7.0" /> | Observable Gauge | `Actors` | Actors held in memory on this node. Tagged by `wolverine.actor.alias`, `wolverine.actor.topology` and `source` only. See [Actors: Metrics and Tracing](/guide/durability/actors#metrics-and-tracing) |
 | wolverine.actors.activations <Badge type="tip" text="7.0" /> | Counter | `Actors` | Actors brought into memory on this node. Tagged by `wolverine.actor.alias` and `source` only |
@@ -1446,7 +1446,7 @@ The inbox / outbox / scheduled queue-depth gauges (`wolverine.inbox.count`, `wol
 | Tag        | Description                                                                                          |
 |------------|------------------------------------------------------------------------------------------------------|
 | `source`   | The Wolverine `ServiceName` of the application emitting the metric                                    |
-| `database` | The database name backing the store. Only present when more than one message database is in play (e.g. multi-tenancy through separate databases) |
+| `database` | The name of the message database, when supplied by the store |
 
 ::: tip
 Before **6.14.1**, the multi-database build emitted one gauge *per database* by appending the database name to the
