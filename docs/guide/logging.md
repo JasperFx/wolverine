@@ -1446,7 +1446,7 @@ The inbox / outbox / scheduled queue-depth gauges (`wolverine.inbox.count`, `wol
 | Tag        | Description                                                                                          |
 |------------|------------------------------------------------------------------------------------------------------|
 | `source`   | The Wolverine `ServiceName` of the application emitting the metric                                    |
-| `database` | The name of the message database, when supplied by the store |
+| `database` | The name of the message database, when supplied by the store. RavenDB and Cosmos DB supply it from 7.3 <Badge type="tip" text="7.3" /> |
 
 ::: tip
 Before **6.14.1**, the multi-database build emitted one gauge *per database* by appending the database name to the
