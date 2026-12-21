@@ -9,7 +9,7 @@ using Wolverine.Runtime.Serialization;
 namespace Benchmarks;
 
 /// <summary>
-/// GH-5146, "ReadIncomingAsync materializer (measure)". <see cref="DatabasePersistence.ReadIncomingAsync" />
+/// GH-5146, "ReadIncomingAsync materializer (measure)". <see cref="DatabasePersistence.ReadIncomingAsync(DbDataReader, CancellationToken)" />
 /// reads all nine columns of an inbox row with <c>GetFieldValueAsync</c> and <c>IsDBNullAsync</c>, which is
 /// one Task per column per row. The readers Wolverine uses are opened without
 /// <c>CommandBehavior.SequentialAccess</c>, so by the time <c>ReadAsync</c> returns the row is already
