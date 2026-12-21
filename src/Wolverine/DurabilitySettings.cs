@@ -888,6 +888,43 @@ public class DurabilitySettings : IDescribeMyself
     public TimeSpan DeduplicationWindow { get; set; } = 24.Hours();
 
     /// <summary>
+    ///     GH-6809. When set, every gRPC <c>[Deduplicated]</c> method that does not choose its own
+    ///     <see cref="Attributes.DeduplicatedAttribute.LeaseInSeconds" /> claims its key with a lease of this length
+    ///     instead of for the whole <see cref="DeduplicationWindow" />, and extends the claim to the window once the
+    ///     call succeeds. Null, the default, keeps the claim for the whole window from the start, as before.
+    ///
+    ///     <para>
+    ///     The lease is what a hard kill costs. A process killed mid-call never releases its claim, so without a
+    ///     lease every retry with that key is refused for the whole window although the work was never done; with
+    ///     one, a retry after the lease runs out takes the stranded claim over and runs.
+    ///     </para>
+    ///
+    ///     <para>
+    ///     The length is a trade-off. Too short, and a retry of a slow call that is still running is let through as
+    ///     though the first call had died, so the work runs twice. Too long, and a stranded key is refused for that
+    ///     much longer. Set it comfortably above the slowest call you expect, such as five minutes for calls that
+    ///     take seconds. A lease as long as the window or longer is no lease at all, and the claim is made for the
+    ///     window.
+    ///     </para>
+    /// </summary>
+    public TimeSpan? DeduplicationLease
+    {
+        get => _deduplicationLease;
+        set
+        {
+            if (value.HasValue && value.Value <= TimeSpan.Zero)
+            {
+                throw new ArgumentOutOfRangeException(nameof(value), value,
+                    $"{nameof(DeduplicationLease)} must be positive, or null for no lease");
+            }
+
+            _deduplicationLease = value;
+        }
+    }
+
+    private TimeSpan? _deduplicationLease;
+
+    /// <summary>
     ///     GH-4180. Polling interval for the reaper that deletes expired deduplication claims. Runs on
     ///     its own timer in its own transaction, off the recovery loop, for the same reason the
     ///     handled-envelope cleanup does (issue #3116). Default is 5 minutes — the table only needs to
@@ -1853,6 +1890,7 @@ public class DurabilitySettings : IDescribeMyself
         {
             desc.AddValue(nameof(DeduplicationWindow), DeduplicationWindow);
             desc.AddValue(nameof(DeduplicationCleanupPollingTime), DeduplicationCleanupPollingTime);
+            if (DeduplicationLease.HasValue) desc.AddValue(nameof(DeduplicationLease), DeduplicationLease.Value);
         }
 
         desc.AddValue(nameof(EnableDeduplicatedResponses), EnableDeduplicatedResponses);
