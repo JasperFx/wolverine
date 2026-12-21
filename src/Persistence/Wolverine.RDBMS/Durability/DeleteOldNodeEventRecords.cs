@@ -25,11 +25,10 @@ internal class DeleteOldNodeEventRecords : IDatabaseOperation, IDoNotReturnData
     public string Description { get; } = "Deleting expired node event records";
     public void ConfigureCommand(DbCommandBuilder builder)
     {
-        // wall clock: wolverine_node_records.timestamp is written by the database clock (the column default)
-        var cutoffTime = DateTimeOffset.UtcNow.Subtract(_settings.NodeEventRecordExpirationTime);
-        
+        // GH-6823: wolverine_node_records.timestamp is written by the database clock (the column default), so the
+        // retention cutoff is computed on that clock too
         builder.Append($"delete from {_database.TableNameFor(DatabaseConstants.NodeRecordTableName)} where timestamp < ");
-        builder.AppendParameter(cutoffTime);
+        builder.AppendCutoff(_database, _settings.NodeEventRecordExpirationTime);
         builder.Append(';');
     }
 

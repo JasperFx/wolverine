@@ -14,7 +14,9 @@ public interface IStaleOutgoingSource
     ///     Load up to <paramref name="limit" /> outgoing envelopes owned by any node (<c>owner_id = 0</c>),
     ///     oldest first. When <paramref name="staleBefore" /> has a value, only rows written at or before it
     ///     qualify, so a pass never races the request that is still sending a row inline. Rows whose ids are in
-    ///     <paramref name="excluded" /> are skipped
+    ///     <paramref name="excluded" /> are skipped. A relational store takes <paramref name="staleBefore" /> only as
+    ///     the signal to apply <see cref="DurabilitySettings.OutboxStaleTime" />, and computes the cutoff in SQL on the
+    ///     database's clock, which writes the stale clock (GH-6823)
     /// </summary>
     Task<IReadOnlyList<Envelope>> LoadStaleOutgoingAsync(DateTimeOffset? staleBefore, Guid[] excluded, int limit,
         CancellationToken token);

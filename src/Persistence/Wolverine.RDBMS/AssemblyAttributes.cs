@@ -27,3 +27,5 @@ using Wolverine.Attributes;
 [assembly: InternalsVisibleTo("Wolverine.Sqlite")]
 // GH-6429: the EF Core saga count reads a missing saga table as no open sagas, the way the lightweight saga storage does
 [assembly: InternalsVisibleTo("Wolverine.EntityFrameworkCore")]
+// GH-6818: the incoming materializer benchmark measures the page reader's shared destination cache
+[assembly: InternalsVisibleTo("Benchmarks")]

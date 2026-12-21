@@ -77,7 +77,7 @@ public class Bug_6151_outbox_stale_sweep_deadlocks_with_outgoing_deletes : IAsyn
             {
                 try
                 {
-                    await StaleOutboxSweep.Build(theDatabase, theRuntime.Options.Durability, DateTimeOffset.UtcNow)
+                    await StaleOutboxSweep.Build(theDatabase, theRuntime.Options.Durability)
                         .ExecuteAsync(theRuntime, stop.Token);
                 }
                 catch (Exception e) when (isDeadlock(e))

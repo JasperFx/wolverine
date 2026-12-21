@@ -525,7 +525,7 @@ internal partial class OracleMessageStore
         cmd.With("address", listenerAddress.ToString());
         cmd.With("limit", limit);
 
-        var list = await cmd.FetchListAsync(r => OracleEnvelopeReader.ReadIncomingAsync(r), _cancellation);
+        var list = await cmd.FetchListAsync(OracleEnvelopeReader.IncomingPageReader(), _cancellation);
         await conn.CloseAsync();
         return list;
     }

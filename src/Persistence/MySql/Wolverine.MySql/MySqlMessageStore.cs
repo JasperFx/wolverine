@@ -460,7 +460,7 @@ internal partial class MySqlMessageStore : MessageDatabase<MySqlConnection>, ISa
         cmd.CommandText = _findAtLargeEnvelopesSql;
         cmd.Parameters.AddWithValue("@address", listenerAddress.ToString());
         cmd.Parameters.AddWithValue("@limit", limit);
-        var result = await cmd.FetchListAsync(r => DatabasePersistence.ReadIncomingAsync(r));
+        var result = await cmd.FetchListAsync(DatabasePersistence.IncomingPageReader());
         await conn.CloseAsync();
         return result;
     }
@@ -526,6 +526,10 @@ internal partial class MySqlMessageStore : MessageDatabase<MySqlConnection>, ISa
     /// </summary>
     // GH-5022: the same clock as the inbox timestamp column default
     protected override string currentTimestampSql => "UTC_TIMESTAMP(6)";
+
+    // GH-6823
+    protected override string? databaseCutoffSql(TimeSpan age) =>
+        $"DATE_SUB(UTC_TIMESTAMP(6), INTERVAL {DatabaseClock.Microseconds(age)} MICROSECOND)";
 
     private string writePromotionSql(DbCommand command, IReadOnlyList<Envelope> envelopes)
     {
@@ -612,8 +616,8 @@ internal partial class MySqlMessageStore : MessageDatabase<MySqlConnection>, ISa
                 cmd.Connection = conn;
                 cmd.Transaction = tx;
 
-                envelopes = await cmd.FetchListAsync(reader =>
-                    DatabasePersistence.ReadIncomingAsync(reader, cancellationToken), cancellation: cancellationToken);
+                envelopes = await cmd.FetchListAsync(DatabasePersistence.IncomingPageReader(cancellationToken),
+                    cancellation: cancellationToken);
 
                 if (!envelopes.Any())
                 {

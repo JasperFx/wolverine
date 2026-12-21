@@ -146,7 +146,15 @@ public static class DatabasePersistence
         DbParameter owner)
     {
         builder.Append(
-            $"insert into {settings.TableNameFor(DatabaseConstants.OutgoingTable)} ({DatabaseConstants.OutgoingFields}) values (");
+            $"insert into {settings.TableNameFor(DatabaseConstants.OutgoingTable)} ({DatabaseConstants.OutgoingFields}) values ");
+        appendOutgoingRow(builder, envelope, owner);
+        builder.Append(';');
+    }
+
+    // The parenthesized values of one outbox row, in the order of DatabaseConstants.OutgoingFields
+    private static void appendOutgoingRow(DbCommandBuilder builder, Envelope envelope, DbParameter owner)
+    {
+        builder.Append('(');
         appendValue(builder, EnvelopeSerializer.Serialize(envelope));
         builder.Append(", ");
         appendValue(builder, envelope.Id);
@@ -158,7 +166,7 @@ public static class DatabasePersistence
         appendValue(builder, envelope.Attempts);
         builder.Append(", ");
         appendValue(builder, envelope.MessageType);
-        builder.Append(");");
+        builder.Append(')');
     }
 
     public static DbCommand BuildIncomingStorageCommand(IEnumerable<Envelope> envelopes,
@@ -174,11 +182,64 @@ public static class DatabasePersistence
     public static void BuildIncomingStorageCommand(IMessageDatabase settings, DbCommandBuilder builder,
         Envelope envelope)
     {
+        builder.Append(
+            $@"insert into {settings.TableNameFor(DatabaseConstants.IncomingTable)}({DatabaseConstants.IncomingFields}) values ");
+        appendIncomingRow(builder, envelope);
+        builder.Append(';');
+    }
+
+    /// <summary>
+    ///     GH-6817. The batched inbox insert as ONE statement with a row per envelope, rather than one statement per
+    ///     envelope. Microsoft.Data.Sqlite binds every parameter of a command against every statement in it, so
+    ///     the statement-per-envelope form costs (envelopes x parameters) lookups, each of which allocates: about
+    ///     200 KB per message in a batch of 100. One statement binds each parameter once
+    /// </summary>
+    internal static DbCommand BuildMultiRowIncomingStorageCommand(IReadOnlyList<Envelope> envelopes,
+        IMessageDatabase database)
+    {
+        var builder = database.ToCommandBuilder();
+        builder.Append(
+            $@"insert into {database.TableNameFor(DatabaseConstants.IncomingTable)}({DatabaseConstants.IncomingFields}) values ");
+
+        for (var i = 0; i < envelopes.Count; i++)
+        {
+            if (i > 0) builder.Append(", ");
+            appendIncomingRow(builder, envelopes[i]);
+        }
+
+        builder.Append(';');
+        return builder.Compile();
+    }
+
+    /// <summary>
+    ///     GH-6817. The outgoing twin of <see cref="BuildMultiRowIncomingStorageCommand" />
+    /// </summary>
+    internal static DbCommand BuildMultiRowOutgoingStorageCommand(IReadOnlyList<Envelope> envelopes, int ownerId,
+        IMessageDatabase database)
+    {
+        var builder = database.ToCommandBuilder();
+        var owner = builder.AddNamedParameter("owner", ownerId);
+
+        builder.Append(
+            $"insert into {database.TableNameFor(DatabaseConstants.OutgoingTable)} ({DatabaseConstants.OutgoingFields}) values ");
+
+        for (var i = 0; i < envelopes.Count; i++)
+        {
+            if (i > 0) builder.Append(", ");
+            appendOutgoingRow(builder, envelopes[i], owner);
+        }
+
+        builder.Append(';');
+        return builder.Compile();
+    }
+
+    // The parenthesized values of one inbox row, in the order of DatabaseConstants.IncomingFields
+    private static void appendIncomingRow(DbCommandBuilder builder, Envelope envelope)
+    {
         // Don't store any data if the envelope is already marked as handled
         var data = envelope.Status == EnvelopeStatus.Handled ? [] : EnvelopeSerializer.Serialize(envelope);
-        
-        builder.Append(
-            $@"insert into {settings.TableNameFor(DatabaseConstants.IncomingTable)}({DatabaseConstants.IncomingFields}) values (");
+
+        builder.Append('(');
         appendValue(builder, data);
         builder.Append(", ");
         appendValue(builder, envelope.Id);
@@ -198,10 +259,30 @@ public static class DatabasePersistence
         appendValue(builder, envelope.KeepUntil);
         builder.Append(", ");
         appendValue(builder, DatabaseConstants.StorableGroupId(envelope));
-        builder.Append(");");
+        builder.Append(')');
     }
 
-    public static async Task<Envelope> ReadIncomingAsync(DbDataReader reader, CancellationToken cancellation = default)
+    public static Task<Envelope> ReadIncomingAsync(DbDataReader reader, CancellationToken cancellation = default)
+    {
+        return ReadIncomingAsync(reader, null, cancellation);
+    }
+
+    /// <summary>
+    ///     GH-6818. A reader for one page of inbox rows: every row it reads shares one <see cref="DestinationUriCache" />.
+    ///     Take a new one for each page
+    /// </summary>
+    internal static Func<DbDataReader, Task<Envelope>> IncomingPageReader(CancellationToken cancellation = default)
+    {
+        var destinations = new DestinationUriCache();
+        return reader => ReadIncomingAsync(reader, destinations, cancellation);
+    }
+
+    /// <summary>
+    ///     GH-6818. Reads one inbox row. Pass one <see cref="DestinationUriCache" /> for every row of a page, so each
+    ///     distinct destination is parsed into a <see cref="Uri" /> once per page rather than once per row
+    /// </summary>
+    internal static async Task<Envelope> ReadIncomingAsync(DbDataReader reader, DestinationUriCache? destinations,
+        CancellationToken cancellation = default)
     {
         var body = await reader.GetFieldValueAsync<byte[]>(0, cancellation);
         var envelope = body.Length > 0 ? EnvelopeSerializer.Deserialize(body) : new Envelope{Message = new PlaceHolder()};
@@ -211,7 +292,7 @@ public static class DatabasePersistence
         envelope.MessageType = await reader.GetFieldValueAsync<string>(6, cancellation);
 
         var rawUri = await reader.GetFieldValueAsync<string>(7, cancellation);
-        envelope.Destination = new Uri(rawUri);
+        envelope.Destination = destinations == null ? new Uri(rawUri) : destinations.Resolve(rawUri);
 
         // GH-6545. The execution_time column is the authority, not the scheduled time serialized in the body. A
         // replayed dead letter is copied into the inbox body and all, with execution_time cleared, and a scheduled

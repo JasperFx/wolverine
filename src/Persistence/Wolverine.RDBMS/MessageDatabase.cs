@@ -26,7 +26,7 @@ using DbCommandBuilder = Weasel.Core.DbCommandBuilder;
 namespace Wolverine.RDBMS;
 
 public abstract partial class MessageDatabase<T> : DatabaseBase<T>,
-    IMessageDatabase, IMessageInbox, IMessageOutbox, IMessageStoreAdmin, IDeadLetters, IScheduledMessages, ISagaSupport, ISagaSchemaSupplier, IExternalDbTransportStore, IPortQualifiedAgentUri where T : DbConnection, new()
+    IMessageDatabase, IMessageInbox, IMessageOutbox, IMessageStoreAdmin, IDeadLetters, IScheduledMessages, ISagaSupport, ISagaSchemaSupplier, IExternalDbTransportStore, IPortQualifiedAgentUri, IDatabaseClockSql where T : DbConnection, new()
 {
     /// <summary>
     /// GH-4375. The most parameters this provider accepts in one command. Batched durability commands
@@ -52,6 +52,15 @@ public abstract partial class MessageDatabase<T> : DatabaseBase<T>,
     /// PostgreSQL sets this, having moved to <c>unnest</c> in GH-4320.
     /// </summary>
     protected virtual bool BuildsFixedArityBatches => false;
+
+    /// <summary>
+    /// GH-6817. True when this provider writes a batch of inbox or outbox rows as ONE multi-row insert
+    /// (<see cref="DatabasePersistence.BuildMultiRowIncomingStorageCommand" />) instead of one insert per envelope.
+    /// SQLite sets this: Microsoft.Data.Sqlite binds every parameter of a command against every statement in it, so
+    /// the statement-per-envelope form is quadratic in the batch size. It still chunks by
+    /// <see cref="MaximumParameterCount" />.
+    /// </summary>
+    protected virtual bool BuildsMultiRowBatches => false;
 
     /// <summary>
     /// GH-4375. Split a batch so each slice stays under <see cref="MaximumParameterCount" />.
@@ -451,6 +460,16 @@ public abstract partial class MessageDatabase<T> : DatabaseBase<T>,
     /// The database's current time, as this provider's <c>timestamp</c> column default writes it
     /// </summary>
     protected virtual string currentTimestampSql => "CURRENT_TIMESTAMP";
+
+    /// <summary>
+    /// GH-6823. A SQL expression for "the database's current time, less <paramref name="age" />", on the clock
+    /// <see cref="currentTimestampSql" /> reads, so the stale inbox and outbox sweeps and the node record retention
+    /// compare the database-written <c>timestamp</c> columns with a cutoff on the same clock. Null when the provider
+    /// cannot say, in which case the cutoff is computed from the wall clock as before
+    /// </summary>
+    protected virtual string? databaseCutoffSql(TimeSpan age) => null;
+
+    string? IDatabaseClockSql.CutoffSql(TimeSpan age) => databaseCutoffSql(age);
 
     public string Name { get; set; } = TransportConstants.Default;
     public void PromoteToMain(IWolverineRuntime runtime)

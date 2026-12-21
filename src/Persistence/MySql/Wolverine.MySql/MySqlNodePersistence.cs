@@ -474,22 +474,35 @@ internal class MySqlNodePersistence : DatabaseConstants, INodeAgentPersistence, 
     // locked in descending order, and the two deadlocked whenever they overlapped. Now the upper id bound is
     // a plain read through the timestamp index, and the delete is a primary-key range in the same ascending
     // order as the trim's. The timestamp predicate stays on the delete so the age semantics are unchanged.
-    public async Task DeleteExpiredNodeRecordsAsync(DateTimeOffset cutoff, CancellationToken token)
+    public Task DeleteExpiredNodeRecordsAsync(DateTimeOffset cutoff, CancellationToken token)
+    {
+        return deleteExpiredNodeRecordsAsync("@cutoff", cutoff, token);
+    }
+
+    // GH-6823: the cutoff on the database's clock, which writes the timestamp column (its UTC_TIMESTAMP(6) default)
+    public Task DeleteNodeRecordsOlderThanAsync(TimeSpan age, CancellationToken token)
+    {
+        // MySqlMessageStore always computes it
+        var cutoff = DatabaseClock.CutoffSql(_database, age)!;
+        return deleteExpiredNodeRecordsAsync(cutoff, null, token);
+    }
+
+    private async Task deleteExpiredNodeRecordsAsync(string cutoffSql, DateTimeOffset? cutoff, CancellationToken token)
     {
         await using var conn = await _dataSource.OpenConnectionAsync(token);
 
         await using var maxCmd = conn.CreateCommand();
         maxCmd.CommandText =
-            $"SELECT MAX(id) FROM {_settings.SchemaName}.{NodeRecordTableName} WHERE timestamp < @cutoff";
-        maxCmd.Parameters.AddWithValue("cutoff", cutoff);
+            $"SELECT MAX(id) FROM {_settings.SchemaName}.{NodeRecordTableName} WHERE timestamp < {cutoffSql}";
+        if (cutoff.HasValue) maxCmd.Parameters.AddWithValue("cutoff", cutoff.Value);
         var maxId = await maxCmd.ExecuteScalarAsync(token);
         if (maxId is null or DBNull) return;
 
         await using var deleteCmd = conn.CreateCommand();
         deleteCmd.CommandText =
-            $"DELETE FROM {_settings.SchemaName}.{NodeRecordTableName} WHERE id <= @max_id AND timestamp < @cutoff";
+            $"DELETE FROM {_settings.SchemaName}.{NodeRecordTableName} WHERE id <= @max_id AND timestamp < {cutoffSql}";
         deleteCmd.Parameters.AddWithValue("max_id", Convert.ToInt64(maxId));
-        deleteCmd.Parameters.AddWithValue("cutoff", cutoff);
+        if (cutoff.HasValue) deleteCmd.Parameters.AddWithValue("cutoff", cutoff.Value);
         await deleteCmd.ExecuteNonQueryAsync(token);
     }
 

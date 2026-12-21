@@ -160,8 +160,9 @@ internal partial class OracleMessageStore : IMessageStoreWithDurabilityPass, ISt
         // AlwaysProvisionOptionalSchemaObjects is off, in which case only with OutboxStaleTime
         if (staleBefore.HasValue && _durability.OutboxStaleTime.HasValue)
         {
-            sql.Append($" AND {DatabaseConstants.Timestamp} <= :staleBefore");
-            addTimestamp(cmd, "staleBefore", staleBefore.Value);
+            // GH-6823: on the database's clock, which writes the timestamp column. staleBefore only says to apply the
+            // stale time
+            sql.Append($" AND {DatabaseConstants.Timestamp} <= {CutoffSql(_durability.OutboxStaleTime.Value)}");
         }
 
         writeExcluded(cmd, sql, excluded);
@@ -251,9 +252,10 @@ internal partial class OracleMessageStore : IMessageStoreWithDurabilityPass, ISt
         // by a live request, so it is recoverable at once, and a row a node claimed is once its stale clock runs out
         if (staleBefore.HasValue && _durability.InboxStaleTime.HasValue)
         {
+            // GH-6823: on the database's clock, which writes the timestamp column. staleBefore only says to apply the
+            // stale time
             sql.Append(
-                $" AND ({DatabaseConstants.OwnerId} = {TransportConstants.AnyNode} OR {DatabaseConstants.Timestamp} <= :staleBefore)");
-            addTimestamp(cmd, "staleBefore", staleBefore.Value);
+                $" AND ({DatabaseConstants.OwnerId} = {TransportConstants.AnyNode} OR {DatabaseConstants.Timestamp} <= {CutoffSql(_durability.InboxStaleTime.Value)})");
         }
         else
         {
@@ -280,7 +282,7 @@ internal partial class OracleMessageStore : IMessageStoreWithDurabilityPass, ISt
 
     private async Task<IReadOnlyList<Envelope>> loadIncomingAsync(OracleCommand cmd, CancellationToken token)
     {
-        var envelopes = await cmd.FetchListAsync(r => OracleEnvelopeReader.ReadIncomingAsync(r, token), token);
+        var envelopes = await cmd.FetchListAsync(OracleEnvelopeReader.IncomingPageReader(token), token);
         foreach (var envelope in envelopes) envelope.Store = this;
 
         return envelopes;

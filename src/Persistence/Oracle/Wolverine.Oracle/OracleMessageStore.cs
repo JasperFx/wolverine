@@ -30,7 +30,7 @@ using Table = Weasel.Oracle.Tables.Table;
 
 namespace Wolverine.Oracle;
 
-internal partial class OracleMessageStore : IMessageDatabase, IMessageInbox, IMessageOutbox, IMessageStoreAdmin, IDeadLetters, IScheduledMessages, ISagaSupport, IExternalDbTransportStore
+internal partial class OracleMessageStore : IMessageDatabase, IMessageInbox, IMessageOutbox, IMessageStoreAdmin, IDeadLetters, IScheduledMessages, ISagaSupport, IExternalDbTransportStore, IDatabaseClockSql
 {
     private readonly OracleDataSource _dataSource;
     private readonly DatabaseSettings _settings;
@@ -133,6 +133,12 @@ internal partial class OracleMessageStore : IMessageDatabase, IMessageInbox, IMe
     private string restartIncomingStaleClock => _durability.InboxStaleTime.HasValue
         ? $", {DatabaseConstants.Timestamp} = SYSTIMESTAMP AT TIME ZONE 'UTC'"
         : string.Empty;
+
+    /// <summary>
+    /// GH-6823. The stale and retention cutoffs on the same clock the <c>timestamp</c> columns are written with
+    /// </summary>
+    public string? CutoffSql(TimeSpan age) =>
+        $"(SYSTIMESTAMP AT TIME ZONE 'UTC' - NUMTODSINTERVAL({DatabaseClock.Seconds(age)}, 'SECOND'))";
 
     // IMessageStore
     public MessageStoreRole Role { get; set; }

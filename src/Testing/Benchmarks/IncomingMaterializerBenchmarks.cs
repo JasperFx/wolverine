@@ -9,7 +9,7 @@ using Wolverine.Runtime.Serialization;
 namespace Benchmarks;
 
 /// <summary>
-/// GH-5146, "ReadIncomingAsync materializer (measure)". <see cref="DatabasePersistence.ReadIncomingAsync" />
+/// GH-5146, "ReadIncomingAsync materializer (measure)". <see cref="DatabasePersistence.ReadIncomingAsync(DbDataReader, CancellationToken)" />
 /// reads all nine columns of an inbox row with <c>GetFieldValueAsync</c> and <c>IsDBNullAsync</c>, which is
 /// one Task per column per row. The readers Wolverine uses are opened without
 /// <c>CommandBehavior.SequentialAccess</c>, so by the time <c>ReadAsync</c> returns the row is already
@@ -94,6 +94,24 @@ public class IncomingMaterializerBenchmarks
 
         var list = new List<Envelope>(Rows);
         while (await reader.ReadAsync()) list.Add(await DatabasePersistence.ReadIncomingAsync(reader));
+        return list.Count;
+    }
+
+    /// <summary>
+    ///     GH-6818. The same reads as <see cref="AsyncPerColumn" />, with one destination <see cref="Uri" /> parsed
+    ///     per page instead of one per row, the way every inbox recovery read now does it
+    /// </summary>
+    [Benchmark]
+    public async Task<int> AsyncPerColumnPageReader()
+    {
+        await using var conn = await _dataSource.OpenConnectionAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = Select;
+        await using var reader = await cmd.ExecuteReaderAsync();
+
+        var read = DatabasePersistence.IncomingPageReader();
+        var list = new List<Envelope>(Rows);
+        while (await reader.ReadAsync()) list.Add(await read(reader));
         return list.Count;
     }
 

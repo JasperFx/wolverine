@@ -359,6 +359,14 @@ public partial class SqlServerMessageStore : MessageDatabase<SqlConnection>, ICo
     // GH-5022: the same clock as the inbox timestamp column default
     protected override string currentTimestampSql => "GETUTCDATE()";
 
+    // GH-6823. DATEADD takes an int, so whole seconds and the millisecond remainder separately: a retention of more
+    // than 24 days in milliseconds would overflow it
+    protected override string? databaseCutoffSql(TimeSpan age)
+    {
+        var milliseconds = (long)Math.Round(age.TotalMilliseconds);
+        return $"DATEADD(millisecond, -{milliseconds % 1000}, DATEADD(second, -{milliseconds / 1000}, GETUTCDATE()))";
+    }
+
     protected override string toTopClause(DeadLetterEnvelopeQuery query)
     {
         if (query.PageSize > 0 && query.PageNumber <= 1)
@@ -547,7 +555,7 @@ group by o.name, ps.index_id, i.name";
         return CreateCommand(_findAtLargeEnvelopesSql)
             .With("address", listenerAddress.ToString(), AddressParameterType)
             .With("limit", limit)
-            .FetchListAsync(r => DatabasePersistence.ReadIncomingAsync(r));
+            .FetchListAsync(DatabasePersistence.IncomingPageReader());
     }
 
     /// <summary>
@@ -831,8 +839,8 @@ group by o.name, ps.index_id, i.name";
                 cmd.Connection = conn;
                 cmd.Transaction = tx;
 
-                envelopes = await cmd.FetchListAsync(reader =>
-                    DatabasePersistence.ReadIncomingAsync(reader, cancellationToken), cancellation: cancellationToken);
+                envelopes = await cmd.FetchListAsync(DatabasePersistence.IncomingPageReader(cancellationToken),
+                    cancellation: cancellationToken);
 
                 if (!envelopes.Any())
                 {

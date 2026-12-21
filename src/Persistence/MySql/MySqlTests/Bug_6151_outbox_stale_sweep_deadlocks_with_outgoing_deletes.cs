@@ -70,7 +70,7 @@ public class Bug_6151_outbox_stale_sweep_deadlocks_with_outgoing_deletes : IAsyn
         var alsoStale = await insertOutgoingAsync(2, 3.Hours());
         var fresh = await insertOutgoingAsync(1, TimeSpan.Zero);
 
-        await StaleOutboxSweep.Build(theDatabase, theRuntime.Options.Durability, DateTimeOffset.UtcNow)
+        await StaleOutboxSweep.Build(theDatabase, theRuntime.Options.Durability)
             .ExecuteAsync(theRuntime, Token);
 
         (await ownerOfAsync(stale)).ShouldBe(0);
@@ -117,7 +117,7 @@ public class Bug_6151_outbox_stale_sweep_deadlocks_with_outgoing_deletes : IAsyn
             {
                 try
                 {
-                    await StaleOutboxSweep.Build(theDatabase, theRuntime.Options.Durability, DateTimeOffset.UtcNow)
+                    await StaleOutboxSweep.Build(theDatabase, theRuntime.Options.Durability)
                         .ExecuteAsync(theRuntime, stop.Token);
                 }
                 catch (Exception e) when (isDeadlock(e))

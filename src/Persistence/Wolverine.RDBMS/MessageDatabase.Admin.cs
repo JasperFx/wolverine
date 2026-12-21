@@ -220,7 +220,7 @@ public abstract partial class MessageDatabase<T>
     {
         return await CreateCommand(
                 $"select {DatabaseConstants.IncomingFields} from {QuotedTableNameFor(DatabaseConstants.IncomingTable)}")
-            .FetchListAsync(r => DatabasePersistence.ReadIncomingAsync(r, _cancellation), _cancellation);
+            .FetchListAsync(DatabasePersistence.IncomingPageReader(_cancellation), _cancellation);
     }
 
     public Task<IReadOnlyList<Envelope>> AllOutgoingAsync()

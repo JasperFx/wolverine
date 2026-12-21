@@ -96,6 +96,10 @@ internal partial class PostgresqlMessageStore : MessageDatabase<NpgsqlConnection
     // GH-5022: the same clock as the inbox timestamp column default
     protected override string currentTimestampSql => "now()";
 
+    // GH-6823
+    protected override string? databaseCutoffSql(TimeSpan age) =>
+        $"(now() - interval '{DatabaseClock.Milliseconds(age)} milliseconds')";
+
 
     public PostgresqlMessageStore(DatabaseSettings databaseSettings, DurabilitySettings settings, NpgsqlDataSource dataSource,
         ILogger<PostgresqlMessageStore> logger, bool ownsDataSource = true) : this(databaseSettings, settings, GetPrimaryNpgsqlNodeIfPossible(dataSource), logger, Array.Empty<SagaTableDefinition>(), ownsDataSource)
@@ -746,7 +750,7 @@ join pg_catalog.pg_namespace n on n.oid = c.relnamespace and n.nspname = '{Schem
         return await CreateCommand(_findAtLargeEnvelopesSql)
             .With("address", listenerAddress.ToString())
             .With("limit", limit)
-            .FetchListAsync(r => DatabasePersistence.ReadIncomingAsync(r));
+            .FetchListAsync(DatabasePersistence.IncomingPageReader());
     }
 
     /// <summary>
@@ -886,8 +890,8 @@ join pg_catalog.pg_namespace n on n.oid = c.relnamespace and n.nspname = '{Schem
                 cmd.Connection = conn;
                 cmd.Transaction = tx;
 
-                envelopes = await cmd.FetchListAsync(reader =>
-                    DatabasePersistence.ReadIncomingAsync(reader, cancellationToken), cancellation: cancellationToken);
+                envelopes = await cmd.FetchListAsync(DatabasePersistence.IncomingPageReader(cancellationToken),
+                    cancellation: cancellationToken);
 
                 if (!envelopes.Any())
                 {

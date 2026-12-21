@@ -123,17 +123,15 @@ internal class DurabilityAgent : IAgent
             // GH-6151: likewise the outbox stale sweep
             if (_runtime.Options.Durability.OutboxStaleTime.HasValue && StaleOutboxSweep.RunsOnItsOwn(_database))
             {
-                _runningBlock.Post(new ReleaseStaleOutgoingEnvelopesCommand(_database, _runtime.Options.Durability,
-                    // wall clock: the outbox timestamp column is written by the database clock (its default and the heartbeat)
-                    DateTimeOffset.UtcNow));
+                // GH-6823: the cutoff is computed on the database's clock, which writes the timestamp column
+                _runningBlock.Post(new ReleaseStaleOutgoingEnvelopesCommand(_database, _runtime.Options.Durability));
             }
 
             // GH-6142: the stale-inbox sweep runs on its own when it cannot be one statement in the batch
             if (_runtime.Options.Durability.InboxStaleTime.HasValue && StaleInboxSweep.RunsOnItsOwn(_database))
             {
-                _runningBlock.Post(new ReleaseStaleIncomingEnvelopesCommand(_database, _runtime.Options.Durability,
-                    // wall clock: the inbox timestamp column is written by the database clock (its default and the heartbeat)
-                    DateTimeOffset.UtcNow));
+                // GH-6823: the cutoff is computed on the database's clock, which writes the timestamp column
+                _runningBlock.Post(new ReleaseStaleIncomingEnvelopesCommand(_database, _runtime.Options.Durability));
             }
         }, _settings, recoveryStart, _settings.ScheduledJobPollingTime);
 
@@ -401,9 +399,6 @@ internal class DurabilityAgent : IAgent
 
     internal IDatabaseOperation[] buildOperationBatch()
     {
-        var incomingTable = _database.DbObjectNameFor(DatabaseConstants.IncomingTable);
-        // wall clock: only the stale inbox/outbox sweeps read this, against timestamp columns the database clock writes
-        var now = DateTimeOffset.UtcNow;
         List<IDatabaseOperation> ops =
         [
             new CheckRecoverableIncomingMessagesOperation(_database, _runtime.Endpoints, _settings, _logger),
@@ -424,13 +419,13 @@ internal class DurabilityAgent : IAgent
         // GH-6151: or as a command of its own, posted after this batch. See ReleaseStaleOutgoingEnvelopesCommand
         if (_runtime.Options.Durability.OutboxStaleTime.HasValue && !StaleOutboxSweep.RunsOnItsOwn(_database))
         {
-            ops.Add(new BumpStaleOutgoingEnvelopesOperation(_database.DbObjectNameFor(DatabaseConstants.OutgoingTable), _runtime.Options.Durability, now));
+            ops.Add(new BumpStaleOutgoingEnvelopesOperation(_database, _runtime.Options.Durability));
         }
 
         // GH-6142: or as a command of its own, posted after this batch. See ReleaseStaleIncomingEnvelopesCommand
         if (_runtime.Options.Durability.InboxStaleTime.HasValue && !StaleInboxSweep.RunsOnItsOwn(_database))
         {
-            ops.Add(new BumpStaleIncomingEnvelopesOperation(incomingTable, _runtime.Options.Durability, now));
+            ops.Add(new BumpStaleIncomingEnvelopesOperation(_database, _runtime.Options.Durability));
         }
 
         return ops.ToArray();

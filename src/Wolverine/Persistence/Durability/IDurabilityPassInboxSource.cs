@@ -25,7 +25,9 @@ public interface IDurabilityPassInboxSource
     ///     rows owned by any node (<c>owner_id = 0</c>) and, when <paramref name="staleBefore" /> has a value
     ///     (<see cref="DurabilitySettings.InboxStaleTime" /> is set), every row of any other owner whose stale clock
     ///     is at or before it too. A store with no inbox stale clock, such as RavenDb or Cosmos DB, takes only the
-    ///     rows owned by any node
+    ///     rows owned by any node. A relational store writes its stale clock on the database's own clock, so it takes
+    ///     <paramref name="staleBefore" /> only as the signal to apply <see cref="DurabilitySettings.InboxStaleTime" />,
+    ///     and computes the cutoff in SQL on that clock (GH-6823)
     /// </summary>
     Task<IReadOnlyList<Envelope>> LoadRecoverableIncomingAsync(DateTimeOffset? staleBefore, Guid[] excluded,
         int limit, CancellationToken token);

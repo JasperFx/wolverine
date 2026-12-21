@@ -63,8 +63,7 @@ public abstract class InboxStaleTimeCompliance : IAsyncLifetime
     {
         var database = (IMessageDatabase)theStore;
         // GH-6142: the sweep as the durability agent runs it on this provider
-        await theHost.InvokeAsync(StaleInboxSweep.Build(database, theHost.GetRuntime().Options.Durability,
-            DateTimeOffset.UtcNow));
+        await theHost.InvokeAsync(StaleInboxSweep.Build(database, theHost.GetRuntime().Options.Durability));
     }
 
     private async Task<Envelope> theInboxRowFor(Envelope envelope)
@@ -197,5 +196,79 @@ public abstract class InboxStaleTimeCompliance : IAsyncLifetime
         await runTheStaleSweepAsync();
 
         (await theInboxRowFor(envelope)).OwnerId.ShouldBe(0);
+    }
+    /// <summary>
+    /// GH-6823. The inbox <c>timestamp</c> column is written on the database's clock (its default and the stale-clock
+    /// restarts), so the stale cutoff is computed on that clock too, in SQL. An application clock that disagrees with
+    /// the database, by hours either way, no longer changes which rows count as stale. Row ages here are set on the
+    /// database's clock (see <see cref="BackdateAsync" />)
+    /// </summary>
+    [Theory]
+    [InlineData(3)]
+    [InlineData(-3)]
+    public async Task a_skewed_application_clock_does_not_change_which_rows_are_stale(int skewHours)
+    {
+        var skewed = new ShiftableClock();
+        skewed.Advance(skewHours.Hours());
+        theHost.GetRuntime().Options.Durability.Clock = skewed;
+
+        var staleTime = theHost.GetRuntime().Options.Durability.InboxStaleTime!.Value;
+
+        var stale = ObjectMother.Envelope();
+        stale.Status = EnvelopeStatus.Incoming;
+        stale.OwnerId = ClaimingNode;
+        await theStore.Inbox.StoreIncomingAsync(stale);
+        await BackdateAsync(stale, longerThanTheStaleTime);
+
+        var fresh = ObjectMother.Envelope();
+        fresh.Status = EnvelopeStatus.Incoming;
+        fresh.OwnerId = ClaimingNode;
+        await theStore.Inbox.StoreIncomingAsync(fresh);
+        // Well inside the stale time on the database's clock. A cutoff three hours ahead would release it too
+        await BackdateAsync(fresh, staleTime / 4);
+
+        await runTheStaleSweepAsync();
+
+        // A cutoff three hours behind would have released neither
+        (await theInboxRowFor(stale)).OwnerId.ShouldBe(0);
+        (await theInboxRowFor(fresh)).OwnerId.ShouldBe(ClaimingNode);
+    }
+
+    /// <summary>
+    /// GH-6823. No cutoff time leaves the application at all: the stale sweeps and the node record retention send
+    /// the database an expression on its own clock, with no time parameter
+    /// </summary>
+    [Fact]
+    public void the_stale_and_retention_cutoffs_are_computed_on_the_database_clock()
+    {
+        var database = (IMessageDatabase)theStore;
+        var durability = theHost.GetRuntime().Options.Durability;
+
+        var inboxCutoff = DatabaseClock.CutoffSql(database, durability.InboxStaleTime!.Value);
+        inboxCutoff.ShouldNotBeNull();
+
+        IDatabaseOperation[] operations =
+        [
+            new BumpStaleIncomingEnvelopesOperation(database, durability),
+            new DeleteOldNodeEventRecords(database, durability)
+        ];
+
+        foreach (var operation in operations)
+        {
+            var builder = database.ToCommandBuilder();
+            operation.ConfigureCommand(builder);
+            var command = builder.Compile();
+
+            command.Parameters.Count.ShouldBe(0, operation.Description);
+        }
+
+        var inboxBuilder = database.ToCommandBuilder();
+        operations[0].ConfigureCommand(inboxBuilder);
+        inboxBuilder.Compile().CommandText.ShouldContain(inboxCutoff);
+
+        var retentionBuilder = database.ToCommandBuilder();
+        operations[1].ConfigureCommand(retentionBuilder);
+        retentionBuilder.Compile().CommandText
+            .ShouldContain(DatabaseClock.CutoffSql(database, durability.NodeEventRecordExpirationTime)!);
     }
 }

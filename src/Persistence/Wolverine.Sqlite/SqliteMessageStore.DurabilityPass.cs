@@ -139,7 +139,11 @@ internal partial class SqliteMessageStore : IMessageStoreWithDurabilityPass, ISt
         // AlwaysProvisionOptionalSchemaObjects is off, in which case only with OutboxStaleTime
         if (staleBefore.HasValue && Durability.OutboxStaleTime.HasValue)
         {
-            appendTimestampNotAfter(builder, staleBefore.Value);
+            // GH-6823: on the database's clock, which writes the timestamp column. staleBefore only says to apply the stale time
+            // The timestamp columns are only ever written by datetime('now'), and the cutoff is the same text shape, so
+            // they compare correctly as text. Leaving the column bare is what lets the outgoing timestamp index serve it
+            builder.Append($" and {DatabaseConstants.Timestamp} <= ");
+            builder.AppendCutoff(this, Durability.OutboxStaleTime.Value);
         }
 
         writeExcluded(builder, excluded);
@@ -208,7 +212,8 @@ internal partial class SqliteMessageStore : IMessageStoreWithDurabilityPass, ISt
         if (staleBefore.HasValue && Durability.InboxStaleTime.HasValue)
         {
             builder.Append($" and ({DatabaseConstants.OwnerId} = {TransportConstants.AnyNode} or {DatabaseConstants.Timestamp} <= ");
-            builder.AppendParameter(staleBefore.Value.UtcDateTime.ToString(SqliteTimestampFormat));
+            // GH-6823: on the database's clock, which writes the timestamp column. staleBefore only says to apply the stale time
+            builder.AppendCutoff(this, Durability.InboxStaleTime.Value);
             builder.Append(")");
         }
         else
@@ -226,15 +231,6 @@ internal partial class SqliteMessageStore : IMessageStoreWithDurabilityPass, ISt
         builder.Append($" and datetime({column}) <= datetime(");
         builder.AppendParameter(value.UtcDateTime.ToString(SqliteTimestampFormat));
         builder.Append(")");
-    }
-
-    // The timestamp columns are only ever written by datetime('now'), so they are already in
-    // SqliteTimestampFormat and compare correctly as text. Leaving the column bare is what lets the opt-in
-    // outgoing timestamp index serve the stale predicate
-    private static void appendTimestampNotAfter(DbCommandBuilder builder, DateTimeOffset value)
-    {
-        builder.Append($" and {DatabaseConstants.Timestamp} <= ");
-        builder.AppendParameter(value.UtcDateTime.ToString(SqliteTimestampFormat));
     }
 
     // Ids are TEXT and Microsoft.Data.Sqlite binds a Guid as a BLOB, so they go inline in the lower-case "D"
@@ -256,7 +252,7 @@ internal partial class SqliteMessageStore : IMessageStoreWithDurabilityPass, ISt
         await using var cmd = builder.Compile();
         cmd.Connection = conn;
 
-        var envelopes = await cmd.FetchListAsync(r => DatabasePersistence.ReadIncomingAsync(r, token), token);
+        var envelopes = await cmd.FetchListAsync(DatabasePersistence.IncomingPageReader(token), token);
         foreach (var envelope in envelopes) envelope.Store = this;
 
         return envelopes;
