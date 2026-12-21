@@ -2304,7 +2304,7 @@ can't be read from the code and is left out of the model.
 A tag can be a date. A `DateOnly` member marked `[DcbTag]`, or a strong-typed wrapper around one, tags the event by
 that day, and a projection can keep one document per day with `IdentityFromTag<T>()`. A document can also use a raw
 `DateOnly` as its id, so an `[Entity]` parameter loads it straight from a `{day}` route value. This takes Marten 10.5
-(JasperFx 3.32) or later; Polecat and Fisher get the same support in their next releases.
+(JasperFx 3.33), which Wolverine 7.3 references; Polecat and Fisher get the same support in their next releases.
 
 ```cs
 public readonly record struct BookingDay(DateOnly Value);
