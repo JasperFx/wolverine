@@ -37,8 +37,12 @@ public sealed class ActorStep
     private readonly CancellationToken _runtimeCancellation;
     private readonly Dictionary<string, long> _counters = new();
     private readonly object _locker = new();
+    private readonly TimeProvider _clock;
     private ActorProgress _progress;
-    private DateTimeOffset _lastPublished = DateTimeOffset.MinValue;
+
+    // GH-6821. A monotonic timestamp, not the application clock: the throttle paces reports to observers in real time,
+    // against the real timer that flushes a dropped report
+    private long? _lastPublished;
 
     internal static readonly TimeSpan Throttle = TimeSpan.FromMilliseconds(500);
 
@@ -48,6 +52,7 @@ public sealed class ActorStep
         _activation = activation;
         _observers = runtime.Services.GetServices<IActorProgressObserver>().ToArray();
         _logger = runtime.Logger;
+        _clock = runtime.DurabilitySettings.Clock;
         _metrics = (runtime as WolverineRuntime)?.Actors is ActorRuntime actors ? actors.Metrics : null;
 
         // GH-6452. The step is not bound by the message's execution timeout. Its token is cancelled by Cancel()
@@ -59,7 +64,7 @@ public sealed class ActorStep
             ? CancellationTokenSource.CreateLinkedTokenSource(runtimeCancellation, executionCancellation)
             : CancellationTokenSource.CreateLinkedTokenSource(runtimeCancellation);
 
-        var now = DateTimeOffset.UtcNow;
+        var now = _clock.GetUtcNow();
         _progress = new ActorProgress
         {
             ActorUri = actorUri,
@@ -162,7 +167,7 @@ public sealed class ActorStep
         {
             _progress = change(_progress) with
             {
-                LastProgressAt = DateTimeOffset.UtcNow,
+                LastProgressAt = _clock.GetUtcNow(),
                 Transition = ActorProgressTransition.Progressed
             };
             progress = _progress;
@@ -339,19 +344,20 @@ public sealed class ActorStep
     {
         if (_observers.Count == 0) return;
 
-        var now = DateTimeOffset.UtcNow;
+        var now = TimeProvider.System.GetTimestamp();
         lock (_locker)
         {
             if (_ended && !always) return;
 
-            if (!always && now - _lastPublished < Throttle)
+            var sinceLast = _lastPublished is { } last ? TimeProvider.System.GetElapsedTime(last, now) : TimeSpan.MaxValue;
+            if (!always && sinceLast < Throttle)
             {
                 // Arm the one-shot trailing flush if this is the first report dropped in this window
                 var arm = _pending == null;
                 _pending = progress;
                 if (arm)
                 {
-                    var due = Throttle - (now - _lastPublished);
+                    var due = Throttle - sinceLast;
                     _flush ??= new Timer(static state => ((ActorStep)state!).flushPending(), this, Timeout.Infinite,
                         Timeout.Infinite);
                     _flush.Change(due < TimeSpan.FromMilliseconds(1) ? TimeSpan.FromMilliseconds(1) : due,
@@ -383,7 +389,7 @@ public sealed class ActorStep
             _pending = null;
             if (progress == null || _ended) return;
 
-            _lastPublished = DateTimeOffset.UtcNow;
+            _lastPublished = TimeProvider.System.GetTimestamp();
         }
 
         notify(progress);

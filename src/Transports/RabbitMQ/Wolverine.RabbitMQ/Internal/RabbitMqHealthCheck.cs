@@ -8,11 +8,14 @@ internal class RabbitMqHealthCheck : WolverineTransportHealthCheck
 {
     private readonly RabbitMqTransport _transport;
     private readonly ILogger _logger;
+    private readonly TimeProvider _clock;
 
-    public RabbitMqHealthCheck(RabbitMqTransport transport, ILogger<RabbitMqHealthCheck>? logger = null)
+    // GH-6821. Each result is stamped on the application's clock
+    public RabbitMqHealthCheck(RabbitMqTransport transport, ILogger<RabbitMqHealthCheck>? logger = null, TimeProvider? clock = null)
     {
         _transport = transport;
         _logger = logger ?? NullLogger<RabbitMqHealthCheck>.Instance;
+        _clock = clock ?? TimeProvider.System;
     }
 
     public override string TransportName => _transport.Name;
@@ -77,7 +80,7 @@ internal class RabbitMqHealthCheck : WolverineTransportHealthCheck
             Protocol: Protocol,
             Status: status,
             Message: message,
-            CheckedAt: DateTimeOffset.UtcNow,
+            CheckedAt: _clock.GetUtcNow(),
             Data: data);
 
         return Task.FromResult(result);

@@ -43,6 +43,7 @@ internal class SweepExpiredNodeRecordsCommand : IAgentCommand
 
     public async Task<AgentCommands> ExecuteAsync(IWolverineRuntime runtime, CancellationToken cancellationToken)
     {
+        // wall clock: wolverine_node_records.timestamp is written by the database clock (the column default)
         var cutoff = DateTimeOffset.UtcNow.Subtract(_settings.NodeEventRecordExpirationTime);
 
         try

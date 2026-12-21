@@ -20,12 +20,19 @@ public class DeadLetterMessage
     }
 
     public DeadLetterMessage(Envelope envelope, Exception? exception, IDeadLetterFingerprinter? fingerprinter)
+        : this(envelope, exception, fingerprinter, TimeProvider.System)
+    {
+    }
+
+    // GH-6821. The store passes the application's clock (DurabilitySettings.Clock) for FailedAt
+    internal DeadLetterMessage(Envelope envelope, Exception? exception, IDeadLetterFingerprinter? fingerprinter,
+        TimeProvider clock)
     {
         // GH-5209. Fingerprint before serializing, so the failure-group header travels inside the stored envelope
         var fingerprint = DeadLetterFingerprinting.Apply(fingerprinter, envelope, exception);
         FailureGroup = fingerprint.Group;
         FailureTitle = fingerprint.Title;
-        FailedAt = DateTimeOffset.UtcNow;
+        FailedAt = clock.GetUtcNow();
         SagaId = envelope.SagaId;
         Tag = DeadLetterQueueConstants.DeadLetterTagOf(envelope);
 

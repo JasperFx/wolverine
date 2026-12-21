@@ -45,6 +45,13 @@ public class DatabaseSettings
     internal Action<DbConnection>? ConfigureConnection { get; set; }
 
     /// <summary>
+    /// GH-6821. The durability settings of the message store built from these settings, so the lightweight saga
+    /// storage stamps LastModified from the application's clock (<see cref="DurabilitySettings.Clock"/>). Set by the
+    /// message store's constructor; read at call time
+    /// </summary>
+    internal DurabilitySettings? Durability { get; set; }
+
+    /// <summary>
     /// The database schema holding Wolverine's tables. This has to be a single database identifier;
     /// a multi-part name is rejected here rather than at the point where it produces unusable DDL.
     /// See <see cref="SchemaNameValidation"/> and GH-3997.

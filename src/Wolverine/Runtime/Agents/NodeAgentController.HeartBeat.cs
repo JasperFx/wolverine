@@ -201,7 +201,7 @@ public partial class NodeAgentController
         // fired, and the assignment row is written — leaving the cluster in a
         // half-elected state with no agent dispatch. See GH-2682.
         var selfNodeId = _runtime.Options.UniqueNodeId;
-        var staleTime = DateTimeOffset.UtcNow.Subtract(_runtime.Options.Durability.StaleNodeTimeout);
+        var staleTime = TimeProvider.GetUtcNow().Subtract(_runtime.Options.Durability.StaleNodeTimeout);
         var staleNodes = nodes
             .Where(x => x.LastHealthCheck < staleTime && x.NodeId != selfNodeId)
             .ToArray();

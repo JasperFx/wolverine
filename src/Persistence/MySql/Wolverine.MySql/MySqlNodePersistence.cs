@@ -67,8 +67,9 @@ internal class MySqlNodePersistence : DatabaseConstants, INodeAgentPersistence, 
 
         await using var insertCmd = conn.CreateCommand();
         insertCmd.CommandText =
-            $"INSERT INTO {_nodeTable} (id, uri, capabilities, description, version) VALUES (@id, @uri, @capabilities, @description, @version)";
+            $"INSERT INTO {_nodeTable} (id, uri, capabilities, description, version, health_check) VALUES (@id, @uri, @capabilities, @description, @version, @now)";
         insertCmd.Parameters.AddWithValue("@id", node.NodeId);
+        insertCmd.Parameters.AddWithValue("@now", _durability.Clock.GetUtcNow());
         insertCmd.Parameters.AddWithValue("@uri", (node.ControlUri ?? TransportConstants.LocalUri).ToString());
         insertCmd.Parameters.AddWithValue("@capabilities", capabilities);
         insertCmd.Parameters.AddWithValue("@description", node.Description);
@@ -349,9 +350,10 @@ internal class MySqlNodePersistence : DatabaseConstants, INodeAgentPersistence, 
         // never places agents against a reading older than one HealthCheckPollingTime.
         var cmd = _dataSource
             .CreateCommand(advertisesLoad
-                ? $"UPDATE {_nodeTable} SET health_check = UTC_TIMESTAMP(6), {LoadFactor} = @load WHERE id = @id"
-                : $"UPDATE {_nodeTable} SET health_check = UTC_TIMESTAMP(6) WHERE id = @id")
-            .With("id", node.NodeId);
+                ? $"UPDATE {_nodeTable} SET health_check = @now, {LoadFactor} = @load WHERE id = @id"
+                : $"UPDATE {_nodeTable} SET health_check = @now WHERE id = @id")
+            .With("id", node.NodeId)
+            .With("now", _durability.Clock.GetUtcNow());
 
         if (advertisesLoad)
         {
@@ -381,8 +383,9 @@ internal class MySqlNodePersistence : DatabaseConstants, INodeAgentPersistence, 
 
         await using var cmd = conn.CreateCommand();
         cmd.CommandText =
-            $"INSERT INTO {_nodeTable} (id, node_number, uri, capabilities, description, version, health_check{loadColumn}) VALUES (@id, @number, @uri, @capabilities, @description, @version, UTC_TIMESTAMP(6){loadValue}) ON DUPLICATE KEY UPDATE node_number = @number, uri = @uri, capabilities = @capabilities, description = @description, version = @version, health_check = UTC_TIMESTAMP(6){loadUpdate}";
+            $"INSERT INTO {_nodeTable} (id, node_number, uri, capabilities, description, version, health_check{loadColumn}) VALUES (@id, @number, @uri, @capabilities, @description, @version, @now{loadValue}) ON DUPLICATE KEY UPDATE node_number = @number, uri = @uri, capabilities = @capabilities, description = @description, version = @version, health_check = @now{loadUpdate}";
         cmd.Parameters.AddWithValue("@id", node.NodeId);
+        cmd.Parameters.AddWithValue("@now", _durability.Clock.GetUtcNow());
         cmd.Parameters.AddWithValue("@number", node.AssignedNodeNumber);
         cmd.Parameters.AddWithValue("@uri", (node.ControlUri ?? TransportConstants.LocalUri).ToString());
         cmd.Parameters.AddWithValue("@capabilities", capabilities);

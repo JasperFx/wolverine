@@ -32,8 +32,19 @@ public class MessageTypeMetricsAccumulator
     /// </summary>
     /// <param name="messageType">The fully-qualified CLR message type name.</param>
     /// <param name="destination">The destination endpoint URI.</param>
-    public MessageTypeMetricsAccumulator(string messageType, Uri destination)
+    public MessageTypeMetricsAccumulator(string messageType, Uri destination) : this(messageType, destination,
+        TimeProvider.System)
     {
+    }
+
+    /// <summary>
+    /// GH-6821. As the public constructor, with the window times read from <paramref name="clock" />, the application's
+    /// registered <see cref="TimeProvider" />
+    /// </summary>
+    internal MessageTypeMetricsAccumulator(string messageType, Uri destination, TimeProvider clock)
+    {
+        _clock = clock;
+        Starting = clock.GetUtcNow();
         MessageType = messageType;
         Destination = destination;
 
@@ -46,7 +57,9 @@ public class MessageTypeMetricsAccumulator
     /// The start of the current accumulation time window. Reset to <c>DateTimeOffset.UtcNow</c>
     /// after each <see cref="TriggerExport(int, int)"/> call.
     /// </summary>
-    public DateTimeOffset Starting { get; private set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset Starting { get; private set; }
+
+    private readonly TimeProvider _clock;
 
     /// <summary>
     /// The underlying mutable counter storage for this message type and destination.
@@ -118,7 +131,7 @@ public class MessageTypeMetricsAccumulator
     {
         lock (_syncLock)
         {
-            var time = DateTimeOffset.UtcNow;
+            var time = _clock.GetUtcNow();
 
             var perTenant = new List<PerTenantMetrics>();
             List<string>? evictions = null;

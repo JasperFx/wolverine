@@ -55,7 +55,7 @@ public class DatabaseEnvelopeTransaction : IEnvelopeTransaction, ISagaHistoryTra
     public async Task<bool> TryMakeEagerIdempotencyCheckAsync(Envelope envelope, DurabilitySettings settings,
         CancellationToken cancellation)
     {
-        var copy = Envelope.ForPersistedHandled(envelope, DateTimeOffset.UtcNow, settings);
+        var copy = Envelope.ForPersistedHandled(envelope, settings.Clock.GetUtcNow(), settings);
         try
         {
             await PersistIncomingAsync(copy);

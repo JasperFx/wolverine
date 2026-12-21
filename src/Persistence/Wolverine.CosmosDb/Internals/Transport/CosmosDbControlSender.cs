@@ -69,7 +69,9 @@ internal class CosmosDbControlSender : ISender, IAsyncDisposable
                 PartitionKey = partitionKey,
                 MessageType = envelope.MessageType!,
                 Body = EnvelopeSerializer.Serialize(envelope),
+                // wall clock: node-to-node control message TTL, deleted by CosmosDbControlTransport on the wall clock
                 Expires = DateTimeOffset.UtcNow.AddSeconds(30).ToUnixTimeSeconds(),
+                // wall clock: node-to-node control message, stamped on the same clock as Expires
                 Posted = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
             };
 

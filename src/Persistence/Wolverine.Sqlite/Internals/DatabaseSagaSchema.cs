@@ -166,7 +166,7 @@ public class DatabaseSagaSchema<T, TId> : IDatabaseSagaSchema<TId, T> where T : 
     public async Task InsertAsync(T document, DbTransaction tx, CancellationToken cancellationToken)
     {
         // GH-5345: the storage, not user code, owns LastModified. Set before the body is serialized.
-        document.LastModified = DateTimeOffset.UtcNow;
+        document.LastModified = (_settings.Durability?.Clock ?? TimeProvider.System).GetUtcNow();
         await ensureStorageExistsAsync(tx, cancellationToken);
 
         var json = JsonSerializer.Serialize(document, _settings.SagaSerializerOptions);
@@ -226,7 +226,7 @@ public class DatabaseSagaSchema<T, TId> : IDatabaseSagaSchema<TId, T> where T : 
     public async Task UpdateAsync(T document, DbTransaction tx, CancellationToken cancellationToken)
     {
         // GH-5345: the storage, not user code, owns LastModified. Set before the body is serialized.
-        document.LastModified = DateTimeOffset.UtcNow;
+        document.LastModified = (_settings.Durability?.Clock ?? TimeProvider.System).GetUtcNow();
         await ensureStorageExistsAsync(tx, cancellationToken);
 
         var json = JsonSerializer.Serialize(document, _settings.SagaSerializerOptions);

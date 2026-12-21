@@ -98,7 +98,7 @@ public partial class RavenDbDurabilityAgent : IAgent
                     if (_settings.DeadLetterQueueExpirationEnabled)
                     {
                         // Crudely just doing this every hour
-                        var now = DateTimeOffset.UtcNow;
+                        var now = _settings.Clock.GetUtcNow();
                         if (now > lastExpiredTime.AddHours(1))
                         {
                             await tryDeleteExpiredDeadLetters();
@@ -158,7 +158,7 @@ public partial class RavenDbDurabilityAgent : IAgent
             }
         }
 
-        var result = _health.Evaluate(Status, Uri, counts, DateTimeOffset.UtcNow);
+        var result = _health.Evaluate(Status, Uri, counts, _settings.Clock.GetUtcNow());
 
         // GH-6545. Fold in the dead letter replay worker, which is otherwise invisible when it is retrying, or
         // waiting on a subscription that is disabled or does not match. It reports Degraded at worst
@@ -173,7 +173,7 @@ public partial class RavenDbDurabilityAgent : IAgent
         // that Wolverine never creates, so once the throttle defect above was fixed and the sweep could
         // actually fire, it threw IndexDoesNotExistException instead of deleting. A dynamic query builds
         // its own auto index, the same way runScheduledJobs queries IncomingMessage.
-        var now = DateTimeOffset.UtcNow;
+        var now = _settings.Clock.GetUtcNow();
 
         while (!_combined.IsCancellationRequested)
         {

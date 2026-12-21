@@ -113,7 +113,7 @@ internal class MartenEnvelopeTransaction : IEnvelopeTransaction, ISagaHistoryTra
         // MessageContext owns the envelope's flags, and puts them back if this rolls back
         await Session.BeginTransactionAsync(cancellation);
 
-        var copy = Envelope.ForPersistedHandled(envelope, DateTimeOffset.UtcNow, settings);
+        var copy = Envelope.ForPersistedHandled(envelope, settings.Clock.GetUtcNow(), settings);
         var builder = Store.ToCommandBuilder();
         DatabasePersistence.BuildIncomingStorageCommand(Store, builder, copy);
 

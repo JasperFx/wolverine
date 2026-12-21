@@ -23,7 +23,20 @@ public class DeliveryOptions
     ///     Instruct Wolverine to throw away this message if it is not successfully sent and processed
     ///     by the time specified
     /// </summary>
-    public DateTimeOffset? DeliverBy { get; set; }
+    public DateTimeOffset? DeliverBy
+    {
+        get => _deliverBy;
+        set
+        {
+            _deliverBy = value;
+            _deliverWithin = null;
+        }
+    }
+
+    private DateTimeOffset? _deliverBy;
+
+    // GH-6821: re-anchored on the application's clock when the options are applied to an envelope
+    private TimeSpan? _deliverWithin;
 
     /// <summary>
     ///     Is an acknowledgement requested
@@ -43,7 +56,13 @@ public class DeliveryOptions
     /// <value></value>
     public TimeSpan DeliverWithin
     {
-        set => DeliverBy = DateTimeOffset.UtcNow.Add(value);
+        set
+        {
+            // wall clock: a provisional value for anyone reading DeliverBy before the options are applied;
+            // Override(envelope, utcNow) re-anchors it on the application's clock (GH-6821)
+            DeliverBy = DateTimeOffset.UtcNow.Add(value);
+            _deliverWithin = value;
+        }
     }
 
     /// <summary>
@@ -103,7 +122,8 @@ public class DeliveryOptions
         return copy;
     }
 
-    internal void Override(Envelope envelope) => Override(envelope, DateTimeOffset.UtcNow);
+    // wall clock: only TestMessageContext, which has no runtime, applies options without the application clock
+    internal void Override(Envelope envelope) => Override(envelope, envelope.Clock?.GetUtcNow() ?? DateTimeOffset.UtcNow);
 
     /// <summary>
     /// GH-6174. <paramref name="utcNow" /> is the application's clock (<see cref="DurabilitySettings.Clock" />), so a
@@ -126,7 +146,11 @@ public class DeliveryOptions
         }
 
         // The status should be a state machine set by the deliver by or scheduled time setters
-        if (DeliverBy.HasValue)
+        if (_deliverWithin.HasValue)
+        {
+            envelope.DeliverBy = utcNow.Add(_deliverWithin.Value);
+        }
+        else if (DeliverBy.HasValue)
         {
             envelope.DeliverBy = DeliverBy;
         }

@@ -57,8 +57,9 @@ internal sealed class ActorRuntime : IActorsRuntime
 
     /// <summary>
     ///     GH-6410. The application's clock (<see cref="DurabilitySettings.Clock" />): the registered
-    ///     <see cref="TimeProvider" />, or the system clock. Every reminder due time is computed and judged on it.
-    ///     Housekeeping (idle passivation, the completed-actor purge, registry timestamps) stays on the real clock
+    ///     <see cref="TimeProvider" />, or the system clock. Every reminder due time is computed and judged on it, and
+    ///     (GH-6821) so is housekeeping: idle passivation, the completed-actor purge, registry timestamps and the
+    ///     stale-node cutoff
     /// </summary>
     public TimeProvider Clock { get; }
 
@@ -433,7 +434,7 @@ internal sealed class ActorRuntime : IActorsRuntime
 
         try
         {
-            var record = type.RecordFor(identity, id, tenantId, DateTimeOffset.UtcNow);
+            var record = type.RecordFor(identity, id, tenantId, Clock.GetUtcNow());
             await Store.RegisterAsync(record, token).ConfigureAwait(false);
             return true;
         }
@@ -460,7 +461,7 @@ internal sealed class ActorRuntime : IActorsRuntime
         try
         {
             // GH-5632. A completed row is kept for as long as its actor type says, then purged by its slot
-            var now = DateTimeOffset.UtcNow;
+            var now = Clock.GetUtcNow();
             DateTimeOffset? keepUntil = TryResolve(identity, out var type, out _, out _) && type.KeepCompletedFor is { } keep
                 ? now.Add(keep)
                 : null;
@@ -495,7 +496,7 @@ internal sealed class ActorRuntime : IActorsRuntime
                 $"Declared actor message {message.GetType().FullNameInCode()} does not carry the id of the actor it starts");
 
             var identity = type.IdentityFor(id, null);
-            var record = type.RecordFor(identity, id, null, DateTimeOffset.UtcNow) with { Declared = true };
+            var record = type.RecordFor(identity, id, null, Clock.GetUtcNow()) with { Declared = true };
 
             if (await Store.DeclareAsync(record, token).ConfigureAwait(false))
             {
@@ -543,7 +544,7 @@ internal sealed class ActorRuntime : IActorsRuntime
         if (Runtime.NodeController == null || Runtime.Options.Durability.Mode != DurabilityMode.Balanced) return [];
 
         var nodes = await Runtime.Storage.Nodes.LoadAllNodesAsync(token).ConfigureAwait(false);
-        var staleTime = DateTimeOffset.UtcNow.Subtract(Runtime.Options.Durability.StaleNodeTimeout);
+        var staleTime = Clock.GetUtcNow().Subtract(Runtime.Options.Durability.StaleNodeTimeout);
         var peers = nodes
             .Where(x => x.NodeId != Runtime.Options.UniqueNodeId && x.ControlUri != null && x.LastHealthCheck >= staleTime)
             .ToArray();

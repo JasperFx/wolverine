@@ -213,7 +213,7 @@ public static class ChildSagaLinks
 
         // The events are not saved yet, so the store may not have stamped them: an unsaved SagaCompleted applies the
         // default timestamp. The copy says when it was reported instead; the stream keeps the recorded time
-        if (final is { CompletedAt: { } completedAt } && completedAt == default) final.CompletedAt = DateTimeOffset.UtcNow;
+        if (final is { CompletedAt: { } completedAt } && completedAt == default) final.CompletedAt = context.Runtime.Options.Durability.Clock.GetUtcNow();
 
         // MarkFailed() is only in memory: the evolved state cannot know it
         var reason = saga != null && saga.HasFailed(out var failure)

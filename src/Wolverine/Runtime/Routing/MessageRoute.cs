@@ -193,6 +193,14 @@ public class MessageRoute : IMessageRoute, IMessageInvoker
         // is a no-op (returns `new Envelope()`) for any other agent shape, so the
         // semantics here are unchanged for buffered / durable / local-queue routes.
         var envelope = runtime.AcquireOutgoingEnvelope(sender);
+
+        // GH-6174 / GH-6821: the application's clock, so a time it scheduled from its own TimeProvider is judged by
+        // that clock, a DeliverWithin rule counts from it, and SentAt is stamped from it
+        var clock = runtime.DurabilitySettings.Clock;
+        var utcNow = clock.GetUtcNow();
+        envelope.Clock = clock;
+        envelope.SentAt = utcNow;
+
         var destination = sender.Destination;
         envelope.Message = message;
         envelope.Sender = sender;
@@ -233,9 +241,6 @@ public class MessageRoute : IMessageRoute, IMessageInvoker
         {
             Rules[i].Modify(envelope);
         }
-
-        // GH-6174: the application's clock, so a time it scheduled from its own TimeProvider is judged by that clock
-        var utcNow = runtime.DurabilitySettings.Clock.GetUtcNow();
 
         // Delivery options win
         options?.Override(envelope, utcNow);
@@ -312,14 +317,16 @@ public class MessageRoute : IMessageRoute, IMessageInvoker
 
         timeout ??= bus.Runtime.Options.DefaultRemoteInvocationTimeout;
 
+        var clock = bus.Runtime.DurabilitySettings?.Clock ?? TimeProvider.System;
         var envelope = new Envelope(message, Sender)
         {
             TenantId = options?.TenantId ?? bus.TenantId,
             TopicName = topicName,
-            WireTap = _endpoint.WireTap
+            WireTap = _endpoint.WireTap,
+            Clock = clock
         };
         
-        options?.Override(envelope);
+        options?.Override(envelope, clock.GetUtcNow());
 
         for (var i = 0; i < Rules.Count; i++)
         {

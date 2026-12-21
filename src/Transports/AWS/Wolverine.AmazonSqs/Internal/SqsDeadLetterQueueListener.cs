@@ -372,7 +372,7 @@ internal sealed class SqsDeadLetterQueueRecoveryConsumer
             envelope.Source ??= queueUri.ToString();
             if (envelope.SentAt == default)
             {
-                envelope.SentAt = DateTimeOffset.UtcNow;
+                envelope.SentAt = _runtime.DurabilitySettings.Clock.GetUtcNow();
             }
 
             var exception = new DeadLetterRecoveredException(exceptionType, exceptionMessage);

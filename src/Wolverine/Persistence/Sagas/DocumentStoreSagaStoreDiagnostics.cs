@@ -417,7 +417,7 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
             task = (Task<SagaTerminationOutcome>)typeof(DocumentStoreSagaStoreDiagnostics)
                 .GetMethod(nameof(completeDocumentAsync), BindingFlags.Static | BindingFlags.NonPublic)!
                 .MakeGenericMethod(entry.SagaType)
-                .Invoke(null, [_sessions, coercedId, SagaTermination.IsRetained(entry.SagaType, _runtime.Options), tenant, ct])!;
+                .Invoke(null, [_sessions, coercedId, SagaTermination.IsRetained(entry.SagaType, _runtime.Options), _runtime.Options.Durability.Clock, tenant, ct])!;
         }
 
         var outcome = await task.ConfigureAwait(false);
@@ -440,7 +440,7 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
         => tenant != null && !canScopeToTenant(sagaType) ? null : tenant;
 
     private static async Task<SagaTerminationOutcome> completeDocumentAsync<TSaga>(IDocumentSessionFactory sessions,
-        object id, bool retained, string? tenant, CancellationToken ct) where TSaga : Saga
+        object id, bool retained, TimeProvider clock, string? tenant, CancellationToken ct) where TSaga : Saga
     {
         await using var session = tenant == null ? sessions.LightweightSession() : sessions.LightweightSession(tenant);
         var saga = await session.LoadAsync<TSaga>(id, ct).ConfigureAwait(false);
@@ -449,7 +449,7 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
 
         if (retained)
         {
-            SagaTermination.MarkRetainedCompleted(saga);
+            SagaTermination.MarkRetainedCompleted(saga, clock);
 
             // A store that keeps saga documents with numeric revisions (Marten) takes the revision on the document as
             // the new one, and refuses it unless the stored revision is the one this saga was loaded at: a saga a

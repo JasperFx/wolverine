@@ -185,9 +185,10 @@ internal class NativeScheduledMessages
 
     private async Task clearDueRowsAsync(INativeScheduledMessageStore store, CancellationToken token)
     {
-        var now = DateTimeOffset.UtcNow.Ticks;
+        // GH-6821: paces real database cleanups, so monotonic system time; what is due is decided by the app clock below
+        var now = TimeProvider.System.GetTimestamp();
         var last = Interlocked.Read(ref _lastDueCleanupTicks);
-        if (now - last < DueCleanupInterval.Ticks) return;
+        if (last != 0 && TimeProvider.System.GetElapsedTime(last, now) < DueCleanupInterval) return;
         if (Interlocked.CompareExchange(ref _lastDueCleanupTicks, now, last) != last) return;
 
         try

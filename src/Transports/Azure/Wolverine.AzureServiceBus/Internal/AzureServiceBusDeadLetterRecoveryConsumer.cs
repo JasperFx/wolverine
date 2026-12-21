@@ -304,7 +304,7 @@ internal sealed class AzureServiceBusDeadLetterRecoveryConsumer
             envelope.Source ??= source.Endpoint?.Uri.ToString() ?? source.Name;
             if (envelope.SentAt == default)
             {
-                envelope.SentAt = DateTimeOffset.UtcNow;
+                envelope.SentAt = _runtime.DurabilitySettings.Clock.GetUtcNow();
             }
 
             var (exceptionType, exceptionMessage) = resolveExceptionInfo(envelope, message);
