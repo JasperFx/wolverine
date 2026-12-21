@@ -331,6 +331,7 @@ public static class WolverineHttpEndpointRouteBuilderExtensions
         options.Endpoints.RequireAntiforgeryOnAll = options._requireAntiforgeryOnAll;
         options.Endpoints.RejectUnparseableQueryValues = options.RejectUnparseableQueryValues;
         options.Endpoints.RejectUnparseableHeaderValues = options.RejectUnparseableHeaderValues;
+        options.Endpoints.ParseDateOnlyAsIsoOnly = options.ParseDateOnlyAsIsoOnly;
         options.Endpoints.RejectNullRequestBodies = options.RejectNullRequestBodies;
         options.Endpoints.InvalidRequestBodyStatusCode = options.InvalidRequestBodyStatusCode;
         options.Endpoints.MissingResourceBody = options.MissingResourceBody;

@@ -75,6 +75,50 @@ be correctly parsed. So passing "ABC" into what is expected to be an
 integer will result in a 404 response.
 :::
 
+## ISO Only DateOnly Values <Badge type="tip" text="7.3" />
+
+<!-- Jeremy to review -->
+By default, Wolverine reads a `DateOnly` route argument (and a `DateOnly` from the query string, a header or a form)
+with `DateOnly.TryParse()` and the invariant culture. That is forgiving: `2026-12-01` binds, but so do
+`12/01/2026` and `01 Dec 2026`, and `12/01/2026` is always read month first as December 1st. A client that
+formats dates for its own culture, where `12/01/2026` means January 12th, gets the wrong date rather than an error.
+
+To accept ISO 8601 dates (`yyyy-MM-dd`) and nothing else, turn on `ParseDateOnlyAsIsoOnly` when you map the
+Wolverine endpoints:
+
+<!-- snippet: sample_parse_date_only_as_iso_only -->
+<a id='snippet-sample_parse_date_only_as_iso_only'></a>
+```cs
+app.MapWolverineEndpoints(opts =>
+{
+    // Read every DateOnly route, query string, header and form value as yyyy-MM-dd
+    // with the invariant culture, and nothing else
+    opts.ParseDateOnlyAsIsoOnly = true;
+
+    // Only for this test host
+    onlyTheseEndpoints(opts);
+});
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Tests/iso_date_only_binding_6861.cs#L58-L70' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_parse_date_only_as_iso_only' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+<!-- Jeremy to review -->
+The switch covers `DateOnly` and `DateOnly?` parameters, arrays and lists of `DateOnly`, the `DateOnly` members of
+`[FromQuery]` and `[AsParameters]` types, and single-value wrappers such as
+`public readonly record struct BookingDay(DateOnly Value)`. A value in any other format, including a date with a
+time such as `2026-12-01T00:00:00`, is treated exactly like a value that cannot be parsed at all:
+
+| Where the value comes from | What happens to a value that is not `yyyy-MM-dd` |
+|----------------------------|--------------------------------------------------|
+| Route                      | 404, as for any route value that does not parse  |
+| Query string               | 400 with a `ProblemDetails` naming the parameter (see `RejectUnparseableQueryValues`) |
+| Header                     | 400 with a `ProblemDetails` naming the header (see `RejectUnparseableHeaderValues`) |
+| Form                       | The parameter's default value, as for any form value that does not parse |
+
+A missing value still binds `null` or the parameter's default. The switch is off by default, so existing applications
+keep the forgiving parsing. The OpenAPI description is the same either way: a `DateOnly` parameter is described as
+`type: string, format: date`.
+
 ## Strong Typed Identifiers <Badge type="tip" text="5.0" />
 
 Wolverine.HTTP can support any type as a route argument that implements a `TryParse()` method. At this point,

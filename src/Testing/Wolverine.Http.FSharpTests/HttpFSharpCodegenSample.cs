@@ -168,6 +168,30 @@ public static class HttpFSharpCodegenSample
             HttpChain.ChainFor<StrictScalarEndpoints>(x => x.Query(null!), strictGraph)
         };
 
+        // GH-6861: DateOnly values read as yyyy-MM-dd only, in strict binding, from a graph of their own since the flag
+        // is read when a chain is built
+        var isoDateOnlyGraph = new HttpGraph(new WolverineOptions
+        {
+            ApplicationAssembly = typeof(ThingEndpoints).Assembly,
+            EnableRelayOfUserName = true
+        }, container)
+        {
+            RejectUnparseableQueryValues = true,
+            RejectUnparseableHeaderValues = true,
+            ParseDateOnlyAsIsoOnly = true
+        };
+
+        var isoDateOnlyChains = new[]
+        {
+            HttpChain.ChainFor<IsoDateOnlyEndpoints>(x => x.Route(default), isoDateOnlyGraph),
+            HttpChain.ChainFor<IsoDateOnlyEndpoints>(x => x.Optional(null), isoDateOnlyGraph),
+            HttpChain.ChainFor<IsoDateOnlyEndpoints>(x => x.Query(default, null, null!, null!, default), isoDateOnlyGraph),
+            HttpChain.ChainFor<IsoDateOnlyEndpoints>(x => x.Header(default, null), isoDateOnlyGraph),
+            HttpChain.ChainFor<IsoDateOnlyEndpoints>(x => x.Form(default), isoDateOnlyGraph),
+            HttpChain.ChainFor<IsoDateOnlyEndpoints>(x => x.Wrapper(default), isoDateOnlyGraph),
+            HttpChain.ChainFor<IsoDateOnlyEndpoints>(x => x.Range(null!), isoDateOnlyGraph)
+        };
+
         // GH-6320: binding names that are not identifiers, or hold characters a string literal has to escape
         var bindingNameChains = new[]
         {
@@ -203,7 +227,7 @@ public static class HttpFSharpCodegenSample
             dedupWithoutBodyChain, onceChain, onceQuietlyChain, thingIdChain, thingCodeChain, authedChain,
             routePatternChain
         }.Concat(queryCollectionChains).Concat(strictQueryCollectionChains).Concat(strictScalarChains)
-            .Concat(bindingNameChains)
+            .Concat(isoDateOnlyChains).Concat(bindingNameChains)
             .Concat(middlewareChains).ToArray();
 
         // TagHttpHandlerFrame.GenerateFSharpCode — applied to all chains via TagHttpHandlerPolicy.
@@ -236,7 +260,8 @@ public static class HttpFSharpCodegenSample
         var allEndpointTypes = new[]
         {
             typeof(ThingEndpoints), typeof(AuthedEndpoints), typeof(QueryCollectionEndpoints),
-            typeof(StrictQueryCollectionEndpoints), typeof(StrictScalarEndpoints), typeof(BindingNameEndpoints), typeof(RoutePatternEndpoints),
+            typeof(StrictQueryCollectionEndpoints), typeof(StrictScalarEndpoints), typeof(IsoDateOnlyEndpoints),
+            typeof(BindingNameEndpoints), typeof(RoutePatternEndpoints),
             typeof(ProblemDetailsEndpoints), typeof(SimpleValidationEndpoints), typeof(RequirementResultEndpoints),
             typeof(IResultMiddlewareEndpoints), typeof(StatusCodeEndpoints)
         };

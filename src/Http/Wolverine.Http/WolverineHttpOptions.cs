@@ -483,6 +483,18 @@ public class WolverineHttpOptions : Wolverine.ErrorHandling.IWithFailurePolicies
     private bool? _rejectUnparseableHeaderValues;
 
     /// <summary>
+    /// GH-6861. When true, a <see cref="DateOnly"/> value bound from a route, the query string, a header or a form
+    /// (a <c>DateOnly</c>, a <c>DateOnly?</c>, an array or list of them, or a single-value wrapper such as
+    /// <c>record struct BookingDay(DateOnly Value)</c>) is read as ISO 8601 <c>yyyy-MM-dd</c> with the invariant
+    /// culture and in no other format. Anything else is treated exactly as any value that cannot be parsed: a 400
+    /// ProblemDetails for a query string or header value under <see cref="RejectUnparseableQueryValues"/> and
+    /// <see cref="RejectUnparseableHeaderValues"/>, a 404 for a route value, and the parameter's default for a form
+    /// value. <b>False by default</b>, where a <c>DateOnly</c> parses with <c>DateOnly.TryParse()</c> and the
+    /// invariant culture, which also accepts forms such as <c>12/01/2026</c> (December 1st) and <c>Dec 1 2026</c>.
+    /// </summary>
+    public bool ParseDateOnlyAsIsoOnly { get; set; }
+
+    /// <summary>
     /// When true, a request body sent as JSON <c>null</c> for a non-nullable body parameter, or a non-nullable
     /// <c>[FromBody]</c> member of an <c>[AsParameters]</c> type, answers with a ProblemDetails of
     /// <see cref="InvalidRequestBodyStatusCode"/> (422 from 7.2, GH-6619), the same answer an empty body gets, as

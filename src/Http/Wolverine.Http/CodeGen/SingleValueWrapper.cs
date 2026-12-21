@@ -76,9 +76,17 @@ internal sealed class SingleValueWrapper
     ///     C# condition that parses <paramref name="rawValue" /> into <paramref name="outExpression" />, and is false
     ///     for a null or unparseable value
     /// </summary>
-    public string TryParseCode(string rawValue, string outExpression)
+    public string TryParseCode(string rawValue, string outExpression, bool isoDateOnly = false)
     {
         var wrapper = WrapperType.FullNameInCode();
+
+        if (isoDateOnly && InnerType == typeof(DateOnly))
+        {
+            // GH-6861: a wrapper around a DateOnly reads its inner value as yyyy-MM-dd only, as a bare DateOnly does
+            var isoMethod = $"{typeof(HttpHandler).FullNameInCode()}.{nameof(HttpHandler.TryParseIsoDateOnlySingleValue)}";
+            return $"{isoMethod}<{wrapper}>({rawValue}, static inner => new {wrapper}(inner), out {outExpression})";
+        }
+
         var method = $"{typeof(HttpHandler).FullNameInCode()}.{nameof(HttpHandler.TryParseSingleValue)}";
 
         return InnerType == typeof(string)
@@ -89,9 +97,16 @@ internal sealed class SingleValueWrapper
     /// <summary>
     ///     The F# tuple form of <see cref="TryParseCode" /> (F# auto-tuples the out argument)
     /// </summary>
-    public string FSharpTryParseCode(string rawValue)
+    public string FSharpTryParseCode(string rawValue, bool isoDateOnly = false)
     {
         var wrapper = WrapperType.FSharpName();
+
+        if (isoDateOnly && InnerType == typeof(DateOnly))
+        {
+            var isoMethod = $"{typeof(HttpHandler).FSharpName()}.{nameof(HttpHandler.TryParseIsoDateOnlySingleValue)}";
+            return $"{isoMethod}<{wrapper}>({rawValue}, System.Func<System.DateOnly, {wrapper}>(fun inner -> {wrapper}(inner)))";
+        }
+
         var method = $"{typeof(HttpHandler).FSharpName()}.{nameof(HttpHandler.TryParseSingleValue)}";
 
         return InnerType == typeof(string)
@@ -103,12 +118,27 @@ internal sealed class SingleValueWrapper
 internal static class ParsingCode
 {
     /// <summary>
+    ///     GH-6861. The one format a <see cref="DateOnly" /> value is read in when
+    ///     <see cref="WolverineHttpOptions.ParseDateOnlyAsIsoOnly" /> is on
+    /// </summary>
+    public const string IsoDateOnlyFormat = "yyyy-MM-dd";
+
+    // The same literal in C# and F#
+    private const string IsoDateOnlyFormatLiteral = "\"" + IsoDateOnlyFormat + "\"";
+
+    /// <summary>
     ///     C# condition that parses <paramref name="rawValue" /> into <paramref name="outExpression" /> for any
     ///     type <see cref="RouteParameterStrategy.CanParse" /> accepts
     /// </summary>
-    public static string TryParse(Type type, string rawValue, string outExpression)
+    public static string TryParse(Type type, string rawValue, string outExpression, bool isoDateOnly = false)
     {
         var typeName = type.FullNameInCode();
+
+        if (isoDateOnly && type == typeof(DateOnly))
+        {
+            // GH-6861: WolverineHttpOptions.ParseDateOnlyAsIsoOnly reads a DateOnly as yyyy-MM-dd and nothing else
+            return $"System.DateOnly.TryParseExact({rawValue}, {IsoDateOnlyFormatLiteral}, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out {outExpression})";
+        }
 
         if (type.IsEnum)
         {
@@ -124,7 +154,7 @@ internal static class ParsingCode
 
         if (SingleValueWrapper.TryFind(type, out var wrapper))
         {
-            return wrapper.TryParseCode(rawValue, outExpression);
+            return wrapper.TryParseCode(rawValue, outExpression, isoDateOnly);
         }
 
         return $"{typeName}.TryParse({rawValue}, System.Globalization.CultureInfo.InvariantCulture, out {outExpression})";
@@ -134,8 +164,13 @@ internal static class ParsingCode
     ///     The F# form of <see cref="TryParse" />: an expression of type <c>bool * T</c>, since F# turns the trailing
     ///     out argument into the second item of a returned tuple. Match it with <c>| true, parsed -> ...</c>.
     /// </summary>
-    public static string FSharpTryParse(Type type, string rawValue)
+    public static string FSharpTryParse(Type type, string rawValue, bool isoDateOnly = false)
     {
+        if (isoDateOnly && type == typeof(DateOnly))
+        {
+            return $"System.DateOnly.TryParseExact({rawValue}, {IsoDateOnlyFormatLiteral}, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None)";
+        }
+
         if (type.IsEnum)
         {
             // Case-insensitive, as in the C# form. F# cannot reach Enum's static TryParse through the enum type
@@ -149,7 +184,7 @@ internal static class ParsingCode
 
         if (SingleValueWrapper.TryFind(type, out var wrapper))
         {
-            return wrapper.FSharpTryParseCode(rawValue);
+            return wrapper.FSharpTryParseCode(rawValue, isoDateOnly);
         }
 
         // FullName rather than FSharpName: the F# alias of a primitive (int, decimal...) cannot qualify a static call.

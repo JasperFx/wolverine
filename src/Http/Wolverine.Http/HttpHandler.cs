@@ -191,6 +191,25 @@ public abstract partial class HttpHandler
     }
 
     /// <summary>
+    ///     GH-6861. Used by generated code, when <see cref="WolverineHttpOptions.ParseDateOnlyAsIsoOnly" /> is on, to
+    ///     bind a single-value wrapper around a <see cref="DateOnly" />, like <c>record struct BookingDay(DateOnly Value)</c>:
+    ///     the inner value is read as <c>yyyy-MM-dd</c> with the invariant culture and nothing else
+    /// </summary>
+    public static bool TryParseIsoDateOnlySingleValue<TWrapper>(string? rawValue, Func<DateOnly, TWrapper> wrap,
+        out TWrapper value)
+    {
+        if (DateOnly.TryParseExact(rawValue, CodeGen.ParsingCode.IsoDateOnlyFormat, CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var inner))
+        {
+            value = wrap(inner);
+            return true;
+        }
+
+        value = default!;
+        return false;
+    }
+
+    /// <summary>
     ///     Used by generated code to bind a single-value wrapper type around a string, like
     ///     <c>record struct CustomerCode(string Value)</c>
     /// </summary>

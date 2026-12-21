@@ -36,6 +36,11 @@ internal class ParsedArrayQueryStringValue : SyncFrame, IReadHttpFrame
 
     public HttpElementVariable Variable { get; }
 
+    /// <summary>
+    ///     GH-6861. Mirrors <see cref="WolverineHttpOptions.ParseDateOnlyAsIsoOnly" />
+    /// </summary>
+    internal bool IsoDateOnly { get; set; }
+
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
     {
         var elementType = Variable.VariableType.GetElementType();
@@ -60,7 +65,7 @@ internal class ParsedArrayQueryStringValue : SyncFrame, IReadHttpFrame
             writer.Write($"BLOCK:foreach (var {Variable.Usage}Value in httpContext.Request.Query[{Variable.Name.ToStringLiteral()}])");
 
             // Enum names parse case-insensitively, matching the scalar binder
-            writer.Write($"BLOCK:if ({ParsingCode.TryParse(elementType!, $"{Variable.Usage}Value", $"var {Variable.Usage}ValueParsed")})");
+            writer.Write($"BLOCK:if ({ParsingCode.TryParse(elementType!, $"{Variable.Usage}Value", $"var {Variable.Usage}ValueParsed", IsoDateOnly)})");
 
             writer.Write($"{Variable.Usage}_List.Add({Variable.Usage}ValueParsed);");
             writer.FinishBlock(); // parsing block
@@ -101,7 +106,8 @@ internal class ParsedArrayQueryStringValue : SyncFrame, IReadHttpFrame
         var value = $"{Variable.Usage}Value";
         var rejected = _rejectUnparseableValue ? $"{Variable.Usage}_Unparseable" : null;
 
-        StrictQueryBinding.WriteFSharpParsedValues(writer, Variable.Name, elementType, list, value, rejected);
+        StrictQueryBinding.WriteFSharpParsedValues(writer, Variable.Name, elementType, list, value, rejected,
+            IsoDateOnly);
 
         if (rejected == null)
         {

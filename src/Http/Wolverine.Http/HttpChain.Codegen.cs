@@ -616,7 +616,8 @@ public partial class HttpChain
 
         var frame = new ReadHttpFrame(BindingSource.Header, parameter.ParameterType, parameter.Name!)
         {
-            Key = headerName
+            Key = headerName,
+            IsoDateOnly = _parent.ParseDateOnlyAsIsoOnly
         };
 
         frame.UseDeclaredDefaultOf(parameter); // GH-5099
