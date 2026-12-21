@@ -748,6 +748,19 @@ guest's email as a `[DcbTag]`, so the code reads the boundary by booking and by 
   class:
 
 <!-- snippet: sample_reads_boundary_by -->
+<a id='snippet-sample_reads_boundary_by'></a>
+```cs
+public class CheckOutByBookingHandler
+{
+    // Load() builds the query from the booking alone, though CheckOut also carries the guest's email
+    [ReadsBoundaryBy(typeof(BookingId))]
+    public static EventTagQuery Load(CheckOut command) => EventTagQuery.For(command.BookingId);
+
+    public static CheckedOut? Handle(CheckOut command, [DcbModel] CheckOutDecision? decision)
+        => decision is { CheckedOut: false } ? new CheckedOut(command.BookingId, command.Email) : null;
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/CoreTests/Acceptance/event_model_reads_boundary_by_6808.cs#L137-L148' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_reads_boundary_by' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 With `[ReadsBoundaryBy]`, the code reads the boundary by exactly the tags it names: from the command member of that

@@ -367,7 +367,7 @@ public class MiddlewarePolicy : IChainPolicy
             // GH-6791. Only the first before method of this middleware type is wrapped: its try block holds the rest
             // of the chain, the middleware type's other before methods included, so wrapping each one ran every
             // Finally method once per before method
-            var scopedFinals = wrapWithFinals ? scopedTo(chain, _finals) : [];
+            var scopedFinals = wrapWithFinals ? scopedTo(chain, _finals) : Array.Empty<MethodInfo>();
             if (scopedFinals.Length == 0)
             {
                 yield return call;

@@ -1,8 +1,10 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Hosting;
 using Shouldly;
 using Wolverine;
 using Wolverine.Attributes;
+using Wolverine.Middleware;
 using Wolverine.Tracking;
 using Xunit;
 
@@ -54,7 +56,7 @@ public class middleware_finally_runs_once_6791
         (SyncAndAsyncBeforesGh6791Middleware.FinallyCalls - finals).ShouldBe(1);
     }
 
-    private static Task<IHost> startAsync<T>()
+    private static Task<IHost> startAsync<[DynamicallyAccessedMembers(MiddlewarePolicy.MiddlewareMembers)] T>()
     {
         return Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
@@ -62,7 +64,7 @@ public class middleware_finally_runs_once_6791
                 opts.Durability.Mode = DurabilityMode.MediatorOnly;
                 opts.ApplicationAssembly = typeof(middleware_finally_runs_once_6791).Assembly;
                 opts.Discovery.DisableConventionalDiscovery().IncludeType(typeof(Gh6791Handler));
-                opts.Policies.AddMiddleware(typeof(T), chain => chain.MessageType == typeof(Gh6791Message));
+                opts.Policies.AddMiddleware<T>(chain => chain.MessageType == typeof(Gh6791Message));
             }).StartAsync(TestContext.Current.CancellationToken);
     }
 }

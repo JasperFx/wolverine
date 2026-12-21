@@ -43,7 +43,7 @@ public class middleware_entry_points_6790_6791
         await using var host = await startHostAsync(typeof(LoadGh6790Endpoints), opts =>
         {
             // The same timing as PublishMessage() / SendMessage(): before discovery builds the attributed endpoints
-            opts.Endpoints!.Add(new MethodCall(typeof(LoadGh6790Endpoints), nameof(LoadGh6790Endpoints.Load)),
+            opts.Endpoints!.Add(new MethodCall(typeof(LoadGh6790Endpoints), typeof(LoadGh6790Endpoints).GetMethod(nameof(LoadGh6790Endpoints.Load))!),
                 HttpMethod.Post, "/gh-6790/items/load");
         });
 
@@ -64,10 +64,10 @@ public class middleware_entry_points_6790_6791
     {
         var graph = new HttpGraph(new WolverineOptions(), ServiceContainer.Empty());
 
-        graph.Add(new MethodCall(typeof(LoadGh6790Endpoints), nameof(LoadGh6790Endpoints.Load)), HttpMethod.Post,
+        graph.Add(new MethodCall(typeof(LoadGh6790Endpoints), typeof(LoadGh6790Endpoints).GetMethod(nameof(LoadGh6790Endpoints.Load))!), HttpMethod.Post,
             "/gh-6790/items/load");
 
-        var sibling = graph.Add(new MethodCall(typeof(LoadGh6790Endpoints), nameof(LoadGh6790Endpoints.Get)),
+        var sibling = graph.Add(new MethodCall(typeof(LoadGh6790Endpoints), typeof(LoadGh6790Endpoints).GetMethod(nameof(LoadGh6790Endpoints.Get))!),
             HttpMethod.Get, "/gh-6790/items/{id}");
 
         sibling.Middleware.OfType<MethodCall>().ShouldNotContain(x => x.Method.Name == "Load");
