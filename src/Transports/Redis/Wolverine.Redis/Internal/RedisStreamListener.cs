@@ -241,7 +241,9 @@ public class RedisStreamListener : IListener, ISupportDeadLetterQueue, IReportCo
         // Only create resources at listener init time if AutoProvision is enabled. Provision the consumer
         // group over THIS listener's connection so a tenant listener creates its group on the tenant's own
         // server (broker-per-tenant), not the shared one. GH-3309.
-        if (_transport.AutoProvision)
+        // GH-6797. The per-node reply stream is Wolverine's own, as Rabbit MQ's auto-delete reply queue is, and
+        // nothing else would ever create it: with AutoProvision off the host refused to start over it
+        if (_transport.AutoProvision || _endpoint.IsSystemReplyStream)
         {
             await EnsureGroupExistsAsync(getDatabase());
         }
@@ -291,7 +293,10 @@ public class RedisStreamListener : IListener, ISupportDeadLetterQueue, IReportCo
                 // case inline with its own fast create-and-retry, because EntityMissing carries a deliberate
                 // 5-second backoff (BackgroundReceiveLoop.backoffFor) and routing the self-healing case through
                 // it would turn a 200ms startup blip into a 5-second stall.
-                IsEntityMissing = IsMissingStreamOrGroup
+                IsEntityMissing = IsMissingStreamOrGroup,
+
+                // GH-6803: an ACL refusal (NOPERM) is not a blip worth retrying once a second
+                IsNotAuthorized = IsNotPermitted
 
                 // No RedeclareAsync: with AutoProvision off, re-creating a consumer group the application did
                 // not create is not Wolverine's call to make. The loop keeps retrying and reporting
@@ -545,10 +550,34 @@ public class RedisStreamListener : IListener, ISupportDeadLetterQueue, IReportCo
         }
     }
 
+    private readonly Stopwatch _replyStreamExpiryWatch = new();
+
+    // GH-6797. Every Solo restart and serverless cold start used to leave a reply stream and consumer group behind
+    // that Redis kept forever. The stream now carries an expiry, refreshed here at a sixth of its length while the
+    // node lives, so a node that dies without a graceful shutdown leaves it behind for that long at most
+    private async Task refreshReplyStreamExpiryAsync(IDatabase db, bool force)
+    {
+        var expiry = _transport.ReplyStreamExpiry;
+        if (expiry <= TimeSpan.Zero) return;
+
+        if (!force && _replyStreamExpiryWatch.IsRunning && _replyStreamExpiryWatch.Elapsed < expiry / 6) return;
+
+        _replyStreamExpiryWatch.Restart();
+
+        try
+        {
+            await db.KeyExpireAsync(_endpoint.StreamKey, expiry);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            _logger.LogWarning(e, "Could not refresh the expiry of reply stream {StreamKey}", _endpoint.StreamKey);
+        }
+    }
+
     private async Task EnsureGroupExistsAsync(IDatabase db)
     {
         if (string.IsNullOrEmpty(_endpoint.ConsumerGroup)) return;
-        if (!_transport.AutoProvision) return;
+        if (!_transport.AutoProvision && !_endpoint.IsSystemReplyStream) return;
 
         try
         {
@@ -556,6 +585,11 @@ public class RedisStreamListener : IListener, ISupportDeadLetterQueue, IReportCo
             var startPosition = _endpoint.StartFrom == StartFrom.Beginning ? "0-0" : "$";
             await db.StreamCreateConsumerGroupAsync(_endpoint.StreamKey, _endpoint.ConsumerGroup, startPosition, true);
             _logger.LogInformation("Ensured consumer group {Group} exists for stream {StreamKey}", _endpoint.ConsumerGroup, _endpoint.StreamKey);
+
+            if (_endpoint.IsSystemReplyStream)
+            {
+                await refreshReplyStreamExpiryAsync(db, force: true);
+            }
         }
         catch (RedisServerException ex) when (ex.Message.Contains("BUSYGROUP"))
         {
@@ -607,6 +641,11 @@ public class RedisStreamListener : IListener, ISupportDeadLetterQueue, IReportCo
 
         try
         {
+            if (_endpoint.IsSystemReplyStream)
+            {
+                await refreshReplyStreamExpiryAsync(database, force: false);
+            }
+
             // Determine if it's time to use AutoClaim instead of regular read
             var shouldUseAutoClaim = _endpoint.AutoClaimEnabled &&
                                      _autoClaimWatch.Elapsed >= _endpoint.AutoClaimPeriod;
@@ -657,7 +696,8 @@ public class RedisStreamListener : IListener, ISupportDeadLetterQueue, IReportCo
 
             return true;
         }
-        catch (RedisServerException ex) when (IsMissingStreamOrGroup(ex) && _transport.AutoProvision)
+        catch (RedisServerException ex) when (IsMissingStreamOrGroup(ex) &&
+                                              (_transport.AutoProvision || _endpoint.IsSystemReplyStream))
         {
             // Wolverine owns this group, so recreate it and retry on the next iteration -- unchanged, and
             // deliberately NOT routed through the loop's EntityMissing path. That path carries a flat
@@ -687,6 +727,22 @@ public class RedisStreamListener : IListener, ISupportDeadLetterQueue, IReportCo
     /// Both are the same thing from the receive loop's point of view: the entity XREADGROUP needs does not
     /// exist, and no amount of retrying the read can conjure it.
     /// </summary>
+    /// <summary>
+    /// GH-6803. A Redis ACL refusal: the user may not run the command or touch the key
+    /// </summary>
+    internal static bool IsNotPermitted(Exception e)
+    {
+        for (var inner = e; inner != null; inner = inner.InnerException)
+        {
+            if (inner is RedisServerException && inner.Message.StartsWith("NOPERM", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     internal static bool IsMissingStreamOrGroup(Exception e)
     {
         return e is RedisServerException &&

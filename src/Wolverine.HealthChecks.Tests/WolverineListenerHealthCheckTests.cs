@@ -7,6 +7,7 @@ using Wolverine.Configuration;
 using Wolverine.HealthChecks;
 using Wolverine.Runtime;
 using Wolverine.Transports;
+using Wolverine.Transports.Tcp;
 
 namespace Wolverine.HealthChecks.Tests;
 
@@ -140,5 +141,91 @@ public class WolverineListenerHealthCheckTests
             .CheckHealthAsync(ContextFor(failureStatus: HealthStatus.Degraded), TestContext.Current.CancellationToken);
 
         result.Status.ShouldBe(HealthStatus.Degraded);
+    }
+
+    // GH-6800 -----------------------------------------------------------------------------------------------
+
+    private static EndpointHealthSnapshot SnapshotFor(string uri,
+        TransportConnectionState connection = TransportConnectionState.Connected,
+        ReceiveLoopStatus loop = ReceiveLoopStatus.Unknown)
+    {
+        return new EndpointHealthSnapshot(new Uri(uri), "name", EndpointDirection.Listening, "Accepting", 0, null,
+            null, false, null, ConnectionState: connection, ReceiveLoopStatus: loop);
+    }
+
+    private static IListeningAgent FakeListener(ListeningStatus status, string uri, Endpoint endpoint)
+    {
+        var listener = FakeListener(status, uri);
+        listener.Endpoint.Returns(endpoint);
+        return listener;
+    }
+
+    private static IWolverineRuntime RuntimeWith(IListeningAgent[] listeners, params EndpointHealthSnapshot[] snapshots)
+    {
+        var runtime = RuntimeWithListeners(listeners);
+        runtime.Endpoints.CollectEndpointHealth().Returns(snapshots);
+        return runtime;
+    }
+
+    [Fact]
+    public async Task degraded_when_an_accepting_listener_has_lost_its_connection()
+    {
+        var runtime = RuntimeWith(
+            [
+                FakeListener(ListeningStatus.Accepting, "rabbitmq://queue/orders", new TcpEndpoint(2101)),
+                FakeListener(ListeningStatus.Accepting, "local://default")
+            ],
+            SnapshotFor("rabbitmq://queue/orders", TransportConnectionState.Disconnected));
+
+        var result = await new WolverineListenerHealthCheck(runtime).CheckHealthAsync(ContextFor(), TestContext.Current.CancellationToken);
+
+        result.Status.ShouldBe(HealthStatus.Degraded);
+        var unreachable = (Dictionary<string, object>)result.Data["unreachable"]!;
+        unreachable["rabbitmq://queue/orders"].ShouldBe("Disconnected");
+    }
+
+    [Theory]
+    [InlineData(ReceiveLoopStatus.Faulted)]
+    [InlineData(ReceiveLoopStatus.EntityMissing)]
+    [InlineData(ReceiveLoopStatus.NotAuthorized)]
+    public async Task degraded_when_a_reply_listener_cannot_receive(ReceiveLoopStatus loop)
+    {
+        var reply = new TcpEndpoint(2102) { IsUsedForReplies = true };
+        var runtime = RuntimeWith(
+            [FakeListener(ListeningStatus.Accepting, "redis://stream/0/wolverine.response.app.1", reply)],
+            SnapshotFor("redis://stream/0/wolverine.response.app.1", TransportConnectionState.Unknown, loop));
+
+        var result = await new WolverineListenerHealthCheck(runtime).CheckHealthAsync(ContextFor(), TestContext.Current.CancellationToken);
+
+        result.Status.ShouldBe(HealthStatus.Degraded);
+        result.Description!.ShouldContain("reply endpoint");
+        result.Description!.ShouldContain(loop.ToString());
+    }
+
+    [Fact]
+    public async Task a_stopped_listener_with_a_closed_connection_is_not_unreachable()
+    {
+        var runtime = RuntimeWith(
+            [
+                FakeListener(ListeningStatus.Stopped, "rabbitmq://queue/paused", new TcpEndpoint(2103)),
+                FakeListener(ListeningStatus.Accepting, "local://default")
+            ],
+            SnapshotFor("rabbitmq://queue/paused", TransportConnectionState.Disconnected));
+
+        var result = await new WolverineListenerHealthCheck(runtime).CheckHealthAsync(ContextFor(), TestContext.Current.CancellationToken);
+
+        result.Status.ShouldBe(HealthStatus.Healthy);
+    }
+
+    [Fact]
+    public async Task healthy_when_every_listener_is_connected_and_running()
+    {
+        var runtime = RuntimeWith(
+            [FakeListener(ListeningStatus.Accepting, "rabbitmq://queue/orders", new TcpEndpoint(2104))],
+            SnapshotFor("rabbitmq://queue/orders", TransportConnectionState.Connected, ReceiveLoopStatus.Running));
+
+        var result = await new WolverineListenerHealthCheck(runtime).CheckHealthAsync(ContextFor(), TestContext.Current.CancellationToken);
+
+        result.Status.ShouldBe(HealthStatus.Healthy);
     }
 }

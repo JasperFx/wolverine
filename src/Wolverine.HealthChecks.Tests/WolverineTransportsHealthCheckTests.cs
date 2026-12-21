@@ -138,4 +138,32 @@ public class WolverineTransportsHealthCheckTests
             throw new InvalidOperationException("broker is gone");
         }
     }
+
+
+    [Fact]
+    public async Task a_healthy_transport_with_a_listener_that_is_not_consuming_is_degraded()
+    {
+        // GH-6800
+        var runtime = BuildRuntime(true, ("fake", TransportHealthStatus.Healthy));
+
+        var listener = Substitute.For<IListeningAgent>();
+        listener.Status.Returns(ListeningStatus.Accepting);
+        listener.Uri.Returns(new Uri("fake://replies"));
+        listener.Endpoint.Returns(new Wolverine.Transports.Tcp.TcpEndpoint(2105) { IsUsedForReplies = true });
+
+        var endpoints = Substitute.For<Wolverine.Configuration.IEndpointCollection>();
+        endpoints.ActiveListeners().Returns([listener]);
+        endpoints.CollectEndpointHealth().Returns([
+            new Wolverine.Configuration.EndpointHealthSnapshot(new Uri("fake://replies"), "replies",
+                Wolverine.Configuration.EndpointDirection.Listening, "Accepting", 0, null, null, false, null,
+                ReceiveLoopStatus: ReceiveLoopStatus.EntityMissing)
+        ]);
+        runtime.Endpoints.Returns(endpoints);
+
+        var result = await new WolverineTransportsHealthCheck(runtime).CheckHealthAsync(ContextFor(), TestContext.Current.CancellationToken);
+
+        result.Status.ShouldBe(HealthStatus.Degraded);
+        result.Description!.ShouldContain("fake://replies");
+        result.Description!.ShouldContain("EntityMissing");
+    }
 }

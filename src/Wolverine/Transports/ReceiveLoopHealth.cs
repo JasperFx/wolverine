@@ -46,7 +46,14 @@ public enum ReceiveLoopStatus
     /// retrying once a second forever had nothing to tell them the entity was simply gone.
     /// </para>
     /// </summary>
-    EntityMissing
+    EntityMissing,
+
+    /// <summary>
+    /// GH-6803. The broker or database refused this loop's credentials the permission to read from its entity. The
+    /// loop is still alive and still retrying, on a long back-off, but nothing changes until someone grants the
+    /// permission or changes the configuration.
+    /// </summary>
+    NotAuthorized
 }
 
 /// <summary>

@@ -279,6 +279,9 @@ Without system queues there is no response queue and no retry queue, and that ha
 A requeue from a *queue* listener is unaffected, because it goes back to the same queue.
 :::
 
+In the `Serverless` and `ServerlessWithOutbox` durability modes, which run no listeners, Wolverine never creates the
+system queues, as if `SystemQueuesAreEnabled(false)` had been called. <Badge type="tip" text="7.3" />
+
 ## Prefixing System Queues <Badge type="tip" text="6.34" />
 
 Wolverine creates a handful of queues for its own use, and by default their names all start with the `wolverine`
@@ -383,6 +386,30 @@ Order does not matter with respect to `EnableWolverineControlQueues()`. The cont
 configuration time, because Wolverine's message stores and node agent read it long before the transports initialize, so
 calling `SystemQueuePrefix()` afterwards rebuilds the control queue under the prefixed name and discards the unprefixed
 one.
+
+## Health Check <Badge type="tip" text="7.3" />
+
+The Azure Service Bus [transport health check](/guide/health-checks) probes the entities your application uses, through
+the same data plane your listeners and senders use, so an identity with only **Listen** and **Send** rights reads as
+healthy:
+
+* Each system queue (the per-node response queue and the retry queue) and the first queue or subscription this node
+  listens to is *peeked*. A peek needs only Listen, opens a receive link that proves the entity exists and can be read,
+  and neither locks nor consumes a message. Session-enabled entities are skipped, because a plain receiver cannot open
+  them.
+* With nothing to peek, a send link is opened to the first queue or topic the application uses, which needs only Send
+  and sends nothing.
+* With no queue, topic or subscription at all, the namespace properties are read, which needs Manage rights.
+
+A missing or refused entity reports `Degraded` and names it. A system queue that does not exist usually means the system
+queues are on (the default) but the identity has no Manage rights to create them: create the queues out of band, grant
+Manage, or turn them off with `SystemQueuesAreEnabled(false)`. Not reaching the namespace at all reports `Unhealthy`.
+
+::: info
+Before 7.3 the health check read the namespace properties, which needs Manage rights, so an application on a
+least-privilege Listen/Send identity read as permanently `Unhealthy` while it worked, and a response queue that was
+never created did not show at all.
+:::
 
 ## Connecting To Multiple Namespaces <Badge type="tip" text="5.0" />
 

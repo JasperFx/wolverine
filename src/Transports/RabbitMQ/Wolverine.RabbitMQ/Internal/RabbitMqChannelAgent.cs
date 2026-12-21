@@ -29,7 +29,7 @@ internal abstract class RabbitMqChannelAgent : IAsyncDisposable, IReportConnecti
 
     // Surfaces the channel agent's connection state to EndpointHealthSnapshot so external monitors can see a
     // dead-but-Accepting listener (or a disconnected sender) directly rather than inferring it from staleness.
-    public TransportConnectionState ConnectionState =>
+    public virtual TransportConnectionState ConnectionState =>
         State == AgentState.Connected ? TransportConnectionState.Connected : TransportConnectionState.Disconnected;
 
     internal IChannel? Channel { get; set; }

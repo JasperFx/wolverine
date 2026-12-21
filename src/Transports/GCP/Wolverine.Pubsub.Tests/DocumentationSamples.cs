@@ -62,6 +62,24 @@ public class DocumentationSamples
         #endregion
     }
 
+    public async Task scope_response_topic_to_application()
+    {
+        #region sample_pubsub_scope_response_topic_to_application
+        var host = await Host.CreateDefaultBuilder()
+            .UseWolverine(opts =>
+            {
+                opts.ServiceName = "orders";
+
+                opts.UsePubsub("your-project-id")
+                    // The response topic for node 1 becomes wlvrn.responses.orders.1 instead of
+                    // wlvrn.responses.1, so node 1 of another application in the same project never
+                    // shares it. This turns the system endpoints on too
+                    .ScopeResponseTopicToApplication();
+            }).StartAsync();
+
+        #endregion
+    }
+
     public async Task named_pubsub_brokers()
     {
         #region sample_named_pubsub_broker

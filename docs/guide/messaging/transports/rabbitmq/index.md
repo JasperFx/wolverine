@@ -424,8 +424,35 @@ using var host = await Host.CreateDefaultBuilder()
 
 ::: warning
 Without the reply queue there is **no request/reply through Rabbit MQ**: `InvokeAsync<T>()` and `SendAndWaitAsync()`
-against a Rabbit MQ endpoint need that per-node queue for the reply (or acknowledgement) to come back to.
+against a Rabbit MQ endpoint need that per-node queue for the reply (or acknowledgement) to come back to. Since 7.3,
+`InvokeAsync<T>()` throws right away when there is no reply queue, instead of waiting out its timeout.
 :::
+
+## Prefixing the System Queues <Badge type="tip" text="7.3" />
+
+Wolverine declares its per-node reply queue, `wolverine.response.{guid}`, even with `AutoProvision()` off, because it is
+an auto-delete queue that belongs to the node. A virtual host user whose `configure` permission only allows your
+application's own names, like `^myapp\..*`, is refused that declaration with a `403 ACCESS_REFUSED`. Instead of turning
+the reply queue off, you can name Wolverine's own queues under your prefix:
+
+<!-- snippet: sample_rabbitmq_system_queue_prefix -->
+<a id='snippet-sample_rabbitmq_system_queue_prefix'></a>
+```cs
+// The user's configure permission is "^myapp\..*", so Wolverine's own reply queue
+// goes under the same prefix: myapp.wolverine.response.{guid}
+rabbit.SystemQueuePrefix("myapp");
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/RabbitMQ/Wolverine.RabbitMQ.Tests/refused_reply_queue_declaration_6802.cs#L155-L159' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_rabbitmq_system_queue_prefix' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+With `SystemQueuePrefix("myapp")`, the reply queue becomes `myapp.wolverine.response.{guid}`, and the control queues of
+`EnableWolverineControlQueues()` become `myapp.wolverine.control.{node}`. Without it, the names are what they always were.
+
+If the broker does refuse a queue that a listener declares, Wolverine retries on a back-off (immediately, then 1, 2, 5,
+10, 20 and every 30 seconds) rather than re-opening the channel as fast as the broker closes it, logs the refusal with
+what fixes it, and reports that listener as `Disconnected`, which the [Wolverine health checks](/guide/health-checks)
+turn into a `Degraded` result. Other listeners on the same connection keep running, including after the connection
+itself is lost and recovered.
 
 ## Configuring Channel Creation <Badge type="tip" text="5.10" />
 

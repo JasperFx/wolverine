@@ -480,7 +480,20 @@ public class RabbitMqTransportExpression : BrokerExpression<RabbitMqTransport, R
     /// <returns></returns>
     public RabbitMqTransportExpression EnableWolverineControlQueues()
     {
-        var queueName = "wolverine.control." + Options.Durability.AssignedNodeNumber;
+        buildControlQueue();
+
+        return this;
+    }
+
+    private void buildControlQueue()
+    {
+        // GH-6802. SystemQueuePrefix() may come before or after this, so a prefix set later replaces the queue
+        if (Transport.ControlQueue != null)
+        {
+            Transport.Queues.Remove(Transport.ControlQueue.QueueName);
+        }
+
+        var queueName = Transport.PrefixSystemQueueName("wolverine.control." + Options.Durability.AssignedNodeNumber);
         var queue = new RabbitMqQueue(queueName, Transport, EndpointRole.System)
         {
             AutoDelete = true,
@@ -500,6 +513,34 @@ public class RabbitMqTransportExpression : BrokerExpression<RabbitMqTransport, R
         Transport.Queues[queueName] = queue;
 
         Options.Transports.NodeControlEndpoint = queue;
+        Transport.ControlQueue = queue;
+    }
+
+    /// <summary>
+    /// GH-6802. Name the queues Wolverine declares for itself, the per-node reply queue and the control queues of
+    /// <see cref="EnableWolverineControlQueues"/>, under a prefix: <c>SystemQueuePrefix("myapp")</c> makes the reply
+    /// queue <c>myapp.wolverine.response.{guid}</c>. A virtual host user whose configure permission only allows the
+    /// application's own names, like <c>^myapp\..*</c>, can then declare them. Wolverine declares the reply queue even
+    /// with AutoProvision() off, because it is an auto-delete queue of its own
+    /// </summary>
+    /// <param name="prefix">Prepended to the queue names with a '.' between them</param>
+    /// <returns></returns>
+    public RabbitMqTransportExpression SystemQueuePrefix(string prefix)
+    {
+        ArgumentNullException.ThrowIfNull(prefix);
+
+        var trimmed = prefix.Trim().TrimEnd('.');
+        if (trimmed.Length == 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(prefix), "The system queue prefix cannot be empty");
+        }
+
+        Transport.SystemQueuePrefix = trimmed;
+
+        if (Transport.ControlQueue != null)
+        {
+            buildControlQueue();
+        }
 
         return this;
     }

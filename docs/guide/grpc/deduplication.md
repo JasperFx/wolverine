@@ -41,7 +41,8 @@ With `Durability.MessageDeduplicationMode` turned on (the default since 7.0, unl
 
 - runs normally for the first call carrying a given `idempotency-key`
 - throws `RpcException` with **`StatusCode.AlreadyExists`** for any later call carrying the same key
-  within the [deduplication window](/guide/durability/idempotency#the-deduplication-window)
+  within the [deduplication window](/guide/durability/idempotency#the-deduplication-window), with the detail
+  `A call with this 'idempotency-key' has already been claimed`
 - throws `RpcException` with **`StatusCode.InvalidArgument`** for a call carrying no key at all
 
 Both codes come from [AIP-193](https://google.aip.dev/193) -- the same table
@@ -51,6 +52,14 @@ in.
 
 Throwing rather than returning is not a stylistic choice. A unary RPC has to produce a response
 message, and there is no honest response body for "this was already done" -- the status is the answer.
+
+::: info The refusal says "claimed" <Badge type="tip" text="7.3" />
+Before 7.3 the detail read `A call with this 'idempotency-key' has already been handled`. The key is claimed before
+the call is forwarded, so a refused key does not prove the work behind it was done (see
+[A hard kill strands the key](#failed-calls-do-not-poison-the-key), and
+[Claiming the key on a lease](#claiming-the-key-on-a-lease) to shorten that). The status code is still `AlreadyExists`.
+A client that matched on the old text needs to match the new one, or better, on the status code alone.
+:::
 
 ## Sending the key
 
@@ -104,9 +113,9 @@ call throws. A retry with the same key gets through.
 That compensating release only runs in a live process. If the service is killed outright while the call is running
 -- a pod eviction, an out of memory kill, a crash -- the release never runs, and the claim stays in the
 deduplication table until the deduplication window ends (24 hours by default). Every retry with that key in the
-meantime is refused with `AlreadyExists`, even though the work was never done. A graceful shutdown cancels the call,
-which fails, and the release runs as usual. [Claiming the key on a lease](#claiming-the-key-on-a-lease) shortens that
-to the lease.
+meantime is refused with `AlreadyExists` and `A call with this 'idempotency-key' has already been claimed`, even though
+the work was never done. A graceful shutdown cancels the call, which fails, and the release runs as usual.
+[Claiming the key on a lease](#claiming-the-key-on-a-lease) shortens that to the lease.
 
 Message handlers on a durable inbox survive this because a recovered envelope takes its own stranded claim over (see
 [When a node dies mid-handler](/guide/durability/idempotency#when-a-node-dies-mid-handler)), but a gRPC call has no

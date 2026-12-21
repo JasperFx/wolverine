@@ -577,6 +577,49 @@ Without the reply stream there is **no request/reply through Redis**: `InvokeAsy
 against a Redis endpoint need that per-node stream for the reply (or acknowledgement) to come back to.
 :::
 
+## The Reply Stream <Badge type="tip" text="7.3" />
+
+The reply stream belongs to Wolverine, the way Rabbit MQ's auto-delete reply queue does, so Wolverine looks after it
+itself:
+
+- It is created when the node starts, with or without `AutoProvision()`. Before 7.3 a host with `AutoProvision()` off
+  refused to start, because nothing created the stream and its consumer group.
+- It carries a 30 minute expiry that the node keeps refreshing while it runs, and a graceful shutdown deletes it. A node
+  that crashes leaves its reply stream behind for 30 minutes at most, where before every Solo restart left one behind
+  for good.
+- If it disappears under a running node, the node creates it again.
+- `Serverless` and `ServerlessWithOutbox` never create it, because those modes run no listeners.
+
+### Prefixing the Reply Stream
+
+Redis ACLs grant access by key pattern, like `~myapp:*`, and a user limited that way is refused the default
+`wolverine.response.[service name].[node]` key with `NOPERM`. The refusal does not take the connection down, but the
+reply stream's listener logs it on every poll and request/reply never gets an answer. Put the reply stream under a
+prefix the ACL allows:
+
+<!-- snippet: sample_redis_reply_stream_prefix -->
+<a id='snippet-sample_redis_reply_stream_prefix'></a>
+```cs
+using var host = await Host.CreateDefaultBuilder()
+    .UseWolverine(opts =>
+    {
+        opts.ServiceName = "rr6797-acl";
+        opts.Discovery.DisableConventionalDiscovery().IncludeType(typeof(RedisReplyPingHandler));
+
+        opts.UseRedisTransport(connectionString)
+            // The reply stream becomes myapp:wolverine.response.{service}.{node},
+            // which a Redis ACL key pattern of ~myapp:* allows
+            .ReplyStreamPrefix("myapp");
+
+        opts.ListenToRedisStream(stream, "app");
+        opts.PublishMessage<RedisReplyPing>().ToRedisStream(stream);
+    }).StartAsync(TestContext.Current.CancellationToken);
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/Redis/Wolverine.Redis.Tests/reply_stream_6797.cs#L233-L250' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_redis_reply_stream_prefix' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+A `:` goes between the prefix and the key unless the prefix already ends with one.
+
 ## Resetting in Tests
 
 Redis stream endpoints implement the same `IBrokerQueue` surface as the relational database queue
