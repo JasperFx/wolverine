@@ -134,6 +134,24 @@ internal class MaybeEndWithProblemDetailsFrame : AsyncFrame, IMaybeEndWithProble
 
         Next?.GenerateCode(method, writer);
     }
+
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        // GH-6753. WriteProblems is a static helper on HttpHandler, so it is qualified by type
+        writer.WriteComment("Evaluate whether the processing should stop if there are any problems");
+        var write = DefaultStatusCode.HasValue
+            ? $"do! {typeof(HttpHandler).FSharpName()}.{nameof(HttpHandler.WriteProblems)}({Details.FSharpUsage}, {_context!.FSharpUsage}, {DefaultStatusCode.Value})"
+            : $"do! {typeof(HttpHandler).FSharpName()}.{nameof(HttpHandler.WriteProblems)}({Details.FSharpUsage}, {_context!.FSharpUsage})";
+
+        FSharpEmitHelpers.WriteAbortGuardAfter(writer, method, ProblemDetailsFSharp.HasProblems(Details), [write], Next);
+    }
+}
+
+internal static class ProblemDetailsFSharp
+{
+    // WolverineContinue.NoProblems is the "keep going" sentinel, compared by reference just as the C# does
+    public static string HasProblems(Variable details) =>
+        $"not (obj.ReferenceEquals({details.FSharpUsage}, {typeof(WolverineContinue).FSharpName()}.{nameof(WolverineContinue.NoProblems)}))";
 }
 
 /// <summary>
@@ -168,5 +186,15 @@ public class MaybeEndHandlerWithProblemDetailsFrame : AsyncFrame, IMaybeEndWithP
         writer.BlankLine();
 
         Next?.GenerateCode(method, writer);
+    }
+
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        // GH-6753. A message handler logs the problems and stops; there is no response to write
+        writer.WriteComment("Evaluate whether the processing should stop if there are any problems");
+        var log =
+            $"{typeof(ProblemDetailsContinuationPolicy).FSharpName()}.{nameof(ProblemDetailsContinuationPolicy.WriteProblems)}({_logger!.FSharpUsage}, {Details.FSharpUsage})";
+
+        FSharpEmitHelpers.WriteAbortGuardAfter(writer, method, ProblemDetailsFSharp.HasProblems(Details), [log], Next);
     }
 }

@@ -4,6 +4,7 @@ using JasperFx.CodeGeneration.Model;
 using JasperFx.Core.Reflection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Wolverine.Configuration;
 
 namespace Wolverine.Http.CodeGen;
 
@@ -66,5 +67,23 @@ internal class RequirementResultHttpFrame : AsyncFrame
         writer.BlankLine();
 
         Next?.GenerateCode(method, writer);
+    }
+
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        // GH-6753
+        writer.WriteComment("Check RequirementResult and abort with ProblemDetails if Branch == Stop");
+        var problems = $"problemDetails{_index}";
+        var condition =
+            $"{_variable.FSharpUsage}.{nameof(RequirementResult.Branch)} = {typeof(HandlerContinuation).FSharpName()}.{nameof(HandlerContinuation.Stop)}";
+
+        FSharpEmitHelpers.WriteAbortGuardAfter(writer, method, condition,
+        [
+            $"let {problems} = {typeof(ProblemDetails).FSharpName()}()",
+            $"{problems}.{nameof(ProblemDetails.Status)} <- System.Nullable<int>(400)",
+            $"{problems}.{nameof(ProblemDetails.Title)} <- \"Validation failed\"",
+            $"if {_variable.FSharpUsage}.{nameof(RequirementResult.Messages)}.Length > 0 then {problems}.{nameof(ProblemDetails.Extensions)}.[\"errors\"] <- box {_variable.FSharpUsage}.{nameof(RequirementResult.Messages)} else {problems}.{nameof(ProblemDetails.Detail)} <- \"Invalid Request\"",
+            $"do! {typeof(HttpHandler).FSharpName()}.{nameof(HttpHandler.WriteProblems)}({problems}, {_context!.FSharpUsage})"
+        ], Next);
     }
 }

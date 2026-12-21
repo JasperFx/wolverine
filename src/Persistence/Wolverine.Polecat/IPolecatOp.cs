@@ -109,6 +109,14 @@ internal class ForEachPolecatOpFrame : SyncFrame
         writer.Write($"foreach (var item_of_{_collection.Usage} in {_collection.Usage}) item_of_{_collection.Usage}.{nameof(IPolecatOp.Execute)}({_session.Usage});");
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>GH-6753. A handler returning a sequence of Polecat ops, in F#</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment("Apply each Polecat op to the current document session");
+        writer.Write($"for item_of_{_collection.Usage} in {_collection.FSharpUsage} do item_of_{_collection.Usage}.{nameof(IPolecatOp.Execute)}({_session.FSharpUsage})");
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }
 
 /// <summary>

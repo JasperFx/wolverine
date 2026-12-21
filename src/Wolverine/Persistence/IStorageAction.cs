@@ -151,4 +151,14 @@ internal class ForEachStorageActionFrame : Frame
         
         Next?.GenerateCode(method, writer);
     }
+
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        // GH-6753. A handler returning IEnumerable<IStorageAction<T>>: apply each one
+        writer.Write($"BLOCK:for {_element.Usage} in {_collection.FSharpUsage} do");
+        _inner.GenerateFSharpCode(method, writer);
+        writer.FinishBlock();
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }

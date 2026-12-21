@@ -33,6 +33,11 @@ public class HttpFSharpCompileGate
         File.WriteAllText(HttpFSharpCodegenSample.ReadYourWritesGeneratedFilePath(), readYourWrites);
         _output.WriteLine(readYourWrites);
 
+        // GH-6753: a message handler whose Validate returns ProblemDetails
+        var messageHandler = HttpFSharpCodegenSample.GenerateMessageHandlerCode();
+        File.WriteAllText(HttpFSharpCodegenSample.MessageHandlerGeneratedFilePath(), messageHandler);
+        _output.WriteLine(messageHandler);
+
         var fixtureProject = HttpFSharpCodegenSample.FixtureProjectPath();
         var (exitCode, output) = await RunDotnetAsync($"build \"{fixtureProject}\" -c Debug --nologo");
 

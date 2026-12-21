@@ -59,4 +59,15 @@ internal class TenantIdResolutionFrame : SyncFrame
         
         Next?.GenerateCode(method, writer);
     }
+
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        // GH-6753. A TenantId argument to a handler or endpoint
+        var source = _useRawTenantId
+            ? PersistenceConstants.TenantIdVariableName
+            : $"{_context.FSharpUsage}.{nameof(IMessageContext.TenantId)}";
+        writer.WriteLine($"let {TenantId.Usage} = {typeof(TenantId).FSharpName()}({source})");
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }

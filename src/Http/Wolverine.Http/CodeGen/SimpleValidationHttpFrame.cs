@@ -4,6 +4,7 @@ using JasperFx.CodeGeneration.Model;
 using JasperFx.Core.Reflection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Wolverine.Configuration;
 
 namespace Wolverine.Http.CodeGen;
 
@@ -96,5 +97,19 @@ internal class SimpleValidationHttpFrame : AsyncFrame
         writer.BlankLine();
 
         Next?.GenerateCode(method, writer);
+    }
+
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        // GH-6753
+        writer.WriteComment("Check for any simple validation messages and abort with ProblemDetails if any exist");
+        var helpers = typeof(SimpleValidationHttpFrameHelpers).FSharpName();
+        var condition = $"{helpers}.{nameof(SimpleValidationHttpFrameHelpers.HasErrors)}({_variable.FSharpUsage})";
+
+        FSharpEmitHelpers.WriteAbortGuardAfter(writer, method, condition,
+        [
+            $"let problemDetails{_index} = {helpers}.{nameof(SimpleValidationHttpFrameHelpers.CreateProblemDetails)}({_variable.FSharpUsage})",
+            $"do! {typeof(HttpHandler).FSharpName()}.{nameof(HttpHandler.WriteProblems)}(problemDetails{_index}, {_context!.FSharpUsage})"
+        ], Next);
     }
 }
