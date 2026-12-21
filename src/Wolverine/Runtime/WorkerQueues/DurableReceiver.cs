@@ -82,10 +82,25 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
     // here, or its row is released and it never runs here. Without this, a drain that timed out held the rows of
     // envelopes that had never started until the slowest handler still running had finished. GH-6435: the Running ones
     // are what a stopping node keeps owning past its shutdown.
+    //
+    // GH-6868. Each value also carries a generation, bumped every time the envelope is posted again while an execution
+    // of it is still running (a requeue). An execution removes the entry only if it still holds the generation it
+    // started with, so the end of an older execution never takes away the entry of a newer one already waiting or
+    // running, as it could with more than one execution slot. Read the state with stateOf().
     private readonly ConcurrentDictionary<Envelope, int> _executions = new(ReferenceEqualityComparer.Instance);
     private const int WaitingToStart = 0;
     private const int ReleasedBeforeStart = 1;
     private const int Running = 2;
+    private const int StateMask = 3;
+
+    private static int stateOf(int value) => value & StateMask;
+
+    private static int generationOf(int value) => value >> 2;
+
+    private static int entry(int generation, int state) => unchecked((generation << 2) | state);
+
+    // An execution token that matches no entry
+    private const int NoExecution = -1;
 
     // GH-6431. Set once a drain has seen the execution block's completion finish: nothing in it runs any more
     private volatile bool _executionFinished;
@@ -199,11 +214,14 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
         {
             var heldForBatch = false;
             var requeued = false;
+
+            // GH-6868. The entry this execution holds, generation included
+            var execution = NoExecution;
             try
             {
                 // GH-6431. First, before the latch: a drain that timed out may already have handed this envelope's
                 // row back, in which case it must not start here at all
-                if (!tryStart(envelope)) return;
+                if (!tryStart(envelope, out execution)) return;
 
                 if (_latched)
                 {
@@ -244,7 +262,8 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
 
                             // This execution's own entry becomes the requeue's: it waits to start again, and the requeued
                             // execution may claim it before this one's finally runs
-                            _executions[envelope] = WaitingToStart;
+                            _executions.AddOrUpdate(envelope, entry(0, WaitingToStart),
+                                (_, current) => entry(generationOf(current) + 1, WaitingToStart));
                             requeued = true;
                             try
                             {
@@ -272,8 +291,10 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
             }
             finally
             {
-                // GH-6431. This execution is over, unless a requeue above has already handed its entry on
-                if (!requeued) _executions.TryRemove(new KeyValuePair<Envelope, int>(envelope, Running));
+                // GH-6431. This execution is over, unless a requeue above has already handed its entry on. GH-6868: and
+                // only its own entry. A newer execution of the same envelope, posted by a requeue while this one ran,
+                // holds a later generation that this leaves alone
+                if (!requeued) _executions.TryRemove(new KeyValuePair<Envelope, int>(envelope, execution));
 
                 if (heldForBatch)
                 {
@@ -970,14 +991,23 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
     /// </summary>
     private void waitToStart(Envelope envelope)
     {
-        // TryAdd, never an overwrite: an envelope whose row a drain has already handed back stays that way
-        if (_executions.TryAdd(envelope, WaitingToStart)) return;
+        while (true)
+        {
+            // TryAdd, never an overwrite: an envelope whose row a drain has already handed back stays that way
+            if (_executions.TryAdd(envelope, entry(0, WaitingToStart))) return;
 
-        // GH-6805. Posted again by its own execution, which is still running: a Requeue through DeferAsync. It waits to
-        // start again, so the execution that posted it must not take its entry away when it ends. This is the same
-        // hand-over the execution's own requeue after an exception makes, and it keeps the envelope in flight here for
-        // inbox recovery (see CollectInFlight)
-        _executions.TryUpdate(envelope, WaitingToStart, Running);
+            if (!_executions.TryGetValue(envelope, out var current)) continue;
+
+            // Already waiting, or handed back by a drain: left as it is
+            if (stateOf(current) != Running) return;
+
+            // GH-6805. Posted again by its own execution, which is still running: a Requeue through DeferAsync. It waits
+            // to start again, so the execution that posted it must not take its entry away when it ends. This is the
+            // same hand-over the execution's own requeue after an exception makes, and it keeps the envelope in flight
+            // here for inbox recovery (see CollectInFlight). GH-6868: as a newer generation, so that the end of the
+            // execution that posted it leaves it alone even after the requeue has started in another execution slot
+            if (_executions.TryUpdate(envelope, entry(generationOf(current) + 1, WaitingToStart), current)) return;
+        }
     }
 
     /// <summary>
@@ -996,7 +1026,7 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
             foreach (var pair in _executions)
             {
                 // Handed back by a drain and never going to run here
-                if (pair.Value == ReleasedBeforeStart) continue;
+                if (stateOf(pair.Value) == ReleasedBeforeStart) continue;
                 if (candidates.Contains(pair.Key.Id)) inFlight.Add(pair.Key.Id);
             }
         }
@@ -1011,7 +1041,10 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
     /// </summary>
     private void stopWaitingToStart(Envelope envelope)
     {
-        _executions.TryRemove(new KeyValuePair<Envelope, int>(envelope, WaitingToStart));
+        if (_executions.TryGetValue(envelope, out var current) && stateOf(current) == WaitingToStart)
+        {
+            _executions.TryRemove(new KeyValuePair<Envelope, int>(envelope, current));
+        }
     }
 
     /// <summary>
@@ -1019,27 +1052,40 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
     /// it started, so it must not run here. An envelope that was never registered as waiting (a reminder delivered into
     /// an actor mailbox directly, say) starts as it always did, subject to the latch.
     /// </summary>
-    private bool tryStart(Envelope envelope)
+    /// <param name="execution">
+    /// GH-6868. The entry this execution holds, which only it removes when it ends
+    /// </param>
+    private bool tryStart(Envelope envelope, out int execution)
     {
         while (true)
         {
-            if (_executions.TryUpdate(envelope, Running, WaitingToStart)) return true;
-
-            if (_executions.TryGetValue(envelope, out var state))
+            if (_executions.TryGetValue(envelope, out var current))
             {
-                if (state == ReleasedBeforeStart)
+                switch (stateOf(current))
                 {
-                    _executions.TryRemove(new KeyValuePair<Envelope, int>(envelope, ReleasedBeforeStart));
-                    return false;
-                }
+                    case WaitingToStart:
+                        execution = entry(generationOf(current), Running);
+                        if (_executions.TryUpdate(envelope, execution, current)) return true;
+                        break;
 
-                if (state == Running) return true;
+                    case ReleasedBeforeStart:
+                        _executions.TryRemove(new KeyValuePair<Envelope, int>(envelope, current));
+                        execution = NoExecution;
+                        return false;
+
+                    default:
+                        // Already running in another execution, which this one now takes the entry over from
+                        execution = entry(generationOf(current) + 1, Running);
+                        if (_executions.TryUpdate(envelope, execution, current)) return true;
+                        break;
+                }
 
                 // Changed underneath: look again
                 continue;
             }
 
-            if (_executions.TryAdd(envelope, Running)) return true;
+            execution = entry(0, Running);
+            if (_executions.TryAdd(envelope, execution)) return true;
         }
     }
 
@@ -1053,8 +1099,8 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
         var count = 0;
         foreach (var pair in _executions)
         {
-            if (pair.Value != WaitingToStart) continue;
-            if (!_executions.TryUpdate(pair.Key, ReleasedBeforeStart, WaitingToStart)) continue;
+            if (stateOf(pair.Value) != WaitingToStart) continue;
+            if (!_executions.TryUpdate(pair.Key, entry(generationOf(pair.Value), ReleasedBeforeStart), pair.Value)) continue;
 
             abandon(pair.Key);
             count++;
@@ -1066,7 +1112,12 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
     /// <summary>
     /// GH-6431. Test seam: how many envelopes are waiting in the execution block without having started
     /// </summary>
-    internal int WaitingToStartCount => _executions.Count(x => x.Value == WaitingToStart);
+    internal int WaitingToStartCount => _executions.Count(x => stateOf(x.Value) == WaitingToStart);
+
+    /// <summary>
+    /// GH-6868. Test seam: how many envelopes the execution map holds in any state
+    /// </summary>
+    internal int ExecutionEntryCount => _executions.Count;
 
     /// <summary>
     /// GH-6435. The envelopes executing here right now: for a batch, its members, whose rows are the ones held
@@ -1076,7 +1127,7 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
         var running = new List<Envelope>();
         foreach (var pair in _executions)
         {
-            if (pair.Value != Running) continue;
+            if (stateOf(pair.Value) != Running) continue;
             if (pair.Key.Batch != null) running.AddRange(pair.Key.Batch);
             else running.Add(pair.Key);
         }

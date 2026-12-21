@@ -207,6 +207,50 @@ public class in_flight_envelopes_are_not_recovered_twice_6805 : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_requeue_already_running_in_another_slot_stays_in_flight_when_the_run_that_posted_it_ends_6868()
+    {
+        // GH-6868. Two execution slots, so the requeued run can start while the run that requeued it is still ending.
+        // The older run's end used to remove the newer run's entry, leaving it untracked for the rest of its run
+        theEndpoint.MaxDegreeOfParallelism = 2;
+        var receiver = buildReceiver();
+
+        var envelope = anEnvelopeWithARow();
+        var finishFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishSecond = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        _behaviours[envelope.Id] = async (e, channel, attempt) =>
+        {
+            if (attempt == 1)
+            {
+                // Requeued, and still running when the requeue starts
+                await channel.DeferAsync(e);
+                await finishFirst.Task;
+            }
+            else
+            {
+                secondEntered.TrySetResult();
+                await finishSecond.Task;
+            }
+        };
+
+        await receiver.EnqueueAsync(envelope);
+        await secondEntered.Task.WaitAsync(10.Seconds(), TestContext.Current.CancellationToken);
+
+        // The first run ends while the second is still running
+        finishFirst.SetResult();
+        await Task.Delay(250.Milliseconds(), TestContext.Current.CancellationToken);
+
+        inFlight(envelope).ShouldContain(envelope.Id);
+        receiver.StillRunning().ShouldContain(envelope);
+
+        // And the second run's own end takes the entry away: nothing is left behind
+        finishSecond.SetResult();
+        await waitForAsync(() => receiver.ExecutionEntryCount == 0, "The execution map kept an entry after both runs ended");
+        inFlight(envelope).ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task every_way_out_of_an_execution_stops_counting_the_envelope()
     {
         var receiver = buildReceiver();
