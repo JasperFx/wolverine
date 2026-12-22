@@ -907,6 +907,69 @@ type PlaceOrderConsumer() =
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.Behavioural.FSharpHttpApp/Messaging.fs#L24-L34' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_masstransit_consumer' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+* **Dynamic Consistency Boundary (DCB) handlers**: a `[<DcbModel>]` boundary model loaded from the `EventTagQuery` a
+  `Load` method returns, deciding with one event returned, a `seq<obj>`, an `IAsyncEnumerable<obj>`, or by taking
+  `IEventBoundary<T>` itself. The JasperFx.Events source generator, which infers a boundary model and writes its
+  evolver, is C# only, so in F# mark the model `[<BoundaryAggregate>]` and fold its events in a projection that
+  overrides `Evolve`, registered `Live`. Registering the projection asks Marten for an identity matching the stream
+  identity, so the model carries an `Id` it never uses:
+
+<!-- snippet: sample_fsharp_dcb_boundary_model -->
+<a id='snippet-sample_fsharp_dcb_boundary_model'></a>
+```fs
+/// The boundary model the handlers decide on. The JasperFx.Events source generator, which would infer it a boundary
+/// aggregate from its [DcbModel] use and write its evolver, is C# only, so F# marks it [<BoundaryAggregate>] and folds
+/// the events in a projection that overrides Evolve, registered Live. Registering the projection asks Marten for an
+/// identity matching the store's stream identity, so the model carries a Guid Id it never uses: a boundary's events
+/// come from many streams
+[<BoundaryAggregate>]
+[<CLIMutable>]
+type GarageSpaces = { Id: Guid; Spaces: int; Taken: int }
+
+type GarageSpacesProjection() =
+    inherit SingleStreamProjection<GarageSpaces, Guid>()
+
+    override _.Evolve(snapshot: GarageSpaces, id: Guid, e: IEvent) : GarageSpaces =
+        let current = if isNull (box snapshot) then { Id = id; Spaces = 0; Taken = 0 } else snapshot
+        match e.Data with
+        | :? GarageOpened as opened -> { current with Spaces = opened.Spaces }
+        | :? SpaceTaken -> { current with Taken = current.Taken + 1 }
+        | _ -> current
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineMartenAggregateFSharpSample/Dcb.fs#L21-L40' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_dcb_boundary_model' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+<!-- snippet: sample_fsharp_dcb_handler -->
+<a id='snippet-sample_fsharp_dcb_handler'></a>
+```fs
+/// The boundary's events come from the EventTagQuery Load returns. The one event returned is appended to the boundary
+type TakeSpaceHandler =
+    static member Load(command: TakeSpace) = GarageRules.query command.Garage
+
+    static member Handle(command: TakeSpace, [<DcbModel>] garage: GarageSpaces) : SpaceTaken =
+        GarageRules.assertFree garage 1
+        { SpaceTaken.Garage = command.Garage; Driver = command.Driver }
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineMartenAggregateFSharpSample/Dcb.fs#L52-L60' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_dcb_handler' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+<!-- snippet: sample_fsharp_dcb_async_enumerable -->
+<a id='snippet-sample_fsharp_dcb_async_enumerable'></a>
+```fs
+/// Events returned as an IAsyncEnumerable<obj>, each one appended to the boundary as it is read
+type TakeSpacesInTurnHandler =
+    static member Load(command: TakeSpacesInTurn) = GarageRules.query command.Garage
+
+    static member Handle(command: TakeSpacesInTurn, [<DcbModel>] garage: GarageSpaces) : IAsyncEnumerable<obj> =
+        GarageRules.assertFree garage command.Drivers.Length
+        AsyncEnumerable.ToAsyncEnumerable(seq { for driver in command.Drivers -> box { SpaceTaken.Garage = command.Garage; Driver = driver } })
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineMartenAggregateFSharpSample/Dcb.fs#L75-L83' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_dcb_async_enumerable' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+  Name the record type when you box an event (`box { SpaceTaken.Garage = ...; Driver = ... }`): F# infers a record
+  expression's type from its field names, and a command with the same fields as the event declared after it wins
+
 ## What F# Can't Write, and What to Write Instead <Badge type="tip" text="7.3" />
 
 Some of what the C# samples show depends on C# language features or a C# source generator. Wolverine supports every one
@@ -989,6 +1052,8 @@ These still have no F# code generation, so an F# application can't use them on p
 - **Marten `Insert` / `Update` from F#**: `session.Insert<T>([| doc |])`, never `session.Insert(doc)`.
 - **`IAsyncEnumerable<T>`**: build one with `AsyncEnumerable.ToAsyncEnumerable()` or FSharp.Control.TaskSeq.
 - **Compiled queries**: hand `QueryIs()`'s lambda to a method taking an `Expression<...>` so F# builds the tree.
+- **DCB boundary models**: `[<BoundaryAggregate>]` plus a `Live` projection overriding `Evolve` (7.4).
+- **Boxed record events**: name the record type (`{ SpaceTaken.Garage = ... }`) when two records share field names.
 - **Regenerate after changing policies**: the generated F# carries the middleware your policies added, and a stale
   adapter keeps its old middleware under `TypeLoadMode.Static` without complaint.
 
