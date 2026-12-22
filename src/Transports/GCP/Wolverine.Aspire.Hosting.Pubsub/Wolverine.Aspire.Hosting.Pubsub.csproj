@@ -11,6 +11,8 @@
         <!-- AppHost side only: no reference to Wolverine or the Google client libraries. The AppHost starts the
              emulator and hands its endpoint to projects; the service project's WolverineFx.Pubsub reads it with
              UsePubsubUsingNamedConnection(projectId, name). -->
+        <!-- GHSA-r5w3-c3gf-w53h: the patched YamlDotNet over the transitive one -->
+        <PackageReference Include="YamlDotNet" />
         <PackageReference Include="Aspire.Hosting" />
     </ItemGroup>
 </Project>

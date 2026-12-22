@@ -426,6 +426,11 @@
          discovery only (Rider, Visual Studio Test Explorer); CI runs the test host executables
          through Bobcat's supervisor (build/SupervisedTests.cs). -->
     <PackageVersion Include="xunit.v3" Version="4.0.2" />
+    <!-- GHSA-r5w3-c3gf-w53h (HIGH, NU1903: stack exhaustion from recursive node hashing) covers YamlDotNet below
+         18.1.2. Aspire.Hosting 13.6.5 and Bobcat.EventModel 1.5.0 bring 18.1.0, and NSwag.AspNetCore's
+         NJsonSchema.Yaml 11.0.0 brings 13.7.1. Transitive pinning stays off (see the top of this file), so each
+         project that gets it references it directly so the patched version wins. -->
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" />
     <PackageVersion Include="xunit.v3.assert" Version="4.0.2" />
     <PackageVersion Include="xunit.v3.extensibility.core" Version="4.0.2" />
   </ItemGroup>
