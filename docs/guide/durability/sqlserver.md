@@ -963,9 +963,9 @@ tenant-partitioned.)
 
 ## Plain SQL Handlers in One Transaction <Badge type="tip" text="7.4" />
 
-A handler that writes with plain ADO.NET can take a `SqlConnection` and `SqlTransaction` (or `DbConnection` and
-`DbTransaction`) as parameters. With `opts.Policies.AutoApplySqlTransactions()`, or `[SqlTransaction]` on the handler,
-Wolverine commits the handler's work, the inbox "handled" mark and the outgoing messages in one transaction. See
+A handler or HTTP endpoint that writes with plain ADO.NET can take a `SqlConnection` and `SqlTransaction` (or
+`DbConnection` and `DbTransaction`) as parameters. With `opts.Policies.AutoApplySqlTransactions()`, or
+`[SqlTransaction]` on the handler, Wolverine commits the handler's work, the inbox "handled" mark and the outgoing messages in one transaction. See
 [Plain SQL Handlers in One Transaction](/guide/durability/postgresql#sql-transactions) for the details, which are the
 same for SQL Server.
 

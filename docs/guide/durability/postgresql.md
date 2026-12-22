@@ -1169,7 +1169,9 @@ Wolverine's error handling takes over as usual, retries included. A few rules:
 * If another node already handled the message, which can happen after a
   [paused node comes back](/guide/durability/leadership-and-troubleshooting#messages-a-paused-node-was-still-working-on),
   the commit is refused and Wolverine discards the duplicate.
-* This works with SQL Server (`SqlConnection` and `SqlTransaction`) the same way.
+* This works the same way with SQL Server (`SqlConnection` and `SqlTransaction`), MySQL (`MySqlConnection` and
+  `MySqlTransaction`), SQLite (`SqliteConnection` and `SqliteTransaction`) and Oracle (`OracleConnection` and
+  `OracleTransaction`).
 
 #### HTTP Endpoints <Badge type="tip" text="7.4" />
 

@@ -466,6 +466,14 @@ tenant out of a running system is an operator action in [CritterWatch](https://g
 [Removing a Tenant from a Running System](/guide/durability/postgresql#removing-a-tenant-from-a-running-system).
 :::
 
+## Plain SQL Handlers in One Transaction <Badge type="tip" text="7.4" />
+
+A handler or HTTP endpoint that writes with plain ADO.NET can take a `OracleConnection` and `OracleTransaction` (or `DbConnection` and
+`DbTransaction`) as parameters. With `opts.Policies.AutoApplySqlTransactions()`, or `[SqlTransaction]` on the handler,
+Wolverine commits the handler's work, the inbox "handled" mark and the outgoing messages in one transaction on the
+Oracle message database. See [Plain SQL Handlers in One Transaction](/guide/durability/postgresql#sql-transactions) for
+the details, which are the same for Oracle.
+
 ## Lightweight Saga Usage
 
 See the details on [Lightweight Saga Storage](/guide/durability/sagas.html#lightweight-saga-storage) for more information.
