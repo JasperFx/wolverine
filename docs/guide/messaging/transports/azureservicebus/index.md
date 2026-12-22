@@ -282,6 +282,11 @@ A requeue from a *queue* listener is unaffected, because it goes back to the sam
 In the `Serverless` and `ServerlessWithOutbox` durability modes, which run no listeners, Wolverine never creates the
 system queues, as if `SystemQueuesAreEnabled(false)` had been called. <Badge type="tip" text="7.3" />
 
+The response queue and the retry queue are `BufferedInMemory` by default. An `IEndpointPolicy` can change that, or
+any other setting of either queue, and the change holds even when resource setup runs before the host starts
+(`AddResourceSetupOnStartup()`, `resources setup`). Before 7.4 that second pass put the queue's mode back to
+`BufferedInMemory`. <Badge type="tip" text="7.4" />
+
 ## Prefixing System Queues <Badge type="tip" text="6.34" />
 
 Wolverine creates a handful of queues for its own use, and by default their names all start with the `wolverine`
