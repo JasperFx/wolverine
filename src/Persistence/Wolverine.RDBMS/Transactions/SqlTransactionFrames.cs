@@ -91,7 +91,8 @@ internal static class SqlTransactions
             return;
         }
 
-        chain.Tags.Add(Tag, true);
+        // GH-6886. The tag doubles as what lets a [Deduplicated] claim ride this transaction
+        chain.Tags.Add(Tag, SqlTransactionDeduplication.Instance);
 
         chain.Middleware.Insert(0, new BeginSqlTransaction(chain));
         chain.Postprocessors.Add(new CommitSqlTransaction());

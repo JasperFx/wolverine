@@ -1219,6 +1219,35 @@ request has no inbox row, so there is no "handled" mark to write. If the endpoin
 committed. The connection and transaction parameters are never read from the request: they don't show up in the
 OpenAPI description, and a concrete type like `NpgsqlConnection` is never taken for the request body.
 
+#### Deduplication <Badge type="tip" text="7.4" />
+
+A [`[Deduplicated]`](/guide/durability/idempotency) message handler claims its logical id inside the same
+transaction, so the claim commits with the handler's work and rolls back with it. There is nothing to release when the
+handler fails:
+
+<!-- snippet: sample_deduplicated_handler_with_a_sql_transaction -->
+<a id='snippet-sample_deduplicated_handler_with_a_sql_transaction'></a>
+```cs
+// The claim on the logical id commits with the insert, or not at all
+[Deduplicated]
+public static async Task Handle(SqlTxDeduplicatedPayment message, NpgsqlConnection connection,
+    NpgsqlTransaction transaction)
+{
+    await using var insert = new NpgsqlCommand(
+        "insert into sql_tx_dedup_6886.payments (name) values ($1)", connection, transaction);
+    insert.Parameters.AddWithValue(message.Name);
+    await insert.ExecuteNonQueryAsync();
+
+    lock (Received) Received.Add(message.Name);
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/PostgresqlTests/Transactions/sql_transactions_with_deduplication_6886.cs#L176-L191' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_deduplicated_handler_with_a_sql_transaction' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+That needs a single, non-tenanted message database. HTTP endpoints, sagas and database-per-tenant message storage
+claim on a connection of their own and give the claim back if the handler fails, as they do without a SQL
+transaction.
+
 #### Sagas <Badge type="tip" text="7.4" /> {#sagas-in-the-same-transaction}
 
 A saga stored in the [lightweight saga tables](/guide/durability/sagas#lightweight-saga-storage) already loads and

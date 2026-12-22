@@ -1,6 +1,7 @@
 using JasperFx;
 using JasperFx.CodeGeneration;
 using JasperFx.CodeGeneration.Frames;
+using JasperFx.CodeGeneration.Model;
 using Wolverine.Configuration;
 using Wolverine.Persistence.Sagas;
 using Wolverine.Runtime.Handlers;
@@ -30,6 +31,24 @@ public static class ChainDeduplicationExtensions
     public static void ApplyDeduplication(this IChain chain, GenerationRules rules, IServiceContainer container)
         => applyDeduplication(chain, rules, container);
 
+    // GH-6886. A transaction that is not a persistence provider's -- Wolverine.RDBMS's SQL transaction for plain
+    // ADO.NET handlers -- leaves its source in the chain's tags, and owns the claim before any provider is asked
+    private static bool tryBuildTransactionalDeduplication(IChain chain, Variable id,
+        DeduplicationRequirement requirement, GenerationRules rules, IServiceContainer container,
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out TransactionalDeduplication? transactional)
+    {
+        foreach (var source in chain.Tags.Values.OfType<ITransactionalDeduplicationSource>())
+        {
+            if (source.TryBuildTransactionalDeduplication(chain, id, requirement, container, out transactional))
+            {
+                return true;
+            }
+        }
+
+        return rules.GetPersistenceProviders(chain, container)
+            .TryBuildTransactionalDeduplication(chain, id, requirement, container, out transactional);
+    }
+
     private static void applyDeduplication(IChain chain, GenerationRules? rules, IServiceContainer? container)
     {
         if (!chain.RequiresDeduplication()) return;
@@ -54,9 +73,8 @@ public static class ChainDeduplicationExtensions
         // is nothing to compensate for -- which is strictly better than the release path below, and is
         // the story the docs told from the beginning.
         if (rules != null && container != null
-                          && rules.GetPersistenceProviders(chain, container)
-                              .TryBuildTransactionalDeduplication(chain, id, requirement, container,
-                                  out var transactional))
+                          && tryBuildTransactionalDeduplication(chain, id, requirement, rules, container,
+                              out var transactional))
         {
             frames.Add(transactional.Check);
             frames.AddRange(

@@ -59,3 +59,16 @@ internal record TransactionalDeduplicationTag(TransactionalDeduplication Dedupli
 {
     public const string Key = nameof(TransactionalDeduplication);
 }
+
+/// <summary>
+/// GH-6886. Something that owns a chain's transaction without being a persistence provider -- Wolverine.RDBMS's SQL
+/// transaction for plain ADO.NET handlers -- and can write a logical deduplication claim inside it, the way
+/// <see cref="IPersistenceFrameProvider.TryBuildTransactionalDeduplication" /> does for a provider. Found among the
+/// chain's <see cref="Configuration.IChain.Tags" />.
+/// </summary>
+internal interface ITransactionalDeduplicationSource
+{
+    bool TryBuildTransactionalDeduplication(Configuration.IChain chain, Variable deduplicationId,
+        DeduplicationRequirement requirement, JasperFx.IServiceContainer container,
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out TransactionalDeduplication? deduplication);
+}

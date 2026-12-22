@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using System.Data.Common;
+using Microsoft.Extensions.Logging;
 using Wolverine.Persistence.Durability;
+using Wolverine.RDBMS.Deduplication;
 using Wolverine.Runtime;
 
 namespace Wolverine.RDBMS.Transactions;
@@ -104,8 +106,53 @@ public sealed class SqlTransactionScope : IAsyncDisposable, IDisposable
         // Only now that the mark is durable, or a rolled-back transaction leaves the status stale
         if (marked) _context.Envelope!.Status = EnvelopeStatus.Handled;
 
+        // GH-6886. A logical deduplication claim in this transaction is kept now, before the flush that can still fail
+        _onDeduplicationClaimCommitted?.Invoke();
+
         await _context.FlushOutgoingMessagesFromPipelineAsync().ConfigureAwait(false);
     }
+
+    private Action? _onDeduplicationClaimCommitted;
+
+    /// <summary>
+    /// GH-6886. Claims a logical deduplication id (<c>[Deduplicated]</c>) in this transaction, so the claim commits
+    /// with the handler's work and rolls back with it. Called from generated code before the handler runs.
+    /// </summary>
+    /// <param name="deduplicationId">The logical id</param>
+    /// <param name="window">The chain's own window, or null for <see cref="DurabilitySettings.DeduplicationWindow" /></param>
+    /// <param name="cancellation"></param>
+    /// <returns><see langword="true" /> when this execution holds the claim, <see langword="false" /> for a duplicate</returns>
+    public async Task<bool> TryClaimDeduplicationIdAsync(string deduplicationId, TimeSpan? window,
+        CancellationToken cancellation)
+    {
+        if (_database.Deduplication is not ITransactionalDeduplicationStore store || !_database.Deduplication.Enabled)
+        {
+            throw new InvalidOperationException(
+                $"Logical message deduplication is enabled, but the message store backing this chain does not implement it. See {nameof(IDeduplicationStore)} for the providers that do. GH-4180");
+        }
+
+        var durability = _context.Runtime.Options.Durability;
+        var lifetime = window ?? durability.DeduplicationWindow;
+        var claimed = await store.TryClaimAsync(Connection, Transaction, deduplicationId,
+            durability.Clock.GetUtcNow().Add(lifetime), cancellation).ConfigureAwait(false);
+
+        if (!claimed)
+        {
+            // Same message and level as MessageDeduplicator: a duplicate that vanishes silently is indistinguishable
+            // from a message that was lost
+            _context.Runtime.LoggerFactory.CreateLogger<SqlTransactionScope>().LogInformation(
+                "Discarding duplicate work for logical deduplication id '{DeduplicationId}'; it was already claimed within the {Window} deduplication window",
+                deduplicationId, lifetime);
+        }
+
+        return claimed;
+    }
+
+    /// <summary>
+    /// GH-6886. Called from generated code once this transaction holds a logical deduplication claim:
+    /// <paramref name="onCommitted" /> runs as soon as the commit carrying the claim succeeds
+    /// </summary>
+    public void OnDeduplicationClaimCommitted(Action onCommitted) => _onDeduplicationClaimCommitted = onCommitted;
 
     /// <summary>
     /// Marks the incoming envelope handled in <paramref name="transaction" /> when this execution owns its inbox row
