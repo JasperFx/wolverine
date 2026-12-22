@@ -417,6 +417,11 @@ Then WalletCredited is emitted on it
 Every step that reads a projection first waits for the async daemons to catch up, up to `ProjectionTimeout` (20
 seconds by default). An async projection read straight after the act would read a stale document.
 
+A read model that only inline (or live) projections build is current as soon as its events are saved, so
+`ThenReadModel` reads it without waiting <Badge type="tip" text="7.4.1" />, however many async projections the store runs
+for other views. Before 7.4.1 the read waited on every async projection in the store, so on a host that runs no async
+daemon, such as one in `MediatorOnly` mode, reading an inline view beside an unrelated async one timed out.
+
 **A wait that times out is an error, not a failed spec.** A daemon that is behind, stopped or not running says
 nothing about the document, so the step errors with a `ProjectionCatchUpTimeoutException` (a `TimeoutException`). Its
 message names the wait, the projection shards that were behind (`'WalletSummary:All' at 7 of 12`, when the store can
