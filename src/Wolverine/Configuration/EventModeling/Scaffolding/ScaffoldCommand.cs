@@ -205,7 +205,9 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
                 Documents = documents,
                 EventStore = eventStore,
                 StoreAspNetCoreReferenced = eventStore is null ? null : StoreAspNetCoreReferenced(eventStore),
-                ProjectionsNamingNoDocument = await ProjectionsNamingNoDocumentAsync(host.Services, model)
+                ProjectionsNamingNoDocument = await ProjectionsNamingNoDocumentAsync(host.Services, model),
+                // GH-6748: a DCB decider in another assembly still needs [BoundaryAggregate]
+                ApplicationAssembly = options.ApplicationAssembly
             });
 
             // What only writing the files finds out, reported like any other notice
