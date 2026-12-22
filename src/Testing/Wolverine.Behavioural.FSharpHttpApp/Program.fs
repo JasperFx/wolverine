@@ -28,6 +28,13 @@ let configure (opts: WolverineOptions) =
     opts.Discovery.IncludeType<WhoAmIHandler>() |> ignore
     opts.Discovery.IncludeType<ReserveSeatHandler>() |> ignore
 
+    // GH-6895: the handlers behind the F# proto-first services
+    opts.Discovery.IncludeType<CheckStockHandler>() |> ignore
+    opts.Discovery.IncludeType<WatchStockHandler>() |> ignore
+    opts.Discovery.IncludeType<CountItemsHandler>() |> ignore
+    opts.Discovery.IncludeType<ExchangeHandler>() |> ignore
+    opts.Discovery.IncludeType<PostEntryHandler>() |> ignore
+
     // GH-6893: a batched handler taking IBatchContext, and a MassTransit-style consumer
     opts.BatchMessagesOf<Tally>(fun batching ->
         batching.BatchSize <- 10

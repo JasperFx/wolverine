@@ -32,6 +32,7 @@
     <Project Path="src/Testing/Wolverine.RavenDb.FSharpFixture/Wolverine.RavenDb.FSharpFixture.fsproj" />
     <Project Path="src/Testing/Wolverine.RavenDb.FSharpTests/Wolverine.RavenDb.FSharpTests.csproj" />
     <Project Path="src/Testing/Wolverine.Behavioural.FSharpApp/Wolverine.Behavioural.FSharpApp.fsproj" />
+    <Project Path="src/Testing/Wolverine.Behavioural.FSharpGrpcProtos/Wolverine.Behavioural.FSharpGrpcProtos.csproj" />
     <Project Path="src/Testing/Wolverine.Behavioural.FSharpHttpApp/Wolverine.Behavioural.FSharpHttpApp.fsproj" />
     <Project Path="src/Testing/Wolverine.Behavioural.FSharpTests/Wolverine.Behavioural.FSharpTests.csproj" />
   </Folder>
