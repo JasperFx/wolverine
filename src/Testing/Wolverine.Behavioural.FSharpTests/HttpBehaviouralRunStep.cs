@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
 using Wolverine.Http;
+using Wolverine.Tracking;
 using WolverineBehaviouralFSharpHttpApp;
 using Xunit;
 
@@ -37,9 +38,9 @@ public class HttpBehaviouralRunStep
             WolverineBehaviouralFSharpHttpApp.Program.configure(opts);
             opts.CodeGeneration.TypeLoadMode = TypeLoadMode.Static;
         });
-        builder.Services.AddWolverineHttp();
+        WolverineBehaviouralFSharpHttpApp.Program.addServices(builder.Services);
 
-        return await AlbaHost.For(builder, app => app.MapWolverineEndpoints());
+        return await AlbaHost.For(builder, app => WolverineBehaviouralFSharpHttpApp.Program.mapEndpoints(app));
     }
 
     [Fact]
@@ -125,9 +126,9 @@ public class HttpBehaviouralRunStep
                 opts.UseRuntimeCompilation();
             }
         });
-        builder.Services.AddWolverineHttp();
+        WolverineBehaviouralFSharpHttpApp.Program.addServices(builder.Services);
 
-        return await AlbaHost.For(builder, app => app.MapWolverineEndpoints());
+        return await AlbaHost.For(builder, app => WolverineBehaviouralFSharpHttpApp.Program.mapEndpoints(app));
     }
 
     // GH-6843: the F# the parsed-value frames write under the 7.0 defaults (Static), and the C# Wolverine writes for the
@@ -274,6 +275,84 @@ public class HttpBehaviouralRunStep
         HttpSink.all().ShouldBeEmpty();
     }
 
+    // GH-6887: F# endpoints streaming an IAsyncEnumerable<T> with [StreamResponse], as NDJSON, a JSON array and
+    // Server-Sent Events
+    [Theory]
+    [InlineData(TypeLoadMode.Static)]
+    [InlineData(TypeLoadMode.Dynamic)]
+    public async Task streamed_responses_from_fsharp_endpoints(TypeLoadMode mode)
+    {
+        await using var host = await hostFor(mode);
+
+        var ndjson = await host.Scenario(x =>
+        {
+            x.Get.Url("/fsharp/readings/ndjson");
+            x.ContentTypeShouldBe("application/x-ndjson");
+        });
+        (await ndjson.ReadAsTextAsync()).Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .ShouldBe([
+                """{"sequence":1,"value":"reading 1"}""",
+                """{"sequence":2,"value":"reading 2"}""",
+                """{"sequence":3,"value":"reading 3"}"""
+            ]);
+
+        var array = await host.Scenario(x => x.Get.Url("/fsharp/readings/array"));
+        var readings = await array.ReadAsJsonAsync<Reading[]>();
+        readings!.Select(x => x.Sequence).ShouldBe([1, 2, 3]);
+
+        var sse = await host.Scenario(x =>
+        {
+            x.Get.Url("/fsharp/readings/sse");
+            x.ContentTypeShouldBe("text/event-stream");
+        });
+        var events = await sse.ReadAsTextAsync();
+        events.ShouldContain("""data: {"sequence":1,"value":"reading 1"}""");
+        events.ShouldContain("""data: {"sequence":3,"value":"reading 3"}""");
+
+        var items = await (await host.Scenario(x => x.Get.Url("/fsharp/readings/events"))).ReadAsTextAsync();
+        items.ShouldContain("event: reading");
+        items.ShouldContain("id: 2");
+        items.ShouldContain("""data: {"sequence":2,"value":"event 2"}""");
+    }
+
+    // GH-6887: F# message handlers that return an IAsyncEnumerable<T> to IMessageBus.StreamAsync, take a whole stream
+    // from it, or cascade every message they yield; and an endpoint whose IAsyncEnumerable<obj> cascades
+    [Theory]
+    [InlineData(TypeLoadMode.Static)]
+    [InlineData(TypeLoadMode.Dynamic)]
+    public async Task async_enumerable_handlers_in_fsharp(TypeLoadMode mode)
+    {
+        await using var host = await hostFor(mode);
+        var cancellation = TestContext.Current.CancellationToken;
+
+        var counted = new List<int>();
+        await foreach (var number in host.MessageBus().StreamAsync<int>(new CountTo(4), cancellation))
+        {
+            counted.Add(number);
+        }
+
+        counted.ShouldBe([1, 2, 3, 4]);
+
+        var summary = await host.MessageBus()
+            .StreamAsync<Reading, ReadingSummary>(Readings.take(5), cancellation);
+        summary.ShouldBe(new ReadingSummary(5, 5));
+
+        HttpSink.reset();
+        await host.InvokeMessageAndWaitAsync(new StartCountdown(3));
+        HttpSink.all().Order().ShouldBe(["tick 1", "tick 2", "tick 3"]);
+
+        HttpSink.reset();
+        await host.ExecuteAndWaitAsync(async _ =>
+        {
+            await host.Scenario(x =>
+            {
+                x.Post.Json(new StartCountdown(2)).ToUrl("/fsharp/countdown");
+                x.StatusCodeShouldBe(204);
+            });
+        });
+        HttpSink.all().Order().ShouldBe(["tick 1", "tick 2"]);
+    }
+
     /// <summary>
     ///     Generation gate: regenerate the app's Internal/Generated F# exactly as <c>codegen write --language fsharp</c>
     ///     does, then <c>dotnet build</c> the app, so the committed code cannot drift from what the frames emit.
@@ -337,10 +416,10 @@ public static class HttpBehaviouralCodegen
                 WolverineBehaviouralFSharpHttpApp.Program.configure(opts);
                 opts.CodeGeneration.GeneratedCodeOutputPath = output;
             });
-            builder.Services.AddWolverineHttp();
+            WolverineBehaviouralFSharpHttpApp.Program.addServices(builder.Services);
 
             using var app = builder.Build();
-            app.MapWolverineEndpoints();
+            WolverineBehaviouralFSharpHttpApp.Program.mapEndpoints(app);
 
             var collections = app.Services.GetServices<ICodeFileCollection>().ToArray();
             var codeBuilder = new DynamicCodeBuilder(app.Services, collections)

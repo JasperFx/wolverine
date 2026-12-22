@@ -54,7 +54,10 @@ public static class MartenAggregateFSharpCodegenSample
         typeof(CloseReturn),
 
         // The undo reply chain every compensating saga gets, which an F# application pre-generates too
-        typeof(Wolverine.Persistence.Sagas.UndoReply<ReturnRequest>)
+        typeof(Wolverine.Persistence.Sagas.UndoReply<ReturnRequest>),
+
+        // GH-6887: an aggregate handler returning its events as an IAsyncEnumerable<obj>
+        typeof(IncrementInSteps)
     ];
 
     public static string GenerateCode()
@@ -86,6 +89,7 @@ public static class MartenAggregateFSharpCodegenSample
                     opts.Discovery.IncludeType<IncrementHandler>();
                     opts.Discovery.IncludeType<LedgerHandler>();
                     opts.Discovery.IncludeType<ReturnRequest>();
+                    opts.Discovery.IncludeType<IncrementInStepsHandler>();
 
                     // GH-5401: read-your-writes on the aggregate handler
                     opts.Policies.Add(new WaitForTheCounterProjection());

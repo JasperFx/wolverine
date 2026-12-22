@@ -47,8 +47,6 @@ public class FSharpCoverageRatchet
         "Wolverine.Http.CodeGen.WriteContentLength",
         "Wolverine.Http.CodeGen.WriteContentType",
         "Wolverine.Http.ContentNegotiation.ContentNegotiationWriteFrame",
-        "Wolverine.Persistence.EventSourcing.ApplyBoundaryEventsFromAsyncEnumerableFrame",
-        "Wolverine.Persistence.EventSourcing.ApplyEventsFromAsyncEnumerableFrame",
         "Wolverine.Runtime.Batching.BatchContextResolutionFrame",
         "Wolverine.Shims.MassTransit.ConsumeContextFrame"
     ];

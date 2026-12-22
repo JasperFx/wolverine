@@ -29,6 +29,7 @@
         <Compile Include="Handlers.fs" />
         <Compile Include="NaturalKeys.fs" />
         <Compile Include="Sagas.fs" />
+        <Compile Include="Streaming.fs" />
         <Compile Include="Program.fs" />
     </ItemGroup>
 

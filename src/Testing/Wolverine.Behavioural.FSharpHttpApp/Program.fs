@@ -12,12 +12,26 @@ let configure (opts: WolverineOptions) =
     opts.ApplicationAssembly <- typeof<GateEndpoint>.Assembly
     opts.Discovery.DisableConventionalDiscovery() |> ignore
 
+    // GH-6887: message handlers returning or taking an IAsyncEnumerable<T>
+    opts.Discovery.IncludeType<CountToHandler>() |> ignore
+    opts.Discovery.IncludeType<StartCountdownHandler>() |> ignore
+    opts.Discovery.IncludeType<ReadingSummaryHandler>() |> ignore
+    opts.Discovery.IncludeType<CountdownTickHandler>() |> ignore
+
+/// The services the app's HTTP endpoints need
+let addServices (services: IServiceCollection) =
+    services.AddWolverineHttp() |> ignore
+
+/// Maps the HTTP endpoints
+let mapEndpoints (app: WebApplication) =
+    app.MapWolverineEndpoints()
+
 /// Answers the JasperFx CLI too: `dotnet run -- codegen write --language fsharp` writes Internal/Generated
 [<EntryPoint>]
 let main args =
     let builder = WebApplication.CreateBuilder(args)
     builder.Host.UseWolverine(fun opts -> configure opts) |> ignore
-    builder.Services.AddWolverineHttp() |> ignore
+    addServices builder.Services
     let app = builder.Build()
-    app.MapWolverineEndpoints()
+    mapEndpoints app
     app.RunJasperFxCommands(args).GetAwaiter().GetResult()

@@ -9,7 +9,7 @@ open Wolverine.Runtime.Handlers
 type GeneratedHandlerRegistry() =
     inherit Wolverine.Runtime.Handlers.HandlerRegistry()
     override this.HandlerTypes() : System.Type[] =
-        System.Array.Empty<System.Type>()
+        [| (Some typeof<WolverineBehaviouralFSharpHttpApp.CountToHandler>); (Some typeof<WolverineBehaviouralFSharpHttpApp.CountdownTickHandler>); (Some typeof<WolverineBehaviouralFSharpHttpApp.ReadingSummaryHandler>); (Some typeof<WolverineBehaviouralFSharpHttpApp.StartCountdownHandler>) |] |> Array.choose id
     override this.MessageTypes() : System.Type[] =
         System.Array.Empty<System.Type>()
 
