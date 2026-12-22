@@ -589,6 +589,10 @@ itself:
   for good.
 - If it disappears under a running node, the node creates it again.
 - `Serverless` and `ServerlessWithOutbox` never create it, because those modes run no listeners.
+- Its name is settled the first time Wolverine builds it. When resource setup runs before the host starts
+  (`AddResourceSetupOnStartup()`, `resources setup`), the node keeps the stream that setup built, even if its node
+  number changes before start up. Before 7.4 the second pass built a new reply stream endpoint, named after the new
+  number. <Badge type="tip" text="7.4" />
 
 ### Prefixing the Reply Stream
 

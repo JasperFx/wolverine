@@ -38,6 +38,9 @@ public class PubsubTransport : BrokerTransport<PubsubEndpoint>, IAsyncDisposable
     // endpoint through AllEndpoints()
     private readonly CopyOnWriteList<PubsubEndpoint> _subscriptions = new();
 
+    // GH-6884. The per-node response topic from the first pass of tryBuildSystemEndpoints
+    private PubsubEndpoint? _responseTopic;
+
     /// <summary>
     /// GH-4526. Find or create the endpoint that listens on <paramref name="subscriptionName"/> to the topic
     /// <paramref name="topicName"/>, distinct from the topic endpoint that publishes to it
@@ -333,6 +336,14 @@ public class PubsubTransport : BrokerTransport<PubsubEndpoint>, IAsyncDisposable
             return;
         }
 
+        // GH-6884. Resource setup run before the host starts makes a first pass here, and AssignedNodeNumber can
+        // change before the second pass at start up. The response topic is built once and kept, as Rabbit MQ keeps
+        // its reply queue (GH-5452), so the runtime listens to the topic setup provisioned rather than a fresh one
+        if (_responseTopic != null)
+        {
+            return;
+        }
+
         // The per-node response endpoint must be unique to this running node. In Solo mode the
         // assigned node number is always 1 (#3188), so several Solo services sharing a project would
         // collide on the same response subscription and cross-deliver each other's replies — use the
@@ -344,5 +355,6 @@ public class PubsubTransport : BrokerTransport<PubsubEndpoint>, IAsyncDisposable
         responseTopic.IsListener = responseTopic.IsUsedForReplies = true;
 
         Topics[responseName] = responseTopic;
+        _responseTopic = responseTopic;
     }
 }

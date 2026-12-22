@@ -347,6 +347,11 @@ var host = await Host.CreateDefaultBuilder()
 
 The service name is lower cased, and characters a Pub/Sub name cannot hold become `-`.
 
+The response topic's name is settled the first time Wolverine builds it. When resource setup runs before the host starts
+(`AddResourceSetupOnStartup()`, `resources setup`), the node keeps the topic that setup built, even if its node number
+changes before start up. Before 7.4 the second pass built a new response topic endpoint, named after the new number.
+<Badge type="tip" text="7.4" />
+
 ### Without a Response Topic <Badge type="tip" text="7.3" />
 
 `Serverless` and `ServerlessWithOutbox` run no listeners, so they never build the response topic, even with

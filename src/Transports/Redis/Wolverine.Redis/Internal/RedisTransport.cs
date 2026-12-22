@@ -642,6 +642,11 @@ public class RedisTransport : BrokerTransport<RedisStreamEndpoint>, IAsyncDispos
         // group nobody consumed, which Redis keeps forever, and stamped a reply-uri that pointed at it
         if (!SystemReplyEndpoint.ShouldBuild(runtime)) return;
 
+        // GH-6884. Resource setup run before the host starts makes a first pass here, and AssignedNodeNumber can
+        // change before the second pass at start up. The reply stream is built once and kept, as Rabbit MQ keeps its
+        // reply queue (GH-5452), so the runtime listens to the stream setup provisioned rather than a fresh one
+        if (ReplyStream != null) return;
+
         // Create a per-node reply stream endpoint similar to other transports (using database 0).
         // In Solo mode the assigned node number is always 1 (#3188) and the service name is not
         // unique per host, so multiple Solo hosts on one Redis would share a reply stream and
