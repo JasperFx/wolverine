@@ -701,7 +701,6 @@ called on a saga or an actor, and the message went on to the error policies.
 <!-- snippet: sample_on_commit_failed_on_a_saga -->
 <a id='snippet-sample_on_commit_failed_on_a_saga'></a>
 ```cs
-
 public class RaceParcel : Saga, IRevisioned
 {
     public Guid Id { get; set; }
@@ -724,7 +723,6 @@ public class RaceParcel : Saga, IRevisioned
     // Runs when saving the saga fails, as it does on an ordinary handler
     public static void OnCommitFailed(ConcurrencyException e) => CommitRace.Compensated.Enqueue("document saga");
 }
-
 ```
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Marten/on_commit_failed_on_sagas_and_actors_6898.cs#L148-L173' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_on_commit_failed_on_a_saga' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
