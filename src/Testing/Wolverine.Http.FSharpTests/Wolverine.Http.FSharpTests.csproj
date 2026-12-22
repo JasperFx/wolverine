@@ -29,6 +29,8 @@
         <ProjectReference Include="..\..\Http\Wolverine.Http\Wolverine.Http.csproj" />
         <ProjectReference Include="..\..\Wolverine.Actors\Wolverine.Actors.csproj" />
         <ProjectReference Include="..\..\Persistence\Wolverine.RavenDb\Wolverine.RavenDb.csproj" />
+        <!-- GH-6887: the fsharp-coverage ratchet holds the gRPC frames too -->
+        <ProjectReference Include="..\..\Wolverine.Grpc\Wolverine.Grpc.csproj" />
     </ItemGroup>
 
 </Project>

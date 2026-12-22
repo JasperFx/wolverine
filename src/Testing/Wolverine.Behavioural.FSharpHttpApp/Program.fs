@@ -4,7 +4,9 @@ open System.Reflection
 open JasperFx
 open Microsoft.AspNetCore.Builder
 open Microsoft.Extensions.DependencyInjection
+open ProtoBuf.Grpc.Server
 open Wolverine
+open Wolverine.Grpc
 open Wolverine.Http
 
 /// Shared by the generation step and the behavioural test, so both see the same chains and generated type names
@@ -18,13 +20,21 @@ let configure (opts: WolverineOptions) =
     opts.Discovery.IncludeType<ReadingSummaryHandler>() |> ignore
     opts.Discovery.IncludeType<CountdownTickHandler>() |> ignore
 
-/// The services the app's HTTP endpoints need
+    // GH-6887: the handlers behind the F# code-first gRPC service
+    opts.Discovery.IncludeType<GreetHandler>() |> ignore
+    opts.Discovery.IncludeType<GreetManyHandler>() |> ignore
+    opts.Discovery.IncludeType<CollectGreetingsHandler>() |> ignore
+
+/// The services the app's HTTP endpoints and gRPC service need
 let addServices (services: IServiceCollection) =
     services.AddWolverineHttp() |> ignore
+    services.AddCodeFirstGrpc() |> ignore
+    services.AddWolverineGrpc() |> ignore
 
-/// Maps the HTTP endpoints
+/// Maps the HTTP endpoints and the gRPC services
 let mapEndpoints (app: WebApplication) =
     app.MapWolverineEndpoints()
+    app.MapWolverineGrpcServices() |> ignore
 
 /// Answers the JasperFx CLI too: `dotnet run -- codegen write --language fsharp` writes Internal/Generated
 [<EntryPoint>]

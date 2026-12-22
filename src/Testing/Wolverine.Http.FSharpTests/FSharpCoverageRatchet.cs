@@ -48,7 +48,21 @@ public class FSharpCoverageRatchet
         "Wolverine.Http.CodeGen.WriteContentType",
         "Wolverine.Http.ContentNegotiation.ContentNegotiationWriteFrame",
         "Wolverine.Runtime.Batching.BatchContextResolutionFrame",
-        "Wolverine.Shims.MassTransit.ConsumeContextFrame"
+        "Wolverine.Shims.MassTransit.ConsumeContextFrame",
+
+        // GH-6887: the code-first gRPC frames and the service registry render F#. These are proto-first (whose stubs
+        // Grpc.Tools writes as C# only), the hand-written service wrapper, tenant detection and deduplication
+        "Wolverine.Grpc.ClaimGrpcDeduplicationIdWithLeaseFrame",
+        "Wolverine.Grpc.DelegateToInnerServiceFrame",
+        "Wolverine.Grpc.ExtendGrpcDeduplicationLeaseFrame",
+        "Wolverine.Grpc.ForwardBidiStreamToMessageBusFrame",
+        "Wolverine.Grpc.ForwardClientStreamToMessageBusFrame",
+        "Wolverine.Grpc.ForwardServerStreamToMessageBusFrame",
+        "Wolverine.Grpc.ForwardUnaryToMessageBusFrame",
+        "Wolverine.Grpc.GrpcDeduplicationStopFrame",
+        "Wolverine.Grpc.MultiTenancy.DetectGrpcTenantIdFrame",
+        "Wolverine.Grpc.ReadGrpcDeduplicationIdFrame",
+        "Wolverine.Grpc.RecordGrpcDeduplicationOutcomeFrame"
     ];
 
     /// <summary>
@@ -71,7 +85,10 @@ public class FSharpCoverageRatchet
         typeof(Wolverine.Actors.ActorExecution).Assembly,
 
         // GH-6841: every RavenDb frame renders F#
-        typeof(Wolverine.RavenDb.IRavenDbOp).Assembly
+        typeof(Wolverine.RavenDb.IRavenDbOp).Assembly,
+
+        // GH-6887: the code-first gRPC frames render F#
+        typeof(Wolverine.Grpc.WolverineGrpcOptions).Assembly
     ];
 
     [Fact]

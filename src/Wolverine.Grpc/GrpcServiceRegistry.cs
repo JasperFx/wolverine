@@ -175,4 +175,16 @@ internal class WriteServiceTypesFrame : SyncFrame
 
         Next?.GenerateCode(method, writer);
     }
+    /// <summary>
+    ///     GH-6887. The F# form of <see cref="GenerateCode" />, so <c>codegen write --language fsharp</c> writes the
+    ///     registry of an F# application's gRPC services: an F# array literal of <c>typeof&lt;T&gt;</c>
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.Write(_types.Length == 0
+            ? "System.Array.Empty<System.Type>()"
+            : $"[| {string.Join("; ", _types.Select(t => $"typeof<{t.FSharpName()}>"))} |]");
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }

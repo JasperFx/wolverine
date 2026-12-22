@@ -837,4 +837,13 @@ internal sealed class GrpcValidateShortCircuitFrame : SyncFrame
 
         Next?.GenerateCode(method, writer);
     }
+    /// <summary>GH-6887. The F# form of <see cref="GenerateCode" />: <c>raise</c> leaves the member as C#'s throw does</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.Write(
+            $"if {_statusVariable.FSharpUsage}.{nameof(Nullable<Status>.HasValue)} then raise ({typeof(RpcException).FSharpName()}({_statusVariable.FSharpUsage}.{nameof(Nullable<Status>.Value)}))");
+        writer.BlankLine();
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }

@@ -1,6 +1,10 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Alba;
+using Grpc.Core;
+using Grpc.Net.Client;
+using ProtoBuf.Grpc;
+using ProtoBuf.Grpc.Client;
 using JasperFx.CodeGeneration;
 using JasperFx.CodeGeneration.Model;
 using Microsoft.AspNetCore.Builder;
@@ -351,6 +355,42 @@ public class HttpBehaviouralRunStep
             });
         });
         HttpSink.all().Order().ShouldBe(["tick 1", "tick 2"]);
+    }
+
+    // GH-6887: a code-first gRPC service written in F#. Wolverine's generated implementation of the contract is F# under
+    // Static: unary with a Validate hook that refuses the call, server streaming and client streaming
+    [Theory]
+    [InlineData(TypeLoadMode.Static)]
+    [InlineData(TypeLoadMode.Dynamic)]
+    public async Task code_first_grpc_service_in_fsharp(TypeLoadMode mode)
+    {
+        await using var host = await hostFor(mode);
+        using var channel = GrpcChannel.ForAddress("http://localhost",
+            new GrpcChannelOptions { HttpHandler = host.Server.CreateHandler() });
+        var client = channel.CreateGrpcService<IGreeterService>();
+        var cancellation = TestContext.Current.CancellationToken;
+
+        var reply = await client.Greet(new GreetRequest("Jeremy"), new CallContext(new CallOptions(cancellationToken: cancellation)));
+        reply.Message.ShouldBe("Hello, Jeremy");
+
+        var refused = await Should.ThrowAsync<RpcException>(() =>
+            client.Greet(new GreetRequest(""), new CallContext(new CallOptions(cancellationToken: cancellation))));
+        refused.StatusCode.ShouldBe(StatusCode.InvalidArgument);
+        refused.Status.Detail.ShouldBe("A name is required");
+
+        var many = new List<string>();
+        await foreach (var greeting in client.GreetMany(new GreetManyRequest("Han", 3),
+                           new CallContext(new CallOptions(cancellationToken: cancellation))))
+        {
+            many.Add(greeting.Message);
+        }
+
+        many.ShouldBe(["Hello 1, Han", "Hello 2, Han", "Hello 3, Han"]);
+
+        var summary = await client.CollectGreetings(
+            new[] { new GreetRequest("Luke"), new GreetRequest("Leia") }.ToAsyncEnumerable(),
+            new CallContext(new CallOptions(cancellationToken: cancellation)));
+        summary.ShouldBe(new GreetingSummary(2, "Luke,Leia"));
     }
 
     /// <summary>
