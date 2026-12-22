@@ -237,6 +237,34 @@ In Wolverine 6.x this index was opt-in through `DurabilitySettings.EnableOutgoin
 `opts.RestoreV6Defaults()` or set `opts.Durability.AlwaysProvisionOptionalSchemaObjects = false`, the index isn't created.
 :::
 
+### The Inbox Stale Index <Badge type="tip" text="7.4" />
+
+To find the inbox rows a request claimed and never finished, the durability pass asks for the `Incoming` rows owned by a
+process whose stale clock (`InboxStaleTime`) has run out, alongside the `Incoming` rows that no process owns. Before 7.4, no
+index could serve that, so every page of inbox recovery, and the count the pass takes after each full page, read the whole
+inbox table, including every handled row it keeps for `KeepAfterMessageHandling`.
+
+Since 7.4, PostgreSQL, SQL Server and SQLite create a small index for it under `ServerlessWithOutbox`:
+`idx_wolverine_incoming_envelopes_stale`, on the `timestamp` column and filtered to the `Incoming` rows a process owns.
+That's only the messages being handled right now, so it stays small however big the inbox gets. The pass reads the
+unowned rows through the existing recovery index and the stale rows through this one. MySQL and Oracle don't have
+partial indexes, so they don't get a new index. They read both halves through their existing recovery index instead.
+
+The index is opt-in everywhere else, and you can turn it off under `ServerlessWithOutbox` too:
+
+```cs
+// Create it in a mode that doesn't by default, for example a long-running process that shares its
+// message storage with serverless functions
+opts.Durability.ProvisionInboxStaleTimeIndex = true;
+
+// Or never create it, if you'd rather manage the index yourself
+opts.Durability.ProvisionInboxStaleTimeIndex = false;
+```
+
+When the setting is off, Wolverine leaves the index alone rather than dropping it. A process that doesn't create it won't
+remove one that a serverless function in the same application created, or one you built yourself ahead of a deployment.
+The recovery queries return the same rows either way.
+
 ### Moving an Existing Database to ServerlessWithOutbox
 
 Since Wolverine 7.0, the relational message stores always create the `timestamp` column on the incoming and outgoing envelope tables,
