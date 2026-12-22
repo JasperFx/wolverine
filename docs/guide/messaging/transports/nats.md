@@ -1066,6 +1066,11 @@ carries its own reply subject on the wire -- the node's reply subject plus a per
 `wolverine.response.{service}.{node}.>`. A Wolverine responder answers on exactly the reply subject the request
 carried, so it keeps working when its NATS user may only publish responses (`allow_responses`).
 
+The reply subject's name is settled the first time Wolverine builds it. When resource setup runs before the host starts
+(`AddResourceSetupOnStartup()`, `resources setup`), or a failed start is retried, the node keeps the subject from the
+first run, even if its node number changes before start up. Before 7.4 a later run built a new reply subject endpoint,
+named after the new number. <Badge type="tip" text="7.4" />
+
 ### Restricted Accounts: Prefix or Disable the Reply Subject <Badge type="tip" text="7.3" />
 
 Each node subscribes to its own reply subject, `wolverine.response.{service}.{node}`, and to

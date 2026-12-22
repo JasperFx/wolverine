@@ -306,21 +306,41 @@ public class NatsTransport : BrokerTransport<NatsEndpoint>, IAsyncDisposable, ID
         return ReplySubjectPrefix.IsEmpty() ? subject : $"{ReplySubjectPrefix}.{subject}";
     }
 
+    /// <summary>
+    /// The per-node reply subject and the endpoint that listens to it. Run by every <see cref="ConnectAsync"/>, which
+    /// is not broker-free, so this step is apart from it
+    /// </summary>
+    internal void BuildSystemReplyEndpoint(IWolverineRuntime runtime)
+    {
+        // GH-6796 / GH-6795. No reply subject when it was turned off, nor in the serverless modes, which run no
+        // listeners: the subject would be subscribed by nobody, and every outgoing envelope would point replies
+        // and acks at it
+        if (!DeclareRequestReplySystemSubject || !SystemReplyEndpoint.ShouldBuild(runtime))
+        {
+            return;
+        }
+
+        // GH-6890. ConnectAsync runs again on every retry of a failed start and at the start of every broker resource
+        // operation (GH-4860), and AssignedNodeNumber can change between runs, as between resource setup and start up.
+        // The subject and endpoint from the first run are kept, as Azure Service Bus keeps its response node (#5202)
+        // and SQS, Redis and GCP Pub/Sub keep theirs (GH-6884), rather than a second endpoint on a new subject
+        if (_responseEndpoint != null)
+        {
+            return;
+        }
+
+        ResponseSubject = buildResponseSubject(runtime);
+        var responseEndpoint = _endpoints[ResponseSubject];
+        responseEndpoint.IsUsedForReplies = true;
+        responseEndpoint.IsListener = true;
+        _responseEndpoint = responseEndpoint;
+    }
+
     public override async ValueTask ConnectAsync(IWolverineRuntime runtime)
     {
         _logger = runtime.LoggerFactory.CreateLogger<NatsTransport>();
 
-        // GH-6796 / GH-6795. No reply subject when it was turned off, nor in the serverless modes, which run no
-        // listeners: the subject would be subscribed by nobody, and every outgoing envelope would point replies
-        // and acks at it
-        if (DeclareRequestReplySystemSubject && SystemReplyEndpoint.ShouldBuild(runtime))
-        {
-            ResponseSubject = buildResponseSubject(runtime);
-            var responseEndpoint = _endpoints[ResponseSubject];
-            responseEndpoint.IsUsedForReplies = true;
-            responseEndpoint.IsListener = true;
-            _responseEndpoint = responseEndpoint;
-        }
+        BuildSystemReplyEndpoint(runtime);
 
         // NATS.Net logs through the host too: a permissions violation is only ever reported there, and without it
         // the caller saw nothing but the TimeoutException of the request it broke
