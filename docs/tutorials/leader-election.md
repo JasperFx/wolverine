@@ -17,10 +17,43 @@ Within Wolverine itself, there are a couple types of "agents" that Wolverine dis
    be recovered and pushed along. Wolverine runs exactly one agent for each message store in the system, and distributes these
    across the cluster
 2. "Exclusive Listeners" within Wolverine when you direct Wolverine to only listen to a queue, topic, or message subscription 
-   on a single node. This happens when you use the [strictly ordered listening](/guide/messaging/listeners.html#strictly-ordered-listeners) option. 
+   on a single node. This happens when you use the [strictly ordered listening](/guide/messaging/listeners#strictly-ordered-listeners) option. 
 3. In conjunction with [Marten](https://martendb.io), the [Wolverine managed projection and subscription distribution](/guide/durability/marten/distribution) uses Wolverine's agent assignment
    capability to make sure each projection or subscription is running on exactly one node. [Polecat](/guide/durability/polecat/distribution) has the same feature
 4. [Actors](/guide/durability/actors). Wolverine divides all actors into "slots", and runs each slot on one node at a time
+
+## Built for Production Chaos
+
+This subsystem looks simple on a whiteboard, and it's anything but simple in production. Nodes don't join and leave a cluster
+politely. Over the last several months, mostly through JasperFx client engagements with very large systems (one with 512 tenant databases
+and over 18,000 projection agents, deployed blue/green every few days), we put a great deal of work into making leader election
+and agent assignment reliable and fast when the environment is misbehaving. The whole story is in
+[Wolverine's Agent Assignment at Scale](https://jasperfx.net/news/wolverine-agent-assignment-at-scale).
+
+We used ideas from *Residuality Theory* to do it. Rather than trying to predict the exact failures a cluster would see, we threw
+random stress at the subsystem (nodes joining, leaving, and dying in any order, at any moment), looked at what was left
+standing afterward, and kept hardening it until what was left was always a working cluster.
+
+These are the kinds of trouble Wolverine guards against today:
+
+| What happens in production | What used to go wrong | What Wolverine does now |
+| --- | --- | --- |
+| **Kubernetes starts all your pods at once** | The first pod up saw no other nodes and took every agent, then gave them back one stop and start at a time | The first leader waits a moment for the other nodes to register before assigning a large set of agents |
+| **A node dies without a clean shutdown**, like a pod that's killed or runs out of memory | The leader waited a long time for the dead node to confirm that it had stopped its agents | The leader notices the node is gone and reassigns its agents right away |
+| **The leader itself dies**, maybe in the middle of a deployment | The new leader couldn't see the starts its predecessor had just sent, and started the same agents a second time | A new leader holds back for one evaluation so those starts can show up, and a duplicate agent is detected and stopped |
+| **A node pauses** for a garbage collection, a slow disk, or a frozen container | One stale reading was enough for a healthy node to be ejected, get its agents back, and be ejected again | A node is only ejected after several stale readings in a row, and only the leader may remove a stale leader |
+| **Rebalancing after nodes come and go** | A small change in the node set turned into thousands of stops and starts, sometimes in a loop that never settled | Agents stay where they are unless there's a reason to move them, and all of a database's agents are kept together |
+| **Blue/green deployment**, with two versions of your application running side by side | Agents could all pile up on the first new node while the others got nothing | Each node advertises the agents it can run, and agents only go to nodes that know them, spread across those nodes |
+| **Scaling down to one overloaded node** | The survivor accepted everything, ran out of memory, and the leader kept trying | With [capacity-aware assignment](/guide/durability/leadership-and-troubleshooting#capacity-aware-agent-assignment), a node over its limit isn't given more work |
+
+All of that is tested with a simulated cluster that runs the leader's real code through seeded, random schedules of node joins,
+departures, leader replacements and leader deaths, checking after every step that no agent ever runs on two nodes. The leader election itself has a compliance test suite that
+runs against every message store Wolverine supports.
+
+::: tip
+[CritterWatch](https://jasperfx.net/our-products/critterwatch/) shows you the nodes of your cluster, which one is the leader, and
+which node every agent is running on. It's the easiest way to see what this subsystem is doing in a running system.
+:::
 
 ## Enabling Leader Election
 
@@ -57,85 +90,7 @@ return await app.RunJasperFxCommands(args);
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/PersistenceTests/Samples/DocumentationSamples.cs#L174-L199' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_setup_postgresql_storage' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-or by SQL Server:
-
-<!-- snippet: sample_setup_sqlserver_storage -->
-<a id='snippet-sample_setup_sqlserver_storage'></a>
-```cs
-var builder = WebApplication.CreateBuilder(args);
-var connectionString = builder.Configuration.GetConnectionString("sqlserver");
-
-builder.Host.UseWolverine(opts =>
-{
-    // Setting up Sql Server-backed message storage
-    // This requires a reference to Wolverine.SqlServer
-    opts.PersistMessagesWithSqlServer(connectionString!);
-
-    // Other Wolverine configuration
-});
-
-// This is rebuilding the persistent storage database schema on startup
-// and also clearing any persisted envelope state
-builder.Host.UseResourceSetupOnStartup();
-
-var app = builder.Build();
-
-// Other ASP.Net Core configuration...
-
-// Using JasperFx opens up command line utilities for managing
-// the message storage
-return await app.RunJasperFxCommands(args);
-```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/PersistenceTests/Samples/DocumentationSamples.cs#L144-L169' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_setup_sqlserver_storage' title='Start of snippet'>anchor</a></sup>
-<!-- endSnippet -->
-
-or through the Marten integration:
-
-<!-- snippet: sample_using_the_marten_persistence_integration -->
-<a id='snippet-sample_using_the_marten_persistence_integration'></a>
-```cs
-// Adding Marten
-builder.Services.AddMarten(opts =>
-    {
-        var connectionString = builder.Configuration.GetConnectionString("Marten");
-        opts.Connection(connectionString!);
-        opts.DatabaseSchemaName = "orders";
-    })
-
-    // Adding the Wolverine integration for Marten.
-    .IntegrateWithWolverine();
-```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/OrderEventSourcingSample/Program.cs#L14-L26' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_the_marten_persistence_integration' title='Start of snippet'>anchor</a></sup>
-<!-- endSnippet -->
-
-or by RavenDb, [among others](/guide/durability/):
-
-<!-- snippet: sample_bootstrapping_with_ravendb -->
-<a id='snippet-sample_bootstrapping_with_ravendb'></a>
-```cs
-var builder = Host.CreateApplicationBuilder();
-
-// You'll need a reference to RavenDB.DependencyInjection
-// for this one
-builder.Services.AddRavenDbDocStore(raven =>
-{
-    // configure your RavenDb connection here
-});
-
-builder.UseWolverine(opts =>
-{
-    // That's it, nothing more to see here
-    opts.UseRavenDbPersistence();
-    
-    // The RavenDb integration supports basic transactional
-    // middleware just fine
-    opts.Policies.AutoApplyTransactions();
-});
-
-// continue with your bootstrapping...
-```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/RavenDbTests/DocumentationSamples.cs#L14-L36' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_bootstrapping_with_ravendb' title='Start of snippet'>anchor</a></sup>
-<!-- endSnippet -->
+Every other [message persistence option](/guide/durability/) works too: SQL Server, the Marten, Polecat and Fisher integrations, RavenDB, and the rest.
 
 Next, we need to have some kind of mechanism for cross node communication within Wolverine in the form
 of control queues for each node. When Wolverine bootstraps, it uses the message persistence to save
@@ -144,9 +99,15 @@ send messages to "control" agent assignments.
 
 If you're using any of the message persistence options above, there's a fallback mechanism using the associated
 databases to act as a simplistic message queue between nodes. For better results though, some of the transports in Wolverine
-can instead use a non-durable queue for each node that will probably provide for better results. The [Rabbit MQ transport](/guide/messaging/transports/rabbitmq/), the [Azure Service Bus transport](/guide/messaging/transports/azureservicebus/), and the [Amazon SQS transport](/guide/messaging/transports/sqs/) support this feature. 
+can instead use a non-durable queue for each node, which is faster. The [Rabbit MQ transport](/guide/messaging/transports/rabbitmq/), the [Azure Service Bus transport](/guide/messaging/transports/azureservicebus/), and the [Amazon SQS transport](/guide/messaging/transports/sqs/) support this feature. 
 
 See [Troubleshooting and Leadership Election](/guide/durability/leadership-and-troubleshooting) for how to turn those control queues on, and for the health check settings.
+
+## Seeing What's Running Where
+
+[CritterWatch](https://jasperfx.net/our-products/critterwatch/) is the supported way to watch your nodes and agents. Without it, the `wolverine_nodes` and `wolverine_node_assignments`
+tables of a relational message store show the running nodes and where Wolverine thinks each agent is, and the leader is the node
+assigned the `wolverine://leader` agent. See [Troubleshooting and Leadership Election](/guide/durability/leadership-and-troubleshooting).
 
 ## Choosing What Runs Where
 
@@ -221,10 +182,70 @@ Host = await AlbaHost.For<WolverineWebApi.Program>(x =>
 Likewise, any other `DurabilityMode` setting than `Balanced` (the default) will
 disable leader election.
 
+## A Single Agent for the Whole Cluster <Badge type="tip" text="5.14" /> {#singular-agent}
+
+What if all you really want is one background process, and it should only ever be running on one node at a time? That's
+the most common need, and Wolverine has the `SingularAgent` base class for exactly that:
+
+<!-- snippet: sample_leader_election_singular_agent -->
+<a id='snippet-sample_leader_election_singular_agent'></a>
+```cs
+// One background process that should only ever run on one node of the cluster
+public class NightlyCleanupAgent : SingularAgent
+{
+    private Timer? _timer;
+
+    // The agent's Uri will be "nightly-cleanup://" in the diagnostics
+    // and in the node assignment storage
+    public NightlyCleanupAgent() : base("nightly-cleanup")
+    {
+    }
+
+    // Wolverine calls this on the one node it picks to run the agent
+    protected override Task startAsync(CancellationToken cancellationToken)
+    {
+        _timer = new Timer(_ => cleanUp(), null, TimeSpan.FromMinutes(1), TimeSpan.FromHours(1));
+        return Task.CompletedTask;
+    }
+
+    private void cleanUp()
+    {
+        // Do the work...
+    }
+
+    // And calls this when the node shuts down, or when the agent is moved to another node
+    protected override async Task stopAsync(CancellationToken cancellationToken)
+    {
+        if (_timer != null) await _timer.DisposeAsync();
+    }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/LeaderElection/Agents.cs#L9-L39' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_leader_election_singular_agent' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+Register it, and Wolverine starts it on one node, and starts it on another node if that one goes away:
+
+<!-- snippet: sample_leader_election_register_agents -->
+<a id='snippet-sample_leader_election_register_agents'></a>
+```cs
+// A single agent for the whole cluster
+opts.Services.AddSingularAgent<NightlyCleanupAgent>();
+
+// A family of agents
+opts.Services.AddSingleton<IAgentFamily, FolderWatcherFamily>();
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/LeaderElection/Agents.cs#L101-L107' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_leader_election_register_agents' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+::: info
+`SingularAgent` assigns itself to the "first" node that is not the leader, but will
+choose the leader if there is only one node. It won't reassign itself to other
+nodes as long as it is running anywhere. If you need more sophisticated assignment logic, write an agent family as shown next.
+:::
+
 ## Writing Your Own Agent Family
 
-To write your own family of "sticky" agents and use Wolverine to distribute them across an application cluster,
-you'll first need to make implementations of this interface:
+When you have *many* stateful things to spread across a cluster, write a family of agents. Each agent is an implementation of this interface:
 
 <!-- snippet: sample_iagent -->
 <a id='snippet-sample_iagent'></a>
@@ -274,12 +295,39 @@ public interface IAgent : IHostedService, IHealthCheck
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Wolverine/Runtime/Agents/IAgent.cs#L8-L51' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_iagent' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-Note that you could use [BackgroundService](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/host/hosted-services) as a base class. 
+Note that you could use [BackgroundService](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/host/hosted-services) as a base class.
+Here's an agent that watches one folder for files:
 
-The `Uri` property just needs to be unique and match up with our next service interface. Wolverine uses that `Uri` as a
-unique identifier to track where and whether the known agents are executing.
+<!-- snippet: sample_leader_election_agent -->
+<a id='snippet-sample_leader_election_agent'></a>
+```cs
+// Watches one folder for files to import
+public class FolderWatcherAgent(Uri uri) : IAgent
+{
+    public Uri Uri { get; } = uri;
+    public AgentStatus Status { get; private set; } = AgentStatus.Stopped;
 
-The next service is the actual distributor. To plug into Wolverine, you need to build an implementation of this service:
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        // Start watching the folder...
+        Status = AgentStatus.Running;
+        return Task.CompletedTask;
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken)
+    {
+        // Stop watching the folder...
+        Status = AgentStatus.Stopped;
+        return Task.CompletedTask;
+    }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/LeaderElection/Agents.cs#L41-L62' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_leader_election_agent' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+The `Uri` just needs to be unique. Wolverine uses it as the identifier to track where and whether each agent is running.
+
+The second piece is the family, which tells Wolverine which agents exist, builds them, and decides how they are distributed:
 
 <!-- snippet: sample_iagentfamily -->
 <a id='snippet-sample_iagentfamily'></a>
@@ -334,36 +382,54 @@ public interface IAgentFamily
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Wolverine/Runtime/Agents/IAgentFamily.cs#L23-L71' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_iagentfamily' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-In this case, you can plug custom `IAgentFamily` strategies into Wolverine by just registering a concrete service in 
-your DI container against that `IAgentFamily` interface (`services.AddSingleton<IAgentFamily, MySpecialAgentFamily>();`). 
-Wolverine does a simple `IServiceProvider.GetServices<IAgentFamily>()` during its bootstrapping to find them.
+And here's the whole family for the folder watchers:
 
-As you can probably guess, the `Scheme` should be unique, and the `Uri` structure needs to be unique across all of your agents. 
-`EvaluateAssignmentsAsync()` is your hook to create distribution strategies, with a simple "just distribute these things evenly across my cluster" 
-strategy possible like this example from Wolverine itself:
-
-```csharp
-public ValueTask EvaluateAssignmentsAsync(AssignmentGrid assignments)
+<!-- snippet: sample_leader_election_agent_family -->
+<a id='snippet-sample_leader_election_agent_family'></a>
+```cs
+// One agent for each folder, spread across the nodes of the cluster
+public class FolderWatcherFamily : IAgentFamily
 {
-    assignments.DistributeEvenly(Scheme);
-    return ValueTask.CompletedTask;
+    private readonly string[] _folders = ["invoices", "orders", "returns"];
+
+    // The Uri of every agent in this family starts with this
+    public string Scheme => "folder-watcher";
+
+    // Every agent that should be running somewhere in the cluster
+    public ValueTask<IReadOnlyList<Uri>> AllKnownAgentsAsync()
+    {
+        IReadOnlyList<Uri> uris = _folders.Select(folder => new Uri($"{Scheme}://{folder}")).ToList();
+        return ValueTask.FromResult(uris);
+    }
+
+    // The agents that *this* node knows how to run. A newer version of the application
+    // might know about more folders than an older version that's still running
+    public ValueTask<IReadOnlyList<Uri>> SupportedAgentsAsync() => AllKnownAgentsAsync();
+
+    // Called on the node that an agent is assigned to
+    public ValueTask<IAgent> BuildAgentAsync(Uri uri, IWolverineRuntime wolverineRuntime)
+        => ValueTask.FromResult<IAgent>(new FolderWatcherAgent(uri));
+
+    // Called on the leader, to decide which node runs which agent
+    public ValueTask EvaluateAssignmentsAsync(AssignmentGrid assignments)
+    {
+        assignments.DistributeEvenly(Scheme);
+        return ValueTask.CompletedTask;
+    }
 }
 ```
-If you go looking for it, the equivalent in Wolverine's distribution of Marten projections and subscriptions is a 
-tiny bit more complicated in that it uses knowledge of node capabilities to support blue/green semantics to 
-only distribute work to the servers that "know" how to use particular agents 
-(like version 3 of a projection that doesn't exist on "blue" nodes):
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/LeaderElection/Agents.cs#L64-L95' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_leader_election_agent_family' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
-```csharp
-public ValueTask EvaluateAssignmentsAsync(AssignmentGrid assignments)
-{
-    assignments.DistributeEvenlyWithBlueGreenSemantics(SchemeName);
-    return new ValueTask();
-}
-```
+Register the family as an `IAgentFamily` in your DI container, as in the registration sample above. Wolverine finds every one of them when it starts.
 
-The `AssignmentGrid` tells you the current state of your application in terms of which node is the leader, what 
-all the currently running nodes are, and which agents are running on which nodes. Beyond the even distribution, 
+The `Scheme` has to be unique across your families. `EvaluateAssignmentsAsync()` is your hook for the distribution strategy, and
+`DistributeEvenly()` is the simple one. Wolverine's own distribution of Marten projections uses `DistributeEvenlyWithBlueGreenSemantics()` instead,
+which only gives an agent to the nodes that list it in `SupportedAgentsAsync()`. That's what makes a blue/green deployment work
+when version 3 of a projection doesn't exist on the "blue" nodes.
+
+The `AssignmentGrid` tells you the current state of your application in terms of which node is the leader, what
+all the currently running nodes are, and which agents are running on which nodes. Beyond the even distribution,
 the `AssignmentGrid` has fine grained API methods to start, stop, or reassign individual agents to specific running nodes.
 
 To wrap this up, I'm trying to guess at the questions you might have and see if I can cover all the bases:
@@ -373,82 +439,9 @@ To wrap this up, I'm trying to guess at the questions you might have and see if 
 * **Can Wolverine switch over the leadership role?** Yes, and that should be relatively quick. Plus Wolverine would keep trying to start a leader election if none is found. The new leader is normally in place within one or two health checks. [CritterWatch](https://jasperfx.net/our-products/critterwatch/) shows you the nodes, which one is the leader, and where every agent is running.
 * **How does the leadership election work?** Crudely and effectively. As part of its regular health check, every node that's allowed to be the leader tries to get one global lock from the message store. That's an advisory lock in PostgreSQL, and whatever is the closest thing in the other databases. The node that gets the lock is the leader for as long as it can hold on to it. A leader that finds out it lost the lock steps down, and one of the other nodes gets the lock at its next health check.
 
-## Singular Agent <Badge type="tip" text="5.14" />
-
-::: info
-`SingularAgent` is trying to assign itself to the "first" node that is not the leader, but will
-choose the leader if there is only one node. `SingularAgent` will not reassign itself to other 
-nodes as long as it is running anywhere. If you need more sophisticated assignment logic, you will need
-to write a custom `IAgentFamily` and register that in your DI container.
-:::
-
-What if all you really want is a single `IAgent` for some kind of background process, and that agent should only
-ever be running on one single node? Wolverine has the `SingularAgent` base class just for that scenario. See this
-sample from our tests:
-
-<!-- snippet: sample_simplesingularagent -->
-<a id='snippet-sample_simplesingularagent'></a>
-```cs
-using JasperFx.Core;
-using Wolverine.Runtime.Agents;
-
-namespace Wolverine.ComplianceTests;
-
-public class SimpleSingularAgent : SingularAgent
-{
-    private CancellationTokenSource _cancellation = new();
-    private Timer _timer = null!;
-
-    // The scheme argument is meant to be descriptive and
-    // your agent will have the Uri {scheme}:// in all diagnostics
-    // and node assignment storage
-    public SimpleSingularAgent() : base("simple")
-    {
-        
-    }
-
-    // This template method should be used to start up your background service
-    protected override Task startAsync(CancellationToken cancellationToken)
-    {
-        _cancellation = new();
-        _timer = new Timer(execute, null, 1.Seconds(), 5.Seconds());
-        return Task.CompletedTask;
-    }
-
-    private void execute(object? state)
-    {
-        // Do something...
-    }
-
-    // This template method should be used to cleanly stop up your background service
-    protected override async Task stopAsync(CancellationToken cancellationToken)
-    {
-        await _cancellation.CancelAsync();
-        _cancellation.Dispose();
-        _timer.SafeDispose();
-    }
-}
-```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.ComplianceTests/SimpleSingularAgent.cs#L1-L42' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_simplesingularagent' title='Start of snippet'>anchor</a></sup>
-<!-- endSnippet -->
-
-To add that to your Wolverine system, we've added this convenience method:
-
-<!-- snippet: sample_register_singular_agent -->
-<a id='snippet-sample_register_singular_agent'></a>
-```cs
-// Little extension method helper on IServiceCollection to register your
-// SingularAgent
-opts.Services.AddSingularAgent<SimpleSingularAgent>();
-```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.ComplianceTests/LeadershipSteps.cs#L157-L162' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_register_singular_agent' title='Start of snippet'>anchor</a></sup>
-<!-- endSnippet -->
-
-In the end, what you need is an `IAgentFamily` that can assign a singular `IAgent` to one and only
-one node within your system. `SingularAgent` just makes that a little bit simpler.
-
 ## Next Steps
 
+* [Wolverine's Agent Assignment at Scale](https://jasperfx.net/news/wolverine-agent-assignment-at-scale), the story of hardening this subsystem
 * [Troubleshooting and Leadership Election](/guide/durability/leadership-and-troubleshooting)
 * [Recurring Messages](/guide/messaging/recurring), if your background process is really just a message on a schedule
 * [Actors](/guide/durability/actors), if you need one of something per order, device, or customer instead of one per application
