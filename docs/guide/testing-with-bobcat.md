@@ -107,8 +107,10 @@ works; Alba is only there because the sample also drives HTTP endpoints. A `Crit
 ::: tip Resetting between specifications
 Mint new ids in every specification and most suites never need a reset between tests. When one does, call
 `ResetAsync()` on the spec (it clears every event store and forgets the last act; on a `WolverineSpec` it also clears
-Wolverine's persisted envelopes, so a message one specification scheduled cannot fire in a later one, and resumes every
-sending agent a simulated send failure paused, see [Send attempts and the outbox](#send-attempts-and-the-outbox)), or
+Wolverine's persisted envelopes, so a message one specification scheduled cannot fire in a later one, resumes every
+sending agent a simulated send failure paused, see [Send attempts and the outbox](#send-attempts-and-the-outbox), and
+<Badge type="tip" text="7.4.1" /> makes the host's actors forget the actors and reminders they hold in memory, so an
+actor's reminder from one specification cannot fire in the next), or
 `host.ResetEventStoresAsync()` from your own fixture. Both pause the async daemons while the stores are emptied and resume them afterwards, so a
 host running async projections needs no store-specific reset. A broker is a different matter: see
 [Cold hosts and brokers](#cold-hosts-and-brokers).
