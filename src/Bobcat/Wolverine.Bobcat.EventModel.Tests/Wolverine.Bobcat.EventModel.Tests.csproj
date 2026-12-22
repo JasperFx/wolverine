@@ -18,6 +18,8 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <!-- GHSA-r5w3-c3gf-w53h: the patched YamlDotNet over the transitive one -->
+        <PackageReference Include="YamlDotNet" />
         <PackageReference Include="xunit.v3" />
         <PackageReference Include="Shouldly" />
         <!-- Only to read the Bobcat version a generated spec project is pinned to -->

@@ -11,6 +11,8 @@
         <!-- AppHost side only: no reference to Wolverine or the AWS SDK. The AppHost starts LocalStack and hands
              its endpoint to projects; the service project's WolverineFx.AmazonSqs / WolverineFx.AmazonSns read it
              with UseAmazonSqsTransportUsingNamedConnection(name) / UseAmazonSnsTransportUsingNamedConnection(name). -->
+        <!-- GHSA-r5w3-c3gf-w53h: the patched YamlDotNet over the transitive one -->
+        <PackageReference Include="YamlDotNet" />
         <PackageReference Include="Aspire.Hosting" />
     </ItemGroup>
 </Project>

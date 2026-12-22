@@ -177,24 +177,51 @@ public class event_model_scaffold_dcb_gaps_6714
 
     // ---------------------------------------------------------------- A7: [BoundaryAggregate]
 
+    // GH-6748: since JasperFx 3.36 the source generator infers a [DcbModel] model as a boundary model, with no
+    // [BoundaryAggregate], from a use in the model's own assembly. The scaffold writes the decider beside its handler
     [Fact]
-    public void a_decider_the_scaffold_writes_is_a_boundary_aggregate()
+    public void a_decider_the_scaffold_writes_needs_no_boundary_aggregate_attribute()
     {
         var result = plan(withExamples());
         var decider = fileOf(result, "BookRoomDecision");
 
-        decider.ShouldContain("using JasperFx.Events.Aggregation;");
-        decider.ShouldContain("[BoundaryAggregate]\npublic class BookRoomDecision");
+        decider.ShouldContain("public class BookRoomDecision");
+        decider.ShouldNotContain("[BoundaryAggregate]");
+        decider.ShouldNotContain("using JasperFx.Events.Aggregation;");
 
         ScaffoldCompilation.Errors(result.Files).ShouldBeEmpty();
     }
 
     [Fact]
-    public void an_existing_decider_given_apply_methods_is_marked_a_boundary_aggregate()
+    public void an_existing_decider_in_the_applications_assembly_given_apply_methods_is_not_marked()
     {
         var result = plan(declared(m => m.Command<BookStub>().TriggeredBy(TriggerKind.MessageHandler)
                 .Decides<StubDecision>().ByTag<RoomNumber>(nameof(BookStub.RoomNumber)).Emits<RoomBooked>().TaggedBy<RoomNumber>()),
-            options => options.FindSourceFile = type => type == typeof(StubDecision) ? "Features/StubDecision.cs" : null);
+            options =>
+            {
+                options.FindSourceFile = type => type == typeof(StubDecision) ? "Features/StubDecision.cs" : null;
+                options.ApplicationAssembly = typeof(StubDecision).Assembly;
+            });
+
+        var insert = result.Files.Single(x => x.InsertInto == nameof(StubDecision));
+        insert.Attributes.ShouldBeEmpty();
+        insert.Code.ShouldContain("public void Apply(RoomBooked e)");
+
+        result.Notices.Single(x => x.Code == ScaffoldNoticeCodes.ApplyMethodsAdded).Message.ShouldNotContain("BoundaryAggregate");
+    }
+
+    [Fact]
+    public void an_existing_decider_in_another_assembly_given_apply_methods_is_marked_a_boundary_aggregate()
+    {
+        // The handler goes in an application assembly the decider is not declared in, so the source generator never
+        // sees the [DcbModel] use from the decider's own assembly
+        var result = plan(declared(m => m.Command<BookStub>().TriggeredBy(TriggerKind.MessageHandler)
+                .Decides<StubDecision>().ByTag<RoomNumber>(nameof(BookStub.RoomNumber)).Emits<RoomBooked>().TaggedBy<RoomNumber>()),
+            options =>
+            {
+                options.FindSourceFile = type => type == typeof(StubDecision) ? "Features/StubDecision.cs" : null;
+                options.ApplicationAssembly = typeof(Wolverine.WolverineOptions).Assembly;
+            });
 
         var insert = result.Files.Single(x => x.InsertInto == nameof(StubDecision));
         insert.Attributes.ShouldBe(["BoundaryAggregate"]);
@@ -202,7 +229,7 @@ public class event_model_scaffold_dcb_gaps_6714
         insert.Code.ShouldContain("public void Apply(RoomBooked e)");
 
         result.Notices.Single(x => x.Code == ScaffoldNoticeCodes.ApplyMethodsAdded).Message
-            .ShouldContain("and marked it [BoundaryAggregate], so the source generator writes the evolver [DcbModel] fetches it with");
+            .ShouldContain("and marked it [BoundaryAggregate]: it is declared in another assembly than the handler");
     }
 
     [Fact]
@@ -210,7 +237,11 @@ public class event_model_scaffold_dcb_gaps_6714
     {
         var result = plan(declared(m => m.Command<RollRoom>().TriggeredBy(TriggerKind.MessageHandler)
                 .Decides<RollRoomDecision>().ByTag<RoomNumber>(nameof(RollRoom.RoomNumber)).Emits<RoomBooked>().TaggedBy<RoomNumber>()),
-            options => options.FindSourceFile = type => type == typeof(RollRoomDecision) ? "Features/RollRoomDecision.cs" : null);
+            options =>
+            {
+                options.FindSourceFile = type => type == typeof(RollRoomDecision) ? "Features/RollRoomDecision.cs" : null;
+                options.ApplicationAssembly = typeof(Wolverine.WolverineOptions).Assembly;
+            });
 
         result.Files.Single(x => x.InsertInto == nameof(RollRoomDecision)).Attributes.ShouldBeEmpty();
     }
@@ -256,15 +287,19 @@ public class event_model_scaffold_dcb_gaps_6714
     [Fact]
     public void no_notice_advises_registering_a_decider_as_a_live_aggregation()
     {
-        foreach (var registered in new Type[][] { [], [typeof(RoomNumber), typeof(GuestEmail)] })
-        {
-            var result = plan(withExamples(), options => options.RegisteredTagTypes = registered.Length == 0 ? null : registered);
-            var notices = result.Notices.Where(x => x.Code == ScaffoldNoticeCodes.RegisterDcbTags).Select(x => x.Message).ToList();
+        var notices = plan(withExamples()).Notices.Where(x => x.Code == ScaffoldNoticeCodes.RegisterDcbTags).Select(x => x.Message).ToList();
 
-            notices.ShouldNotBeEmpty();
-            notices.ShouldAllBe(x => !x.Contains("register BookRoomDecision as a live single-stream aggregation"));
-            notices.Single(x => x.Contains("BookRoomDecision")).ShouldContain("BookRoomDecision is marked [BoundaryAggregate] (JasperFx.Events.Aggregation)");
-        }
+        notices.ShouldNotBeEmpty();
+        notices.ShouldAllBe(x => !x.Contains("register BookRoomDecision as a live single-stream aggregation"));
+
+        // GH-6748: nor marked [BoundaryAggregate]: the source generator infers it from its [DcbModel] use
+        notices.Single(x => x.Contains("BookRoomDecision"))
+            .ShouldContain("BookRoomDecision is a DCB boundary model, folded by the evolver the source generator writes for its [DcbModel] use");
+
+        // With every tag registered, nothing is left to say about the decider
+        plan(withExamples(), options => options.RegisteredTagTypes = [typeof(RoomNumber), typeof(GuestEmail)]).Notices
+            .Where(x => x.Code == ScaffoldNoticeCodes.RegisterDcbTags)
+            .ShouldAllBe(x => !x.Message.Contains("BookRoomDecision"));
     }
 
     // ---------------------------------------------------------------- A13: SingleTagProjection for a view keyed by one tag

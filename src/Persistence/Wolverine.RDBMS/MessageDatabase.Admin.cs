@@ -41,40 +41,67 @@ public abstract partial class MessageDatabase<T>
         await using var conn = await DataSource.OpenConnectionAsync();
         try
         {
-            var raw = await conn
-                .CreateCommand(
-                    $"select min({DatabaseConstants.Timestamp}) from {QuotedTableNameFor(DatabaseConstants.OutgoingTable)}")
-                .ExecuteScalarAsync();
+            // GH-6806: through a reader rather than ExecuteScalarAsync. A scalar comes back as the driver's
+            // DEFAULT CLR type for the column, and that default is not ours to rely on: with Npgsql's NodaTime
+            // plugin in the process (Marten's UseNodaTime() registers it globally) a timestamptz scalar is a
+            // NodaTime.Instant, which matched nothing below and left the head of the outbox unmeasured
+            // forever. A reader lets each provider ask for the CLR type it wants.
+            await using var cmd = conn.CreateCommand(
+                $"select min({DatabaseConstants.Timestamp}) from {QuotedTableNameFor(DatabaseConstants.OutgoingTable)}");
+            await using var reader = await cmd.ExecuteReaderAsync();
 
-            // Every provider writes this column as a true UTC instant -- Postgres via `now()` into a
-            // timestamptz (GH-4663; it used to be `now() at time zone 'utc'`, which was not), SQLite via
-            // `datetime('now')` -- but they hand it back as three different CLR types, and two of the
-            // three carry no offset with them. A value with no offset has to be read as UTC explicitly: the
-            // framework default is to assume LOCAL, which silently shifts the head by the machine's offset
-            // and reported a timestamp five hours in the future on a UTC-5 box. That is the same trap as
-            // GH-3645's timestamp headers.
-            counts.OldestOutgoing = raw switch
-            {
-                // Postgres: the driver materialises timestamptz as a DateTimeOffset already
-                DateTimeOffset value => value.ToUniversalTime(),
-
-                // SQL Server and MySQL: a DateTime, whose Kind is Unspecified for these columns
-                DateTime value => new DateTimeOffset(
-                    value.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(value, DateTimeKind.Utc) : value,
-                    TimeSpan.Zero).ToUniversalTime(),
-
-                // SQLite: the column is TEXT, e.g. "2026-09-23 19:26:15"
-                string value when DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture,
-                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed) => parsed,
-
-                // DBNull, or anything unrecognised: an empty outbox has no head, and NOT MEASURED is the
-                // safe reading for a value that cannot be interpreted
-                _ => null
-            };
+            counts.OldestOutgoing = await reader.ReadAsync() && !await reader.IsDBNullAsync(0)
+                ? readOldestOutgoing(reader)
+                : null;
         }
         finally
         {
             await conn.CloseAsync();
+        }
+    }
+
+    /// <summary>
+    /// GH-6806. Read the non-null <c>min(timestamp)</c> of the outgoing table at ordinal 0 as a UTC instant.
+    /// Providers whose driver can be asked for a <see cref="DateTimeOffset" /> no matter what its default type
+    /// for the column is (PostgreSQL) override this to ask for it explicitly.
+    /// </summary>
+    protected virtual DateTimeOffset? readOldestOutgoing(DbDataReader reader)
+    {
+        // Every provider writes this column as a true UTC instant -- Postgres via `now()` into a
+        // timestamptz (GH-4663; it used to be `now() at time zone 'utc'`, which was not), SQLite via
+        // `datetime('now')` -- but they hand it back as three different CLR types, and two of the
+        // three carry no offset with them. A value with no offset has to be read as UTC explicitly: the
+        // framework default is to assume LOCAL, which silently shifts the head by the machine's offset
+        // and reported a timestamp five hours in the future on a UTC-5 box. That is the same trap as
+        // GH-3645's timestamp headers.
+        return reader.GetValue(0) switch
+        {
+            DateTimeOffset value => value.ToUniversalTime(),
+
+            // SQL Server and MySQL: a DateTime, whose Kind is Unspecified for these columns
+            DateTime value => new DateTimeOffset(
+                value.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(value, DateTimeKind.Utc) : value,
+                TimeSpan.Zero).ToUniversalTime(),
+
+            // SQLite: the column is TEXT, e.g. "2026-09-23 19:26:15"
+            string value when DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed) => parsed,
+
+            // Anything else is a type a driver plugin chose as its default (GH-6806). Ask the driver for the
+            // BCL type before giving up; NOT MEASURED is the safe reading only when it cannot answer.
+            _ => tryReadAsDateTimeOffset(reader)
+        };
+    }
+
+    private static DateTimeOffset? tryReadAsDateTimeOffset(DbDataReader reader)
+    {
+        try
+        {
+            return reader.GetFieldValue<DateTimeOffset>(0).ToUniversalTime();
+        }
+        catch (Exception e) when (e is InvalidCastException or NotSupportedException or FormatException)
+        {
+            return null;
         }
     }
 

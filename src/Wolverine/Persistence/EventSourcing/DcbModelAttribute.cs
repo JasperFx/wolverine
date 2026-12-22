@@ -83,6 +83,9 @@ public class DcbModelAttribute : WolverineParameterAttribute, IDataRequirement, 
             isBoundaryParameter = true;
         }
 
+        // GH-6748: a model nothing can fold fails here, naming itself, rather than on the first fetch
+        BoundaryModelCheck.AssertCanBeFolded(modelType, chain, attributeName());
+
         // GH-3911: which store owns this model is resolved out of the persistence strategies already
         // registered on these GenerationRules - the same registry [WriteModel] resolves through - so
         // nothing here names a store.
@@ -198,16 +201,19 @@ public class DcbModelAttribute : WolverineParameterAttribute, IDataRequirement, 
             // Name the attribute the user actually wrote. A Marten or Polecat handler says
             // [BoundaryModel], and telling it about [DcbModel] would send the author looking for
             // something that is not in their file.
-            var name = GetType().Name;
-            if (name.EndsWith("Attribute", StringComparison.Ordinal))
-            {
-                name = name[..^"Attribute".Length];
-            }
+            var name = attributeName();
 
             throw new InvalidOperationException(
                 $"[{name}] on parameter '{parameter.Name}' in {chain} requires a Load() or Before() method " +
                 $"that returns an EventTagQuery to define the tag query for FetchForWritingByTags<{modelType.Name}>().");
         }
+    }
+
+    // The attribute the user actually wrote: [BoundaryModel] on a Marten, Polecat or Fisher handler, [DcbModel] otherwise
+    private string attributeName()
+    {
+        var name = GetType().Name;
+        return name.EndsWith("Attribute", StringComparison.Ordinal) ? name[..^"Attribute".Length] : name;
     }
 
     /// <summary>

@@ -137,6 +137,10 @@ public partial class HttpChain : IEndpointConventionBuilder
         if (Endpoint != null) return Endpoint;
 
         RequestDelegate? requestDelegate = null;
+
+        // GH-6873. Builds the endpoint's handler if it is not built yet, so the error policies can do that before
+        // a request's retry budget starts counting
+        Action ensureHandlerBuilt;
         if (_parent.Rules.TypeLoadMode == TypeLoadMode.Static && !DynamicCodeBuilder.WithinCodegenCommand)
         {
             // GH-6419. Built when Wolverine starts, by HttpGraph.AssertPreBuiltTypesAndBuildHandlers(), and not
@@ -144,6 +148,7 @@ public partial class HttpChain : IEndpointConventionBuilder
             // whether this process will serve requests at all. The fallback only covers an endpoint built outside
             // of that, which then builds on its first request
             requestDelegate = c => (_staticHandler ??= buildHandler()).Handle(c);
+            ensureHandlerBuilt = () => _staticHandler ??= buildHandler();
         }
         else
         {
@@ -151,11 +156,13 @@ public partial class HttpChain : IEndpointConventionBuilder
             {
                 var handler = buildHandler();
                 requestDelegate = c => handler.Handle(c);
+                ensureHandlerBuilt = static () => { };
             }
             else
             {
                 var handler = new Lazy<HttpHandler>(buildHandler);
                 requestDelegate = c => handler.Value.Handle(c);
+                ensureHandlerBuilt = () => _ = handler.Value;
             }
         }
 
@@ -182,7 +189,7 @@ public partial class HttpChain : IEndpointConventionBuilder
         // GH-6575. Outermost, so each retry runs the whole endpoint again, deduplication checks included
         if (ErrorPolicies != null)
         {
-            requestDelegate = HttpErrorPolicyExecution.Wrap(requestDelegate, this);
+            requestDelegate = HttpErrorPolicyExecution.Wrap(requestDelegate, this, ensureHandlerBuilt);
         }
 
         var builder = new RouteEndpointBuilder(requestDelegate, RoutePattern!, Order)

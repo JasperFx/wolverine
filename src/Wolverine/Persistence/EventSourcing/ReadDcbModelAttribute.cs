@@ -97,6 +97,9 @@ public class ReadDcbModelAttribute : WolverineParameterAttribute, IDataRequireme
                 "boundary, or take the model type itself.");
         }
 
+        // GH-6748: a model nothing can fold fails here, naming itself, rather than on the first read
+        BoundaryModelCheck.AssertCanBeFolded(modelType, chain, "ReadDcbModel");
+
         _onMissing ??= container.GetInstance<WolverineOptions>().EntityDefaults.OnMissing;
 
         // Only when the call site said nothing, as [ReadModel] does (GH-3929)

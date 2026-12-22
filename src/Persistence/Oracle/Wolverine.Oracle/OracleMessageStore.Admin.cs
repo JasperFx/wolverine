@@ -194,10 +194,42 @@ internal partial class OracleMessageStore
         return counts;
     }
 
+    /// <summary>
+    /// GH-6881. How long the migration's DDL waits for another session's open transaction on a table it alters. Oracle's
+    /// own default is not to wait at all: an ALTER TABLE or CREATE INDEX on a table that another session is writing to
+    /// fails at once with ORA-00054. PostgreSQL, SQL Server and MySQL wait for the lock instead.
+    /// </summary>
+    internal static readonly TimeSpan MigrationDdlLockTimeout = TimeSpan.FromSeconds(60);
+
     public async Task MigrateAsync()
     {
         await using var conn = await _dataSource.OpenConnectionAsync(_cancellation);
 
+        // GH-6881. A 7.0 node migrates the store on startup while the 6.x nodes of a rolling upgrade, or any other
+        // node, keep writing to the inbox. Wait for their transactions rather than failing the startup with ORA-00054
+        await setDdlLockTimeoutAsync(conn, MigrationDdlLockTimeout);
+        try
+        {
+            await migrateObjectsAsync(conn);
+        }
+        finally
+        {
+            // The session goes back to the pool: put Oracle's default back
+            await setDdlLockTimeoutAsync(conn, TimeSpan.Zero);
+        }
+
+        await conn.CloseAsync();
+    }
+
+    private static async Task setDdlLockTimeoutAsync(OracleConnection conn, TimeSpan timeout)
+    {
+        await using var cmd = conn.CreateCommand(
+            $"ALTER SESSION SET DDL_LOCK_TIMEOUT = {(int)timeout.TotalSeconds}");
+        await cmd.ExecuteNonQueryAsync(CancellationToken.None);
+    }
+
+    private async Task migrateObjectsAsync(OracleConnection conn)
+    {
         // GH-6137: never drop what the store's objects do not declare
         var objects = AddOnlyStoreSchema.AddOnly(AllObjects());
         foreach (var obj in objects)
@@ -222,8 +254,6 @@ internal partial class OracleMessageStore
                 }
             }
         }
-
-        await conn.CloseAsync();
     }
 
     public async Task<IReadOnlyList<Envelope>> AllIncomingAsync()

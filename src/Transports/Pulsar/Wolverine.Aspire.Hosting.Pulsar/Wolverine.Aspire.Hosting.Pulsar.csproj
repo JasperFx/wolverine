@@ -11,6 +11,8 @@
         <!-- AppHost side only: no reference to Wolverine or DotPulsar. The AppHost starts the broker
              and hands its service URL to projects; the service project's WolverineFx.Pulsar reads it
              with UsePulsarUsingNamedConnection(name). -->
+        <!-- GHSA-r5w3-c3gf-w53h: the patched YamlDotNet over the transitive one -->
+        <PackageReference Include="YamlDotNet" />
         <PackageReference Include="Aspire.Hosting" />
     </ItemGroup>
 </Project>

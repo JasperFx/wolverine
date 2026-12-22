@@ -209,15 +209,18 @@ public class scaffolded_dcb_endpoint_and_automation_shapes_6369
         todo.ShouldContain("Add any of these the decision also needs -- by ScaffoldRoomNumber: ScaffoldRoomAdded");
         todo.ShouldContain("declare them with .Decides<T>().ByTag<TTag>(...).Of<E1, E2>()");
 
-        // The decider the scaffold writes folds exactly what its boundary reads, as a [BoundaryAggregate]
+        // The decider the scaffold writes folds exactly what its boundary reads. GH-6748: with no [BoundaryAggregate],
+        // because the source generator infers it a boundary model from the [DcbModel] use, which this compilation runs
         var decider = ScaffoldedHotel.CodeFor(plan, "ScaffoldBookingDecision.cs");
-        decider.ShouldContain("[BoundaryAggregate]");
+        decider.ShouldNotContain("[BoundaryAggregate]");
         decider.ShouldContain("public void Apply(ScaffoldRoomBooked e)");
         decider.ShouldNotContain("Apply(ScaffoldRoomAdded");
 
         var compiled = ScaffoldedHotel.Assembly.GetType("ScaffoldedHotel.ScaffoldBookingDecision", true)!;
         compiled.GetMethod("Apply", [typeof(ScaffoldRoomBooked)]).ShouldNotBeNull();
         compiled.GetMethod("Apply", [typeof(ScaffoldRoomAdded)]).ShouldBeNull();
+        // GH-6748: the source generator registered it as an inferred boundary aggregate
+        JasperFx.Events.Aggregation.BoundaryAggregates.IsBoundaryAggregate(compiled).ShouldBeTrue();
     }
 
     [Fact]
@@ -369,13 +372,9 @@ public class scaffolded_dcb_endpoint_and_automation_run_6369 : IAsyncLifetime
         // ScaffoldAddRoomDecision is a [BoundaryAggregate] reading a registered tag: nothing left to register
         plan.Notices.ShouldNotContain(x => x.Code == ScaffoldNoticeCodes.RegisterDcbTags && x.Subject == nameof(ScaffoldAddRoom));
 
-        // The decider the scaffold writes does not exist yet, so only its marking is left to say. GH-6714: the scaffold
-        // marks it [BoundaryAggregate], and no live single-stream registration is advised
-        var register = plan.Notices
-            .Single(x => x.Code == ScaffoldNoticeCodes.RegisterDcbTags && x.Subject == nameof(ScaffoldBookRoom)).Message;
-        register.ShouldNotContain("RegisterTagType");
-        register.ShouldContain("(ScaffoldRoomNumber) already");
-        register.ShouldContain("is marked [BoundaryAggregate]");
+        // GH-6748: nor for the decider the scaffold writes, which the source generator infers a boundary model from its
+        // [DcbModel] use: no [BoundaryAggregate] to add, and no live single-stream registration
+        plan.Notices.ShouldNotContain(x => x.Code == ScaffoldNoticeCodes.RegisterDcbTags && x.Subject == nameof(ScaffoldBookRoom));
     }
 
     [Fact]
