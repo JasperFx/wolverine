@@ -199,6 +199,9 @@ internal partial class OracleMessageStore : IMessageStoreWithDurabilityPass, ISt
         return Convert.ToInt32(await cmd.ExecuteScalarAsync(token));
     }
 
+    // GH-6894. Two branches, each a range of the GH-6785 status-led recover index (status, owner_id, received_at): the
+    // rows owned by any node, and the owned rows, filtered on their stale clock. No partial indexes here, so no stale
+    // index either: one on the stale clock would hold every row of the inbox, the retained Handled ones included
     public async Task<IReadOnlyList<Envelope>> LoadRecoverableIncomingAsync(DateTimeOffset? staleBefore,
         Guid[] excluded, int limit, CancellationToken token)
     {
@@ -207,10 +210,18 @@ internal partial class OracleMessageStore : IMessageStoreWithDurabilityPass, ISt
         await using var conn = await _dataSource.OpenConnectionAsync(token);
         await using var cmd = conn.CreateCommand("");
 
+        var table = $"{SchemaName}.{DatabaseConstants.IncomingTable}";
         var sql = new StringBuilder(
-            $"SELECT {DatabaseConstants.IncomingFields} FROM {SchemaName}.{DatabaseConstants.IncomingTable}");
-        writeRecoverableIncomingPredicate(cmd, sql, staleBefore, excluded);
-        sql.Append($" FETCH FIRST {limit} ROWS ONLY");
+            $"SELECT {DatabaseConstants.IncomingFields} FROM (SELECT {DatabaseConstants.IncomingFields} FROM {table}");
+        writeUnownedIncomingPredicate(cmd, sql, excluded, "excluded");
+
+        if (appliesInboxStaleTime(staleBefore))
+        {
+            sql.Append($" UNION ALL SELECT {DatabaseConstants.IncomingFields} FROM {table}");
+            writeStaleOwnedIncomingPredicate(cmd, sql, excluded, "excluded_stale");
+        }
+
+        sql.Append($") FETCH FIRST {limit} ROWS ONLY");
         cmd.CommandText = sql.ToString();
 
         return await loadIncomingAsync(cmd, token);
@@ -224,8 +235,19 @@ internal partial class OracleMessageStore : IMessageStoreWithDurabilityPass, ISt
         await using var conn = await _dataSource.OpenConnectionAsync(token);
         await using var cmd = conn.CreateCommand("");
 
-        var sql = new StringBuilder($"SELECT COUNT(*) FROM {SchemaName}.{DatabaseConstants.IncomingTable}");
-        writeRecoverableIncomingPredicate(cmd, sql, staleBefore, excluded);
+        var table = $"{SchemaName}.{DatabaseConstants.IncomingTable}";
+        var sql = new StringBuilder($"SELECT (SELECT COUNT(*) FROM {table}");
+        writeUnownedIncomingPredicate(cmd, sql, excluded, "excluded");
+        sql.Append(")");
+
+        if (appliesInboxStaleTime(staleBefore))
+        {
+            sql.Append($" + (SELECT COUNT(*) FROM {table}");
+            writeStaleOwnedIncomingPredicate(cmd, sql, excluded, "excluded_stale");
+            sql.Append(")");
+        }
+
+        sql.Append(" FROM DUAL");
         cmd.CommandText = sql.ToString();
 
         return Convert.ToInt32(await cmd.ExecuteScalarAsync(token));
@@ -241,28 +263,33 @@ internal partial class OracleMessageStore : IMessageStoreWithDurabilityPass, ISt
         writeExcluded(cmd, sql, excluded);
     }
 
-    // status = 'Incoming' and (owner_id = 0 [or timestamp <= :stale]) [and id not in (:excluded)]
-    private void writeRecoverableIncomingPredicate(OracleCommand cmd, StringBuilder sql, DateTimeOffset? staleBefore,
-        Guid[] excluded)
+    // Only when InboxStaleTime is set: the timestamp column is always there since 7.0 (GH-5193), unless
+    // AlwaysProvisionOptionalSchemaObjects is off, in which case only with InboxStaleTime. A row owned by any node was
+    // never claimed by a live request, so it is recoverable at once, and a row a node claimed is once its stale clock
+    // runs out
+    private bool appliesInboxStaleTime(DateTimeOffset? staleBefore)
     {
-        sql.Append($" WHERE {DatabaseConstants.Status} = '{EnvelopeStatus.Incoming}'");
+        return staleBefore.HasValue && _durability.InboxStaleTime.HasValue;
+    }
 
-        // Only when InboxStaleTime is set: the timestamp column is always there since 7.0 (GH-5193), unless
-        // AlwaysProvisionOptionalSchemaObjects is off, in which case only with InboxStaleTime. A row owned by any node was never claimed
-        // by a live request, so it is recoverable at once, and a row a node claimed is once its stale clock runs out
-        if (staleBefore.HasValue && _durability.InboxStaleTime.HasValue)
-        {
-            // GH-6823: on the database's clock, which writes the timestamp column. staleBefore only says to apply the
-            // stale time
-            sql.Append(
-                $" AND ({DatabaseConstants.OwnerId} = {TransportConstants.AnyNode} OR {DatabaseConstants.Timestamp} <= {CutoffSql(_durability.InboxStaleTime.Value)})");
-        }
-        else
-        {
-            sql.Append($" AND {DatabaseConstants.OwnerId} = {TransportConstants.AnyNode}");
-        }
+    // status = 'Incoming' and owner_id = 0 [and id not in (:excluded)]
+    private static void writeUnownedIncomingPredicate(OracleCommand cmd, StringBuilder sql, Guid[] excluded,
+        string excludedName)
+    {
+        sql.Append(
+            $" WHERE {DatabaseConstants.Status} = '{EnvelopeStatus.Incoming}' AND {DatabaseConstants.OwnerId} = {TransportConstants.AnyNode}");
+        writeExcluded(cmd, sql, excluded, excludedName);
+    }
 
-        writeExcluded(cmd, sql, excluded);
+    // status = 'Incoming' and owner_id <> 0 and timestamp <= <cutoff> [and id not in (:excluded)]
+    private void writeStaleOwnedIncomingPredicate(OracleCommand cmd, StringBuilder sql, Guid[] excluded,
+        string excludedName)
+    {
+        // GH-6823: on the database's clock, which writes the timestamp column. staleBefore only says to apply the
+        // stale time
+        sql.Append(
+            $" WHERE {DatabaseConstants.Status} = '{EnvelopeStatus.Incoming}' AND {DatabaseConstants.OwnerId} <> {TransportConstants.AnyNode} AND {DatabaseConstants.Timestamp} <= {CutoffSql(_durability.InboxStaleTime!.Value)}");
+        writeExcluded(cmd, sql, excluded, excludedName);
     }
 
     private static void addTimestamp(OracleCommand cmd, string name, DateTimeOffset value)
@@ -273,11 +300,12 @@ internal partial class OracleMessageStore : IMessageStoreWithDurabilityPass, ISt
     // One RAW(16) bind per excluded id. Only rows that already failed in this pass are excluded, and a step
     // stops once there are more than DurabilityPassContext.MaxExcludedIds of them, which keeps the list below
     // Oracle's 1,000 expression ceiling for an IN list. See GH-5035
-    private static void writeExcluded(OracleCommand cmd, StringBuilder sql, Guid[] excluded)
+    private static void writeExcluded(OracleCommand cmd, StringBuilder sql, Guid[] excluded,
+        string name = "excluded")
     {
         if (excluded.Length == 0) return;
 
-        sql.Append($" AND {DatabaseConstants.Id} NOT IN ({cmd.WithIdList("excluded", excluded)})");
+        sql.Append($" AND {DatabaseConstants.Id} NOT IN ({cmd.WithIdList(name, excluded)})");
     }
 
     private async Task<IReadOnlyList<Envelope>> loadIncomingAsync(OracleCommand cmd, CancellationToken token)
