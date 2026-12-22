@@ -18,8 +18,9 @@ namespace Wolverine.RDBMS
         /// <see cref="SqlTransactionAttribute" /> on each of those handlers.
         /// </summary>
         /// <remarks>
-        /// Leaves alone sagas, handlers marked <c>[NonTransactional]</c>, and handlers that are already transactional
-        /// through Marten, Polecat, Fisher or EF Core.
+        /// Leaves alone handlers marked <c>[NonTransactional]</c> and handlers that are already transactional through
+        /// Marten, Polecat, Fisher or EF Core. A saga stored in the lightweight saga tables joins its storage's
+        /// transaction; a saga stored anywhere else is refused at startup.
         /// </remarks>
         public static IPolicies AutoApplySqlTransactions(this IPolicies policies)
         {
@@ -38,11 +39,12 @@ namespace Wolverine.RDBMS.Transactions
         {
             foreach (var chain in chains)
             {
-                if (chain is SagaChain || chain.IsTransactional) continue;
+                // GH-6886: a saga joins its lightweight saga storage's transaction, or is refused at startup
+                if (chain is not SagaChain && chain.IsTransactional) continue;
                 if (chain.HasAttribute<NonTransactionalAttribute>()) continue;
                 if (SqlTransactions.RequestedTypes(chain).Length == 0) continue;
 
-                SqlTransactions.Apply(chain);
+                SqlTransactions.Apply(chain, rules, container);
             }
         }
     }

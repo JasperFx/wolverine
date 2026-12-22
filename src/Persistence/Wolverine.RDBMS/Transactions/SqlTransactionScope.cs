@@ -96,36 +96,47 @@ public sealed class SqlTransactionScope : IAsyncDisposable, IDisposable
     /// </exception>
     public async Task CommitAsync(CancellationToken cancellation)
     {
-        var envelope = _context.Envelope;
-        var marked = false;
-
-        // No envelope or no destination: nothing a listener received. F13: a handler that rescheduled its envelope
-        // handed the row back as Scheduled, so it is not this execution's to mark
-        if (envelope?.Destination != null && !_context.HasRescheduledEnvelope)
-        {
-            // GH-5423: eager idempotency already wrote this execution's Handled row into the transaction. Otherwise
-            // only a row in THIS database (GH-5045), and not one an earlier commit of this execution marked (GH-6051)
-            if (!_context.EagerIdempotencyRowWritten && envelope.WasPersistedInInbox &&
-                envelope.Status != EnvelopeStatus.Handled &&
-                envelope.InboxRowIsIn(_database, _context.Runtime.Storage))
-            {
-                var durability = _context.Runtime.Options.Durability;
-                var keepUntil = durability.Clock.GetUtcNow().Add(durability.KeepAfterMessageHandling);
-
-                // Through the store, which binds for its own provider and refuses work handled elsewhere
-                await _database.MarkIncomingEnvelopeAsHandledInTransactionAsync(Connection, Transaction, envelope,
-                    keepUntil, cancellation).ConfigureAwait(false);
-
-                marked = true;
-            }
-        }
+        var marked = await MarkHandledInTransactionAsync(_context, _database, Connection, Transaction, cancellation)
+            .ConfigureAwait(false);
 
         await Transaction.CommitAsync(cancellation).ConfigureAwait(false);
 
         // Only now that the mark is durable, or a rolled-back transaction leaves the status stale
-        if (marked) envelope!.Status = EnvelopeStatus.Handled;
+        if (marked) _context.Envelope!.Status = EnvelopeStatus.Handled;
 
         await _context.FlushOutgoingMessagesFromPipelineAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Marks the incoming envelope handled in <paramref name="transaction" /> when this execution owns its inbox row
+    /// in <paramref name="database" />. True when it wrote the mark, so the caller sets the envelope's status once the
+    /// transaction commits.
+    /// </summary>
+    internal static async Task<bool> MarkHandledInTransactionAsync(MessageContext context, IMessageDatabase database,
+        DbConnection connection, DbTransaction transaction, CancellationToken cancellation)
+    {
+        var envelope = context.Envelope;
+
+        // No envelope or no destination: nothing a listener received. F13: a handler that rescheduled its envelope
+        // handed the row back as Scheduled, so it is not this execution's to mark
+        if (envelope?.Destination == null || context.HasRescheduledEnvelope) return false;
+
+        // GH-5423: eager idempotency already wrote this execution's Handled row into the transaction. Otherwise
+        // only a row in THIS database (GH-5045), and not one an earlier commit of this execution marked (GH-6051)
+        if (context.EagerIdempotencyRowWritten || !envelope.WasPersistedInInbox ||
+            envelope.Status == EnvelopeStatus.Handled || !envelope.InboxRowIsIn(database, context.Runtime.Storage))
+        {
+            return false;
+        }
+
+        var durability = context.Runtime.Options.Durability;
+        var keepUntil = durability.Clock.GetUtcNow().Add(durability.KeepAfterMessageHandling);
+
+        // Through the store, which binds for its own provider and refuses work handled elsewhere
+        await database.MarkIncomingEnvelopeAsHandledInTransactionAsync(connection, transaction, envelope, keepUntil,
+            cancellation).ConfigureAwait(false);
+
+        return true;
     }
 
     /// <summary>

@@ -518,7 +518,7 @@ internal partial class OracleMessageStore : IMessageDatabase, IMessageInbox, IMe
 
             var transaction = new DatabaseEnvelopeTransaction(this, tx);
             await context.EnlistInOutboxAsync(transaction);
-            return new DatabaseSagaStorage<TId, TSaga>(conn, tx, schema);
+            return new DatabaseSagaStorage<TId, TSaga>(conn, tx, schema) { Database = this };
         }
         catch (Exception)
         {

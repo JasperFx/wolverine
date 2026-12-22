@@ -26,12 +26,7 @@ public class SqlTransactionAttribute : ModifyChainAttribute
 {
     public override void Modify(IChain chain, GenerationRules rules, IServiceContainer container)
     {
-        if (chain is SagaChain)
-        {
-            throw new InvalidOperationException(
-                $"[{nameof(SqlTransactionAttribute)}] is not supported on a saga ({chain}). A saga's storage runs its own transaction");
-        }
-
-        SqlTransactions.Apply(chain);
+        // GH-6886: a saga in the lightweight saga tables joins its storage's transaction; any other saga is refused
+        SqlTransactions.Apply(chain, rules, container);
     }
 }

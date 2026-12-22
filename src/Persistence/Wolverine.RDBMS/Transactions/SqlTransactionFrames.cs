@@ -1,10 +1,12 @@
 using System.Data.Common;
+using JasperFx;
 using JasperFx.CodeGeneration;
 using JasperFx.CodeGeneration.Frames;
 using JasperFx.CodeGeneration.Model;
 using JasperFx.Core.Reflection;
 using Wolverine.Configuration;
 using Wolverine.Persistence;
+using Wolverine.Persistence.Sagas;
 using Wolverine.Runtime;
 using Wolverine.Runtime.Handlers;
 
@@ -45,6 +47,14 @@ internal static class SqlTransactions
     {
         foreach (var call in chain.HandlerCalls()) yield return call;
 
+        // GH-6886. A saga chain sorts its methods into these when it generates code, and clears its handler calls
+        if (chain is SagaChain saga)
+        {
+            var sorted = saga.StartingCalls.Concat(saga.ExistingCalls).Concat(saga.NotFoundCalls)
+                .Concat(saga.IdNotProvidedCalls).Concat(saga.CompensateCalls);
+            foreach (var call in sorted) yield return call;
+        }
+
         foreach (var frame in chain.Middleware.Concat(chain.Postprocessors))
         {
             foreach (var call in unwrap(frame)) yield return call;
@@ -71,14 +81,67 @@ internal static class SqlTransactions
         return type.CanBeCastTo<DbConnection>() || type.CanBeCastTo<DbTransaction>();
     }
 
-    public static void Apply(IChain chain)
+    public static void Apply(IChain chain, GenerationRules rules, IServiceContainer container)
     {
         if (chain.Tags.ContainsKey(Tag)) return;
+
+        if (chain is SagaChain saga)
+        {
+            applyToSaga(saga, rules, container);
+            return;
+        }
+
         chain.Tags.Add(Tag, true);
 
         chain.Middleware.Insert(0, new BeginSqlTransaction(chain));
         chain.Postprocessors.Add(new CommitSqlTransaction());
         chain.IsTransactional = true;
+    }
+
+    // GH-6886. A saga whose state is in the lightweight saga tables already runs in a transaction on the message
+    // database, so the handler joins that one. Any other saga storage is refused here, at startup
+    private static void applyToSaga(SagaChain chain, GenerationRules rules, IServiceContainer container)
+    {
+        var provider = rules.GetPersistenceProviders(chain, container);
+        if (provider is not LightweightSagaPersistenceFrameProvider || chain.IsEventSourced)
+        {
+            throw new InvalidOperationException(
+                $"Saga {chain.SagaType.FullNameInCode()} handles {chain.MessageType.FullNameInCode()} with a {nameof(DbConnection)} or {nameof(DbTransaction)} in a SQL transaction ([SqlTransaction] or AutoApplySqlTransactions()), but its state is stored by {provider.GetType().FullNameInCode()}, which runs its own transaction. Only a saga in the lightweight saga tables of Wolverine's relational message database can join it. Use that store's own session in the handler instead.");
+        }
+
+        chain.Tags.Add(Tag, true);
+        chain.Middleware.Add(new UseSagaSqlTransaction(chain));
+        chain.Postprocessors.Add(new MarkHandledInSagaTransaction(chain));
+    }
+
+    /// <summary>
+    /// The variable the lightweight saga storage frame creates
+    /// </summary>
+    public static Variable SagaStorageVariable(SagaChain chain)
+    {
+        return chain.Middleware.OfType<EnrollAndFetchSagaStorageFrame>().FirstOrDefault()?.Variable
+               ?? throw new InvalidOperationException(
+                   $"Saga {chain.SagaType.FullNameInCode()} takes a {nameof(DbConnection)} or {nameof(DbTransaction)} in a SQL transaction, but it is not stored in the lightweight saga tables");
+    }
+
+    /// <summary>
+    /// Adds a variable created by <paramref name="creator" /> for each connection or transaction type the chain asks
+    /// for that it does not have yet. Called when the method is arranged, not when the frame is applied, so
+    /// middleware, side effects and postprocessors added by later policies get them too
+    /// </summary>
+    public static void AddRequestedVariables(IChain chain, Frame creator, List<Variable> typed)
+    {
+        foreach (var type in RequestedTypes(chain))
+        {
+            if (typed.All(x => x.VariableType != type)) typed.Add(new Variable(type, creator));
+        }
+    }
+
+    public static string AccessorFor(Variable variable)
+    {
+        return variable.VariableType.CanBeCastTo<DbConnection>()
+            ? nameof(SqlTransactionScope.ConnectionAs)
+            : nameof(SqlTransactionScope.TransactionAs);
     }
 }
 
@@ -109,11 +172,7 @@ internal class BeginSqlTransaction : AsyncFrame, IFlushesMessages
     {
         get
         {
-            foreach (var type in SqlTransactions.RequestedTypes(_chain))
-            {
-                if (_typed.All(x => x.VariableType != type)) _typed.Add(new Variable(type, this));
-            }
-
+            SqlTransactions.AddRequestedVariables(_chain, this, _typed);
             return base.Creates.ToArray();
         }
     }
@@ -123,13 +182,6 @@ internal class BeginSqlTransaction : AsyncFrame, IFlushesMessages
     private bool emitsIdempotencyCheck =>
         _chain.Idempotency is IdempotencyStyle.Eager or IdempotencyStyle.Optimistic &&
         !_chain.Middleware.OfType<MethodCall>().Any(x => x.Method.Name == nameof(MessageContext.AssertEagerIdempotencyAsync));
-
-    private string accessorFor(Variable variable)
-    {
-        return variable.VariableType.CanBeCastTo<DbConnection>()
-            ? nameof(SqlTransactionScope.ConnectionAs)
-            : nameof(SqlTransactionScope.TransactionAs);
-    }
 
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
     {
@@ -141,7 +193,7 @@ internal class BeginSqlTransaction : AsyncFrame, IFlushesMessages
         foreach (var variable in _typed)
         {
             writer.Write(
-                $"var {variable.Usage} = {Scope.Usage}.{accessorFor(variable)}<{variable.VariableType.FullNameInCode()}>();");
+                $"var {variable.Usage} = {Scope.Usage}.{SqlTransactions.AccessorFor(variable)}<{variable.VariableType.FullNameInCode()}>();");
         }
 
         if (emitsIdempotencyCheck)
@@ -163,7 +215,7 @@ internal class BeginSqlTransaction : AsyncFrame, IFlushesMessages
         foreach (var variable in _typed)
         {
             writer.Write(
-                $"let {variable.Usage} = {Scope.Usage}.{accessorFor(variable)}<{variable.VariableType.FSharpName()}>()");
+                $"let {variable.Usage} = {Scope.Usage}.{SqlTransactions.AccessorFor(variable)}<{variable.VariableType.FSharpName()}>()");
         }
 
         if (emitsIdempotencyCheck)

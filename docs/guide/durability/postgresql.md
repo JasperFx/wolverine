@@ -1162,8 +1162,10 @@ Wolverine's error handling takes over as usual, retries included. A few rules:
 * Don't commit or roll back the transaction yourself, and don't dispose the connection.
 * Your tables have to be in the same database as Wolverine's message storage. With database-per-tenant storage,
   that's the tenant's database.
-* `AutoApplySqlTransactions()` leaves sagas, `[NonTransactional]` handlers and handlers that already get a transaction
-  from Marten, Polecat, Fisher or EF Core alone. Don't use `[SqlTransaction]` on those either.
+* `AutoApplySqlTransactions()` leaves `[NonTransactional]` handlers and handlers that already get a transaction from
+  Marten, Polecat, Fisher or EF Core alone. Don't use `[SqlTransaction]` on those either.
+* A saga in the [lightweight saga tables](#sagas-in-the-same-transaction) joins its storage's transaction. A saga kept
+  anywhere else is refused when the application starts.
 * Eager idempotency (`AutoApplyTransactions(IdempotencyStyle.Eager)`) works too. The idempotency record goes into the
   same transaction.
 * If another node already handled the message, which can happen after a
@@ -1216,6 +1218,56 @@ Wolverine commits the side effect's SQL and the published message together, befo
 request has no inbox row, so there is no "handled" mark to write. If the endpoint or the side effect throws, nothing is
 committed. The connection and transaction parameters are never read from the request: they don't show up in the
 OpenAPI description, and a concrete type like `NpgsqlConnection` is never taken for the request body.
+
+#### Sagas <Badge type="tip" text="7.4" /> {#sagas-in-the-same-transaction}
+
+A saga stored in the [lightweight saga tables](/guide/durability/sagas#lightweight-saga-storage) already loads and
+saves its state in a transaction on Wolverine's message database. A saga handler that takes the connection and
+transaction joins that transaction instead of opening another one:
+
+<!-- snippet: sample_saga_with_a_sql_transaction -->
+<a id='snippet-sample_saga_with_a_sql_transaction'></a>
+```cs
+public class SqlTxOrderSaga : Saga
+{
+    public Guid Id { get; set; }
+    public decimal Amount { get; set; }
+    public bool Shipped { get; set; }
+
+    // The new saga, this insert, the "handled" mark and SqlTxOrderStarted all commit
+    // in the saga storage's own transaction
+    public static async Task<(SqlTxOrderSaga, SqlTxOrderStarted)> Start(StartSqlTxOrder command,
+        NpgsqlConnection connection, NpgsqlTransaction transaction)
+    {
+        await using var insert = new NpgsqlCommand(
+            "insert into sql_tx_saga_6886.orders (id, amount) values ($1, $2)", connection, transaction);
+        insert.Parameters.AddWithValue(command.Id);
+        insert.Parameters.AddWithValue(command.Amount);
+        await insert.ExecuteNonQueryAsync();
+
+        return (new SqlTxOrderSaga { Id = command.Id, Amount = command.Amount }, new SqlTxOrderStarted(command.Id));
+    }
+
+    public async Task Handle(ShipSqlTxOrder command, NpgsqlConnection connection, NpgsqlTransaction transaction)
+    {
+        Shipped = true;
+
+        await using var update = new NpgsqlCommand(
+            "update sql_tx_saga_6886.orders set shipped = true where id = $1", connection, transaction);
+        update.Parameters.AddWithValue(Id);
+        await update.ExecuteNonQueryAsync();
+
+        if (command.Fail) throw new SqlTxShippingFailure();
+    }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/PostgresqlTests/Transactions/sql_transactions_for_saga_handlers_6886.cs#L198-L233' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_saga_with_a_sql_transaction' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+The handler's SQL, the saga's new state, the "handled" mark of the incoming message and the outgoing messages all
+commit together. If the handler throws, none of it is committed. A saga whose state is kept by Marten, Polecat,
+Fisher, EF Core, RavenDB or in memory runs in that store's own transaction, so Wolverine refuses to start rather than
+quietly open a second one. Use that store's session in the saga handler instead.
 
 ### Writing the Middleware Yourself
 
