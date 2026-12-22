@@ -622,6 +622,20 @@ type GreetingSummary =
     { [<ProtoMember(1)>] Count: int
       [<ProtoMember(2)>] Names: string }
 
+/// GH-6893: asks the service which tenant the call was made for
+[<CLIMutable; ProtoContract>]
+type WhoAmIRequest = { [<ProtoMember(1)>] Caller: string }
+
+[<CLIMutable; ProtoContract>]
+type WhoAmIReply = { [<ProtoMember(1)>] Tenant: string }
+
+/// GH-6893: a call guarded by [Deduplicated], claimed on the idempotency-key request metadata
+[<CLIMutable; ProtoContract>]
+type ReserveSeatRequest = { [<ProtoMember(1)>] Seat: string }
+
+[<CLIMutable; ProtoContract>]
+type ReserveSeatReply = { [<ProtoMember(1)>] Seat: string }
+
 [<ServiceContract; WolverineGrpcService>]
 type IGreeterService =
     /// Unary: forwarded to IMessageBus.InvokeAsync<GreetReply>
@@ -632,8 +646,15 @@ type IGreeterService =
 
     /// Client streaming: forwarded to IMessageBus.StreamAsync<GreetRequest, GreetingSummary>
     abstract CollectGreetings: requests: IAsyncEnumerable<GreetRequest> * context: CallContext -> Task<GreetingSummary>
+
+    /// GH-6893: the tenant Wolverine detected from the call's metadata, which it puts on the message it invokes
+    abstract WhoAmI: request: WhoAmIRequest * context: CallContext -> Task<WhoAmIReply>
+
+    /// GH-6893: a second call with the same idempotency-key is refused with AlreadyExists
+    [<Wolverine.Attributes.Deduplicated>]
+    abstract ReserveSeat: request: ReserveSeatRequest * context: CallContext -> Task<ReserveSeatReply>
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.Behavioural.FSharpHttpApp/Grpc.fs#L18-L45' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_code_first_grpc_contract' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.Behavioural.FSharpHttpApp/Grpc.fs#L18-L66' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_code_first_grpc_contract' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 The handlers behind it are ordinary Wolverine handlers:
@@ -662,7 +683,7 @@ type CollectGreetingsHandler =
             return { Count = all.Count; Names = all |> Seq.map (fun x -> x.Name) |> String.concat "," }
         }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.Behavioural.FSharpHttpApp/Grpc.fs#L47-L68' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_grpc_handlers' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.Behavioural.FSharpHttpApp/Grpc.fs#L68-L89' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_grpc_handlers' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 A Marten compiled query's `QueryIs()` returns an expression tree, and F# only turns a lambda into one where a method
@@ -995,6 +1016,8 @@ type RenameMemoryNoteHandler =
 
 * **Redis, Amazon S3 and Azure Blob Storage document persistence**: `[Entity]` loads, storage actions and (on Redis)
   sagas. Wolverine's CI compiles their generated F# but does not run it, since that needs Redis, LocalStack and Azurite
+* **Tenant detection and `[Deduplicated]` on a code-first gRPC service** written in F#: the tenant detected from the
+  call's metadata is set on the bus, and a repeated idempotency key is refused with `AlreadyExists`
 
 ## What F# Can't Write, and What to Write Instead <Badge type="tip" text="7.3" />
 
@@ -1057,9 +1080,10 @@ These still have no F# code generation, so an F# application can't use them on p
   return. Not tried in F#
 * **Proto-first and hand-written gRPC services** <Badge type="tip" text="7.4" />. `Grpc.Tools` writes the service
   base class and messages from a `.proto` file as C# only, so a proto-first service needs a C# project for its stubs,
-  and the wrapper Wolverine generates around a stub or a hand-written service class has no F# rendering yet. Write the
-  service code-first in F# instead (above). gRPC tenant detection and `[Deduplicated]` on a gRPC service have no F#
-  rendering yet either
+  and the wrapper Wolverine generates around a stub (the `Forward...ToMessageBusFrame` frames) has no F# rendering. A
+  hand-written service class is wrapped by a generated delegation class (`DelegateToInnerServiceFrame`) that has no F#
+  rendering yet either. Write the service code-first in F# instead (above): its contract is an F# interface, its
+  methods are Wolverine handlers, and tenant detection and `[Deduplicated]` work there
 * **Not exercised from F# at runtime** <Badge type="tip" text="7.4" />: the Redis, Amazon S3 and Azure Blob Storage
   frames render F# that compiles, but Wolverine's CI does not run it against those services
 

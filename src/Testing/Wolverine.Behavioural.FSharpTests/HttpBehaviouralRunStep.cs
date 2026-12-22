@@ -576,6 +576,60 @@ public class HttpBehaviouralRunStep
         HttpSink.all().Order().ShouldBe(["consumed ORD-1", "placed ORD-1"]);
     }
 
+    // GH-6893: tenant detection in the F# Wolverine generates for a code-first gRPC service: the x-tenant metadata
+    // header is detected, set on the bus, and carried onto the envelope of the message the call invokes
+    [Theory]
+    [InlineData(TypeLoadMode.Static)]
+    [InlineData(TypeLoadMode.Dynamic)]
+    public async Task code_first_grpc_service_detects_the_tenant_in_fsharp(TypeLoadMode mode)
+    {
+        await using var host = await hostFor(mode);
+        using var channel = GrpcChannel.ForAddress("http://localhost",
+            new GrpcChannelOptions { HttpHandler = host.Server.CreateHandler() });
+        var client = channel.CreateGrpcService<IGreeterService>();
+        var cancellation = TestContext.Current.CancellationToken;
+
+        var red = await client.WhoAmI(new WhoAmIRequest("me"),
+            new CallContext(new CallOptions(new Metadata { { "x-tenant", "red" } }, cancellationToken: cancellation)));
+        red.Tenant.ShouldBe("red");
+
+        var none = await client.WhoAmI(new WhoAmIRequest("me"),
+            new CallContext(new CallOptions(cancellationToken: cancellation)));
+        none.Tenant.ShouldBe("none");
+    }
+
+    // GH-6893: [Deduplicated] on a code-first gRPC method in the F# Wolverine generates: the idempotency-key metadata
+    // is claimed on a lease, a repeat is refused with AlreadyExists, and a missing key with InvalidArgument
+    [Theory]
+    [InlineData(TypeLoadMode.Static)]
+    [InlineData(TypeLoadMode.Dynamic)]
+    public async Task deduplicated_code_first_grpc_call_in_fsharp(TypeLoadMode mode)
+    {
+        await using var host = await hostFor(mode);
+        using var channel = GrpcChannel.ForAddress("http://localhost",
+            new GrpcChannelOptions { HttpHandler = host.Server.CreateHandler() });
+        var client = channel.CreateGrpcService<IGreeterService>();
+        var cancellation = TestContext.Current.CancellationToken;
+
+        CallContext withKey(string key) =>
+            new(new CallOptions(new Metadata { { "idempotency-key", key } }, cancellationToken: cancellation));
+
+        var key = Guid.NewGuid().ToString();
+        HttpSink.reset();
+
+        var reply = await client.ReserveSeat(new ReserveSeatRequest("12A"), withKey(key));
+        reply.Seat.ShouldBe("12A");
+
+        var repeat = await Should.ThrowAsync<RpcException>(() => client.ReserveSeat(new ReserveSeatRequest("12A"), withKey(key)));
+        repeat.StatusCode.ShouldBe(StatusCode.AlreadyExists);
+
+        var missing = await Should.ThrowAsync<RpcException>(() =>
+            client.ReserveSeat(new ReserveSeatRequest("12B"), new CallContext(new CallOptions(cancellationToken: cancellation))));
+        missing.StatusCode.ShouldBe(StatusCode.InvalidArgument);
+
+        HttpSink.all().ShouldBe(["reserved 12A"]);
+    }
+
     /// <summary>
     ///     Generation gate: regenerate the app's Internal/Generated F# exactly as <c>codegen write --language fsharp</c>
     ///     does, then <c>dotnet build</c> the app, so the committed code cannot drift from what the frames emit.

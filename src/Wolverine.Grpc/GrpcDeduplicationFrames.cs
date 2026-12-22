@@ -64,6 +64,19 @@ internal class GrpcDeduplicationStopFrame : SyncFrame
 
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>GH-6893. A throw needs no early return, so F# raises inside the branch and carries on after it</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment($"GH-4180: {_statusCode} for a failed logical deduplication check");
+        writer.Write($"BLOCK:if {_condition.FSharpUsage} then");
+        _recordDuplicate?.GenerateFSharpEmbedded(method, writer);
+        writer.Write(
+            $"raise ({typeof(RpcException).FSharpName()}({typeof(Status).FSharpName()}({typeof(StatusCode).FSharpName()}.{_statusCode}, {_message.ToStringLiteral()})))");
+        writer.FinishBlock();
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }
 
 /// <summary>
@@ -105,6 +118,17 @@ internal class ReadGrpcDeduplicationIdFrame : SyncFrame
             $"var {Variable.Usage} = {_serverCallContextExpression}.{nameof(ServerCallContext.RequestHeaders)}?.{nameof(Metadata.GetValue)}({_headerName.ToStringLiteral()});");
 
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6893</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        var headers = $"{_serverCallContextExpression}.{nameof(ServerCallContext.RequestHeaders)}";
+        writer.WriteComment($"GH-4180: logical deduplication id from the '{_headerName}' request metadata");
+        writer.Write(
+            $"let {Variable.Usage} : string = if isNull {headers} then null else {headers}.{nameof(Metadata.GetValue)}({_headerName.ToStringLiteral()})");
+
+        Next?.GenerateFSharpCode(method, writer);
     }
 
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
@@ -189,8 +213,13 @@ internal static class GrpcDeduplication
     /// <param name="outcomesField">
     /// The generated type's injected <see cref="GrpcDeduplicationOutcomes" />, which counts how each call ended (GH-5831).
     /// </param>
+    /// <param name="fsharpResponseType">
+    /// GH-6893. The response a code-first method returns, which its F# form keeps in a local outside the
+    /// <c>try</c> the release frame writes, because a <c>try</c> in F# is an expression of one type
+    /// </param>
     public static IEnumerable<Frame> BuildFrames(IChain chain, DeduplicationRequirement requirement,
-        string serverCallContextExpression, InjectedField deduplicatorField, InjectedField outcomesField)
+        string serverCallContextExpression, InjectedField deduplicatorField, InjectedField outcomesField,
+        Type? fsharpResponseType = null)
     {
         if (requirement.Source is not (ValueSource.Anything or ValueSource.Header))
         {
@@ -263,10 +292,11 @@ internal static class GrpcDeduplication
                 deduplicatorField.Usage, requirement.Lease, requirement.Window, recordClaimKept);
         }
 
-        yield return new ReleaseDeduplicationIdOnFailureFrame(read.Variable, chain.AncillaryStoreType,
+        yield return new GrpcReleaseDeduplicationIdOnFailureFrame(read.Variable, chain.AncillaryStoreType,
             deduplicatorField.Usage, cancellation)
         {
-            RecordClaimKept = recordClaimKept
+            RecordClaimKept = recordClaimKept,
+            FSharpResponseType = fsharpResponseType
         };
     }
 
@@ -332,8 +362,52 @@ internal class RecordGrpcDeduplicationOutcomeFrame : SyncFrame
         Next?.GenerateCode(method, writer);
     }
 
+    /// <summary>GH-6893</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.Write(
+            $"{_outcomesUsage}.{nameof(GrpcDeduplicationOutcomes.Record)}({_serverCallContextExpression}, {typeof(DeduplicatedExecutionOutcome).FSharpName()}.{_outcome})");
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
+
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
         yield break;
     }
+}
+
+/// <summary>
+///     GH-6893. The release frame of a deduplicated gRPC method. In F# a <c>try</c> is an expression of one type and its
+///     <c>with</c> handler rethrows as <c>unit</c>, so a code-first method's forward cannot <c>return</c> from inside it:
+///     the response goes into a local declared before the <c>try</c>, which the method returns after it
+/// </summary>
+internal class GrpcReleaseDeduplicationIdOnFailureFrame : ReleaseDeduplicationIdOnFailureFrame
+{
+    public const string FSharpResultName = "deduplicatedResult";
+
+    public GrpcReleaseDeduplicationIdOnFailureFrame(Variable deduplicationId, Type? ancillaryStoreMarker,
+        string deduplicatorUsage, string cancellationUsage)
+        : base(deduplicationId, ancillaryStoreMarker, deduplicatorUsage, cancellationUsage)
+    {
+    }
+
+    public Type? FSharpResponseType { get; init; }
+
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        if (FSharpResponseType == null)
+        {
+            base.GenerateFSharpCode(method, writer);
+            return;
+        }
+
+        writer.Write($"let mutable {FSharpResultName} = Unchecked.defaultof<{FSharpResponseType.FSharpName()}>");
+        base.GenerateFSharpCode(method, writer);
+        writer.Write($"return {FSharpResultName}");
+    }
+
+    /// <summary>Is this method's forward inside a release frame that keeps the response for it?</summary>
+    public static bool KeepsTheResponse(GeneratedMethod method)
+        => method.Frames.OfType<GrpcReleaseDeduplicationIdOnFailureFrame>().Any(x => x.FSharpResponseType != null);
 }

@@ -378,7 +378,9 @@ routes correctly regardless of which contract style produced the service.
 A code-first contract works from F# too: a `[<ServiceContract; WolverineGrpcService>]` interface with `abstract`
 members, `[<CLIMutable; ProtoContract>]` records for its messages, and ordinary F# handlers behind it. The implementation
 Wolverine generates is written as F# by `codegen write --language fsharp`, so the service runs on pre-generated code
-under `TypeLoadMode.Static`. Proto-first stubs come out of `Grpc.Tools` as C# only. See
+under `TypeLoadMode.Static`. Tenant detection and `[<Deduplicated>]` on its methods work too (7.4). Proto-first
+stubs come out of `Grpc.Tools` as C# only, and neither the proto-first wrapper nor a hand-written service's
+delegation wrapper is generated as F# yet. See
 [Streams, gRPC, Compiled Queries and Projection Side Effects in F#](/tutorials/fsharp#streams-grpc-compiled-queries-and-projection-side-effects-in-f)
 for the sample.
 

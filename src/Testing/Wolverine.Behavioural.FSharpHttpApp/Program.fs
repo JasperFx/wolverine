@@ -25,6 +25,8 @@ let configure (opts: WolverineOptions) =
     opts.Discovery.IncludeType<GreetHandler>() |> ignore
     opts.Discovery.IncludeType<GreetManyHandler>() |> ignore
     opts.Discovery.IncludeType<CollectGreetingsHandler>() |> ignore
+    opts.Discovery.IncludeType<WhoAmIHandler>() |> ignore
+    opts.Discovery.IncludeType<ReserveSeatHandler>() |> ignore
 
     // GH-6893: a batched handler taking IBatchContext, and a MassTransit-style consumer
     opts.BatchMessagesOf<Tally>(fun batching ->
@@ -41,7 +43,10 @@ let addServices (services: IServiceCollection) =
     // GH-6893: resolved from HttpContext.RequestServices, see mapEndpoints
     services.AddScoped<IRequestGreeting, RequestGreeting>() |> ignore
     services.AddCodeFirstGrpc() |> ignore
-    services.AddWolverineGrpc() |> ignore
+    // GH-6893: the gRPC services detect the tenant from the x-tenant metadata header
+    services.AddWolverineGrpc(fun grpc -> grpc.TenantId.IsRequestHeaderValue("x-tenant")) |> ignore
+    // GH-6893: the deduplicator behind the [Deduplicated] gRPC call
+    services.AddSingleton<Wolverine.Persistence.IMessageDeduplicator, InMemoryDeduplicator>() |> ignore
 
 /// Maps the HTTP endpoints and the gRPC services
 let mapEndpoints (app: WebApplication) =
