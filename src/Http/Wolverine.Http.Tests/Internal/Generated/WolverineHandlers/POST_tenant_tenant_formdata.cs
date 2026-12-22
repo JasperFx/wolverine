@@ -36,7 +36,7 @@ namespace Internal.Generated.WolverineHandlers
             // Read the form without blocking the request thread
             var formCollection = await httpContext.Request.ReadFormAsync(httpContext.RequestAborted).ConfigureAwait(false);
             Wolverine.Http.HttpHandler.RequestActivity(httpContext)?.SetTag("handler.type", "Wolverine.Http.Tests.MultiTenancy.TenantedEndpoints").SetTag("http.route", "/tenant/{tenant}/formdata").SetTag("http.request.method", "POST");
-            var value = formCollection["value"];
+            string? value = formCollection["value"];
             
             // The actual HTTP request handler execution
             var result_of_GetTenantIdWithFormData = Wolverine.Http.Tests.MultiTenancy.TenantedEndpoints.GetTenantIdWithFormData(value, tenantIdentifier);
