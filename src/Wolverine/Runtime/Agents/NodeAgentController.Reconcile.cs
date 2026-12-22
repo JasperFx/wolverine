@@ -20,9 +20,10 @@ public partial class NodeAgentController
     ///         <item>an agent whose row says this node owns it but which is not registered here at all —
     ///         the "assigned but not running" wedge — is started;</item>
     ///         <item>an agent running here that no durable row accounts for is stopped if another live
-    ///         node owns the durable claim (this copy is split-brain residue the GH-2602 healer cannot
-    ///         see, since it only compares durable rows), or re-claimed by restoring this node's row if
-    ///         nobody owns it.</item>
+    ///         node owns the durable claim and runs the agent (this copy is split-brain residue the GH-2602
+    ///         healer cannot see, since it only compares durable rows), takes the row over if the owner
+    ///         answers that it does not run the agent (GH-6892), or is re-claimed by restoring this node's
+    ///         row if nobody owns it.</item>
     ///     </list>
     ///     The existing local sweep (<see cref="ReportFailedLocalAgentsAsync" />) covers agents that are
     ///     registered but wedged/paused; this one covers registration-vs-table divergence.
