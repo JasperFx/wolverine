@@ -29,6 +29,7 @@
         <Compile Include="Handlers.fs" />
         <Compile Include="Reads.fs" />
         <Compile Include="Deduplication.fs" />
+        <Compile Include="CompiledQueries.fs" />
         <Compile Include="Program.fs" />
     </ItemGroup>
 
@@ -36,6 +37,8 @@
         <!-- Marten as both the document store and the durable Wolverine message store
              (IntegrateWithWolverine), backing the transactional outbox. -->
         <ProjectReference Include="..\..\Persistence\Wolverine.Marten\Wolverine.Marten.csproj" />
+        <!-- GH-6887: F# compiled queries returned from Wolverine.Http endpoints -->
+        <ProjectReference Include="..\..\Http\Wolverine.Http.Marten\Wolverine.Http.Marten.csproj" />
         <!-- Core Wolverine no longer ships the runtime (Roslyn) compiler (GH-2876); the runnable sample
              uses dynamic codegen, so reference the runtime-compilation module + UseRuntimeCompilation(). -->
         <ProjectReference Include="..\..\Wolverine.RuntimeCompilation\Wolverine.RuntimeCompilation.csproj" />

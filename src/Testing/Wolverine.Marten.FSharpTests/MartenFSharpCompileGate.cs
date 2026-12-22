@@ -139,6 +139,17 @@ public class MartenFSharpCompileGate
         code.ShouldContain("let chainDeduplicationId = if System.String.IsNullOrWhiteSpace(deduplicationId) then deduplicationId else deduplicationId + \"|h:");
     }
 
+    // GH-6887: F# compiled queries returned from HTTP endpoints, written straight to the response
+    [Fact]
+    public void compiled_query_endpoints_render_as_fsharp()
+    {
+        var code = MartenFSharpCodegenSample.GenerateCode();
+
+        code.ShouldContain("Marten.AspNetCore.QueryableExtensions.WriteArray");
+        code.ShouldContain("Marten.AspNetCore.QueryableExtensions.WriteOne");
+        code.ShouldContain(".QueryAsync");
+    }
+
     private static async Task<(int ExitCode, string Output)> RunDotnetAsync(string arguments)
     {
         var info = new ProcessStartInfo("dotnet", arguments)
