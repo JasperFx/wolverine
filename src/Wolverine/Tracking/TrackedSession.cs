@@ -479,8 +479,13 @@ internal partial class TrackedSession : ITrackedSession
     /// its ambient clock, so the time a spec moves is the time the application reads. What is still scheduled keeps
     /// how long it has left to wait.
     /// </summary>
+    /// <param name="applicationReadsClock">
+    /// GH-6900. True when the application's clock is another object that reads <paramref name="clock" />, as the clock
+    /// Bobcat's <c>services.ShareClock()</c> registers does, so the actors' reminders come due on it and are played with
+    /// the scheduled messages. The application's clock being <paramref name="clock" /> itself needs no saying
+    /// </param>
     internal async Task<ITrackedSession> PlayScheduledMessagesAsync(TimeSpan advanceBy, TimeSpan timeout, TimeProvider? clock,
-        bool playInline = false)
+        bool playInline = false, bool applicationReadsClock = false)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(advanceBy, TimeSpan.Zero);
 
@@ -505,6 +510,7 @@ internal partial class TrackedSession : ITrackedSession
         replayed.AssertNoTimeout = AssertNoTimeout;
         replayed._otherHosts.AddRange(_otherHosts);
         replayed.clock = current;
+        replayed._applicationReadsClock = applicationReadsClock && clock != null;
         replayed._carried = pending;
         replayed._ignoreFromBeforeTheSession = _ignoreFromBeforeTheSession;
 
@@ -555,12 +561,17 @@ internal partial class TrackedSession : ITrackedSession
         clock.AdvanceTo(windowEnd);
     }
 
+    // GH-6900. The caller said the application's clock reads this session's clock, though it is another object
+    private bool _applicationReadsClock;
+
     // GH-6410. The primary host's actors, when they judge their reminders on this session's clock. A session clock the
-    // application does not read cannot bring an actor's reminder due
+    // application does not read cannot bring an actor's reminder due. GH-6900: the application's clock may be another
+    // object that reads the session's clock, such as the one Bobcat's ShareClock() registers
     private Wolverine.Actors.IActorsRuntime? actorsOnTheSessionClock()
     {
         var runtime = _primaryHost.GetRuntime();
-        return runtime.Actors != null && ReferenceEquals(runtime.DurabilitySettings.Clock, clock.Provider)
+        return runtime.Actors != null &&
+               (_applicationReadsClock || ReferenceEquals(runtime.DurabilitySettings.Clock, clock.Provider))
             ? runtime.Actors
             : null;
     }

@@ -37,6 +37,8 @@
         <!-- GH-6688: a stubbed Kafka listener and publisher, for WhenReceivedRaw and the sending-failure steps. No broker
              is needed: the transports are stubbed -->
         <ProjectReference Include="..\..\Transports\Kafka\Wolverine.Kafka\Wolverine.Kafka.csproj" />
+        <!-- GH-6900, GH-6901: an actor's reminders under WhenTimePasses and ResetAsync -->
+        <ProjectReference Include="..\..\Wolverine.Actors\Wolverine.Actors.csproj" />
     </ItemGroup>
 
     <!-- GH-6720: unawaited_steps_6720 runs the Bobcat generator this project builds with over a snippet, to prove

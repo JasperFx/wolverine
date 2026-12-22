@@ -529,7 +529,10 @@ public partial class WolverineScenario : CritterStackScenario
 
             // Everything the window commits is the act's own: there is no one message to tell its work from a cascade's
             _dispatched = null;
-            await executeAsync(_ => played.PlayScheduledMessagesAsync(duration, timeout, clock, playInline),
+            // GH-6900. services.ShareClock() registers a clock that reads this one rather than this one itself, and the
+            // actors' reminders come due on it all the same
+            var applicationReadsClock = applicationClock is AmbientClockTimeProvider;
+            await executeAsync(_ => played.PlayScheduledMessagesAsync(duration, timeout, clock, playInline, applicationReadsClock),
                 outcome => Task.FromResult(outcome with { CorrelationId = previous.CorrelationId ?? outcome.CorrelationId }));
         });
     }

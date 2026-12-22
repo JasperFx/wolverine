@@ -300,7 +300,10 @@ runs in the spec's own async flow, so the queue's ordering and parallelism setti
 `playInline: true` to keep the old inline behaviour.
 
 The clock that moves is the ambient `BobcatClock`, the one `GivenTheTimeIs` freezes. An application that reads it
-through `services.ShareClock()` sees each message's due time while handling it. In `CritterStackSpec` the same
+through `services.ShareClock()` sees each message's due time while handling it. An actor's reminders that come due
+are played in due order with the scheduled messages, on a host that calls `services.ShareClock()` as well as on one
+that registers the controllable clock itself <Badge type="tip" text="7.4.1" />, so `ThenHandled<T>()` after the step
+sees the reminder handled. In `CritterStackSpec` the same
 step only moves the clock, since there is no bus. With no act before it, the step fails and stops the scenario.
 
 #### The only-scheduled guard {#the-only-scheduled-guard}
