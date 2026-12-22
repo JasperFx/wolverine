@@ -961,6 +961,14 @@ that one database only -- regardless of which tenant a message is sent under. (T
 `tenant_id` header mapping above, which you can still apply if the receiving NServiceBus endpoint is itself
 tenant-partitioned.)
 
+## Plain SQL Handlers in One Transaction <Badge type="tip" text="7.4" />
+
+A handler that writes with plain ADO.NET can take a `SqlConnection` and `SqlTransaction` (or `DbConnection` and
+`DbTransaction`) as parameters. With `opts.Policies.AutoApplySqlTransactions()`, or `[SqlTransaction]` on the handler,
+Wolverine commits the handler's work, the inbox "handled" mark and the outgoing messages in one transaction. See
+[Plain SQL Handlers in One Transaction](/guide/durability/postgresql#sql-transactions) for the details, which are the
+same for SQL Server.
+
 ## Lightweight Saga Usage <Badge type="tip" text="3.0" />
 
 See the details on [Lightweight Saga Storage](/guide/durability/sagas.html#lightweight-saga-storage) for more information.

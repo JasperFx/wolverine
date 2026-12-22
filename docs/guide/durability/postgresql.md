@@ -1083,7 +1083,99 @@ If you already use Marten, you do not need any of this. Queue the SQL on the ses
 [`QueueSqlCommand`](/guide/durability/marten/operations) and it joins Marten's own transaction.
 :::
 
-Without Marten or EF Core, a small [conventional middleware](/guide/handlers/middleware) in your own application can do
+### Letting Wolverine Open the Transaction <Badge type="tip" text="7.4" /> {#sql-transactions}
+
+Starting with Wolverine 7.4, Wolverine can open the transaction for you. Turn it on for every handler that takes a
+`DbConnection` or `DbTransaction` parameter, or the provider's own types like `NpgsqlConnection` and
+`NpgsqlTransaction`. `AutoApplySqlTransactions()` is in the `Wolverine.RDBMS` namespace:
+
+<!-- snippet: sample_auto_apply_sql_transactions -->
+<a id='snippet-sample_auto_apply_sql_transactions'></a>
+```cs
+// Every handler that takes a DbConnection or DbTransaction, or a provider's
+// own type like NpgsqlTransaction, runs in one database transaction
+opts.Policies.AutoApplySqlTransactions();
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/PostgresqlTests/Transactions/sql_transactions_for_plain_sql_handlers_6819.cs#L55-L61' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_auto_apply_sql_transactions' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+Those handlers then just take the connection and the transaction as parameters:
+
+<!-- snippet: sample_handler_with_a_sql_transaction -->
+<a id='snippet-sample_handler_with_a_sql_transaction'></a>
+```cs
+public static class SqlTxRecordPaymentHandler
+{
+    // Wolverine opens the connection and transaction, and commits this work, the
+    // "handled" mark of the message and the outgoing PaymentRecorded together
+    public static async Task<SqlTxPaymentRecorded> Handle(SqlTxRecordPayment command, NpgsqlConnection connection,
+        NpgsqlTransaction transaction)
+    {
+        await using var insert = new NpgsqlCommand(
+            "insert into sql_tx_6819.payments (id, amount) values ($1, $2)", connection, transaction);
+        insert.Parameters.AddWithValue(command.Id);
+        insert.Parameters.AddWithValue(command.Amount);
+        await insert.ExecuteNonQueryAsync();
+
+        return new SqlTxPaymentRecorded(command.Id);
+    }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/PostgresqlTests/Transactions/sql_transactions_for_plain_sql_handlers_6819.cs#L286-L305' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_handler_with_a_sql_transaction' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+Or opt in one handler at a time with the `[SqlTransaction]` attribute from `Wolverine.RDBMS`:
+
+<!-- snippet: sample_sql_transaction_attribute -->
+<a id='snippet-sample_sql_transaction_attribute'></a>
+```cs
+// Just this handler. DbConnection and DbTransaction work as well as the provider's own types
+[SqlTransaction]
+public static async Task Handle(SqlTxFailsTheFirstTime message, DbConnection connection,
+    DbTransaction transaction)
+{
+    await using var insert = connection.CreateCommand();
+    insert.Transaction = transaction;
+    insert.CommandText = "insert into sql_tx_eager_6819.payments (id, amount) values (@id, 10)";
+    var id = insert.CreateParameter();
+    id.ParameterName = "id";
+    id.Value = message.Id;
+    insert.Parameters.Add(id);
+    await insert.ExecuteNonQueryAsync();
+
+    lock (_attempts)
+    {
+        var attempt = _attempts[message.Id] = _attempts.GetValueOrDefault(message.Id) + 1;
+        if (attempt == 1) throw new SqlTxFirstAttemptFailure();
+    }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/PostgresqlTests/Transactions/sql_transactions_for_plain_sql_handlers_6819.cs#L368-L391' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_sql_transaction_attribute' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+For each message, Wolverine opens a connection to its message database and begins a transaction. It stores the
+messages the handler sends through that transaction. After the handler, it marks the incoming message as handled in the
+same transaction, commits, and then sends the outgoing messages. If the handler throws, nothing is committed, and
+Wolverine's error handling takes over as usual, retries included. A few rules:
+
+* It's opt-in. Nothing changes for a handler unless you call `AutoApplySqlTransactions()` or use `[SqlTransaction]`.
+* Don't commit or roll back the transaction yourself, and don't dispose the connection.
+* Your tables have to be in the same database as Wolverine's message storage. With database-per-tenant storage,
+  that's the tenant's database.
+* `AutoApplySqlTransactions()` leaves sagas, `[NonTransactional]` handlers and handlers that already get a transaction
+  from Marten, Polecat, Fisher or EF Core alone. Don't use `[SqlTransaction]` on those either.
+* Eager idempotency (`AutoApplyTransactions(IdempotencyStyle.Eager)`) works too. The idempotency record goes into the
+  same transaction.
+* If another node already handled the message, which can happen after a
+  [paused node comes back](/guide/durability/leadership-and-troubleshooting#messages-a-paused-node-was-still-working-on),
+  the commit is refused and Wolverine discards the duplicate.
+* This works with SQL Server (`SqlConnection` and `SqlTransaction`) the same way. For now it covers message handlers,
+  not HTTP endpoints.
+
+### Writing the Middleware Yourself
+
+Before 7.4, or for anything the built-in support doesn't cover, a small
+[conventional middleware](/guide/handlers/middleware) in your own application can do
 the same with a plain Npgsql transaction:
 
 <!-- snippet: sample_plain_sql_transaction_middleware -->
@@ -1189,7 +1281,7 @@ A few things to know:
 * Your tables have to be in the same database as Wolverine's message storage.
 * The sample works with a single message database, not with database-per-tenant message storage. There
   `context.Storage` is the multi-tenanted store, not an `IMessageDatabase`, and the cast throws an
-  `InvalidCastException`. First-class support for this is [#6819](https://github.com/JasperFx/wolverine/issues/6819).
+  `InvalidCastException`. The [built-in support](#sql-transactions) resolves the tenant's database for you.
 * The transaction only covers the database. A call to another service can still happen twice, so give it an idempotency key.
 * If another node already handled the message, which can happen after a [paused node comes back](/guide/durability/leadership-and-troubleshooting#messages-a-paused-node-was-still-working-on),
   `MarkIncomingEnvelopeAsHandledInTransactionAsync()` throws a `DuplicateIncomingEnvelopeException` before the commit.
