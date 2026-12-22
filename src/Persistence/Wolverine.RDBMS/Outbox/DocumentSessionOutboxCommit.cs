@@ -145,17 +145,46 @@ internal sealed record PendingInboxMark(
     /// Run the statement inside the session's transaction. Binds by name, which every driver Wolverine's document
     /// stores sit on accepts with an <c>@</c> prefix.
     /// </summary>
+    /// <exception cref="DuplicateIncomingEnvelopeException">
+    /// GH-6866: another execution already marked this envelope Handled, so the session's work must not commit.
+    /// </exception>
     public async Task ExecuteAsync(DbConnection connection, DbTransaction transaction, CancellationToken token)
     {
         var markHandled = Build("@id", "@uri", "@keepUntil");
 
-        await using var cmd = connection.CreateCommand();
-        cmd.Transaction = transaction;
-        cmd.CommandText = markHandled.Sql;
-        addParameter(cmd, "@keepUntil", KeepUntil);
-        addParameter(cmd, "@id", Envelope.Id);
-        addParameter(cmd, "@uri", Envelope.Destination!.ToString());
-        await cmd.ExecuteNonQueryAsync(token);
+        await using (var cmd = connection.CreateCommand())
+        {
+            cmd.Transaction = transaction;
+            cmd.CommandText = markHandled.Sql;
+            addParameters(cmd);
+            await cmd.ExecuteNonQueryAsync(token);
+        }
+
+        // GH-6866: the GH-5423 fence Marten queues as AssertNotHandledElsewhere, for Polecat and Fisher. A Handled
+        // row this mark did not write -- told apart by the keep_until it just set -- means another execution
+        // finished the message first: a node ejected as stale that resumed after its rows were recovered and handled
+        // elsewhere. Throwing here, inside the session's transaction, rolls the handler's work back with the mark,
+        // and the DuplicateIncomingEnvelopeException discards the envelope. Not for eager idempotency, which wrote
+        // this execution's own Handled row earlier in the same session
+        if (!CheckHandledElsewhere || Store is not IHandledElsewhereCheck checks) return;
+
+        var check = checks.BuildHandledElsewhereCheck(Envelope, KeepUntil, "@id", "@uri", "@keepUntil");
+        await using var assert = connection.CreateCommand();
+        assert.Transaction = transaction;
+        assert.CommandText = check.Sql;
+        addParameters(assert);
+
+        if (Convert.ToInt64(await assert.ExecuteScalarAsync(token)) > 0)
+        {
+            throw new DuplicateIncomingEnvelopeException(Envelope);
+        }
+    }
+
+    private void addParameters(DbCommand command)
+    {
+        addParameter(command, "@keepUntil", KeepUntil);
+        addParameter(command, "@id", Envelope.Id);
+        addParameter(command, "@uri", Envelope.Destination!.ToString());
     }
 
     private static void addParameter(DbCommand command, string name, object value)
