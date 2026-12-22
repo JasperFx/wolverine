@@ -1,6 +1,7 @@
 using CoreTests.Transports;
 using JasperFx;
 using JasperFx.Core;
+using JasperFx.Events.Daemon;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Wolverine.Configuration;
@@ -28,6 +29,7 @@ public class local_agent_reconciliation_sweep
     private readonly INodeAgentPersistence _persistence = Substitute.For<INodeAgentPersistence>();
     private readonly NodeAgentController _controller;
     private readonly FakeAgentFamily _family = new("test-family");
+    private readonly IWolverineRuntime _runtime = Substitute.For<IWolverineRuntime>();
 
     public local_agent_reconciliation_sweep()
     {
@@ -38,7 +40,7 @@ public class local_agent_reconciliation_sweep
         _options.Transports.NodeControlEndpoint = new FakeEndpoint("fake://self".ToUri(), EndpointRole.System);
         _options.Durability.DurabilityAgentEnabled = false;
 
-        var runtime = Substitute.For<IWolverineRuntime>();
+        var runtime = _runtime;
         runtime.Options.Returns(_options);
         runtime.DurabilitySettings.Returns(_options.Durability);
         runtime.Observer.Returns(Substitute.For<IWolverineObserver>());
@@ -324,9 +326,93 @@ public class local_agent_reconciliation_sweep
         agent.StartCount.ShouldBe(0);
     }
 
+    // GH-6892: what a node answers when asked which of the named agents it runs
+    private void NodeReportsRunning(WolverineNode node, params Uri[] running)
+    {
+        _runtime.Agents
+            .InvokeAsync<AgentPresenceReport>(Arg.Is<NodeDestination>(x => x.NodeId == node.NodeId),
+                Arg.Any<IAgentCommand>(), Arg.Any<TimeSpan?>())
+            .Returns(new AgentPresenceReport(running));
+    }
+
+    [Fact]
+    public async Task moves_the_claim_to_a_running_local_copy_when_the_owner_is_not_running_it()
+    {
+        var uri = new Uri("test-family://one");
+        var agent = _family.Add(uri);
+
+        await _controller.StartAgentAsync(uri);
+        _persistence.ClearReceivedCalls();
+
+        // GH-6892: the owner's copy stopped on ProgressionOutOfOrder. It stays registered there and keeps the row,
+        // but it is not running, so the owner answers that it does not run the agent. Stopping this copy -- the
+        // only one running -- would leave the shard running nowhere, and nothing would restart it.
+        var owner = Row(Guid.NewGuid(), 2, uri);
+        ClusterIs(Self(), owner);
+        NodeReportsRunning(owner);
+
+        await tick(3);
+
+        agent.StopCount.ShouldBe(0);
+        _controller.Agents.ContainsKey(uri).ShouldBeTrue();
+
+        // The row comes here instead, and the owner's own sweep then stops its dead copy
+        await _persistence.Received()
+            .AddAssignmentAsync(_options.UniqueNodeId, uri, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task still_stops_the_local_copy_when_the_owner_runs_the_agent_too()
+    {
+        var uri = new Uri("test-family://one");
+        var agent = _family.Add(uri);
+
+        await _controller.StartAgentAsync(uri);
+        _persistence.ClearReceivedCalls();
+
+        // GH-6892: both copies are live, so the row's owner keeps it and this copy goes, exactly as before
+        var owner = Row(Guid.NewGuid(), 2, uri);
+        ClusterIs(Self(), owner);
+        NodeReportsRunning(owner, uri);
+
+        await tick(3);
+
+        agent.StopCount.ShouldBe(1);
+        agent.StartCount.ShouldBe(1);
+        await _persistence.DidNotReceive()
+            .AddAssignmentAsync(_options.UniqueNodeId, uri, Arg.Any<CancellationToken>());
+        await _persistence.DidNotReceive()
+            .RemoveAssignmentAsync(Arg.Any<Guid>(), uri, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task the_dead_copy_is_stopped_once_the_claim_has_moved_to_the_running_copy()
+    {
+        var uri = new Uri("test-family://one");
+        var agent = _family.AddSubscription(uri);
+
+        await _controller.StartAgentAsync(uri);
+        agent.SimulateProgressionOutOfOrder();
+        _persistence.ClearReceivedCalls();
+
+        // GH-6892: the other half. This node's copy is the dead one, and the running copy on the peer has taken the
+        // row, so this copy is running-but-unclaimed residue. It goes, and nothing here restarts it.
+        var peer = Row(Guid.NewGuid(), 2, uri);
+        ClusterIs(Self(), peer);
+        NodeReportsRunning(peer, uri);
+
+        await tick(5);
+
+        agent.StopCount.ShouldBe(1);
+        agent.StartCount.ShouldBe(1);
+        _controller.Agents.ContainsKey(uri).ShouldBeFalse();
+        await _persistence.DidNotReceive()
+            .AddAssignmentAsync(_options.UniqueNodeId, uri, Arg.Any<CancellationToken>());
+    }
+
     private class FakeAgentFamily : IAgentFamily
     {
-        private readonly Dictionary<Uri, FakeAgent> _agents = new();
+        private readonly Dictionary<Uri, IAgent> _agents = new();
 
         public FakeAgentFamily(string scheme)
         {
@@ -336,6 +422,13 @@ public class local_agent_reconciliation_sweep
         public FakeAgent Add(Uri uri)
         {
             var agent = new FakeAgent(uri);
+            _agents[uri] = agent;
+            return agent;
+        }
+
+        public FakeSubscriptionAgent AddSubscription(Uri uri)
+        {
+            var agent = new FakeSubscriptionAgent(uri);
             _agents[uri] = agent;
             return agent;
         }
@@ -380,5 +473,54 @@ public class local_agent_reconciliation_sweep
             Status = AgentStatus.Stopped;
             return Task.CompletedTask;
         }
+    }
+
+    /// <summary>
+    /// GH-6892: an event-subscription shard the daemon can stop on ProgressionOutOfOrder. Like a real shard it stays
+    /// registered and keeps its row when that happens, and reads Stopped, so a presence query does not count it.
+    /// </summary>
+    private class FakeSubscriptionAgent : IEventSubscriptionAgent
+    {
+        public FakeSubscriptionAgent(Uri uri) => Uri = uri;
+
+        public int StartCount { get; private set; }
+        public int StopCount { get; private set; }
+
+        public Uri Uri { get; }
+        public AgentStatus Status { get; private set; } = AgentStatus.Stopped;
+        public ShardFailure? Failure { get; private set; }
+
+        public void SimulateProgressionOutOfOrder()
+        {
+            Status = AgentStatus.Stopped;
+            Failure = new ShardFailure
+            {
+                Category = ShardFailureCategory.ProgressionOutOfOrder,
+                ExceptionType = "JasperFx.Events.Daemon.ProgressionProgressOutOfOrderException",
+                RootExceptionType = "JasperFx.Events.Daemon.ProgressionProgressOutOfOrderException",
+                Message = "Progression for the shard is out of order",
+                Detail = "JasperFx.Events.Daemon.ProgressionProgressOutOfOrderException: ...",
+
+                // Long enough ago that the restart's settling wait has passed
+                OccurredAt = DateTimeOffset.UtcNow.AddHours(-1)
+            };
+        }
+
+        public Task StartAsync(CancellationToken cancellationToken)
+        {
+            StartCount++;
+            Status = AgentStatus.Running;
+            Failure = null;
+            return Task.CompletedTask;
+        }
+
+        public Task StopAsync(CancellationToken cancellationToken)
+        {
+            StopCount++;
+            Status = AgentStatus.Stopped;
+            return Task.CompletedTask;
+        }
+
+        public Task RebuildAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
 }

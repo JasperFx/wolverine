@@ -125,13 +125,18 @@ public partial class NodeAgentController
                 _runtime.Options.Durability.AssignedNodeNumber, actions.Count, ordered.Count - actions.Count);
         }
 
+        // GH-6892: one presence query per owning node for every local copy about to be stopped because a peer owns
+        // its row, so the decision below can tell an owner that runs the agent from one that only holds the row
+        var ownerAnswers = await askOwnersWhetherTheyRunAsync(nodes, self,
+            actions.Where(x => x.RunningNotClaimed).Select(x => x.Uri));
+
         foreach (var (uri, runningNotClaimed, _) in actions)
         {
             _reconcileObservations.Remove(uri);
 
             try
             {
-                await reconcileAgentAsync(nodes, self, uri, runningNotClaimed, snapshotSequence);
+                await reconcileAgentAsync(nodes, self, uri, runningNotClaimed, snapshotSequence, ownerAnswers);
             }
             catch (Exception e)
             {
@@ -144,7 +149,7 @@ public partial class NodeAgentController
     }
 
     private async Task reconcileAgentAsync(IReadOnlyList<WolverineNode> nodes, WolverineNode self, Uri uri,
-        bool runningNotClaimed, long snapshotSequence)
+        bool runningNotClaimed, long snapshotSequence, IReadOnlyDictionary<Uri, bool> ownerAnswers)
     {
         var nodeNumber = _runtime.Options.Durability.AssignedNodeNumber;
 
@@ -166,6 +171,29 @@ public partial class NodeAgentController
         }
 
         var owner = nodes.FirstOrDefault(x => x.NodeId != self.NodeId && x.ActiveAgents.Contains(uri));
+
+        // GH-6892: the row says the owner has the agent, and it answered that it does not run it -- a shard the
+        // daemon stopped on ProgressionOutOfOrder stays registered there and keeps the row, but it is not running
+        // and nothing restarts it. Stopping this copy would leave the agent running nowhere. Take the row for the
+        // copy that is running instead; the owner's own sweep then finds its dead copy unclaimed, asks this node,
+        // and stops it. An owner that runs the agent, or did not answer, keeps the row as before.
+        if (owner != null && ownerAnswers.TryGetValue(uri, out var ownerRunsIt) && !ownerRunsIt)
+        {
+            // The presence query awaited, so check again for a stop that landed meanwhile, and that this copy is
+            // still the running one
+            if (isRevokedSince(uri, snapshotSequence) || !isRunningHere(uri))
+            {
+                return;
+            }
+
+            _logger.LogWarning(
+                "Agent {AgentUri} is running on node {NodeNumber}, but its durable assignment belongs to node {OwnerNodeNumber}, which reports that it is not running it; moving the assignment to this node instead of stopping the running copy",
+                uri, nodeNumber, owner.AssignedNodeNumber);
+
+            await upsertAssignmentAsync(uri);
+            return;
+        }
+
         if (owner != null)
         {
             _logger.LogWarning(
@@ -189,5 +217,63 @@ public partial class NodeAgentController
                 "Agent {AgentUri} was claimed by another node before node {NodeNumber} could restore its own claim; leaving the row to its owner",
                 uri, nodeNumber);
         }
+    }
+
+    // GH-6892: bounds each presence query on the health-check path, which is serialized, so an owner that is slow
+    // to answer cannot hold up this node's tick for a whole reply window
+    private static readonly TimeSpan PresenceQueryTimeout = TimeSpan.FromSeconds(5);
+
+    // GH-6892: whether this node has a copy of the agent that is running in the sense QueryAgentPresence answers
+    // for (see AllRunningAgentUris), so a shard Stopped on a failure does not count
+    private bool isRunningHere(Uri uri) => Agents.TryGetValue(uri, out var agent) && agent.Status != JasperFx.AgentStatus.Stopped;
+
+    /// <summary>
+    ///     GH-6892: ask the node that owns each agent's row whether it actually runs the agent, for the local copies
+    ///     that are running here but whose row another node owns. The answer only says something when the owner
+    ///     replies: an owner that times out or fails is left out, and the caller keeps the old behaviour for it.
+    ///     Batched to one query per owner.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<Uri, bool>> askOwnersWhetherTheyRunAsync(IReadOnlyList<WolverineNode> nodes,
+        WolverineNode self, IEnumerable<Uri> uris)
+    {
+        var answers = new Dictionary<Uri, bool>();
+
+        var byOwner = uris
+            .Where(isRunningHere)
+            .Select(uri => (Uri: uri, Owner: nodes.FirstOrDefault(x => x.NodeId != self.NodeId && x.ActiveAgents.Contains(uri))))
+            .Where(x => x.Owner?.ControlUri != null)
+            .GroupBy(x => x.Owner!.NodeId);
+
+        foreach (var group in byOwner)
+        {
+            var owner = group.First().Owner!;
+            var asked = group.Select(x => x.Uri).ToArray();
+
+            try
+            {
+                var report = await _runtime.Agents.InvokeAsync<AgentPresenceReport>(
+                    new NodeDestination(owner.NodeId, owner.ControlUri!), new QueryAgentPresence(asked),
+                    PresenceQueryTimeout);
+
+                if (report == null)
+                {
+                    continue;
+                }
+
+                var running = report.Running.ToHashSet();
+                foreach (var uri in asked)
+                {
+                    answers[uri] = running.Contains(uri);
+                }
+            }
+            catch (Exception e)
+            {
+                _logger.LogDebug(e,
+                    "Node {OwnerNodeNumber} did not answer whether it runs {Count} agent(s) whose assignment it owns; node {NodeNumber} leaves those rows to it",
+                    owner.AssignedNodeNumber, asked.Length, _runtime.Options.Durability.AssignedNodeNumber);
+            }
+        }
+
+        return answers;
     }
 }
