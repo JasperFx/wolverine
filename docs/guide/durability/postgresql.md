@@ -1169,8 +1169,51 @@ Wolverine's error handling takes over as usual, retries included. A few rules:
 * If another node already handled the message, which can happen after a
   [paused node comes back](/guide/durability/leadership-and-troubleshooting#messages-a-paused-node-was-still-working-on),
   the commit is refused and Wolverine discards the duplicate.
-* This works with SQL Server (`SqlConnection` and `SqlTransaction`) the same way. For now it covers message handlers,
-  not HTTP endpoints.
+* This works with SQL Server (`SqlConnection` and `SqlTransaction`) the same way.
+
+#### HTTP Endpoints <Badge type="tip" text="7.4" />
+
+The same policy and attribute cover Wolverine.HTTP endpoints. An endpoint can take the connection and transaction
+itself, or stay a pure function and return a [side effect](/guide/handlers/side-effects) that takes them:
+
+<!-- snippet: sample_http_endpoint_with_a_sql_transaction -->
+<a id='snippet-sample_http_endpoint_with_a_sql_transaction'></a>
+```cs
+public static class SqlTxCreateWidgetEndpoint
+{
+    // A pure function: the SQL is a side effect, and Wolverine commits it together with the
+    // WidgetCreated message in one transaction before the response goes out
+    [WolverinePost("/gh-6886/widgets")]
+    public static (CreationResponse<Guid>, InsertWidget, SqlTxWidgetCreated6886) Post(SqlTxCreateWidget command)
+    {
+        return (
+            new CreationResponse<Guid>($"/gh-6886/widgets/{command.Id}", command.Id),
+            new InsertWidget(command.Id, command.Name),
+            new SqlTxWidgetCreated6886(command.Id)
+        );
+    }
+}
+
+public record InsertWidget(Guid Id, string Name) : ISideEffect
+{
+    // Wolverine hands the side effect the connection and transaction it opened
+    public async Task ExecuteAsync(NpgsqlConnection connection, NpgsqlTransaction transaction)
+    {
+        await using var insert = new NpgsqlCommand(
+            "insert into sql_tx_http_6886.widgets (id, name) values ($1, $2)", connection, transaction);
+        insert.Parameters.AddWithValue(Id);
+        insert.Parameters.AddWithValue(Name);
+        await insert.ExecuteNonQueryAsync();
+    }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Tests/Persistence/sql_transactions_for_http_endpoints_6886.cs#L184-L214' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_http_endpoint_with_a_sql_transaction' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+Wolverine commits the side effect's SQL and the published message together, before it writes the response. An HTTP
+request has no inbox row, so there is no "handled" mark to write. If the endpoint or the side effect throws, nothing is
+committed. The connection and transaction parameters are never read from the request: they don't show up in the
+OpenAPI description, and a concrete type like `NpgsqlConnection` is never taken for the request body.
 
 ### Writing the Middleware Yourself
 
