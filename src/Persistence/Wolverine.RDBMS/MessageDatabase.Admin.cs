@@ -1,5 +1,4 @@
 using System.Data.Common;
-using System.Globalization;
 using JasperFx;
 using JasperFx.Core;
 using JasperFx.Core.Reflection;
@@ -41,36 +40,13 @@ public abstract partial class MessageDatabase<T>
         await using var conn = await DataSource.OpenConnectionAsync();
         try
         {
-            var raw = await conn
-                .CreateCommand(
-                    $"select min({DatabaseConstants.Timestamp}) from {QuotedTableNameFor(DatabaseConstants.OutgoingTable)}")
-                .ExecuteScalarAsync();
-
-            // Every provider writes this column as a true UTC instant -- Postgres via `now()` into a
-            // timestamptz (GH-4663; it used to be `now() at time zone 'utc'`, which was not), SQLite via
-            // `datetime('now')` -- but they hand it back as three different CLR types, and two of the
-            // three carry no offset with them. A value with no offset has to be read as UTC explicitly: the
-            // framework default is to assume LOCAL, which silently shifts the head by the machine's offset
-            // and reported a timestamp five hours in the future on a UTC-5 box. That is the same trap as
-            // GH-3645's timestamp headers.
-            counts.OldestOutgoing = raw switch
-            {
-                // Postgres: the driver materialises timestamptz as a DateTimeOffset already
-                DateTimeOffset value => value.ToUniversalTime(),
-
-                // SQL Server and MySQL: a DateTime, whose Kind is Unspecified for these columns
-                DateTime value => new DateTimeOffset(
-                    value.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(value, DateTimeKind.Utc) : value,
-                    TimeSpan.Zero).ToUniversalTime(),
-
-                // SQLite: the column is TEXT, e.g. "2026-09-23 19:26:15"
-                string value when DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture,
-                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed) => parsed,
-
-                // DBNull, or anything unrecognised: an empty outbox has no head, and NOT MEASURED is the
-                // safe reading for a value that cannot be interpreted
-                _ => null
-            };
+            // GH-6806: read through a DbDataReader and ask for DateTimeOffset. ExecuteScalar returns the
+            // driver's default CLR type, which is NodaTime.Instant once Npgsql's NodaTime plugin is on,
+            // and that used to fall through as NOT MEASURED.
+            await using var cmd = conn.CreateCommand(
+                $"select min({DatabaseConstants.Timestamp}) from {QuotedTableNameFor(DatabaseConstants.OutgoingTable)}");
+            await using var reader = await cmd.ExecuteReaderAsync();
+            counts.OldestOutgoing = await DatabasePersistence.ReadOldestOutgoingTimestampAsync(reader);
         }
         finally
         {
