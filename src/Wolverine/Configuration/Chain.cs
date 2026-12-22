@@ -25,11 +25,13 @@ public interface IModifyChain<T> where T : IChain
     void Modify(T chain, GenerationRules rules);
 }
 
-public abstract class Chain<TChain, TModifyAttribute> : IChain
+public abstract class Chain<TChain, TModifyAttribute> : IChain, IHasDependencyTypes
     where TChain : Chain<TChain, TModifyAttribute>
     where TModifyAttribute : Attribute, IModifyChain<TChain>
 {
     private readonly List<Type> _dependencies = [];
+
+    IReadOnlyList<Type> IHasDependencyTypes.DependencyTypes => _dependencies;
     public abstract void ApplyParameterMatching(MethodCall call);
     public List<Frame> Middleware { get; } = [];
 
@@ -763,4 +765,14 @@ public class Applier<T> : IApplier where T : IResponseAware
     {
         T.ConfigureResponse(_chain);
     }
+}
+
+/// <summary>
+///     GH-6886. The types a chain was told it depends on with <see cref="IChain.AddDependencyType" />, such as the
+///     parameters of a side effect's <c>Execute</c> method, which no frame in the chain asks for until the code is
+///     generated
+/// </summary>
+internal interface IHasDependencyTypes
+{
+    IReadOnlyList<Type> DependencyTypes { get; }
 }

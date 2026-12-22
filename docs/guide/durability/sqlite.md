@@ -361,6 +361,17 @@ this transport's queue and scheduled-message tables alone. To wipe both in an in
 harness, call [`IHost.ClearAllWolverineStorageAsync()`](/guide/testing.html#resetting-all-wolverine-storage-in-tests),
 which leaves the queue tables built but empty across every tenant database.
 
+## Plain SQL Handlers in One Transaction <Badge type="tip" text="7.4" />
+
+A handler or HTTP endpoint that writes with plain ADO.NET can take a `SqliteConnection` and `SqliteTransaction` (or `DbConnection` and
+`DbTransaction`) as parameters. With `opts.Policies.AutoApplySqlTransactions()`, or `[SqlTransaction]` on the handler,
+Wolverine commits the handler's work, the inbox "handled" mark and the outgoing messages in one transaction on the
+SQLite message database. See [Plain SQL Handlers in One Transaction](/guide/durability/postgresql#sql-transactions) for
+the details, which are the same for SQLite.
+
+SQLite allows [one writer at a time](#concurrency), so other writes to the database wait while one of these handlers
+holds its transaction. Keep them short.
+
 ## Lightweight Saga Usage
 
 See the details on [Lightweight Saga Storage](/guide/durability/sagas.html#lightweight-saga-storage) for more information.

@@ -243,6 +243,13 @@ public static class UpdateTodoEndpoint
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/TodoWebService/TodoEndpoints.cs#L63-L83' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_updatetodoendpoint' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+## Plain SQL in One Transaction <Badge type="tip" text="7.4" />
+
+An endpoint that writes with plain ADO.NET can take a `DbConnection` and `DbTransaction`, or the provider's own types,
+from Wolverine. With `opts.Policies.AutoApplySqlTransactions()` or `[SqlTransaction]`, Wolverine commits that work and
+the messages the endpoint publishes in one transaction before it writes the response. See
+[Plain SQL Handlers in One Transaction](/guide/durability/postgresql#sql-transactions).
+
 ## How it Works
 
 WolverineFx.Http takes advantage of the ASP.Net Core endpoint routing to add additional routes to the ASP.Net Core's routing tree. In Wolverine's

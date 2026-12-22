@@ -1062,8 +1062,11 @@ public partial class HandlerGraph : ICodeFileCollectionWithServices, IWithFailur
         // GH-4180: DeduplicationHandlerPolicy is pulled to the end for exactly the same reason as the
         // idempotency policy beside it -- the frames it weaves differ depending on IsTransactional, so
         // it can only run once every store's policy has had its say.
+        // GH-6886: an IRunsAfterOtherPolicies policy goes after the rest, but ahead of those two
         var registered = options.RegisteredPolicies
-            .OrderBy(x => x is EagerIdempotencyOnNonTransactionalChains or DeduplicationHandlerPolicy ? 1 : 0)
+            .OrderBy(x => x is EagerIdempotencyOnNonTransactionalChains or DeduplicationHandlerPolicy ? 2
+                : x is IRunsAfterOtherPolicies ? 1
+                : 0)
             .ToArray();
 
         foreach (var policy in registered)

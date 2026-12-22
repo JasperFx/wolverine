@@ -1161,16 +1161,197 @@ Wolverine's error handling takes over as usual, retries included. A few rules:
 * It's opt-in. Nothing changes for a handler unless you call `AutoApplySqlTransactions()` or use `[SqlTransaction]`.
 * Don't commit or roll back the transaction yourself, and don't dispose the connection.
 * Your tables have to be in the same database as Wolverine's message storage. With database-per-tenant storage,
-  that's the tenant's database.
-* `AutoApplySqlTransactions()` leaves sagas, `[NonTransactional]` handlers and handlers that already get a transaction
-  from Marten, Polecat, Fisher or EF Core alone. Don't use `[SqlTransaction]` on those either.
+  that's the tenant's database: the work, the "handled" mark and the outgoing messages all land there. With one
+  message database shared by every tenant, it's that database, and the handler can read the tenant from
+  `IMessageContext.TenantId`.
+* `AutoApplySqlTransactions()` leaves `[NonTransactional]` handlers and handlers that already get a transaction from
+  Marten, Polecat, Fisher or EF Core alone. Don't use `[SqlTransaction]` on those either.
+* A saga in the [lightweight saga tables](#sagas-in-the-same-transaction) joins its storage's transaction. A saga kept
+  anywhere else is refused when the application starts.
+* [Middleware](/guide/handlers/middleware) that takes the connection or transaction joins it too
+  <Badge type="tip" text="7.4" />, whichever policy added it and in whatever order the policies were registered, and so
+  do the handler type's own `Before` and `After` methods. `After` methods that use the transaction run before the
+  commit, even one an `IHttpPolicy` added after the transaction was placed.
 * Eager idempotency (`AutoApplyTransactions(IdempotencyStyle.Eager)`) works too. The idempotency record goes into the
   same transaction.
 * If another node already handled the message, which can happen after a
   [paused node comes back](/guide/durability/leadership-and-troubleshooting#messages-a-paused-node-was-still-working-on),
   the commit is refused and Wolverine discards the duplicate.
-* This works with SQL Server (`SqlConnection` and `SqlTransaction`) the same way. For now it covers message handlers,
-  not HTTP endpoints.
+* This works the same way with SQL Server (`SqlConnection` and `SqlTransaction`), MySQL (`MySqlConnection` and
+  `MySqlTransaction`), SQLite (`SqliteConnection` and `SqliteTransaction`) and Oracle (`OracleConnection` and
+  `OracleTransaction`).
+
+In short, this is what the SQL transaction covers:
+
+| Where | What happens |
+|-------|--------------|
+| Message handlers | The work, the inbox "handled" mark and the outgoing messages commit together |
+| [HTTP endpoints](#sql-transactions-http) | The work and the published messages commit together, before the response |
+| PostgreSQL, SQL Server, MySQL, SQLite and Oracle message stores | All the same |
+| [`[Deduplicated]` handlers](#sql-transactions-deduplication) | The claim commits in the transaction (message handlers on a single message database) |
+| [Batched handlers](#batched-handlers-in-one-transaction) | The "handled" mark of every member commits in the transaction |
+| [Sagas](#sagas-in-the-same-transaction) in the lightweight saga tables | The saga's state joins the transaction. Other saga storage is refused at startup |
+| Database per tenant, or one database for every tenant | The transaction is on the tenant's database, or the shared one |
+| Middleware, whichever policy added it | Joins the transaction; `After` methods run before the commit |
+
+#### HTTP Endpoints <Badge type="tip" text="7.4" /> {#sql-transactions-http}
+
+The same policy and attribute cover Wolverine.HTTP endpoints. An endpoint can take the connection and transaction
+itself, or stay a pure function and return a [side effect](/guide/handlers/side-effects) that takes them:
+
+<!-- snippet: sample_http_endpoint_with_a_sql_transaction -->
+<a id='snippet-sample_http_endpoint_with_a_sql_transaction'></a>
+```cs
+public static class SqlTxCreateWidgetEndpoint
+{
+    // A pure function: the SQL is a side effect, and Wolverine commits it together with the
+    // WidgetCreated message in one transaction before the response goes out
+    [WolverinePost("/gh-6886/widgets")]
+    public static (CreationResponse<Guid>, InsertWidget, SqlTxWidgetCreated6886) Post(SqlTxCreateWidget command)
+    {
+        return (
+            new CreationResponse<Guid>($"/gh-6886/widgets/{command.Id}", command.Id),
+            new InsertWidget(command.Id, command.Name),
+            new SqlTxWidgetCreated6886(command.Id)
+        );
+    }
+}
+
+public record InsertWidget(Guid Id, string Name) : ISideEffect
+{
+    // Wolverine hands the side effect the connection and transaction it opened
+    public async Task ExecuteAsync(NpgsqlConnection connection, NpgsqlTransaction transaction)
+    {
+        await using var insert = new NpgsqlCommand(
+            "insert into sql_tx_http_6886.widgets (id, name) values ($1, $2)", connection, transaction);
+        insert.Parameters.AddWithValue(Id);
+        insert.Parameters.AddWithValue(Name);
+        await insert.ExecuteNonQueryAsync();
+    }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Tests/Persistence/sql_transactions_for_http_endpoints_6886.cs#L187-L217' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_http_endpoint_with_a_sql_transaction' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+Wolverine commits the side effect's SQL and the published message together, before it writes the response. An HTTP
+request has no inbox row, so there is no "handled" mark to write. If the endpoint or the side effect throws, nothing is
+committed. The connection and transaction parameters are never read from the request: they don't show up in the
+OpenAPI description, and a concrete type like `NpgsqlConnection` is never taken for the request body.
+
+#### Deduplication <Badge type="tip" text="7.4" /> {#sql-transactions-deduplication}
+
+A [`[Deduplicated]`](/guide/durability/idempotency) message handler claims its logical id inside the same
+transaction, so the claim commits with the handler's work and rolls back with it. There is nothing to release when the
+handler fails:
+
+<!-- snippet: sample_deduplicated_handler_with_a_sql_transaction -->
+<a id='snippet-sample_deduplicated_handler_with_a_sql_transaction'></a>
+```cs
+// The claim on the logical id commits with the insert, or not at all
+[Deduplicated]
+public static async Task Handle(SqlTxDeduplicatedPayment message, NpgsqlConnection connection,
+    NpgsqlTransaction transaction)
+{
+    await using var insert = new NpgsqlCommand(
+        "insert into sql_tx_dedup_6886.payments (name) values ($1)", connection, transaction);
+    insert.Parameters.AddWithValue(message.Name);
+    await insert.ExecuteNonQueryAsync();
+
+    lock (Received) Received.Add(message.Name);
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/PostgresqlTests/Transactions/sql_transactions_with_deduplication_6886.cs#L176-L191' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_deduplicated_handler_with_a_sql_transaction' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+That needs a single, non-tenanted message database. HTTP endpoints, sagas and database-per-tenant message storage
+claim on a connection of their own and give the claim back if the handler fails, as they do without a SQL
+transaction.
+
+#### Batched Handlers <Badge type="tip" text="7.4" /> {#batched-handlers-in-one-transaction}
+
+A [batched message handler](/guide/handlers/batching) writes the whole batch in one transaction. When the items
+arrived on a durable listener, each has its own inbox row, and the "handled" mark of every one of them commits in the
+same transaction:
+
+<!-- snippet: sample_batch_handler_with_a_sql_transaction -->
+<a id='snippet-sample_batch_handler_with_a_sql_transaction'></a>
+```cs
+public static class SqlTxBatchItemHandler
+{
+    private static int _batches;
+    public static int Batches => _batches;
+    public static void Reset() => _batches = 0;
+
+    // The whole batch in one transaction, along with the "handled" mark of every item
+    public static async Task Handle(SqlTxBatchItem[] items, NpgsqlConnection connection,
+        NpgsqlTransaction transaction)
+    {
+        Interlocked.Increment(ref _batches);
+
+        foreach (var item in items)
+        {
+            await using var insert = new NpgsqlCommand(
+                "insert into sql_tx_batch_6886.items (id) values ($1)", connection, transaction);
+            insert.Parameters.AddWithValue(item.Id);
+            await insert.ExecuteNonQueryAsync();
+        }
+    }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/PostgresqlTests/Transactions/sql_transactions_for_batched_handlers_6886.cs#L137-L161' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_batch_handler_with_a_sql_transaction' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+If the batch handler throws, nothing is committed, and the batch's error handling takes over as usual.
+
+#### Sagas <Badge type="tip" text="7.4" /> {#sagas-in-the-same-transaction}
+
+A saga stored in the [lightweight saga tables](/guide/durability/sagas#lightweight-saga-storage) already loads and
+saves its state in a transaction on Wolverine's message database. A saga handler that takes the connection and
+transaction joins that transaction instead of opening another one:
+
+<!-- snippet: sample_saga_with_a_sql_transaction -->
+<a id='snippet-sample_saga_with_a_sql_transaction'></a>
+```cs
+public class SqlTxOrderSaga : Saga
+{
+    public Guid Id { get; set; }
+    public decimal Amount { get; set; }
+    public bool Shipped { get; set; }
+
+    // The new saga, this insert, the "handled" mark and SqlTxOrderStarted all commit
+    // in the saga storage's own transaction
+    public static async Task<(SqlTxOrderSaga, SqlTxOrderStarted)> Start(StartSqlTxOrder command,
+        NpgsqlConnection connection, NpgsqlTransaction transaction)
+    {
+        await using var insert = new NpgsqlCommand(
+            "insert into sql_tx_saga_6886.orders (id, amount) values ($1, $2)", connection, transaction);
+        insert.Parameters.AddWithValue(command.Id);
+        insert.Parameters.AddWithValue(command.Amount);
+        await insert.ExecuteNonQueryAsync();
+
+        return (new SqlTxOrderSaga { Id = command.Id, Amount = command.Amount }, new SqlTxOrderStarted(command.Id));
+    }
+
+    public async Task Handle(ShipSqlTxOrder command, NpgsqlConnection connection, NpgsqlTransaction transaction)
+    {
+        Shipped = true;
+
+        await using var update = new NpgsqlCommand(
+            "update sql_tx_saga_6886.orders set shipped = true where id = $1", connection, transaction);
+        update.Parameters.AddWithValue(Id);
+        await update.ExecuteNonQueryAsync();
+
+        if (command.Fail) throw new SqlTxShippingFailure();
+    }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/PostgresqlTests/Transactions/sql_transactions_for_saga_handlers_6886.cs#L198-L233' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_saga_with_a_sql_transaction' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+The handler's SQL, the saga's new state, the "handled" mark of the incoming message and the outgoing messages all
+commit together. If the handler throws, none of it is committed. A saga whose state is kept by Marten, Polecat,
+Fisher, EF Core, RavenDB or in memory runs in that store's own transaction, so Wolverine refuses to start rather than
+quietly open a second one. Use that store's session in the saga handler instead.
 
 ### Writing the Middleware Yourself
 

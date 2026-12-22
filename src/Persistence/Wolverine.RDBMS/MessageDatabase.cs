@@ -788,7 +788,7 @@ public abstract partial class MessageDatabase<T> : DatabaseBase<T>,
 
             var transaction = new DatabaseEnvelopeTransaction(this, tx);
             await context.EnlistInOutboxAsync(transaction);
-            return new DatabaseSagaStorage<TId, TSaga>(conn, tx, schema);
+            return new DatabaseSagaStorage<TId, TSaga>(conn, tx, schema) { Database = this };
         }
         catch (Exception)
         {
@@ -850,7 +850,7 @@ public abstract partial class MessageDatabase<T> : DatabaseBase<T>,
 
             var transaction = new DatabaseEnvelopeTransaction(this, tx);
             await context.EnlistInOutboxAsync(transaction);
-            return new DatabaseSagaStorage<TId, TSaga>(conn, tx, schema);
+            return new DatabaseSagaStorage<TId, TSaga>(conn, tx, schema) { Database = this };
         }
         catch (Exception)
         {
