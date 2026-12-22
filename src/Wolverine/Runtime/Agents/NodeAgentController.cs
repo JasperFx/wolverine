@@ -826,6 +826,15 @@ public partial class NodeAgentController
                 agentUri, _runtime.Options.Durability.AssignedNodeNumber, failure,
                 restartAfter.Value, Environment.NewLine + failure.Detail);
         }
+        else if (failure is { Category: ShardFailureCategory.ProgressionOutOfOrder })
+        {
+            // GH-6892: not restarted while another node may be running the same shard, but no longer left alone for
+            // good. See restartOrphanedOutOfOrderShardsAsync().
+            _logger.LogError(
+                "Agent {AgentUri} on node {NodeNumber} is stopped on ProgressionOutOfOrder: {Failure}. It is not restarted while another node may be running it, and restarts once no other node runs it (up to {MaxAttempts} attempts).{Detail}",
+                agentUri, _runtime.Options.Durability.AssignedNodeNumber, failure,
+                MaxOrphanedOutOfOrderRestarts, Environment.NewLine + failure.Detail);
+        }
         else
         {
             _logger.LogError(
