@@ -38,6 +38,7 @@ type PurgeItemsHandler =
     static member Handle(command: PurgeItems) : EfCoreOp =
         EfCoreOps.ExecuteDelete<Item>(fun item -> item.Name = command.Name) :> EfCoreOp
 
+// begin-snippet: sample_fsharp_efcore_query_plans
 /// A query plan for one item
 type ItemNamed(name: string) =
     inherit QueryPlan<ItemsDbContext, Item>()
@@ -59,6 +60,7 @@ type CompareItemsHandler =
         ignore command
         ignore first
         ignore second
+// end-snippet
 
 type LookupItem = { Name: string }
 
