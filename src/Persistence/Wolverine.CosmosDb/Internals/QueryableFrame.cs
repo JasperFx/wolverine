@@ -45,6 +45,20 @@ internal class QueryableFrame : SyncFrame
         Next?.GenerateCode(method, writer);
     }
 
+    /// <summary>GH-6753. The F# form, upcast from the container's ordered queryable</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        var queryableType = Result.VariableType.FSharpName();
+
+        writer.WriteComment($"The raw CosmosDb IQueryable for {_elementType.NameInCode()}");
+        writer.WriteComment(
+            "NOTE: this container is shared across every document type; filter accordingly");
+        writer.Write(
+            $"let {Result.Usage} : {queryableType} = {_container!.FSharpUsage}.{nameof(Container.GetItemLinqQueryable)}<{_elementType.FSharpName()}>() :> {queryableType}");
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
+
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
         _container = chain.FindVariable(typeof(Container));

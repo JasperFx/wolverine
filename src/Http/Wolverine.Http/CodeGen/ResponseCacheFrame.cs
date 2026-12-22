@@ -50,4 +50,22 @@ internal class ResponseCacheFrame : SyncFrame
         
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>
+    ///     GH-6753. The F# form of <see cref="GenerateCode" />. <c>WriteCacheControls</c> is an inherited instance
+    ///     method, so F# reaches it through the member's <c>this</c> self identifier
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment("Write caching headers from a [ResponseCache] usage");
+        writer.Write($"this.{nameof(HttpHandler.WriteCacheControls)}(httpContext, {_cache.Duration}, {_cache.NoStore.ToString().ToLowerInvariant()})");
+
+        if (_cache.VaryByHeader.IsNotEmpty())
+        {
+            writer.Write(
+                $"httpContext.Response.Headers[\"vary\"] <- Microsoft.Extensions.Primitives.StringValues({_cache.VaryByHeader.ToStringLiteral()})");
+        }
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }

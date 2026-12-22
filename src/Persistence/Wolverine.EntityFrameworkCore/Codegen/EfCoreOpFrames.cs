@@ -163,4 +163,14 @@ internal class ExecuteEfCoreOpFrame : AsyncFrame
 
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>GH-6753. The F# form of <see cref="GenerateCode" /></summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment("Apply the EF Core operation returned by the handler");
+        writer.Write(
+            $"do! {_op.FSharpUsage}.{nameof(EfCoreOp.ExecuteAsync)}({_dbContext.FSharpUsage}, {_cancellation.FSharpUsage})");
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }

@@ -473,6 +473,54 @@ type SearchEndpoint =
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.Behavioural.FSharpHttpApp/Endpoints.fs#L95-L107' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_climutable_as_parameters' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+### More Persistence and Middleware in F# <Badge type="tip" text="7.4" />
+
+Wolverine 7.4 renders the rest of the persistence and middleware usages in this documentation as F#:
+
+* **Sagas on the lightweight saga tables** of a relational message store (PostgreSQL, SQL Server, MySQL, SQLite and
+  Oracle), including a resequencer saga. The generated F# disposes the saga storage with `use!`
+* **EF Core reads and side effects**: `[All]`, `[FirstOrDefault]` and `[Queryable]` on a `DbContext`,
+  `[FromEfCore]` with `AsNoTracking` or `Include`, an `EfCoreOp` return such as `EfCoreOps.ExecuteDelete<T>()`, and
+  query plans returned from a `Load` method, run alone or batched into one round trip when there are two or more
+* **EF Core transactions on a `DbContext` whose database Wolverine picks per tenant**
+  (`AddDbContextWithWolverineManagedMultiTenancy()`)
+* **`[Queryable]` and the event store's write API** (`IEventStoreOperations` on Marten, `IEventOperations` on Polecat
+  and `EventOperations` on Fisher) injected into a handler, and `[Queryable]` on CosmosDB
+* **Middleware**: `[AlwaysPublishResponse]`, `[WolverineLogging(MessageStartingLevel = ...)]`, a Result type
+  registered with `UseResultType<T>()` returned from a `Before` method or a handler, and `[ResponseCache]` on an HTTP
+  endpoint
+
+Here are two EF Core query plans written in F#, returned from a `Load` method so Wolverine runs them in one batched
+query before the handler:
+
+<!-- snippet: sample_fsharp_efcore_query_plans -->
+<a id='snippet-sample_fsharp_efcore_query_plans'></a>
+```fs
+/// A query plan for one item
+type ItemNamed(name: string) =
+    inherit QueryPlan<ItemsDbContext, Item>()
+    override this.Query(db: ItemsDbContext) = db.Items.Where(fun item -> item.Name = name)
+
+/// A query plan for a list of items
+type ItemsNamed(name: string) =
+    inherit QueryListPlan<ItemsDbContext, Item>()
+    override this.Query(db: ItemsDbContext) = db.Items.Where(fun item -> item.Name = name)
+
+type CompareItems = { First: string; Second: string }
+
+/// Two batch-capable query plans returned from a Load method, which Wolverine runs in one batched query
+type CompareItemsHandler =
+    static member Load(command: CompareItems) = ItemNamed(command.First), ItemsNamed(command.Second)
+
+    [<Transactional>]
+    static member Handle(command: CompareItems, first: Item, second: IReadOnlyList<Item>) : unit =
+        ignore command
+        ignore first
+        ignore second
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineFSharpSample/Reads.fs#L40-L63' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_efcore_query_plans' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
 ## What F# Can't Write, and What to Write Instead <Badge type="tip" text="7.3" />
 
 Some of what the C# samples show depends on C# language features or a C# source generator. Wolverine supports every one
@@ -533,6 +581,8 @@ These still have no F# code generation, so an F# application can't use them on p
 * **`IAsyncEnumerable<T>` returns** from an aggregate handler, and **C# `union` response types**: F# has no
   `IAsyncEnumerable` builder without a library like FSharp.Control.TaskSeq, and an F# discriminated union is not a
   C# union. Neither has been tried in F#
+* **HTTP form and file binding** (`[FromForm]` types, `IFormFile` and form collections), **content negotiation**,
+  **message batching** and the **MassTransit shim** <Badge type="tip" text="7.4" />
 
 `wolverine-diagnostics fsharp-coverage` lists every frame that still has no F# rendering under "Remaining".
 

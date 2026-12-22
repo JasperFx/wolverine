@@ -6,6 +6,7 @@ using Microsoft.Extensions.Hosting;
 using Wolverine;
 using Wolverine.Core.FSharpContracts;
 using Wolverine.Runtime.Handlers;
+using Wolverine.Sqlite;
 
 namespace Wolverine.Core.FSharpTests;
 
@@ -42,6 +43,12 @@ public static class FSharpCodegenSample
                     opts.Discovery.IncludeType<TickHandler>();
                     // GH-6323: a generic saga, whose FullName holds a backtick
                     opts.Discovery.IncludeType<GenericCountingSaga<StartGenericCount>>();
+
+                    // GH-6753: documented middleware with no F# rendering before 7.4
+                    opts.Discovery.IncludeType<AskForAnswerHandler>();
+                    opts.Discovery.IncludeType<VerboseCommandHandler>();
+                    opts.Discovery.IncludeType<CheckedOperationHandler>();
+                    opts.UseResultType<OperationResult>(r => !r.Succeeded, r => r.Value, r => r.Errors);
 
                     // TickMiddleware has both Before() and Finally() methods. When applied to
                     // the TickHandler chain it triggers TryFinallyWrapperFrame code generation.
@@ -94,6 +101,61 @@ public static class FSharpCodegenSample
         {
             DynamicCodeBuilder.WithinCodegenCommand = false;
         }
+    }
+
+    /// <summary>
+    ///     GH-6753. Renders the sagas kept in the lightweight saga tables of a relational message store. SQLite
+    ///     stands in for every relational store: it needs no server, and the saga frames are the same on
+    ///     PostgreSQL, SQL Server, MySQL and Oracle apart from the store's own schema type. The lightweight
+    ///     provider claims every saga, so these render from a host of their own.
+    /// </summary>
+    public static string GenerateLightweightSagaCode()
+    {
+        DynamicCodeBuilder.WithinCodegenCommand = true;
+        try
+        {
+            using var host = Host.CreateDefaultBuilder()
+                .UseWolverine(opts =>
+                {
+                    opts.PersistMessagesWithSqlite("Data Source=fsharp-lightweight-sagas.db");
+
+                    opts.Discovery.DisableConventionalDiscovery();
+                    opts.Discovery.IncludeType<LightweightOrderSaga>();
+                    opts.Discovery.IncludeType<LightweightResequencer>();
+                })
+                .Build();
+
+            _ = host.Services.GetServices<ICodeFileCollection>().ToArray();
+
+            var handlerGraph = host.Services.GetRequiredService<HandlerGraph>();
+            var generatedAssembly = handlerGraph.StartAssembly(handlerGraph.Rules);
+
+            var messageTypes = new[]
+            {
+                typeof(StartLightweightOrder), typeof(PackLightweightOrder), typeof(ShipLightweightOrder),
+                typeof(StartLightweightResequencer), typeof(LightweightStep)
+            };
+
+            foreach (var messageType in messageTypes)
+            {
+                var chain = handlerGraph.ChainFor(messageType)
+                            ?? throw new InvalidOperationException($"No handler chain was built for {messageType.Name}.");
+                ((ICodeFile)chain).AssembleTypes(generatedAssembly);
+            }
+
+            return generatedAssembly.GenerateFSharpCode(host.Services.GetService<IServiceVariableSource>());
+        }
+        finally
+        {
+            DynamicCodeBuilder.WithinCodegenCommand = false;
+        }
+    }
+
+    public static string LightweightSagaGeneratedFilePath([CallerFilePath] string thisFile = "")
+    {
+        var testProjectDir = Path.GetDirectoryName(thisFile)!;
+        var srcTestingDir = Path.GetDirectoryName(testProjectDir)!;
+        return Path.Combine(srcTestingDir, "Wolverine.Core.FSharpFixture", "LightweightSagas.fs");
     }
 
     /// <summary>

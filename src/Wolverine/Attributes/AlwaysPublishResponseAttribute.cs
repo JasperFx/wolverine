@@ -30,6 +30,15 @@ internal class AlwaysPublishResponseFrame : SyncFrame
         Next?.GenerateCode(method, writer);
     }
 
+    /// <summary>GH-6753. The F# form of <see cref="GenerateCode" /></summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment("Always publish the response as a message due to the [AlwaysPublishResponse] usage");
+        writer.WriteLine($"{_envelope.FSharpUsage}.{nameof(Envelope.DoNotCascadeResponse)} <- false");
+        writer.WriteLine($"{_envelope.FSharpUsage}.{nameof(Envelope.AlwaysPublishResponse)} <- true");
+        Next?.GenerateFSharpCode(method, writer);
+    }
+
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
         _envelope = chain.FindVariable(typeof(Envelope));

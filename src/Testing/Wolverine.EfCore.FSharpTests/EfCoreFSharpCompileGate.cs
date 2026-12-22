@@ -24,6 +24,11 @@ public class EfCoreFSharpCompileGate
         var generatedFile = EfCoreFSharpCodegenSample.DefaultGeneratedFilePath();
         File.WriteAllText(generatedFile, code);
 
+        // GH-6753: the tenanted transaction frames, rendered from a second host into their own file
+        var tenanted = EfCoreFSharpCodegenSample.GenerateTenantedCode();
+        File.WriteAllText(EfCoreFSharpCodegenSample.TenantedGeneratedFilePath(), tenanted);
+        _output.WriteLine(tenanted);
+
         File.Exists(generatedFile).ShouldBeTrue();
         _output.WriteLine(code);
 

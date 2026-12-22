@@ -71,6 +71,36 @@ internal class StartDatabaseTransactionForDbContext : AsyncFrame
         writer.FinishBlock();
     }
 
+    /// <summary>
+    ///     GH-6753. The F# form of <see cref="GenerateCode" />, shaped like
+    ///     <see cref="EnrollDbContextInTransaction.GenerateFSharpCode" />: a <c>try ... with</c> that rolls back and
+    ///     rethrows through <c>ExceptionDispatchInfo</c>, because <c>reraise()</c> is illegal inside a computation
+    ///     expression (FS0413)
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.Write("BLOCK:try");
+
+        writer.Write($"BLOCK:if isNull {_dbContext.FSharpUsage}.Database.CurrentTransaction then");
+        writer.Write($"let! _ = {IsolationLevelCode.FSharpBeginTransaction(_dbContext.FSharpUsage, _isolationLevel, _cancellation.FSharpUsage)}");
+        writer.Write("()");
+        writer.FinishBlock();
+
+        if (_idempotencyStyle == IdempotencyStyle.Eager || _idempotencyStyle == IdempotencyStyle.Optimistic)
+        {
+            writer.Write($"do! {_context!.FSharpUsage}.{nameof(MessageContext.AssertEagerIdempotencyAsync)}({_cancellation.FSharpUsage})");
+        }
+
+        Next?.GenerateFSharpCode(method, writer);
+
+        writer.FinishBlock();
+        writer.Write("BLOCK:with ex ->");
+        writer.Write(
+            $"do! {typeof(EfCoreTransactionRollback).FSharpName()}.{nameof(EfCoreTransactionRollback.SafeRollbackAsync)}({_dbContext.FSharpUsage})");
+        writer.Write($"{typeof(System.Runtime.ExceptionServices.ExceptionDispatchInfo).FSharpName()}.Capture(ex).Throw()");
+        writer.FinishBlock();
+    }
+
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
         _context = chain.FindVariable(typeof(MessageContext));
@@ -132,6 +162,16 @@ internal class CommitTenantedDbContextTransaction : AsyncFrame, Wolverine.Persis
         writer.Write(
             $"await {typeof(EfCoreTenantedTransaction).FullNameInCode()}.{nameof(EfCoreTenantedTransaction.CommitAsync)}({_dbContext.Usage}, {_context.Usage}, {_scrapers.Usage}, {_cancellation.Usage}).ConfigureAwait(false);");
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6753. The F# form of <see cref="GenerateCode" /></summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment(
+            "Scrape domain events, mark the inbox row handled and commit the EF Core transaction before writing the response (GH-2917). The outbox flush follows in its own frame (GH-4742)");
+        writer.Write(
+            $"do! {typeof(EfCoreTenantedTransaction).FSharpName()}.{nameof(EfCoreTenantedTransaction.CommitAsync)}({_dbContext.FSharpUsage}, {_context.FSharpUsage}, {_scrapers.FSharpUsage}, {_cancellation.FSharpUsage})");
+        Next?.GenerateFSharpCode(method, writer);
     }
 
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)

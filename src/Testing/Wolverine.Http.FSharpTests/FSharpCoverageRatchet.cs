@@ -37,7 +37,6 @@ public class FSharpCoverageRatchet
         // the issue's summary table rather than from the tally. AsParametersBindingFrame and
         // AssignPropertyFrame, its neighbours there, render F# since GH-6843.
         "FormBindingFrame",
-        "Wolverine.Attributes.AlwaysPublishResponseFrame",
         "Wolverine.Http.CodeGen.FormFileCollectionPropertyFrame",
         "Wolverine.Http.CodeGen.FormFilePropertyFrame",
         "Wolverine.Http.CodeGen.FromFileValue",
@@ -45,22 +44,12 @@ public class FSharpCoverageRatchet
         "Wolverine.Http.CodeGen.ParsedArrayFormValue",
         "Wolverine.Http.CodeGen.ParsedCollectionFormValue",
         "Wolverine.Http.CodeGen.RequestServicesFrame",
-        "Wolverine.Http.CodeGen.ResponseCacheFrame",
         "Wolverine.Http.CodeGen.WriteContentLength",
         "Wolverine.Http.CodeGen.WriteContentType",
         "Wolverine.Http.ContentNegotiation.ContentNegotiationWriteFrame",
-        "Wolverine.Logging.LogStartingActivity",
-        "Wolverine.Middleware.ResultTypeHandlerFrame",
         "Wolverine.Persistence.EventSourcing.ApplyBoundaryEventsFromAsyncEnumerableFrame",
         "Wolverine.Persistence.EventSourcing.ApplyEventsFromAsyncEnumerableFrame",
-        // GH-4805: de-genericized (was `2). The leftover generic subclass is a source-compatibility
-        // shim nothing constructs, and carries [FSharpEmit(Skip)] rather than a second baseline entry.
-        "Wolverine.Persistence.Sagas.EnrollAndFetchSagaStorageFrame",
-        "Wolverine.Persistence.Sagas.LoadSagaOperation",
-        "Wolverine.Persistence.Sagas.SagaOperation",
-        "Wolverine.Persistence.Sagas.ShouldProceedGuardFrame",
         "Wolverine.Runtime.Batching.BatchContextResolutionFrame",
-        "Wolverine.Runtime.Handlers.ResultUnwrapAndCascadeFrame",
         "Wolverine.Shims.MassTransit.ConsumeContextFrame"
     ];
 

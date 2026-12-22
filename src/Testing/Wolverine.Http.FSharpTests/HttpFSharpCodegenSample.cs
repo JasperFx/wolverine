@@ -220,6 +220,14 @@ public static class HttpFSharpCodegenSample
         };
         new ProblemDetailsFromMiddleware().Apply(middlewareChains, httpGraph.Rules, container);
 
+        // GH-6753: [ResponseCache], as the policy MapWolverineEndpoints() registers applies it
+        var responseCacheChains = new[]
+        {
+            HttpChain.ChainFor(typeof(ResponseCacheEndpoints), nameof(ResponseCacheEndpoints.GetOne), httpGraph),
+            HttpChain.ChainFor(typeof(ResponseCacheEndpoints), nameof(ResponseCacheEndpoints.GetTwo), httpGraph)
+        };
+        new HttpChainResponseCacheHeaderPolicy().Apply(responseCacheChains, httpGraph.Rules, container);
+
         var chains = new[]
         {
             helloChain, createChain, getByIdChain, searchChain, getItemsChain,
@@ -228,7 +236,7 @@ public static class HttpFSharpCodegenSample
             routePatternChain
         }.Concat(queryCollectionChains).Concat(strictQueryCollectionChains).Concat(strictScalarChains)
             .Concat(isoDateOnlyChains).Concat(bindingNameChains)
-            .Concat(middlewareChains).ToArray();
+            .Concat(middlewareChains).Concat(responseCacheChains).ToArray();
 
         // TagHttpHandlerFrame.GenerateFSharpCode — applied to all chains via TagHttpHandlerPolicy.
         // DetectTenantIdFrame.GenerateFSharpCode — applied to all chains when at least one

@@ -30,4 +30,11 @@ internal class EventStoreFrame : SyncFrame
         writer.WriteLine($"var {_eventStore.Usage} = {_session!.Usage}.{nameof(IDocumentSession.Events)};");
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>GH-6753. The F# form of <see cref="GenerateCode" /></summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteLine($"let {_eventStore.Usage} = {_session!.FSharpUsage}.Events");
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }

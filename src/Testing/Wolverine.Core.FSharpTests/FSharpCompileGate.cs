@@ -28,6 +28,11 @@ public class FSharpCompileGate
         var generatedFile = FSharpCodegenSample.DefaultGeneratedFilePath();
         File.WriteAllText(generatedFile, code);
 
+        // GH-6753: the lightweight saga storage frames, rendered from a SQLite-backed host into their own file
+        var lightweight = FSharpCodegenSample.GenerateLightweightSagaCode();
+        File.WriteAllText(FSharpCodegenSample.LightweightSagaGeneratedFilePath(), lightweight);
+        _output.WriteLine(lightweight);
+
         File.Exists(generatedFile).ShouldBeTrue();
         _output.WriteLine(code);
 
