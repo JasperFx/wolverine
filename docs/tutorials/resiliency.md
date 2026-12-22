@@ -90,7 +90,7 @@ there. [When Something Is Down](#when-something-is-down) makes the payment queue
 :::
 
 Every list of delays ends the same way. When a message has used up its retries, it's moved to the dead letter queue.
-That's also what happens, after three attempts, to an exception no rule matches.
+That's also what happens, on the first failure, to an exception no rule matches.
 
 ## Proving It
 
