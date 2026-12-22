@@ -37,13 +37,12 @@ public class FSharpCoverageRatchet
         // F# HTTP app in Wolverine.Behavioural.FSharpTests
 
         // GH-6887: the code-first gRPC frames and the service registry render F#; GH-6893 added tenant detection and
-        // [Deduplicated] on a code-first service. These remain: the proto-first wrapper (whose stubs Grpc.Tools writes as
-        // C# only) and the hand-written service's delegation wrapper, whose generated F# type is not written yet
-        "Wolverine.Grpc.DelegateToInnerServiceFrame",
-        "Wolverine.Grpc.ForwardBidiStreamToMessageBusFrame",
-        "Wolverine.Grpc.ForwardClientStreamToMessageBusFrame",
-        "Wolverine.Grpc.ForwardServerStreamToMessageBusFrame",
-        "Wolverine.Grpc.ForwardUnaryToMessageBusFrame"
+        // [Deduplicated] on a code-first service. GH-6895: the proto-first wrapper (the four Forward*ToMessageBusFrame
+        // frames, over stubs a C# project gets from Grpc.Tools) and the hand-written service's delegation wrapper
+        // (DelegateToInnerServiceFrame) render F# too, run by the F# HTTP app in Wolverine.Behavioural.FSharpTests.
+        //
+        // Nothing remains. A frame added from here on renders F#, or says why it can't with
+        // [FSharpEmit(Skip = true, Reason = "...")]
     ];
 
     /// <summary>

@@ -27,4 +27,19 @@ public static class WolverineGrpcStreamAdapters
             yield return reader.Current;
         }
     }
+
+    /// <summary>
+    ///     GH-6895. Writes every item of <paramref name="items"/> to a server-streaming RPC's
+    ///     <see cref="IServerStreamWriter{T}"/>. The proto-first wrapper Wolverine generates as F# calls this where the
+    ///     C# wrapper writes an <c>await foreach</c> loop, since F#'s <c>task { }</c> has no loop over an
+    ///     <see cref="IAsyncEnumerable{T}"/>.
+    /// </summary>
+    public static async Task WriteAllAsync<T>(IAsyncEnumerable<T> items, IServerStreamWriter<T> writer,
+        CancellationToken cancellationToken = default)
+    {
+        await foreach (var item in items.WithCancellation(cancellationToken).ConfigureAwait(false))
+        {
+            await writer.WriteAsync(item, cancellationToken).ConfigureAwait(false);
+        }
+    }
 }

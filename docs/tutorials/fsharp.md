@@ -531,7 +531,8 @@ Wolverine's own CI (the Marten ones against PostgreSQL):
   every message it yields, `[StreamResponse]` endpoints written as NDJSON, a JSON array or Server-Sent Events, and an
   aggregate handler returning its events as an `IAsyncEnumerable<obj>`
 * **Code-first gRPC services**: a `[ServiceContract]` interface written in F#, whose implementation Wolverine generates
-  as F#, with unary, server streaming and client streaming methods and a `Validate` hook returning `Status?`
+  as F#, with unary, server streaming and client streaming methods and a `Validate` hook returning `Status?`. Proto-first
+  and hand-written services work too, see [below](#proto-first-and-hand-written-grpc-services-in-f)
 * **Marten compiled queries** written in F# and returned from an HTTP endpoint, which streams their JSON straight to
   the response (`UseMartenCompiledQueryResultPolicy()`)
 * **`RaiseSideEffects`** overridden in an F# projection to publish messages through Wolverine
@@ -789,6 +790,141 @@ type TallyProjection() =
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineMartenAggregateFSharpSample/SideEffects.fs#L22-L42' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_raise_side_effects' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+### Proto-First and Hand-Written gRPC Services in F# <Badge type="tip" text="7.4" />
+
+`Grpc.Tools` writes the service base classes and messages of a `.proto` file as C# only. So a proto-first service in an
+F# application keeps its `.proto` in a small C# project, and the F# application references that project:
+
+```xml
+<!-- Inventory.Protos.csproj, the only C# in the application -->
+<ItemGroup>
+    <PackageReference Include="Google.Protobuf" />
+    <PackageReference Include="Grpc.Core.Api" />
+    <PackageReference Include="Grpc.Tools" PrivateAssets="all" />
+</ItemGroup>
+
+<ItemGroup>
+    <Protobuf Include="Protos\inventory.proto" GrpcServices="Both" />
+</ItemGroup>
+```
+
+Everything else is F#: the abstract `[<WolverineGrpcService>]` stub over the generated base class, and ordinary
+Wolverine handlers for the proto messages. Wolverine generates the subclass that overrides each RPC and forwards it to
+the message bus, and `codegen write --language fsharp` writes it as F#. All four RPC shapes work: unary, server
+streaming, client streaming and bidirectional streaming:
+
+<!-- snippet: sample_fsharp_proto_first_grpc_service -->
+<a id='snippet-sample_fsharp_proto_first_grpc_service'></a>
+```fs
+/// The proto-first stub: abstract, over the base class Grpc.Tools generated in the C# project. Wolverine generates the
+/// subclass that overrides each RPC and forwards it to the message bus
+[<AbstractClass; WolverineGrpcService>]
+type InventoryGrpcStub() =
+    inherit Inventory.InventoryBase()
+
+/// Unary: IMessageBus.InvokeAsync<StockReply>. The reply carries the tenant detected from the call's metadata
+type CheckStockHandler =
+    static member Handle(request: StockRequest, envelope: Envelope) : StockReply =
+        StockReply(Sku = request.Sku, OnHand = 7, Tenant = (if isNull envelope.TenantId then "none" else envelope.TenantId))
+
+/// Server streaming: IMessageBus.StreamAsync<StockReply>, written to the response stream
+type WatchStockHandler =
+    static member Handle(request: WatchRequest) : IAsyncEnumerable<StockReply> =
+        AsyncEnumerable.ToAsyncEnumerable(seq { for i in 1 .. request.Count -> StockReply(Sku = request.Sku, OnHand = i) })
+
+/// Client streaming: the request stream as an IAsyncEnumerable<ItemRequest>, IMessageBus.StreamAsync<ItemRequest, CountReply>
+type CountItemsHandler =
+    static member Handle(requests: IAsyncEnumerable<ItemRequest>, cancellation: CancellationToken) : Task<CountReply> =
+        task {
+            let! all = AsyncEnumerable.ToListAsync(requests, cancellation)
+            return CountReply(Count = all.Count, Skus = (all |> Seq.map (fun x -> x.Sku) |> String.concat ","))
+        }
+
+/// Bidirectional streaming: each request in turn through IMessageBus.StreamAsync<StockReply>
+type ExchangeHandler =
+    static member Handle(request: ExchangeRequest) : IAsyncEnumerable<StockReply> =
+        AsyncEnumerable.ToAsyncEnumerable(
+            seq {
+                StockReply(Sku = $"{request.Sku}-in", OnHand = 1)
+                StockReply(Sku = $"{request.Sku}-out", OnHand = 0)
+            })
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.Behavioural.FSharpHttpApp/ProtoFirstGrpc.fs#L22-L55' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_proto_first_grpc_service' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+A hand-written service is an F# class implementing a `[ServiceContract]` interface that does not carry
+`[WolverineGrpcService]`, named `...GrpcService` or attributed itself. Wolverine generates a wrapper, as F#, that runs
+the class's `Validate` hook and the tenant detection, then delegates each call to the class, resolved from the request's
+services:
+
+<!-- snippet: sample_fsharp_hand_written_grpc_service -->
+<a id='snippet-sample_fsharp_hand_written_grpc_service'></a>
+```fs
+[<CLIMutable; ProtoContract>]
+type QuoteRequest = { [<ProtoMember(1)>] Item: string }
+
+[<CLIMutable; ProtoContract>]
+type QuoteManyRequest =
+    { [<ProtoMember(1)>] Item: string
+      [<ProtoMember(2)>] Count: int }
+
+[<CLIMutable; ProtoContract>]
+type QuoteReply =
+    { [<ProtoMember(1)>] Item: string
+      [<ProtoMember(2)>] Price: int
+      [<ProtoMember(3)>] Tenant: string }
+
+[<CLIMutable; ProtoContract>]
+type OrderRequest = { [<ProtoMember(1)>] Item: string }
+
+[<CLIMutable; ProtoContract>]
+type OrderReply = { [<ProtoMember(1)>] Item: string }
+
+/// A [ServiceContract] with no [WolverineGrpcService] of its own: the class below implements it by hand
+[<ServiceContract>]
+type IPricingService =
+    abstract Quote: request: QuoteRequest * context: CallContext -> Task<QuoteReply>
+
+    abstract QuoteMany: request: QuoteManyRequest * context: CallContext -> IAsyncEnumerable<QuoteReply>
+
+    /// A second call with the same idempotency-key is refused with AlreadyExists
+    [<Deduplicated>]
+    abstract Order: request: OrderRequest * context: CallContext -> Task<OrderReply>
+
+/// The hand-written service. Wolverine generates a wrapper that implements the same contract, runs the Validate hook
+/// and the tenant detection, and delegates each call to this class, resolved from the request's services
+type PricingGrpcService(messageContext: IMessageContext) =
+    /// Refuses a Quote before the service runs; a null Status? lets it through
+    static member Validate(request: QuoteRequest) : Nullable<Status> =
+        if String.IsNullOrWhiteSpace request.Item then
+            Nullable(Status(StatusCode.InvalidArgument, "An item is required"))
+        else
+            Nullable()
+
+    interface IPricingService with
+        member _.Quote(request, _context) =
+            let tenant = if isNull messageContext.TenantId then "none" else messageContext.TenantId
+            Task.FromResult { Item = request.Item; Price = 42; Tenant = tenant }
+
+        member _.QuoteMany(request, _context) =
+            AsyncEnumerable.ToAsyncEnumerable(
+                seq { for i in 1 .. request.Count -> { Item = request.Item; Price = i; Tenant = "" } })
+
+        member _.Order(request, _context) =
+            HttpSink.record $"ordered {request.Item}"
+            Task.FromResult { OrderReply.Item = request.Item }
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.Behavioural.FSharpHttpApp/ProtoFirstGrpc.fs#L67-L121' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_hand_written_grpc_service' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+Tenant detection and `[<Deduplicated>]` work on both, as they do on a code-first service: on a proto-first service
+`[<Deduplicated>]` goes on the stub, and on a hand-written one on the contract's method. Wolverine's own CI runs both
+services on their pre-generated F# under `TypeLoadMode.Static`, through a gRPC client.
+
+An F# class implements an interface explicitly, so the generated wrapper calls a hand-written service through its
+contract. Before 7.4 the C# wrapper called the method on the class itself, which failed to compile against an F#
+service class, or a C# one that implements its contract explicitly.
+
 ### EF Core on Pre-Generated F#, and the Rest of the Frames <Badge type="tip" text="7.4" />
 
 Wolverine 7.4 renders these as F# too, each one exercised by an F# sample or test in Wolverine's own CI:
@@ -1015,7 +1151,8 @@ type RenameMemoryNoteHandler =
 <!-- endSnippet -->
 
 * **Redis, Amazon S3 and Azure Blob Storage document persistence**: `[Entity]` loads, storage actions and (on Redis)
-  sagas. Wolverine's CI compiles their generated F# but does not run it, since that needs Redis, LocalStack and Azurite
+  sagas. Wolverine's CI runs them on their pre-generated F# under `TypeLoadMode.Static`, against Redis, LocalStack and
+  Azurite
 * **Tenant detection and `[Deduplicated]` on a code-first gRPC service** written in F#: the tenant detected from the
   call's metadata is set on the bus, and a repeated idempotency key is refused with `AlreadyExists`
 
@@ -1078,16 +1215,12 @@ These still have no F# code generation, so an F# application can't use them on p
 
 * **C# `union` response types**: an F# discriminated union is not a C# union, so there is nothing for an F# handler to
   return. Not tried in F#
-* **Proto-first and hand-written gRPC services** <Badge type="tip" text="7.4" />. `Grpc.Tools` writes the service
-  base class and messages from a `.proto` file as C# only, so a proto-first service needs a C# project for its stubs,
-  and the wrapper Wolverine generates around a stub (the `Forward...ToMessageBusFrame` frames) has no F# rendering. A
-  hand-written service class is wrapped by a generated delegation class (`DelegateToInnerServiceFrame`) that has no F#
-  rendering yet either. Write the service code-first in F# instead (above): its contract is an F# interface, its
-  methods are Wolverine handlers, and tenant detection and `[Deduplicated]` work there
-* **Not exercised from F# at runtime** <Badge type="tip" text="7.4" />: the Redis, Amazon S3 and Azure Blob Storage
-  frames render F# that compiles, but Wolverine's CI does not run it against those services
+* **A `.proto` file** <Badge type="tip" text="7.4" />. `Grpc.Tools` writes C# only, so its stubs live in a C# project
+  the F# application references. Everything Wolverine generates around them is F# (see
+  [proto-first gRPC services in F#](#proto-first-and-hand-written-grpc-services-in-f))
 
-`wolverine-diagnostics fsharp-coverage` lists every frame that still has no F# rendering under "Remaining".
+As of 7.4, every frame in Wolverine's packages renders F# or says why it can't. `wolverine-diagnostics fsharp-coverage`
+lists any frame without an F# rendering under "Remaining", including those of your own extensions.
 
 ## F# Gotchas, Summarized
 

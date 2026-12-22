@@ -378,11 +378,32 @@ routes correctly regardless of which contract style produced the service.
 A code-first contract works from F# too: a `[<ServiceContract; WolverineGrpcService>]` interface with `abstract`
 members, `[<CLIMutable; ProtoContract>]` records for its messages, and ordinary F# handlers behind it. The implementation
 Wolverine generates is written as F# by `codegen write --language fsharp`, so the service runs on pre-generated code
-under `TypeLoadMode.Static`. Tenant detection and `[<Deduplicated>]` on its methods work too (7.4). Proto-first
-stubs come out of `Grpc.Tools` as C# only, and neither the proto-first wrapper nor a hand-written service's
-delegation wrapper is generated as F# yet. See
+under `TypeLoadMode.Static`. Tenant detection and `[<Deduplicated>]` on its methods work too (7.4). See
 [Streams, gRPC, Compiled Queries and Projection Side Effects in F#](/tutorials/fsharp#streams-grpc-compiled-queries-and-projection-side-effects-in-f)
 for the sample.
+
+## Proto-first and hand-written services in F# <Badge type="tip" text="7.4" />
+
+Proto-first stubs come out of `Grpc.Tools` as C# only, so an F# application keeps its `.proto` file in a small C#
+project and references it. The abstract `[<WolverineGrpcService>]` stub over the generated base class, and the handlers
+behind it, are F#, and so is the wrapper Wolverine generates around the stub: `codegen write --language fsharp` writes
+it as an F# class that inherits the stub and overrides each RPC, for unary, server streaming, client streaming and
+bidirectional streaming methods.
+
+A hand-written service class written in F# works the same way: the delegation wrapper Wolverine generates is F#, and it
+calls the class through its `[ServiceContract]` interface, since an F# class implements an interface explicitly.
+
+F#'s `task { }` has no loop over an `IAsyncEnumerable<T>`, so the F# wrapper writes a server-streaming or
+bidirectional response stream through `WolverineGrpcStreamAdapters.WriteAllAsync()`, which you can call from your own
+F# service code too:
+
+```fsharp
+do! WolverineGrpcStreamAdapters.WriteAllAsync(bus.StreamAsync<StockReply>(request, context.CancellationToken),
+                                              responseStream, context.CancellationToken)
+```
+
+See [Proto-First and Hand-Written gRPC Services in F#](/tutorials/fsharp#proto-first-and-hand-written-grpc-services-in-f)
+for the project layout and the sample.
 
 ## Wiring recap
 

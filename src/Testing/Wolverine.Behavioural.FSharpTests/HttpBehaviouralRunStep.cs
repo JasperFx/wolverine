@@ -630,6 +630,152 @@ public class HttpBehaviouralRunStep
         HttpSink.all().ShouldBe(["reserved 12A"]);
     }
 
+    // GH-6895: a proto-first gRPC service in an F# app. Its stubs come from a C# project (Grpc.Tools writes C# only),
+    // the [<WolverineGrpcService>] stub and the handlers are F#, and under Static the wrapper Wolverine generates around
+    // the stub is F# too: every RPC shape, through the client Grpc.Tools generated, with the tenant detected from metadata
+    [Theory]
+    [InlineData(TypeLoadMode.Static)]
+    [InlineData(TypeLoadMode.Dynamic)]
+    public async Task proto_first_grpc_service_in_fsharp(TypeLoadMode mode)
+    {
+        await using var host = await hostFor(mode);
+        using var channel = GrpcChannel.ForAddress("http://localhost",
+            new GrpcChannelOptions { HttpHandler = host.Server.CreateHandler() });
+        var client = new WolverineBehaviouralFSharpGrpcProtos.Inventory.InventoryClient(channel);
+        var cancellation = TestContext.Current.CancellationToken;
+
+        // Unary
+        var stock = await client.CheckStockAsync(new WolverineBehaviouralFSharpGrpcProtos.StockRequest { Sku = "A1" },
+            new Metadata { { "x-tenant", "blue" } }, cancellationToken: cancellation);
+        stock.Sku.ShouldBe("A1");
+        stock.OnHand.ShouldBe(7);
+        stock.Tenant.ShouldBe("blue");
+
+        var untenanted = await client.CheckStockAsync(new WolverineBehaviouralFSharpGrpcProtos.StockRequest { Sku = "A1" },
+            cancellationToken: cancellation);
+        untenanted.Tenant.ShouldBe("none");
+
+        // Server streaming
+        using (var watch = client.WatchStock(new WolverineBehaviouralFSharpGrpcProtos.WatchRequest { Sku = "B2", Count = 3 },
+                   cancellationToken: cancellation))
+        {
+            var watched = new List<int>();
+            while (await watch.ResponseStream.MoveNext(cancellation))
+            {
+                watched.Add(watch.ResponseStream.Current.OnHand);
+            }
+
+            watched.ShouldBe([1, 2, 3]);
+        }
+
+        // Client streaming
+        using (var count = client.CountItems(cancellationToken: cancellation))
+        {
+            await count.RequestStream.WriteAsync(new WolverineBehaviouralFSharpGrpcProtos.ItemRequest { Sku = "x" }, cancellation);
+            await count.RequestStream.WriteAsync(new WolverineBehaviouralFSharpGrpcProtos.ItemRequest { Sku = "y" }, cancellation);
+            await count.RequestStream.CompleteAsync();
+
+            var counted = await count;
+            counted.Count.ShouldBe(2);
+            counted.Skus.ShouldBe("x,y");
+        }
+
+        // Bidirectional streaming
+        using (var exchange = client.Exchange(cancellationToken: cancellation))
+        {
+            await exchange.RequestStream.WriteAsync(new WolverineBehaviouralFSharpGrpcProtos.ExchangeRequest { Sku = "p" }, cancellation);
+            await exchange.RequestStream.WriteAsync(new WolverineBehaviouralFSharpGrpcProtos.ExchangeRequest { Sku = "q" }, cancellation);
+            await exchange.RequestStream.CompleteAsync();
+
+            var exchanged = new List<string>();
+            while (await exchange.ResponseStream.MoveNext(cancellation))
+            {
+                exchanged.Add(exchange.ResponseStream.Current.Sku);
+            }
+
+            exchanged.ShouldBe(["p-in", "p-out", "q-in", "q-out"]);
+        }
+    }
+
+    // GH-6895: [<Deduplicated>] on an F# proto-first stub: the idempotency-key metadata is claimed, a repeat is refused
+    // with AlreadyExists and a missing key with InvalidArgument
+    [Theory]
+    [InlineData(TypeLoadMode.Static)]
+    [InlineData(TypeLoadMode.Dynamic)]
+    public async Task deduplicated_proto_first_grpc_call_in_fsharp(TypeLoadMode mode)
+    {
+        await using var host = await hostFor(mode);
+        using var channel = GrpcChannel.ForAddress("http://localhost",
+            new GrpcChannelOptions { HttpHandler = host.Server.CreateHandler() });
+        var client = new WolverineBehaviouralFSharpGrpcProtos.Ledger.LedgerClient(channel);
+        var cancellation = TestContext.Current.CancellationToken;
+
+        var key = Guid.NewGuid().ToString();
+        HttpSink.reset();
+
+        var posted = await client.PostAsync(new WolverineBehaviouralFSharpGrpcProtos.PostRequest { Entry = "e1" },
+            new Metadata { { "idempotency-key", key } }, cancellationToken: cancellation);
+        posted.Entry.ShouldBe("e1");
+
+        var repeat = await Should.ThrowAsync<RpcException>(() => client.PostAsync(
+            new WolverineBehaviouralFSharpGrpcProtos.PostRequest { Entry = "e1" },
+            new Metadata { { "idempotency-key", key } }, cancellationToken: cancellation).ResponseAsync);
+        repeat.StatusCode.ShouldBe(StatusCode.AlreadyExists);
+
+        var missing = await Should.ThrowAsync<RpcException>(() => client.PostAsync(
+            new WolverineBehaviouralFSharpGrpcProtos.PostRequest { Entry = "e2" }, cancellationToken: cancellation).ResponseAsync);
+        missing.StatusCode.ShouldBe(StatusCode.InvalidArgument);
+
+        HttpSink.all().ShouldBe(["posted e1"]);
+    }
+
+    // GH-6895: a hand-written gRPC service written in F#, an F# class implementing its [ServiceContract] explicitly.
+    // Under Static the delegation wrapper is F#: its Validate hook refuses a call, the tenant detected from metadata
+    // reaches the service's IMessageContext, a server-streaming call is delegated, and [<Deduplicated>] holds
+    [Theory]
+    [InlineData(TypeLoadMode.Static)]
+    [InlineData(TypeLoadMode.Dynamic)]
+    public async Task hand_written_grpc_service_in_fsharp(TypeLoadMode mode)
+    {
+        await using var host = await hostFor(mode);
+        using var channel = GrpcChannel.ForAddress("http://localhost",
+            new GrpcChannelOptions { HttpHandler = host.Server.CreateHandler() });
+        var client = channel.CreateGrpcService<IPricingService>();
+        var cancellation = TestContext.Current.CancellationToken;
+
+        var quote = await client.Quote(new QuoteRequest("lamp"),
+            new CallContext(new CallOptions(new Metadata { { "x-tenant", "green" } }, cancellationToken: cancellation)));
+        quote.ShouldBe(new QuoteReply("lamp", 42, "green"));
+
+        var refused = await Should.ThrowAsync<RpcException>(() =>
+            client.Quote(new QuoteRequest(""), new CallContext(new CallOptions(cancellationToken: cancellation))));
+        refused.StatusCode.ShouldBe(StatusCode.InvalidArgument);
+        refused.Status.Detail.ShouldBe("An item is required");
+
+        var prices = new List<int>();
+        await foreach (var reply in client.QuoteMany(new QuoteManyRequest("lamp", 3),
+                           new CallContext(new CallOptions(cancellationToken: cancellation))))
+        {
+            prices.Add(reply.Price);
+        }
+
+        prices.ShouldBe([1, 2, 3]);
+
+        CallContext withKey(string key) =>
+            new(new CallOptions(new Metadata { { "idempotency-key", key } }, cancellationToken: cancellation));
+
+        var key = Guid.NewGuid().ToString();
+        HttpSink.reset();
+
+        var order = await client.Order(new OrderRequest("lamp"), withKey(key));
+        order.Item.ShouldBe("lamp");
+
+        var repeat = await Should.ThrowAsync<RpcException>(() => client.Order(new OrderRequest("lamp"), withKey(key)));
+        repeat.StatusCode.ShouldBe(StatusCode.AlreadyExists);
+
+        HttpSink.all().ShouldBe(["ordered lamp"]);
+    }
+
     /// <summary>
     ///     Generation gate: regenerate the app's Internal/Generated F# exactly as <c>codegen write --language fsharp</c>
     ///     does, then <c>dotnet build</c> the app, so the committed code cannot drift from what the frames emit.

@@ -9,11 +9,11 @@ open Wolverine.Grpc
 type GeneratedGrpcServiceRegistry() =
     inherit Wolverine.Grpc.GrpcServiceRegistry()
     override this.ProtoFirstStubTypes() : System.Type[] =
-        System.Array.Empty<System.Type>()
+        [| typeof<WolverineBehaviouralFSharpHttpApp.InventoryGrpcStub>; typeof<WolverineBehaviouralFSharpHttpApp.LedgerGrpcStub> |]
     override this.CodeFirstContractTypes() : System.Type[] =
         [| typeof<WolverineBehaviouralFSharpHttpApp.IGreeterService> |]
     override this.HandWrittenServiceTypes() : System.Type[] =
-        System.Array.Empty<System.Type>()
+        [| typeof<WolverineBehaviouralFSharpHttpApp.PricingGrpcService> |]
     override this.DirectMappedServiceTypes() : System.Type[] =
         System.Array.Empty<System.Type>()
 

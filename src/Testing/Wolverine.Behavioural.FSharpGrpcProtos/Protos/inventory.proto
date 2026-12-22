@@ -1,0 +1,55 @@
+syntax = "proto3";
+
+option csharp_namespace = "WolverineBehaviouralFSharpGrpcProtos";
+
+package fsharpinventory;
+
+// GH-6895. Proto-first services for an F# application: Grpc.Tools writes their base classes and messages as C# in this
+// project, and the F# app declares the Wolverine stubs over them. Covers every RPC shape.
+service Inventory {
+    rpc CheckStock (StockRequest) returns (StockReply);
+    rpc WatchStock (WatchRequest) returns (stream StockReply);
+    rpc CountItems (stream ItemRequest) returns (CountReply);
+    rpc Exchange (stream ExchangeRequest) returns (stream StockReply);
+}
+
+// A proto-first service whose stub carries [Deduplicated]
+service Ledger {
+    rpc Post (PostRequest) returns (PostReply);
+}
+
+message StockRequest {
+    string sku = 1;
+}
+
+message StockReply {
+    string sku = 1;
+    int32 on_hand = 2;
+    string tenant = 3;
+}
+
+message WatchRequest {
+    string sku = 1;
+    int32 count = 2;
+}
+
+message ItemRequest {
+    string sku = 1;
+}
+
+message CountReply {
+    int32 count = 1;
+    string skus = 2;
+}
+
+message ExchangeRequest {
+    string sku = 1;
+}
+
+message PostRequest {
+    string entry = 1;
+}
+
+message PostReply {
+    string entry = 1;
+}
