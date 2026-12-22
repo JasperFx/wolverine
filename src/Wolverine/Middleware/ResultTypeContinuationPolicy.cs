@@ -170,4 +170,16 @@ internal class ResultTypeHandlerFrame : SyncFrame, IMiddlewareStopFrame
 
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>
+    ///     GH-6753. The F# form of <see cref="GenerateCode" />. F# has no early <c>return</c>, so the rest of the
+    ///     chain renders inside the <c>else</c> branch
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment("GH-2221: stop if the middleware Result registered via UseResultType<>() reports failure");
+        var condition =
+            $"{typeof(ResultTypeContinuationPolicy).FSharpName()}.{nameof(ResultTypeContinuationPolicy.ShouldStop)}({_registry!.FSharpUsage}, {_logger!.FSharpUsage}, {_variable.FSharpUsage})";
+        FSharpEmitHelpers.WriteAbortGuard(writer, method, condition, Next);
+    }
 }

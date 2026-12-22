@@ -6,6 +6,7 @@ open Microsoft.Extensions.Logging
 open System
 open System.Threading
 open System.Threading.Tasks
+open Wolverine.Configuration
 open Wolverine.Persistence.Sagas
 open Wolverine.Runtime
 open Wolverine.Runtime.Handlers
@@ -70,6 +71,64 @@ type AddToTallyHandler652916779(timeProvider: System.TimeProvider, inMemorySagaP
                     (tallySaga :> Wolverine.Saga).LastModified <- _timeProvider.GetUtcNow()
                     _inMemorySagaPersistor.Store<Wolverine.Core.FSharpContracts.TallySaga>(tallySaga)
                 // No unit of work
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type AskForAnswerHandler1437557791() =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, _cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            // The actual message body
+            let askForAnswer = context.Envelope.Message :?> Wolverine.Core.FSharpContracts.AskForAnswer
+
+            Wolverine.Runtime.WolverineTracing.ApplyExecutionDiagnosticTags(System.Diagnostics.Activity.Current, context.Envelope)
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "Wolverine.Core.FSharpContracts.AskForAnswerHandler") |> ignore
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "Wolverine.Core.FSharpContracts.AskForAnswerHandler") |> ignore
+            // Always publish the response as a message due to the [AlwaysPublishResponse] usage
+            context.Envelope.DoNotCascadeResponse <- false
+            context.Envelope.AlwaysPublishResponse <- true
+            let askForAnswerHandler = Wolverine.Core.FSharpContracts.AskForAnswerHandler()
+            
+            // The actual message execution
+            let outgoing1 = askForAnswerHandler.Handle(askForAnswer)
+
+            
+            // Outgoing, cascaded message
+            do! context.EnqueueCascadingAsync(outgoing1)
+
+            this.RecordCauseAndEffect(context, context.Runtime.Observer, "Wolverine.Core.FSharpContracts.AskForAnswerHandler")
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type CheckedOperationHandler1359943925(loggerForMessage: Microsoft.Extensions.Logging.ILogger<Wolverine.Core.FSharpContracts.CheckedOperation>, resultTypeRegistry: Wolverine.Configuration.ResultTypeRegistry) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _loggerForMessage = loggerForMessage
+    let _resultTypeRegistry = resultTypeRegistry
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, _cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            // The actual message body
+            let checkedOperation = context.Envelope.Message :?> Wolverine.Core.FSharpContracts.CheckedOperation
+
+            Wolverine.Runtime.WolverineTracing.ApplyExecutionDiagnosticTags(System.Diagnostics.Activity.Current, context.Envelope)
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "Wolverine.Core.FSharpContracts.CheckedOperationHandler") |> ignore
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "Wolverine.Core.FSharpContracts.CheckedOperationHandler") |> ignore
+            let checkedOperationHandler = Wolverine.Core.FSharpContracts.CheckedOperationHandler()
+            let operationResult = checkedOperationHandler.Before(checkedOperation)
+            // GH-2221: stop if the middleware Result registered via UseResultType<>() reports failure
+            if Wolverine.Middleware.ResultTypeContinuationPolicy.ShouldStop(_resultTypeRegistry, (_loggerForMessage :> Microsoft.Extensions.Logging.ILogger), operationResult) then
+                ()
+            else
+                
+                // The actual message execution
+                let outgoing1 = checkedOperationHandler.Handle(checkedOperation)
+
+                // GH-2221: unwrap a Result<T>-style return; on failure logs + skips the cascade
+                do! Wolverine.Runtime.Handlers.ResultUnwrapper.UnwrapAndCascadeAsync(_resultTypeRegistry, (_loggerForMessage :> Microsoft.Extensions.Logging.ILogger), context, outgoing1)
+
+                this.RecordCauseAndEffect(context, context.Runtime.Observer, "Wolverine.Core.FSharpContracts.CheckedOperationHandler")
         }
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
@@ -304,7 +363,7 @@ type IncrementGenericCountHandler1330455382(timeProvider: System.TimeProvider, i
             context.SetSagaId(sagaId)
             if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
                 (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.id", sagaId.ToString()) |> ignore
-                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.type", "Wolverine.Core.FSharpContracts.GenericCountingSaga\u00601[[Wolverine.Core.FSharpContracts.StartGenericCount, Wolverine.Core.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null]]") |> ignore
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.type", "Wolverine.Core.FSharpContracts.GenericCountingSaga\u00601[[Wolverine.Core.FSharpContracts.StartGenericCount, Wolverine.Core.FSharpContracts, Version=7.3.0.0, Culture=neutral, PublicKeyToken=null]]") |> ignore
             
             // The actual message execution
             genericCountingSagaOfStartGenericCount.Handle(incrementGenericCount)
@@ -411,7 +470,7 @@ type StartGenericCountHandler2015267369(timeProvider: System.TimeProvider, inMem
         context.SetSagaId(startGenericCount.Id)
         if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
             (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.id", startGenericCount.Id.ToString()) |> ignore
-            (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.type", "Wolverine.Core.FSharpContracts.GenericCountingSaga\u00601[[Wolverine.Core.FSharpContracts.StartGenericCount, Wolverine.Core.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null]]") |> ignore
+            (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.type", "Wolverine.Core.FSharpContracts.GenericCountingSaga\u00601[[Wolverine.Core.FSharpContracts.StartGenericCount, Wolverine.Core.FSharpContracts, Version=7.3.0.0, Culture=neutral, PublicKeyToken=null]]") |> ignore
         if not (outgoing1.IsCompleted()) then
             (outgoing1 :> Wolverine.Saga).LastModified <- _timeProvider.GetUtcNow()
             _inMemorySagaPersistor.Store<Wolverine.Core.FSharpContracts.GenericCountingSaga<Wolverine.Core.FSharpContracts.StartGenericCount>>(outgoing1)
@@ -503,5 +562,31 @@ type TickHandler1778389912() =
             this.RecordCauseAndEffect(context, context.Runtime.Observer, "Wolverine.Core.FSharpContracts.TickHandler")
         finally
             tickMiddleware.Finally()
+        System.Threading.Tasks.Task.CompletedTask
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type VerboseCommandHandler1566883294(loggerForMessage: Microsoft.Extensions.Logging.ILogger<Wolverine.Core.FSharpContracts.VerboseCommand>) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _loggerForMessage = loggerForMessage
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, _cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        // The actual message body
+        let verboseCommand = context.Envelope.Message :?> Wolverine.Core.FSharpContracts.VerboseCommand
+
+        Wolverine.Runtime.WolverineTracing.ApplyExecutionDiagnosticTags(System.Diagnostics.Activity.Current, context.Envelope)
+        // Application-specific Open Telemetry auditing
+        if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+            (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("name", verboseCommand.Name) |> ignore
+        // Application specific auditing
+        Microsoft.Extensions.Logging.LoggerExtensions.Log((_loggerForMessage :> Microsoft.Extensions.Logging.ILogger), Microsoft.Extensions.Logging.LogLevel.Information, "Starting to process Wolverine.Core.FSharpContracts.VerboseCommand ({Id}) with Name: {Name}", [| box context.Envelope.Id; box verboseCommand.Name |])
+        if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+            (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "Wolverine.Core.FSharpContracts.VerboseCommandHandler") |> ignore
+            (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "Wolverine.Core.FSharpContracts.VerboseCommandHandler") |> ignore
+        let verboseCommandHandler = Wolverine.Core.FSharpContracts.VerboseCommandHandler()
+        
+        // The actual message execution
+        verboseCommandHandler.Handle(verboseCommand)
+
+        this.RecordCauseAndEffect(context, context.Runtime.Observer, "Wolverine.Core.FSharpContracts.VerboseCommandHandler")
         System.Threading.Tasks.Task.CompletedTask
 

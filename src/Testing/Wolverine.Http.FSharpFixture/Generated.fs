@@ -1629,8 +1629,51 @@ type POST_fsharp_status(wolverineHttpOptions: Wolverine.Http.WolverineHttpOption
         }
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type GET_fsharp_cache_one(wolverineHttpOptions: Wolverine.Http.WolverineHttpOptions) =
+    inherit Wolverine.Http.HttpHandler(wolverineHttpOptions)
+    let _wolverineHttpOptions = wolverineHttpOptions
+
+    override this.Handle(httpContext: Microsoft.AspNetCore.Http.HttpContext) : System.Threading.Tasks.Task =
+        task {
+            if not (isNull (Wolverine.Http.HttpHandler.RequestActivity(httpContext))) then (Wolverine.Http.HttpHandler.RequestActivity(httpContext)).SetTag("handler.type", "Wolverine.Http.FSharpContracts.ResponseCacheEndpoints").SetTag("http.route", "/fsharp/cache/one").SetTag("http.request.method", "GET") |> ignore
+
+            // Tenant Id detection
+            // 1. Tenant Id is request header 'x-tenant-id'
+            let! tenantId = this.TryDetectTenantId(httpContext)
+            
+            // The actual HTTP request handler execution
+            let result_of_GetOne = Wolverine.Http.FSharpContracts.ResponseCacheEndpoints.GetOne()
+
+            // Write caching headers from a [ResponseCache] usage
+            this.WriteCacheControls(httpContext, 3, false)
+            httpContext.Response.Headers["vary"] <- Microsoft.Extensions.Primitives.StringValues("accept-encoding")
+            do! Wolverine.Http.HttpHandler.WriteString(httpContext, result_of_GetOne, 404)
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type GET_fsharp_cache_two(wolverineHttpOptions: Wolverine.Http.WolverineHttpOptions) =
+    inherit Wolverine.Http.HttpHandler(wolverineHttpOptions)
+    let _wolverineHttpOptions = wolverineHttpOptions
+
+    override this.Handle(httpContext: Microsoft.AspNetCore.Http.HttpContext) : System.Threading.Tasks.Task =
+        task {
+            if not (isNull (Wolverine.Http.HttpHandler.RequestActivity(httpContext))) then (Wolverine.Http.HttpHandler.RequestActivity(httpContext)).SetTag("handler.type", "Wolverine.Http.FSharpContracts.ResponseCacheEndpoints").SetTag("http.route", "/fsharp/cache/two").SetTag("http.request.method", "GET") |> ignore
+
+            // Tenant Id detection
+            // 1. Tenant Id is request header 'x-tenant-id'
+            let! tenantId = this.TryDetectTenantId(httpContext)
+            
+            // The actual HTTP request handler execution
+            let result_of_GetTwo = Wolverine.Http.FSharpContracts.ResponseCacheEndpoints.GetTwo()
+
+            // Write caching headers from a [ResponseCache] usage
+            this.WriteCacheControls(httpContext, 10, true)
+            do! Wolverine.Http.HttpHandler.WriteString(httpContext, result_of_GetTwo, 404)
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
 type GeneratedHttpEndpointRegistry() =
     inherit Wolverine.Http.HttpEndpointRegistry()
     override this.EndpointTypes() : System.Type[] =
-        [| "Wolverine.Http.FSharpContracts.AuthedEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.BindingNameEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.IResultMiddlewareEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.IsoDateOnlyEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.ProblemDetailsEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.QueryCollectionEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.RequirementResultEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.RoutePatternEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.SimpleValidationEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.StatusCodeEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.StrictQueryCollectionEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.StrictScalarEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.ThingEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null" |] |> Array.choose (fun n -> System.Type.GetType(n) |> Option.ofObj)
+        [| "Wolverine.Http.FSharpContracts.AuthedEndpoints, Wolverine.Http.FSharpContracts, Version=7.3.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.BindingNameEndpoints, Wolverine.Http.FSharpContracts, Version=7.3.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.IResultMiddlewareEndpoints, Wolverine.Http.FSharpContracts, Version=7.3.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.IsoDateOnlyEndpoints, Wolverine.Http.FSharpContracts, Version=7.3.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.ProblemDetailsEndpoints, Wolverine.Http.FSharpContracts, Version=7.3.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.QueryCollectionEndpoints, Wolverine.Http.FSharpContracts, Version=7.3.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.RequirementResultEndpoints, Wolverine.Http.FSharpContracts, Version=7.3.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.RoutePatternEndpoints, Wolverine.Http.FSharpContracts, Version=7.3.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.SimpleValidationEndpoints, Wolverine.Http.FSharpContracts, Version=7.3.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.StatusCodeEndpoints, Wolverine.Http.FSharpContracts, Version=7.3.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.StrictQueryCollectionEndpoints, Wolverine.Http.FSharpContracts, Version=7.3.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.StrictScalarEndpoints, Wolverine.Http.FSharpContracts, Version=7.3.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.ThingEndpoints, Wolverine.Http.FSharpContracts, Version=7.3.0.0, Culture=neutral, PublicKeyToken=null" |] |> Array.choose (fun n -> System.Type.GetType(n) |> Option.ofObj)
 

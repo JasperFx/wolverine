@@ -147,4 +147,15 @@ internal sealed class ResultUnwrapAndCascadeFrame : AsyncFrame
 
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>GH-6753. The F# form of <see cref="GenerateCode" /></summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment("GH-2221: unwrap a Result<T>-style return; on failure logs + skips the cascade");
+        writer.Write(
+            $"do! {typeof(ResultUnwrapper).FSharpName()}.{nameof(ResultUnwrapper.UnwrapAndCascadeAsync)}({_registry!.FSharpUsage}, {_logger!.FSharpUsage}, {_context!.FSharpUsage}, {_result.FSharpUsage})");
+        writer.BlankLine();
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }

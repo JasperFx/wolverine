@@ -120,6 +120,44 @@ public class EnrollAndFetchSagaStorageFrame : AsyncFrame, ISagaStorageFrame, IAo
 
         writer.Write($"await {Variable.Usage}.{nameof(ISagaStorage<int, Saga>.SaveChangesAsync)}({_cancellation.Usage});");
     }
+
+    /// <summary>
+    ///     GH-6753. The F# form of <see cref="GenerateCode" />. <c>use!</c> disposes the storage (an
+    ///     <c>IAsyncDisposable</c>) where C# writes <c>await using</c>, and the store's schema factory is an F#
+    ///     lambda that upcasts to the schema interface the factory delegate returns
+    /// </summary>
+    [UnconditionalSuppressMessage("AOT", "IL3050",
+        Justification = "GH-4805. Closes SagaSupport<,> and ISagaStorage<> only to RENDER THEIR NAMES as source text; nothing is instantiated from the Type. Code generation never runs in a native image.")]
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        var idTypeName = _idType.FSharpName();
+        var sagaTypeName = _sagaType.FSharpName();
+
+        if (_codegen != null)
+        {
+            writer.Write(
+                $"use! {Variable.Usage} = {fsharpTypeNameFor(_codegen.HelperType)}.{nameof(SagaSupport<int, Saga>.EnrollAndFetchSagaStorage)}<{idTypeName}, {sagaTypeName}>({_context.FSharpUsage}, (fun definition settings -> {fsharpTypeNameFor(_codegen.SchemaType)}(definition, settings) :> _))");
+        }
+        else
+        {
+            var sagaSupport = typeof(SagaSupport<,>).MakeGenericType(_idType, _sagaType);
+            writer.Write(
+                $"use! {Variable.Usage} = {sagaSupport.FSharpName()}.{nameof(SagaSupport<int, Saga>.EnrollAndFetchSagaStorage)}({_context.FSharpUsage})");
+        }
+
+        writer.Write($"let {SimpleVariable.Usage} = {Variable.Usage} :> {SimpleVariable.VariableType.FSharpName()}");
+
+        Next?.GenerateFSharpCode(method, writer);
+
+        writer.Write($"do! {Variable.Usage}.{nameof(ISagaStorage<int, Saga>.SaveChangesAsync)}({_cancellation.FSharpUsage})");
+    }
+
+    /// <summary>The F# counterpart of <see cref="typeNameFor" />, for a type in the global namespace</summary>
+    private static string fsharpTypeNameFor(Type type)
+    {
+        var rendered = type.FSharpName();
+        return rendered.StartsWith('.') ? rendered.TrimStart('.') : rendered;
+    }
 }
 
 /// <summary>

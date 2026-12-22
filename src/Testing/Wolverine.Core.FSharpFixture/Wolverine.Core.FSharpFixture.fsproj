@@ -33,10 +33,13 @@
 
     <ItemGroup>
         <Compile Include="Generated.fs" />
+        <Compile Include="LightweightSagas.fs" />
     </ItemGroup>
 
     <ItemGroup>
         <ProjectReference Include="..\Wolverine.Core.FSharpContracts\Wolverine.Core.FSharpContracts.csproj" />
+        <!-- GH-6753: the lightweight saga tables, rendered from a SQLite-backed host -->
+        <ProjectReference Include="..\..\Persistence\Wolverine.Sqlite\Wolverine.Sqlite.csproj" />
     </ItemGroup>
 
     <ItemGroup>
