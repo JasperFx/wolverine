@@ -31,6 +31,8 @@
         <ProjectReference Include="..\..\Persistence\Wolverine.RavenDb\Wolverine.RavenDb.csproj" />
         <!-- GH-6887: the fsharp-coverage ratchet holds the gRPC frames too -->
         <ProjectReference Include="..\..\Wolverine.Grpc\Wolverine.Grpc.csproj" />
+        <!-- GH-6893: and the EF Core frames -->
+        <ProjectReference Include="..\..\Persistence\Wolverine.EntityFrameworkCore\Wolverine.EntityFrameworkCore.csproj" />
     </ItemGroup>
 
 </Project>

@@ -27,3 +27,15 @@ type CreateItemOnceHandler =
     [<Deduplicated(ValueSource.InputMember, "RequestId", WindowInSeconds = 600)>]
     static member Handle(command: CreateItemOnceCommand, db: ItemsDbContext) : unit =
         db.Items.Add({ Id = Guid.NewGuid(); Name = command.Name }) |> ignore
+
+/// GH-6893: the command for a handler taking the DbContext through an abstraction
+type StoreItemCommand = { Name: string }
+
+// begin-snippet: sample_fsharp_efcore_dbcontext_abstraction
+/// GH-6893: a transactional handler taking IItemStore, which ItemsDbContext implements. Wolverine resolves the
+/// abstraction, casts it to the DbContext, and runs the EF Core transaction around that
+type StoreItemHandler =
+    [<Transactional>]
+    static member Handle(command: StoreItemCommand, store: IItemStore) : unit =
+        store.AddItem({ Id = Guid.NewGuid(); Name = command.Name })
+// end-snippet

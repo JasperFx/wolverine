@@ -88,7 +88,10 @@ public class FSharpCoverageRatchet
         typeof(Wolverine.RavenDb.IRavenDbOp).Assembly,
 
         // GH-6887: the code-first gRPC frames render F#
-        typeof(Wolverine.Grpc.WolverineGrpcOptions).Assembly
+        typeof(Wolverine.Grpc.WolverineGrpcOptions).Assembly,
+
+        // GH-6893: every EF Core frame renders F#, or is marked as one no chain can reach
+        typeof(Wolverine.EntityFrameworkCore.EfCoreOp).Assembly
     ];
 
     [Fact]

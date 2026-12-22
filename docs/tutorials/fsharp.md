@@ -768,6 +768,44 @@ type TallyProjection() =
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineMartenAggregateFSharpSample/SideEffects.fs#L22-L42' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_raise_side_effects' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+### EF Core on Pre-Generated F#, and the Rest of the Frames <Badge type="tip" text="7.4" />
+
+Wolverine 7.4 renders these as F# too, each one exercised by an F# sample or test in Wolverine's own CI:
+
+* **The F# EF Core sample runs on its pre-generated F#** under `TypeLoadMode.Static`, with Npgsql for the `DbContext`
+  and PostgreSQL message persistence behind the EF Core outbox: a transactional handler cascading a message, a
+  `[Deduplicated]` handler, query plans, `[All]`, `[FirstOrDefault]`, `[Queryable]` and an `EfCoreOp` side effect
+* **A handler taking an abstraction its `DbContext` implements**, registered with
+  `UseEntityFrameworkCoreTransactions().WithDbContextAbstraction<IItemStore, ItemsDbContext>()`. The generated F#
+  casts the abstraction back to the `DbContext` and runs the EF Core transaction around it:
+
+<!-- snippet: sample_fsharp_efcore_item_store -->
+<a id='snippet-sample_fsharp_efcore_item_store'></a>
+```fs
+/// GH-6893: an abstraction the DbContext implements, registered with WithDbContextAbstraction, so a handler can take
+/// it in place of the DbContext and still get Wolverine's EF Core transaction
+type IItemStore =
+    abstract AddItem: item: Item -> unit
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineFSharpSample/Domain.fs#L20-L25' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_efcore_item_store' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+`ItemsDbContext` implements it with `interface IItemStore with member this.AddItem(item) = ...`, and the handler takes
+the abstraction:
+
+<!-- snippet: sample_fsharp_efcore_dbcontext_abstraction -->
+<a id='snippet-sample_fsharp_efcore_dbcontext_abstraction'></a>
+```fs
+/// GH-6893: a transactional handler taking IItemStore, which ItemsDbContext implements. Wolverine resolves the
+/// abstraction, casts it to the DbContext, and runs the EF Core transaction around that
+type StoreItemHandler =
+    [<Transactional>]
+    static member Handle(command: StoreItemCommand, store: IItemStore) : unit =
+        store.AddItem({ Id = Guid.NewGuid(); Name = command.Name })
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineFSharpSample/Handlers.fs#L34-L41' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_efcore_dbcontext_abstraction' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
 ## What F# Can't Write, and What to Write Instead <Badge type="tip" text="7.3" />
 
 Some of what the C# samples show depends on C# language features or a C# source generator. Wolverine supports every one

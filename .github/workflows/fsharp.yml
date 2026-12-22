@@ -83,6 +83,8 @@ jobs:
       - name: Compile-gate + fsharp-coverage (Http surface)
         run: dotnet test --project src/Testing/Wolverine.Http.FSharpTests/Wolverine.Http.FSharpTests.csproj -c "$config"
 
+      # GH-6893: also runs the EF Core sample on the fixture's pre-generated F# under TypeLoadMode.Static, against
+      # PostgreSQL (Npgsql for the DbContext, PostgreSQL message persistence behind the EF Core outbox)
       - name: Compile-gate (EF Core surface)
         run: dotnet test --project src/Testing/Wolverine.EfCore.FSharpTests/Wolverine.EfCore.FSharpTests.csproj -c "$config"
 

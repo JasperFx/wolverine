@@ -21,6 +21,7 @@ using Wolverine.RDBMS;
 using Wolverine.RDBMS.Deduplication;
 using Wolverine.Runtime;
 using Wolverine.Runtime.Handlers;
+using Wolverine.Util;
 
 namespace Wolverine.EntityFrameworkCore.Codegen;
 
@@ -1403,6 +1404,16 @@ internal partial class EFCorePersistenceFrameProvider : IPersistenceFrameProvide
         {
             writer.WriteLine($"if ({_abstraction.Usage} is not {_dbContextType.FullNameInCode()} {DbContext.Usage}) throw new System.Exception($\"DbContext abstraction - {_abstraction.Usage} must be implemented by {_dbContextType.FullNameInCode()}.\");");
             Next?.GenerateCode(method, writer);
+        }
+
+        /// <summary>GH-6893. An F# handler taking a DbContext abstraction registered with WithDbContextAbstraction</summary>
+        public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+        {
+            var dbContextType = _dbContextType.FSharpName();
+            var message = $"DbContext abstraction - {_abstraction.Usage} must be implemented by {_dbContextType.FullNameInCode()}.";
+            writer.WriteLine(
+                $"let {DbContext.Usage} = match box {_abstraction.FSharpUsage} with | :? {dbContextType} as concrete -> concrete | _ -> raise (System.Exception({message.ToStringLiteral()}))");
+            Next?.GenerateFSharpCode(method, writer);
         }
 
         public override IEnumerable<Variable> FindVariables(IMethodVariables chain)

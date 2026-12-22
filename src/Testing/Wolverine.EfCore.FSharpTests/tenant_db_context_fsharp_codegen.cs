@@ -25,6 +25,7 @@ public static class ReadTenantItemsHandler
     }
 }
 
+[Collection("EfCoreFSharp")]
 public class tenant_db_context_fsharp_codegen
 {
     [Fact]
