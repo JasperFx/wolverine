@@ -135,13 +135,20 @@ public class http_error_policies_on_ef_core : IAsyncLifetime
         builder.Services.AddWolverineHttp();
 
         theHost = await AlbaHost.For(builder, app => app.MapWolverineEndpoints(opts =>
+        {
+            // GH-6879. These tests are about what a retry does, not about the retry budget. A request's first
+            // attempt on a cold host builds the endpoint's code and the store's, which alone can take longer than
+            // the default 2 seconds on a busy CI runner, and then nothing is retried
+            opts.RetryBudget = TimeSpan.FromMinutes(1);
+
             opts.CustomizeHttpEndpointDiscovery(q =>
             {
                 q.Includes.WithCondition("The EF Core error policy endpoint",
                     type => type == typeof(IncrementErrorPolicyCounterEndpoint));
                 q.Excludes.WithCondition("Not the EF Core error policy endpoint",
                     type => type != typeof(IncrementErrorPolicyCounterEndpoint));
-            })));
+            });
+        }));
 
         await ((IHost)theHost).ResetResourceState();
     }

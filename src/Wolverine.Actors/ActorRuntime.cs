@@ -382,6 +382,28 @@ internal sealed class ActorRuntime : IActorsRuntime
     /// <inheritdoc />
     public bool HasRemindersInFlight() => AllSlots().Any(x => x.Reminders.AnyInFlight);
 
+    /// <inheritdoc />
+    public async Task StorageWasClearedAsync(CancellationToken token)
+    {
+        foreach (var slot in AllSlots().Where(x => x.IsOwned))
+        {
+            // A slot acquired a moment ago may still be reading the rows that are gone now, and would put them in
+            // memory after this dropped everything
+            try
+            {
+                await slot.Loaded.WaitAsync(5.Seconds(), token).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                Runtime.Logger.LogWarning(
+                    "Actor slot {Slot} was still loading its actors when the message storage was cleared, and may keep some of them in memory",
+                    slot.External.Uri);
+            }
+
+            slot.DropAll();
+        }
+    }
+
     // GH-6284. The default status of an actor's HTTP status endpoint
     public Task<ActorProgress?> ProgressOfAsync(Saga actor, string? tenantId, CancellationToken token)
     {

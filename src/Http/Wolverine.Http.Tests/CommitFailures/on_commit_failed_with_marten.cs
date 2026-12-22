@@ -83,6 +83,11 @@ public class OnCommitFailedWithMartenHost : IAsyncLifetime
         {
             opts.ApplyCorrelationIdHeaderToAllEndpoints = true;
 
+            // GH-6879. These tests are about what a retry does, not about the retry budget. A request's first
+            // attempt on a cold host builds the endpoint's code and the store's, which alone can take longer than
+            // the default 2 seconds on a busy CI runner, and then nothing is retried
+            opts.RetryBudget = TimeSpan.FromMinutes(1);
+
             // The global middleware strategy, on the two endpoints the tests point it at
             opts.AddMiddleware(typeof(DcbConflictsAreUnprocessable),
                 chain => chain.Method.HandlerType == typeof(ReserveHallSeatAnywhereEndpoint) ||

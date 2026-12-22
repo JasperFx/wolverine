@@ -109,6 +109,14 @@ internal interface IActorsRuntime
     bool HasRemindersInFlight();
 
     /// <summary>
+    ///     GH-6875. The message storage was cleared (<c>IHost.ResetResourceState()</c>, <c>resources clear</c>), and the
+    ///     actors and reminders with it. A slot reads its actors and reminders into memory as soon as this node owns it,
+    ///     which is before a test can reset anything, so the slots this node owns forget what they hold. Otherwise an
+    ///     earlier run's reminder still fires, at an actor that is still in memory
+    /// </summary>
+    Task StorageWasClearedAsync(CancellationToken token);
+
+    /// <summary>
     ///     GH-6284. The latest progress of this actor's long-running step, from the node that owns its slot, as
     ///     <c>IActorRegistry.ProgressAsync()</c> reports it. Null when the actor never ran a step there or the owning
     ///     node could not be asked. Read by the generated HTTP status endpoint of an actor

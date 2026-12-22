@@ -487,6 +487,12 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
     /// </summary>
     public TenancyMode? TenancyMode { get; set; }
 
+    /// <summary>
+    /// GH-6874. Set by the unknown tenant mapping: the endpoint answers an <c>UnknownTenantIdException</c>
+    /// that escapes its generated code with the mapped 404.
+    /// </summary>
+    internal bool AnswersUnknownTenant { get; set; }
+
     /// <summary>API version declared for this endpoint via [ApiVersion] or fluent configuration. Null when the endpoint is version-neutral.</summary>
     public ApiVersion? ApiVersion { get; set; }
 

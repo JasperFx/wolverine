@@ -591,7 +591,7 @@ internal class WolverineSystemPart : SystemPartBase
 
             var stores = await _runtime.Stores.FindAllAsync();
         
-            list.AddRange(stores.Select(store => new MessageStoreResource(_runtime.Options, store)));
+            list.AddRange(stores.Select(store => new MessageStoreResource(_runtime.Options, store, _runtime)));
 
             return list;
         }

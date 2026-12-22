@@ -166,6 +166,12 @@ public partial class HttpChain : IEndpointConventionBuilder
             requestDelegate = ConflictMapping.AnswerConflicts(requestDelegate, conflictOptions);
         }
 
+        // GH-6874. An unknown tenant is found out when the session is opened, before the generated code's try block
+        if (AnswersUnknownTenant)
+        {
+            requestDelegate = TenancyProblemMapping.AnswerUnknownTenants(requestDelegate);
+        }
+
         // GH-5206. Whether this endpoint claims inside its transaction is only known once its code is generated,
         // which may be on its first request; the wrapper does nothing unless the generated code arms it
         if (DeduplicatedWithResponse != null || Deduplication != null)

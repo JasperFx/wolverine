@@ -2,15 +2,18 @@ using JasperFx;
 using JasperFx.Resources;
 using Spectre.Console;
 using Spectre.Console.Rendering;
+using Wolverine.Runtime;
 
 namespace Wolverine.Persistence.Durability;
 
 internal class MessageStoreResource : IStatefulResource
 {
     private readonly IMessageStore _persistence;
+    private readonly WolverineRuntime? _runtime;
 
-    public MessageStoreResource(WolverineOptions options, IMessageStore persistence)
+    public MessageStoreResource(WolverineOptions options, IMessageStore persistence, WolverineRuntime? runtime = null)
     {
+        _runtime = runtime;
         _persistence = persistence;
         SubjectUri = new Uri(options.SubjectUri, "messagestore");
         ResourceUri = persistence.Uri;
@@ -28,9 +31,16 @@ internal class MessageStoreResource : IStatefulResource
         await _persistence.Admin.AssertStorageExistsAsync(token);
     }
 
-    public Task ClearState(CancellationToken token)
+    public async Task ClearState(CancellationToken token)
     {
-        return _persistence.Admin.ClearAllAsync();
+        await _persistence.Admin.ClearAllAsync();
+
+        // GH-6875. The actors and their reminders are held in memory by the slots this node owns, and their rows
+        // just went
+        if (_runtime?.Actors is { } actors)
+        {
+            await actors.StorageWasClearedAsync(token);
+        }
     }
 
     public Task Teardown(CancellationToken token)

@@ -990,7 +990,8 @@ public class WolverineHttpOptions : Wolverine.ErrorHandling.IWithFailurePolicies
     /// </param>
     public void MapUnknownTenantToNotFound(Func<HttpChain, bool>? filter = null)
     {
-        filter ??= TenancyProblemMapping.IsTenanted;
+        // GH-6874: read when the policies run, after tenant detection has been configured
+        filter ??= chain => TenancyProblemMapping.IsTenanted(chain, this);
 
         // GH-5195: an explicit call replaces the 7.0 default mapping rather than adding a second one
         _unknownTenantMapping = true;
