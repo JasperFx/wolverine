@@ -764,11 +764,12 @@ A request is not retried when:
   early and the next action runs.
 
 ::: tip The first request to an endpoint, and your tests
-With dynamic code generation, the first request to an endpoint also builds the endpoint's code, and that time
-counts against the budget. A first attempt that takes longer than the budget is not retried. Applications that
-run with pre-generated code, the default in Production, don't pay that cost. A test that expects a retry on a
-freshly started host should give the host a generous budget, such as `opts.RetryBudget = 1.Minutes()`, or the
-test will fail now and then on a slow build agent.
+With dynamic code generation, the first request to an endpoint also builds the endpoint's code. From Wolverine 7.4
+the endpoint's code is built before the budget starts counting, so that build no longer uses up the budget and a
+race lost on an endpoint's first request is still retried. Other one-time costs of a first request still count, such
+as your store building its own code or its schema on first use. A test that expects a retry on a freshly started host
+can give the host a generous budget, such as `opts.RetryBudget = 1.Minutes()`, so a slow build agent doesn't
+fail it now and then.
 :::
 
 Each retry is logged at Information level and recorded as a `wolverine.http.retry` event on the request's span.

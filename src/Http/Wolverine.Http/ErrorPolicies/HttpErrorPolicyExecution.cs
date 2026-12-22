@@ -75,7 +75,15 @@ public static class HttpErrorPolicyExecution
         return _current.Value is not { } attempt || attempt.DecisionFor(exception).Kind == HttpFailureActionKind.Stop;
     }
 
-    internal static RequestDelegate Wrap(RequestDelegate inner, HttpChain chain) => async context =>
+    /// <param name="inner">The endpoint's request delegate</param>
+    /// <param name="chain">The endpoint</param>
+    /// <param name="ensureHandlerBuilt">
+    ///     GH-6873. Builds the endpoint's generated handler if it is not built yet. Run before the retry budget starts
+    ///     counting: with dynamic code generation, the first request to an endpoint builds its code, and that time is
+    ///     not time spent on the request's attempts
+    /// </param>
+    internal static RequestDelegate Wrap(RequestDelegate inner, HttpChain chain, Action? ensureHandlerBuilt = null) =>
+        async context =>
     {
         var policies = chain.ErrorPolicies;
         if (policies == null)
@@ -89,6 +97,11 @@ public static class HttpErrorPolicyExecution
             // Every attempt reads the same request body, as does a deferral to a message
             context.Request.EnableBuffering();
         }
+
+        // GH-6873. On a cold endpoint, building its code (about a second locally, several on a busy CI runner) used
+        // to count against the 2 second retry budget, so a race lost on the first request was answered 409 with no
+        // retry at all
+        ensureHandlerBuilt?.Invoke();
 
         var attempt = new HttpAttempt(policies, context);
         var originalServices = context.RequestServices;
