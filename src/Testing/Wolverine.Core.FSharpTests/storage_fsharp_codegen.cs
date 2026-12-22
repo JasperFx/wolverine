@@ -3,12 +3,14 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using Amazon.Runtime;
 using Amazon.S3;
+using Amazon.S3.Model;
 using Azure.Storage.Blobs;
 using JasperFx.CodeGeneration;
 using JasperFx.CodeGeneration.Model;
 using JasperFx.Events.Projections;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using IntegrationTests;
 using Shouldly;
 using StackExchange.Redis;
 using Wolverine.AmazonS3;
@@ -29,8 +31,8 @@ public class CoreFSharpCollection;
 /// <summary>
 ///     GH-6893. F# handlers (Wolverine.Core.FSharpFixture/Storage.fs) on the in-memory prototyping store, Redis, Amazon
 ///     S3 and Azure Blob Storage, rendered to F# and built in the fixture. The in-memory store needs no server, so its
-///     handlers also run on that pre-generated F# under <see cref="TypeLoadMode.Static" />. Redis, S3 and Blob Storage
-///     are only compile-gated here: running them needs Redis, LocalStack and Azurite, which the F# CI job does not start
+///     handlers also run on that pre-generated F# under <see cref="TypeLoadMode.Static" />, and so do the Redis, S3 and
+///     Blob Storage ones (GH-6895), against the redis-server, localstack and azurite services the F# CI job starts
 /// </summary>
 [Collection("CoreFSharp")]
 public class storage_fsharp_codegen
@@ -74,13 +76,22 @@ public class storage_fsharp_codegen
         typeof(WriteS3Invoice), typeof(DeleteS3Invoice), typeof(WriteBlobReport), typeof(DeleteBlobReport)
     ];
 
-    private static void configureStores(WolverineOptions opts)
-    {
+    private static void configureStores(WolverineOptions opts) => configureStores(opts,
         // Never connected to: the generation only needs the clients to be registered
-        opts.Services.AddSingleton<IConnectionMultiplexer>(_ => throw new NotSupportedException("Codegen only"));
-        opts.Services.AddSingleton<IAmazonS3>(_ => new AmazonS3Client(new AnonymousAWSCredentials(),
-            new AmazonS3Config { ServiceURL = "http://localhost:4566" }));
-        opts.Services.AddSingleton(_ => new BlobServiceClient("UseDevelopmentStorage=true"));
+        _ => throw new NotSupportedException("Codegen only"),
+        _ => new AmazonS3Client(new AnonymousAWSCredentials(), new AmazonS3Config { ServiceURL = LocalStack.ServiceUrl }),
+        _ => new BlobServiceClient("UseDevelopmentStorage=true"));
+
+    /// <summary>
+    ///     GH-6895. The clients are registered the same way for the generation and for the run on the generated F#, so both
+    ///     build the same chains; only the run connects
+    /// </summary>
+    private static void configureStores(WolverineOptions opts, Func<IServiceProvider, IConnectionMultiplexer> redis,
+        Func<IServiceProvider, IAmazonS3> s3, Func<IServiceProvider, BlobServiceClient> blobs)
+    {
+        opts.Services.AddSingleton<IConnectionMultiplexer>(redis);
+        opts.Services.AddSingleton<IAmazonS3>(s3);
+        opts.Services.AddSingleton<BlobServiceClient>(blobs);
 
         opts.UseRedisPersistence(redis =>
         {
@@ -202,6 +213,87 @@ public class storage_fsharp_codegen
             "balance 15"
         ]);
     }
+
+    /// <summary>
+    ///     GH-6895. The Redis, Amazon S3 and Azure Blob Storage handlers on their pre-generated F# under
+    ///     <see cref="TypeLoadMode.Static" />, against the docker compose services the F# CI job starts: redis-server,
+    ///     localstack and azurite. Read back straight through each client, so this proves what the F# wrote rather than
+    ///     that Wolverine can read its own writes
+    /// </summary>
+    [Fact]
+    public async Task redis_s3_and_blob_storage_handlers_run_on_pre_generated_fsharp()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+
+        using var redis = await ConnectionMultiplexer.ConnectAsync(redisConnectionString);
+        using var s3 = LocalStack.CreateClient();
+        var blobs = Azurite.CreateClient();
+
+        try
+        {
+            await s3.PutBucketAsync(new PutBucketRequest { BucketName = "fsharp-invoices" }, cancellation);
+        }
+        catch (AmazonS3Exception e) when (e.ErrorCode is "BucketAlreadyOwnedByYou" or "BucketAlreadyExists")
+        {
+        }
+
+        await blobs.GetBlobContainerClient("fsharp-reports").CreateIfNotExistsAsync(cancellationToken: cancellation);
+
+        using var host = await Host.CreateDefaultBuilder()
+            .UseWolverine(opts =>
+            {
+                configureStores(opts, _ => redis, _ => LocalStack.CreateClient(), _ => Azurite.CreateClient());
+
+                // The F# the storage compile gate generates, compiled into the fixture assembly
+                opts.ApplicationAssembly = Assembly.Load("Wolverine.Core.FSharpFixture");
+                opts.CodeGeneration.TypeLoadMode = TypeLoadMode.Static;
+            })
+            .StartAsync(cancellation);
+
+        var database = redis.GetDatabase();
+
+        // Redis: a document inserted by a storage action, then loaded as an [Entity] and updated
+        var quoteId = Guid.NewGuid().ToString();
+        await host.InvokeMessageAndWaitAsync(new QuoteRedis(quoteId, 10m));
+        await host.InvokeMessageAndWaitAsync(new RepriceRedis(quoteId, 12.5m));
+        ((string?)await database.StringGetAsync($"quote:{quoteId}")).ShouldNotBeNull().ShouldContain("12.5");
+
+        // Redis: a saga inserted, then loaded, completed and deleted
+        var orderId = Guid.NewGuid().ToString();
+        await host.InvokeMessageAndWaitAsync(new StartRedisOrder(orderId));
+        (await database.KeyExistsAsync($"saga:order:{orderId}")).ShouldBeTrue();
+        await host.InvokeMessageAndWaitAsync(new ShipRedisOrder(orderId));
+        (await database.KeyExistsAsync($"saga:order:{orderId}")).ShouldBeFalse();
+
+        // Amazon S3: written by a storage action, then loaded as an [Entity] and deleted
+        var invoiceId = Guid.NewGuid().ToString();
+        await host.InvokeMessageAndWaitAsync(new WriteS3Invoice(invoiceId, "invoice body"));
+        using (var written = await s3.GetObjectAsync("fsharp-invoices", $"invoices/{invoiceId}.json", cancellation))
+        using (var reader = new StreamReader(written.ResponseStream))
+        {
+            (await reader.ReadToEndAsync(cancellation)).ShouldContain("invoice body");
+        }
+
+        await host.InvokeMessageAndWaitAsync(new DeleteS3Invoice(invoiceId));
+        var gone = await Should.ThrowAsync<AmazonS3Exception>(() =>
+            s3.GetObjectAsync("fsharp-invoices", $"invoices/{invoiceId}.json", cancellation));
+        gone.StatusCode.ShouldBe(System.Net.HttpStatusCode.NotFound);
+
+        // Azure Blob Storage: written by a storage action, then loaded as an [Entity] and deleted
+        var reportId = Guid.NewGuid().ToString();
+        var blob = blobs.GetBlobContainerClient("fsharp-reports").GetBlobClient($"reports/{reportId}.json");
+        await host.InvokeMessageAndWaitAsync(new WriteBlobReport(reportId, "report body"));
+        (await blob.DownloadContentAsync(cancellation)).Value.Content.ToString().ShouldContain("report body");
+
+        await host.InvokeMessageAndWaitAsync(new DeleteBlobReport(reportId));
+        (await blob.ExistsAsync(cancellation)).Value.ShouldBeFalse();
+    }
+
+    // The F# CI job's redis-server, or WOLVERINE_REDIS as the Redis suites read it
+    private static string redisConnectionString =>
+        Environment.GetEnvironmentVariable("WOLVERINE_REDIS") is { Length: > 0 } configured
+            ? configured
+            : "localhost:6379";
 
     private static string fixtureFile(string fileName, [CallerFilePath] string thisFile = "")
     {
