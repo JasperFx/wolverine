@@ -85,8 +85,19 @@ internal static class DestinationRecovery
         // With no count, as many as one page may hold are left as far as the page size is concerned
         int left() => remaining ?? settings.RecoveryBatchSize;
 
+        // GH-6860. Room for a FULL page (or for all that is left), not for any page at all. With a fast page read, room
+        // for "any page" let the drain top up a nearly full listener in slivers of a dozen rows, a claim per sliver,
+        // instead of waiting for the listener to come down to its restart limit and handing it a run of full pages.
+        // Never more than the listener can have room for once it is down to that limit, or a small buffer never fits one
+        int fullPage()
+        {
+            var limits = circuit.Endpoint.BufferingLimits;
+            return Math.Max(1, Math.Min(Math.Min(settings.RecoveryBatchSize, left()), limits.Maximum - limits.Restart - 1));
+        }
+
         // GH-3590 defense in depth: a single node listener's inbox is recovered by the node hosting it
-        var room = new ListenerRecoveryRoom(circuit, () => left() <= 0 || pageSizeFor(left()) > 0,
+        var room = new ListenerRecoveryRoom(circuit,
+            () => left() <= 0 || pageSizeFor(left()) >= fullPage(),
             () => circuit.Endpoint.IsSingleNodeListener);
 
         var result = await RecoveryDrain.RunAsync(async t =>
