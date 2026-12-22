@@ -605,6 +605,7 @@ comes from a registration, an attribute, a signature, a return type or an XML do
 | The tags an event carries (`EventTags`) | the registered tag types the event has exactly one public property of, which is the rule the store applies when it writes the event |
 | What a command reads (`Reads`) and the boundary query | for a handler with a `Load()` / `Before()` method returning an `EventTagQuery`: the `[DcbModel]` model (`T` for a `[DcbModel] IEventBoundary<T>` parameter, else the aggregate a `[DeciderFunction]` folds), read by every tag the command carries as a member, plus every registry tag bound to the model with `ForAggregate<T>()`. The query is computed from the reads and the event tags; the body of `Load()` is never read, but `[ReadsBoundaryBy]` can state its tags <Badge type="tip" text="7.3" /> (see [When the code could read the boundary by a tag it doesn't use](#when-the-code-could-read-the-boundary-by-a-tag-it-doesn-t-use)). A host described without its store reads by the command's strong-typed identifiers instead. Each read also carries the events the code reads through it (`DerivedEventTypes`): the events the model folds, from its `Apply`, `Create`, `Evolve` and `ShouldDelete` methods, or "unknown" when they can't be listed <Badge type="tip" text="7.2" />. See [Which events a boundary reads](#which-events-a-boundary-reads) |
 | What a query reads (`ReadsFrom`) | for an HTTP `GET`, the response type, the same as a `[ReadModel]` or `[Entity]` parameter of it. A collection of `T` reads `T`, and so does a store's streaming result: `StreamAggregate<T>`, `StreamOne<T>`, `StreamMany<T>`, `StreamPaged<T>` or `StreamPagedByCursor<T>` from Marten.AspNetCore, Polecat.AspNetCore or Fisher.AspNetCore <Badge type="tip" text="7.2" />. Before 7.2 a `StreamAggregate<T>` endpoint, which `wolverine scaffold` writes for a query, read ``StreamAggregate`1`` and disagreed with the model |
+| What a command reads by key (`ReadKeys`) <Badge type="tip" text="7.4.1" /> | each `[Entity]` parameter of a handler or an HTTP endpoint (and `[Document]`, `[FromMarten]` and the other attributes built on it): the parameter's type, keyed by the command member that supplies its identity. That is the member the attribute names, `[Entity(nameof(AddItem.ProductId))]`, else `{Type}Id`, else `Id`, the names `[Entity]` tries. See [When the code keys a read differently](#when-the-code-keys-a-read-differently) |
 | Rejection reasons | **never derived.** Which guard refuses with what message is in the method body; the Specified rung (Bobcat) and the declaration fill it |
 | `Schedule` | `opts.Schedules.ScheduleRecurring<T>(cron)` makes `T`'s slice a cron schedule; a slice whose command another slice returns as a `ScheduledMessage<T>` or a `TimeoutMessage` is `scheduled by` that producer |
 | `Actor` | the roles an HTTP endpoint requires through `[Authorize(Roles = "...")]`, on the method or its class; an `[AllowAnonymous]` endpoint requires none. The derived actor is named by its roles, and takes the name a declaration gave the same slice before the two merge, so agreeing roles raise no finding and differing roles do |
@@ -769,6 +770,47 @@ tags the store binds to the model with `ForAggregate<T>()`. The declaration is c
 `[ReadsBoundaryBy(typeof(GuestEmail))]` against a "by booking" declaration is still a disagreement. A tag the attribute
 names that no event the model folds carries is a `SourceDisagreement` of its own. The attribute changes nothing at
 runtime: the query is still whatever `Load()` returns.
+
+#### When the code keys a read differently <Badge type="tip" text="7.4.1" />
+
+A keyed read in the model, `Reads<Inventories, AddItem>(x => x.ProductId)`, says which member of the command loads the
+read model. The code says it with `[Entity]`, and the derived model records it on the slice's `ReadKeys`:
+
+<!-- snippet: sample_read_key_from_entity -->
+<a id='snippet-sample_read_key_from_entity'></a>
+```cs
+public class AddItemByProductHandler
+{
+    // The derived Event Model keys this read by AddItem.ProductId, as
+    // Reads<Inventories, AddItem>(x => x.ProductId) declares it
+    public static ItemAdded Handle(AddItem command, [Entity(nameof(AddItem.ProductId))] Inventories inventories)
+        => new(command.CartId, command.ProductId, command.Quantity);
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/CoreTests/Acceptance/event_model_read_keys_from_entity_6903.cs#L145-L153' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_read_key_from_entity' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+When the two name different members, say the handler loads `[Entity(nameof(AddItem.CartId))] Inventories`, the merged
+slice has a `SourceDisagreement` on `ReadKeys`, `Inventories by ProductId` against `Inventories by CartId`, and
+`describe-event-model` prints it under the slice. The declared key is the one the merged model keeps, because it's the
+one `wolverine scaffold` writes code from. Fix whichever side is wrong.
+
+Without an argument, the key is the member `[Entity]` would find first: `{Type}Id` (`InventoriesId`), else `Id`. The
+model has no key for a read when the identity doesn't come from the command:
+
+* the attribute reads it from somewhere else, with `FromHeader`, `FromRoute`, `FromClaim` or `FromMethod`;
+* an HTTP endpoint's route has a parameter of that name, or the endpoint method has another parameter of that name,
+  since `[Entity]` looks in the route and the query string before the request body;
+* the command carries none of the names, and the store finds the entity by the member it maps as the identity.
+
+Only the member's name is compared, since the store's identity type isn't known when the model is described. A read
+only one side keys isn't a disagreement.
+
+::: warning
+CritterWatch 2.0.0 to 2.0.2 can't read an Event Model that has `ReadKeys` or `ViewLifecycle` roles (JasperFx 3.37,
+jasperfx#1429), and Wolverine 7.4.1 now derives `ReadKeys` for every `[Entity]` read. Upgrade CritterWatch to 2.1.0 or
+later before you deploy Wolverine 7.4.1.
+:::
 
 #### Views and their projections <Badge type="tip" text="7.0" />
 
