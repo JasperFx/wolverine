@@ -80,12 +80,20 @@ public abstract class GroupIdIndexCost(UpgradeStore store) : UpgradeTestContext(
         await Task.Delay(250);
 
         var stopwatch = Stopwatch.StartNew();
-        await action();
-        stopwatch.Stop();
+        try
+        {
+            await action();
+            stopwatch.Stop();
 
-        await Task.Delay(250);
-        await stop.CancelAsync();
-        await writer;
+            await Task.Delay(250);
+        }
+        finally
+        {
+            // GH-6881. Stopped even when the action fails. A writer left running kept inserting into the store for the
+            // rest of the test process, and every later test that migrated that store raced it
+            await stop.CancelAsync();
+            await writer;
+        }
 
         return (stopwatch.Elapsed, slowest, writes, failed);
     }
