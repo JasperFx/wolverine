@@ -40,6 +40,9 @@ public static class EfCoreFSharpCodegenSample
                     opts.Discovery.IncludeType<CreateItemHandler>();
                     // GH-6414: a [Deduplicated] handler, claimed inside the EF Core transaction
                     opts.Discovery.IncludeType<CreateItemOnceHandler>();
+
+                    // GH-6753: the EF Core reads, query plans and side effects the persistence docs show
+                    foreach (var type in DocumentedUsageHandlers) opts.Discovery.IncludeType(type);
                 })
                 .Build();
 
@@ -58,6 +61,13 @@ public static class EfCoreFSharpCodegenSample
             ((ICodeFile)chain).AssembleTypes(generatedAssembly);
             ((ICodeFile)onceChain).AssembleTypes(generatedAssembly);
 
+            foreach (var messageType in DocumentedUsageMessages)
+            {
+                var documented = handlerGraph.ChainFor(messageType)
+                                 ?? throw new InvalidOperationException($"No handler chain was built for {messageType.Name}.");
+                ((ICodeFile)documented).AssembleTypes(generatedAssembly);
+            }
+
             return generatedAssembly.GenerateFSharpCode(serviceVariableSource);
         }
         finally
@@ -65,6 +75,72 @@ public static class EfCoreFSharpCodegenSample
             DynamicCodeBuilder.WithinCodegenCommand = false;
         }
     }
+
+    /// <summary>
+    ///     GH-6753. Renders a transactional handler on a DbContext under Wolverine-managed multi-tenancy, whose
+    ///     transaction the tenanted frames begin and commit, into its own file of the fixture
+    /// </summary>
+    public static string GenerateTenantedCode()
+    {
+        DynamicCodeBuilder.WithinCodegenCommand = true;
+        try
+        {
+            using var host = Host.CreateDefaultBuilder()
+                .UseWolverine(opts =>
+                {
+                    opts.Services.AddDbContextWithWolverineManagedMultiTenancy<ItemsDbContext>(
+                        (builder, _, _) => builder.UseInMemoryDatabase("tenant-items"), JasperFx.AutoCreate.None);
+
+                    opts.UseEntityFrameworkCoreTransactions();
+                    opts.Policies.AutoApplyTransactions();
+
+                    opts.Discovery.DisableConventionalDiscovery();
+                    opts.Discovery.IncludeType<AddTenantItemHandler>();
+                })
+                .Build();
+
+            _ = host.Services.GetServices<ICodeFileCollection>().ToArray();
+
+            var handlerGraph = host.Services.GetRequiredService<HandlerGraph>();
+            var chain = handlerGraph.ChainFor(typeof(AddTenantItem))
+                        ?? throw new InvalidOperationException("No handler chain was built for AddTenantItem.");
+
+            var generatedAssembly = handlerGraph.StartAssembly(handlerGraph.Rules);
+            ((ICodeFile)chain).AssembleTypes(generatedAssembly);
+
+            return generatedAssembly.GenerateFSharpCode(host.Services.GetService<IServiceVariableSource>());
+        }
+        finally
+        {
+            DynamicCodeBuilder.WithinCodegenCommand = false;
+        }
+    }
+
+    public static string TenantedGeneratedFilePath([CallerFilePath] string thisFile = "")
+    {
+        var testProjectDir = Path.GetDirectoryName(thisFile)!;
+        var srcTestingDir = Path.GetDirectoryName(testProjectDir)!;
+        return Path.Combine(srcTestingDir, "Wolverine.EfCore.FSharpFixture", "TenantedGenerated.fs");
+    }
+
+    /// <summary>GH-6753. The F# handlers for the EF Core usages in Wolverine's persistence documentation</summary>
+    public static readonly Type[] DocumentedUsageHandlers =
+    [
+        typeof(CountItemsHandler),
+        typeof(RenameShelfHandler),
+        typeof(PurgeItemsHandler),
+        typeof(CompareItemsHandler),
+        typeof(LookupItemHandler)
+    ];
+
+    public static readonly Type[] DocumentedUsageMessages =
+    [
+        typeof(CountItems),
+        typeof(RenameShelf),
+        typeof(PurgeItems),
+        typeof(CompareItems),
+        typeof(LookupItem)
+    ];
 
     public static string DefaultGeneratedFilePath([CallerFilePath] string thisFile = "")
     {

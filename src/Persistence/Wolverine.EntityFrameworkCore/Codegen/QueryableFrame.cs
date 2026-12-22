@@ -38,6 +38,18 @@ internal class QueryableFrame : SyncFrame
         Next?.GenerateCode(method, writer);
     }
 
+    /// <summary>GH-6753. The F# form, upcast from the <c>DbSet&lt;T&gt;</c></summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        var queryableType = Result.VariableType.FSharpName();
+
+        writer.WriteComment($"The raw EF Core IQueryable for {_elementType.NameInCode()}");
+        writer.Write(
+            $"let {Result.Usage} : {queryableType} = {_context!.FSharpUsage}.{nameof(DbContext.Set)}<{_elementType.FSharpName()}>() :> {queryableType}");
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
+
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
         _context = chain.FindVariable(_dbContextType);

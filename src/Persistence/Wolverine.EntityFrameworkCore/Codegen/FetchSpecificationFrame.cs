@@ -105,6 +105,20 @@ internal class FetchSpecificationFrame : AsyncFrame, IEFCoreBatchableFrame
             $".{nameof(IBatchQueryPlan<DbContext, object>.FetchAsync)}({_batchQuery.Usage}, {_dbContext.Usage});");
     }
 
+    /// <summary>
+    ///     GH-6753. The F# form of <see cref="WriteCodeToEnlistInBatchQuery" />. F# upcasts explicitly where C#
+    ///     casts, which also reaches a plan written in F# that implements the interface explicitly
+    /// </summary>
+    public void WriteFSharpCodeToEnlistInBatchQuery(GeneratedMethod method, ISourceWriter writer)
+    {
+        if (_batchItem == null || _batchQuery == null || _dbContext == null) return;
+
+        var batchPlanType = typeof(IBatchQueryPlan<,>).MakeGenericType(_dbContextType, _resultType).FSharpName();
+        writer.WriteLine(
+            $"let {_batchItem.Usage} = ({_spec.FSharpUsage} :> {batchPlanType})" +
+            $".{nameof(IBatchQueryPlan<DbContext, object>.FetchAsync)}({_batchQuery.FSharpUsage}, {_dbContext.FSharpUsage})");
+    }
+
     // ── Frame ─────────────────────────────────────────────────────────
 
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
@@ -123,6 +137,24 @@ internal class FetchSpecificationFrame : AsyncFrame, IEFCoreBatchableFrame
         }
 
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6753. The F# form of <see cref="GenerateCode" /></summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        if (_batchItem != null)
+        {
+            writer.WriteLine($"let! {Result.Usage} = {_batchItem.FSharpUsage}");
+        }
+        else
+        {
+            var planType = typeof(IQueryPlan<,>).MakeGenericType(_dbContextType, _resultType).FSharpName();
+            writer.WriteLine(
+                $"let! {Result.Usage} = ({_spec.FSharpUsage} :> {planType})" +
+                $".{nameof(IQueryPlan<DbContext, object>.FetchAsync)}({_dbContext!.FSharpUsage}, {_cancellation!.FSharpUsage})");
+        }
+
+        Next?.GenerateFSharpCode(method, writer);
     }
 
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)

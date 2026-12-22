@@ -22,6 +22,7 @@
 
     <ItemGroup>
         <Compile Include="Generated.fs" />
+        <Compile Include="TenantedGenerated.fs" />
     </ItemGroup>
 
     <ItemGroup>

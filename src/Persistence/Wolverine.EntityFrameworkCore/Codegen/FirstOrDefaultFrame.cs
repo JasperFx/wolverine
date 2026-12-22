@@ -40,6 +40,16 @@ internal class FirstOrDefaultFrame : AsyncFrame
         Next?.GenerateCode(method, writer);
     }
 
+    /// <summary>GH-6753. The F# form of <see cref="GenerateCode" /></summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment($"Read the first {_entityType.NameInCode()} in the database, if any");
+        writer.Write(
+            $"let! {Result.Usage} = {typeof(EntityFrameworkQueryableExtensions).FSharpName()}.{nameof(EntityFrameworkQueryableExtensions.FirstOrDefaultAsync)}({_context!.FSharpUsage}.{nameof(DbContext.Set)}<{_entityType.FSharpName()}>(), {_cancellation!.FSharpUsage})");
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
+
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
         _context = chain.FindVariable(_dbContextType);

@@ -103,6 +103,45 @@ internal class LoadEntityWithQueryOptionsFrame : AsyncFrame
         Next?.GenerateCode(method, writer);
     }
 
+    /// <summary>
+    ///     GH-6753. The F# form of <see cref="GenerateCode" />. The predicate is an F# lambda, which F# converts to
+    ///     the <c>Expression&lt;Func&lt;T, bool&gt;&gt;</c> that <c>FirstOrDefaultAsync</c> takes, and the key comparison
+    ///     is F#'s <c>=</c>, which becomes an <c>Expression.Equal</c> EF Core translates
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        var entityTypeName = _entityType.FSharpName();
+        var extensions = typeof(EntityFrameworkQueryableExtensions).FSharpName();
+
+        var query = $"{_context!.FSharpUsage}.{nameof(DbContext.Set)}<{entityTypeName}>()";
+
+        if (_asNoTracking)
+        {
+            query =
+                $"{extensions}.{nameof(EntityFrameworkQueryableExtensions.AsNoTracking)}<{entityTypeName}>({query})";
+        }
+
+        foreach (var include in _includes)
+        {
+            query =
+                $"{extensions}.{nameof(EntityFrameworkQueryableExtensions.Include)}<{entityTypeName}>({query}, \"{include}\")";
+        }
+
+        // The identity is bound to a local first, so the quoted predicate captures a value rather than an
+        // expression that reads the incoming message
+        var id = $"{Entity.Usage}_key";
+        var predicate =
+            $"(fun ({LambdaParameter}: {entityTypeName}) -> {typeof(EF).FSharpName()}.{nameof(EF.Property)}<{_keyType.FSharpName()}>({LambdaParameter}, \"{_keyPropertyName}\") = {id})";
+
+        writer.WriteLine("");
+        writer.WriteComment(describe());
+        writer.Write($"let {id} = {_id.FSharpUsage}");
+        writer.Write(
+            $"let! {Entity.Usage} = {extensions}.{nameof(EntityFrameworkQueryableExtensions.FirstOrDefaultAsync)}<{entityTypeName}>({query}, {predicate}, {_cancellation!.FSharpUsage})");
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
+
     private string describe()
     {
         var text = $"Loading {_entityType.NameInCode()} by its primary key";

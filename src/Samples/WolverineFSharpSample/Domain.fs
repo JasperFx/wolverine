@@ -7,6 +7,10 @@ open Microsoft.EntityFrameworkCore
 [<CLIMutable>]
 type Item = { Id: Guid; Name: string }
 
+/// GH-6753: an entity with a navigation, for the [FromEfCore(Include = ...)] sample
+[<CLIMutable>]
+type Shelf = { Id: Guid; Name: string; Items: System.Collections.Generic.List<Item> }
+
 /// The command handled by CreateItemHandler.
 type CreateItemCommand = { Name: string }
 
@@ -25,3 +29,10 @@ type ItemsDbContext(options: DbContextOptions<ItemsDbContext>) =
     member this.Items
         with get () = this.items
         and set v = this.items <- v
+
+    [<DefaultValue>]
+    val mutable private shelves: DbSet<Shelf>
+
+    member this.Shelves
+        with get () = this.shelves
+        and set v = this.shelves <- v
