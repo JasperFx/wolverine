@@ -410,6 +410,89 @@ public class local_agent_reconciliation_sweep
             .AddAssignmentAsync(_options.UniqueNodeId, uri, Arg.Any<CancellationToken>());
     }
 
+    [Fact]
+    public async Task restarts_a_shard_stopped_on_progression_out_of_order_once_no_other_node_runs_it()
+    {
+        var uri = new Uri("test-family://one");
+        var agent = _family.AddSubscription(uri);
+
+        await _controller.StartAgentAsync(uri);
+
+        // GH-6892: the second copy that made this shard fail is gone -- a sweep stopped it, or its process went
+        // away. This node still owns the row, so the leader sends nothing, and the GH-3638 refusal to restart a
+        // ProgressionOutOfOrder shard outlives the copy it was protecting against. Every live peer says it is not
+        // running the agent, so there is exactly one copy left to bring back.
+        var peer = Row(Guid.NewGuid(), 2);
+        ClusterIs(Self(uri), peer);
+        NodeReportsRunning(peer);
+
+        agent.SimulateProgressionOutOfOrder();
+        await tick();
+
+        agent.StartCount.ShouldBe(2);
+        agent.Status.ShouldBe(AgentStatus.Running);
+        _controller.Agents.ContainsKey(uri).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task restarts_a_shard_that_keeps_stopping_on_progression_out_of_order_only_a_bounded_number_of_times()
+    {
+        var uri = new Uri("test-family://one");
+        var agent = _family.AddSubscription(uri);
+
+        await _controller.StartAgentAsync(uri);
+
+        var peer = Row(Guid.NewGuid(), 2);
+        ClusterIs(Self(uri), peer);
+        NodeReportsRunning(peer);
+
+        // GH-6892: something this cluster cannot see keeps a second copy going -- a process outside the node table,
+        // say. Each restart fails the same way, so the budget runs out instead of looping.
+        for (var i = 0; i < 8; i++)
+        {
+            agent.SimulateProgressionOutOfOrder();
+            await tick();
+        }
+
+        agent.StartCount.ShouldBe(1 + 3);
+    }
+
+    [Fact]
+    public async Task does_not_restart_a_shard_stopped_on_progression_out_of_order_while_another_node_runs_it()
+    {
+        var uri = new Uri("test-family://one");
+        var agent = _family.AddSubscription(uri);
+
+        await _controller.StartAgentAsync(uri);
+
+        // GH-6892: both copies live. The peer's copy runs, so restarting this one would only bring the conflict back.
+        var peer = Row(Guid.NewGuid(), 2);
+        ClusterIs(Self(uri), peer);
+        NodeReportsRunning(peer, uri);
+
+        agent.SimulateProgressionOutOfOrder();
+        await tick(5);
+
+        agent.StartCount.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task does_not_restart_a_shard_stopped_on_progression_out_of_order_when_a_peer_does_not_answer()
+    {
+        var uri = new Uri("test-family://one");
+        var agent = _family.AddSubscription(uri);
+
+        await _controller.StartAgentAsync(uri);
+
+        // GH-6892: a peer that does not answer could be running it, so this is no evidence of a single copy
+        ClusterIs(Self(uri), Row(Guid.NewGuid(), 2));
+
+        agent.SimulateProgressionOutOfOrder();
+        await tick(5);
+
+        agent.StartCount.ShouldBe(1);
+    }
+
     private class FakeAgentFamily : IAgentFamily
     {
         private readonly Dictionary<Uri, IAgent> _agents = new();

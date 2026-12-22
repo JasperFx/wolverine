@@ -1009,6 +1009,7 @@ public partial class NodeAgentController
     internal async Task ReportFailedLocalAgentsAsync()
     {
         List<ReleaseCandidate>? exhausted = null;
+        List<OutOfOrderCandidate>? outOfOrder = null;
 
         // GH-6892: taken before the snapshot, so a stop that lands while this loop is still awaiting an earlier
         // entry's restart revokes any restart the loop later makes from its stale copy of that entry
@@ -1079,6 +1080,8 @@ public partial class NodeAgentController
                     _transientRestarts.Remove(entry.Key);
                 }
 
+                clearOutOfOrderRestartsOnceRunningCleanly(entry.Key);
+
                 continue;
             }
 
@@ -1116,6 +1119,18 @@ public partial class NodeAgentController
             {
                 await restartAfterTransientFailureAsync(entry.Key, entry.Value, failure, sweepSequence);
             }
+
+            // GH-6892: still refused above, but only while another copy may be running. Checked after the loop, once
+            // for every such shard, against what the other nodes say they run.
+            if (status == AgentStatus.Stopped && failure.Category == ShardFailureCategory.ProgressionOutOfOrder)
+            {
+                (outOfOrder ??= new()).Add(new OutOfOrderCandidate(entry.Key, entry.Value, failure));
+            }
+        }
+
+        if (outOfOrder != null)
+        {
+            await restartOrphanedOutOfOrderShardsAsync(outOfOrder, sweepSequence);
         }
 
         // GH-3970: the other half of the sweep. These agents are NOT in Agents -- the start threw before
