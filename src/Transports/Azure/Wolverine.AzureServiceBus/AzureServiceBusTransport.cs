@@ -422,10 +422,20 @@ public partial class AzureServiceBusTransport : BrokerTransport<AzureServiceBusE
         _responseNode ??= SystemReplyEndpoint.NodeIdentity(runtime);
         var queueName = PrefixSystemQueueName($"wolverine.response.{runtime.Options.ServiceName}.{_responseNode}");
 
+        // GH-6883. This runs once per pass, and there are two when resource setup runs before the host starts
+        // (WolverineSystemPart.FindResources(), then InitializeAsync at start up). Endpoint.Compile() applies the
+        // endpoint policies only once, so the defaults below are given only to a queue this method creates: a
+        // second pass that assigned them again silently undid a policy (an Inline response queue went back to
+        // BufferedInMemory) while the rest of that policy's settings survived
+        var isNewResponseQueue = !Queues.Contains(queueName);
         var queue = Queues[queueName];
 
-        queue.Options.AutoDeleteOnIdle = 5.Minutes();
-        queue.Mode = EndpointMode.BufferedInMemory;
+        if (isNewResponseQueue)
+        {
+            queue.Options.AutoDeleteOnIdle = 5.Minutes();
+            queue.Mode = EndpointMode.BufferedInMemory;
+        }
+
         queue.IsListener = true;
         queue.EndpointName = ResponseEndpointName;
         queue.IsUsedForReplies = true;
@@ -434,8 +444,13 @@ public partial class AzureServiceBusTransport : BrokerTransport<AzureServiceBusE
 
         var retryName =
             SanitizeIdentifier(PrefixSystemQueueName($"wolverine.retries.{runtime.Options.ServiceName}").ToLowerInvariant());
+        var isNewRetryQueue = !Queues.Contains(retryName);
         var retryQueue = Queues[retryName];
-        retryQueue.Mode = EndpointMode.BufferedInMemory;
+        if (isNewRetryQueue)
+        {
+            retryQueue.Mode = EndpointMode.BufferedInMemory;
+        }
+
         retryQueue.IsListener = true;
         retryQueue.EndpointName = RetryEndpointName;
         retryQueue.Role = EndpointRole.System;
