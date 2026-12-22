@@ -863,6 +863,9 @@ public class HandlerChain : Chain<HandlerChain, ModifyHandlerChainAttribute>, IW
         // Idempotent, so a chain reached twice is woven once.
         this.ApplyDeduplication(rules, container);
 
+        // GH-6886. Last, so a finalizer sees what the attributes and the handler type's own middleware added
+        this.ApplyFinalizers();
+
         // Use Wolverine Parameter Attribute on any middleware
         foreach (var methodCall in Middleware.OfType<MethodCall>().ToArray())
             WolverineParameterAttribute.TryApply(methodCall, container, rules, this);

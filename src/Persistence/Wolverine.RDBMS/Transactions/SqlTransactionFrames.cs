@@ -95,8 +95,44 @@ internal static class SqlTransactions
         chain.Tags.Add(Tag, SqlTransactionDeduplication.Instance);
 
         chain.Middleware.Insert(0, new BeginSqlTransaction(chain));
-        chain.Postprocessors.Add(new CommitSqlTransaction());
+        chain.Postprocessors.Add(new CommitSqlTransaction(chain));
         chain.IsTransactional = true;
+
+        // GH-6886. Moves the commit after any After method added later that uses the transaction
+        chain.Tags[CommitPlacement.Key] = CommitPlacement.Instance;
+    }
+
+    /// <summary>
+    /// Does this frame call a method that takes a connection or transaction?
+    /// </summary>
+    public static bool UsesSqlTypes(Frame frame)
+    {
+        return unwrap(frame).Any(call => call.Method.GetParameters().Any(x => IsSqlType(x.ParameterType)));
+    }
+
+    /// <summary>
+    /// GH-6886. Keeps the commit after every postprocessor that uses the transaction, such as a middleware
+    /// <c>After</c> method a later policy, an attribute or the handler type itself added after the commit was placed
+    /// </summary>
+    internal class CommitPlacement : IFinalizesChain
+    {
+        public const string Key = "SqlTransactionCommitPlacement";
+        public static readonly CommitPlacement Instance = new();
+
+        public void FinalizeChain(IChain chain)
+        {
+            var commit = chain.Postprocessors.OfType<CommitSqlTransaction>().FirstOrDefault();
+            if (commit == null) return;
+
+            var index = chain.Postprocessors.IndexOf(commit);
+            var lastUser = chain.Postprocessors.FindLastIndex(UsesSqlTypes);
+            if (lastUser <= index) return;
+
+            chain.Postprocessors.RemoveAt(index);
+
+            // The removal shifted the last user down by one, so this lands just after it
+            chain.Postprocessors.Insert(lastUser, commit);
+        }
     }
 
     // GH-6886. A saga whose state is in the lightweight saga tables already runs in a transaction on the message
@@ -244,8 +280,29 @@ internal class BeginSqlTransaction : AsyncFrame, IFlushesMessages
 /// </summary>
 internal class CommitSqlTransaction : AsyncFrame, ICommitFrame
 {
+    private readonly IChain _chain;
     private Variable _scope = null!;
     private Variable _cancellation = null!;
+
+    public CommitSqlTransaction(IChain chain)
+    {
+        _chain = chain;
+    }
+
+    // GH-6886. A method that uses the transaction after it was committed would fail on every message, so refuse it
+    // when the code is generated. The finalizer moves the commit after every such method it can see; this is what is
+    // left for anything added later still
+    private void assertNothingUsesTheTransactionAfterTheCommit()
+    {
+        var index = _chain.Postprocessors.IndexOf(this);
+        if (index < 0) return;
+
+        var late = _chain.Postprocessors.Skip(index + 1).FirstOrDefault(SqlTransactions.UsesSqlTypes);
+        if (late == null) return;
+
+        throw new InvalidOperationException(
+            $"{_chain} runs {late} after Wolverine commits its SQL transaction ([SqlTransaction] or AutoApplySqlTransactions()), but it takes a {nameof(DbConnection)} or {nameof(DbTransaction)}. It was added after the commit was placed, by a policy that runs after the SQL transaction policy (such as an IHttpPolicy). Add it in a message handler policy or IChainPolicy, or as middleware, instead.");
+    }
 
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
     {
@@ -262,6 +319,8 @@ internal class CommitSqlTransaction : AsyncFrame, ICommitFrame
 
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
+        assertNothingUsesTheTransactionAfterTheCommit();
+
         _scope = chain.FindVariable(typeof(SqlTransactionScope));
         yield return _scope;
 

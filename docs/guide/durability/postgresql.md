@@ -1168,6 +1168,10 @@ Wolverine's error handling takes over as usual, retries included. A few rules:
   Marten, Polecat, Fisher or EF Core alone. Don't use `[SqlTransaction]` on those either.
 * A saga in the [lightweight saga tables](#sagas-in-the-same-transaction) joins its storage's transaction. A saga kept
   anywhere else is refused when the application starts.
+* [Middleware](/guide/handlers/middleware) that takes the connection or transaction joins it too
+  <Badge type="tip" text="7.4" />, whichever policy added it and in whatever order the policies were registered, and so
+  do the handler type's own `Before` and `After` methods. `After` methods that use the transaction run before the
+  commit, even one an `IHttpPolicy` added after the transaction was placed.
 * Eager idempotency (`AutoApplyTransactions(IdempotencyStyle.Eager)`) works too. The idempotency record goes into the
   same transaction.
 * If another node already handled the message, which can happen after a
@@ -1177,7 +1181,20 @@ Wolverine's error handling takes over as usual, retries included. A few rules:
   `MySqlTransaction`), SQLite (`SqliteConnection` and `SqliteTransaction`) and Oracle (`OracleConnection` and
   `OracleTransaction`).
 
-#### HTTP Endpoints <Badge type="tip" text="7.4" />
+In short, this is what the SQL transaction covers:
+
+| Where | What happens |
+|-------|--------------|
+| Message handlers | The work, the inbox "handled" mark and the outgoing messages commit together |
+| [HTTP endpoints](#sql-transactions-http) | The work and the published messages commit together, before the response |
+| PostgreSQL, SQL Server, MySQL, SQLite and Oracle message stores | All the same |
+| [`[Deduplicated]` handlers](#sql-transactions-deduplication) | The claim commits in the transaction (message handlers on a single message database) |
+| [Batched handlers](#batched-handlers-in-one-transaction) | The "handled" mark of every member commits in the transaction |
+| [Sagas](#sagas-in-the-same-transaction) in the lightweight saga tables | The saga's state joins the transaction. Other saga storage is refused at startup |
+| Database per tenant, or one database for every tenant | The transaction is on the tenant's database, or the shared one |
+| Middleware, whichever policy added it | Joins the transaction; `After` methods run before the commit |
+
+#### HTTP Endpoints <Badge type="tip" text="7.4" /> {#sql-transactions-http}
 
 The same policy and attribute cover Wolverine.HTTP endpoints. An endpoint can take the connection and transaction
 itself, or stay a pure function and return a [side effect](/guide/handlers/side-effects) that takes them:
@@ -1213,7 +1230,7 @@ public record InsertWidget(Guid Id, string Name) : ISideEffect
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Tests/Persistence/sql_transactions_for_http_endpoints_6886.cs#L184-L214' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_http_endpoint_with_a_sql_transaction' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Tests/Persistence/sql_transactions_for_http_endpoints_6886.cs#L187-L217' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_http_endpoint_with_a_sql_transaction' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Wolverine commits the side effect's SQL and the published message together, before it writes the response. An HTTP
@@ -1221,7 +1238,7 @@ request has no inbox row, so there is no "handled" mark to write. If the endpoin
 committed. The connection and transaction parameters are never read from the request: they don't show up in the
 OpenAPI description, and a concrete type like `NpgsqlConnection` is never taken for the request body.
 
-#### Deduplication <Badge type="tip" text="7.4" />
+#### Deduplication <Badge type="tip" text="7.4" /> {#sql-transactions-deduplication}
 
 A [`[Deduplicated]`](/guide/durability/idempotency) message handler claims its logical id inside the same
 transaction, so the claim commits with the handler's work and rolls back with it. There is nothing to release when the

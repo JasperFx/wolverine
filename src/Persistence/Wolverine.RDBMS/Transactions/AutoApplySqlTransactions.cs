@@ -32,8 +32,9 @@ namespace Wolverine.RDBMS
 
 namespace Wolverine.RDBMS.Transactions
 {
-    // GH-6886. An IChainPolicy, so Wolverine.HTTP endpoints are covered as well as message handlers
-    internal class AutoApplySqlTransactionsPolicy : IChainPolicy
+    // GH-6886. An IChainPolicy, so Wolverine.HTTP endpoints are covered as well as message handlers. It runs after
+    // the other policies, whatever order they were registered in, so it sees the middleware they add
+    internal class AutoApplySqlTransactionsPolicy : IChainPolicy, IRunsAfterOtherPolicies
     {
         public void Apply(IReadOnlyList<IChain> chains, GenerationRules rules, IServiceContainer container)
         {

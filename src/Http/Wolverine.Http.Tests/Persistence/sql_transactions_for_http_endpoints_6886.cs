@@ -1,5 +1,8 @@
 using Alba;
 using IntegrationTests;
+using JasperFx;
+using JasperFx.CodeGeneration;
+using JasperFx.CodeGeneration.Frames;
 using JasperFx.Core;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Mvc.ApiExplorer;
@@ -228,5 +231,106 @@ public static class SqlTxWidgetCreated6886Handler
 {
     public static void Handle(SqlTxWidgetCreated6886 message)
     {
+    }
+}
+
+/// <summary>
+/// GH-6886. An IHttpPolicy runs after the SQL transaction was placed. An After method it adds that uses the
+/// transaction still runs before the commit
+/// </summary>
+public class sql_transaction_with_an_after_method_from_an_http_policy_6886 : IAsyncLifetime
+{
+    private IAlbaHost _host = null!;
+
+    public async ValueTask InitializeAsync()
+    {
+        var builder = WebApplication.CreateBuilder([]);
+
+        builder.Host.UseWolverine(opts =>
+        {
+            opts.Durability.Mode = DurabilityMode.Solo;
+            opts.ApplicationAssembly = typeof(sql_transactions_for_http_endpoints_6886).Assembly;
+            opts.PersistMessagesWithPostgresql(Servers.PostgresConnectionString,
+                sql_transactions_for_http_endpoints_6886.Schema);
+            opts.Discovery.DisableConventionalDiscovery();
+        });
+
+        builder.Services.AddWolverineHttp();
+
+        _host = await AlbaHost.For(builder, app => app.MapWolverineEndpoints(opts =>
+        {
+            opts.CustomizeHttpEndpointDiscovery(q =>
+            {
+                q.Excludes.WithCondition("Not the endpoint", type => type != typeof(SqlTxLateAfterEndpoint6886));
+                q.Includes.WithCondition("The endpoint", type => type == typeof(SqlTxLateAfterEndpoint6886));
+            });
+
+            opts.AddPolicy<SqlTxLateAfterPolicy6886>();
+        }));
+
+        await using var conn = new NpgsqlConnection(Servers.PostgresConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(
+            $"create table if not exists {sql_transactions_for_http_endpoints_6886.Schema}.late_after (id uuid primary key)",
+            conn);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _host.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task the_after_method_writes_in_the_transaction_before_the_commit()
+    {
+        var id = Guid.NewGuid();
+
+        var result = await _host.Scenario(x =>
+        {
+            x.Post.Url($"/gh-6886/late-after/{id}");
+            x.IgnoreStatusCode();
+        });
+
+        result.Context.Response.StatusCode.ShouldBeLessThan(300);
+
+        await using var conn = new NpgsqlConnection(Servers.PostgresConnectionString);
+        await conn.OpenAsync(TestContext.Current.CancellationToken);
+        await using var cmd = new NpgsqlCommand(
+            $"select count(*) from {sql_transactions_for_http_endpoints_6886.Schema}.late_after where id = $1", conn);
+        cmd.Parameters.AddWithValue(id);
+        ((long)(await cmd.ExecuteScalarAsync(TestContext.Current.CancellationToken))!).ShouldBe(1);
+    }
+}
+
+public static class SqlTxLateAfterEndpoint6886
+{
+    [SqlTransaction]
+    [WolverinePost("/gh-6886/late-after/{id}")]
+    public static void Post(Guid id, NpgsqlConnection connection)
+    {
+    }
+}
+
+public static class SqlTxLateAfter6886
+{
+    public static async Task AfterAsync(Guid id, NpgsqlConnection connection, NpgsqlTransaction transaction)
+    {
+        await using var insert = new NpgsqlCommand(
+            $"insert into {sql_transactions_for_http_endpoints_6886.Schema}.late_after (id) values ($1)", connection,
+            transaction);
+        insert.Parameters.AddWithValue(id);
+        await insert.ExecuteNonQueryAsync();
+    }
+}
+
+public class SqlTxLateAfterPolicy6886 : IHttpPolicy
+{
+    public void Apply(IReadOnlyList<HttpChain> chains, GenerationRules rules, IServiceContainer container)
+    {
+        foreach (var chain in chains.Where(x => x.Method.HandlerType == typeof(SqlTxLateAfterEndpoint6886)))
+        {
+            chain.Postprocessors.Add(new MethodCall(typeof(SqlTxLateAfter6886), nameof(SqlTxLateAfter6886.AfterAsync)));
+        }
     }
 }
