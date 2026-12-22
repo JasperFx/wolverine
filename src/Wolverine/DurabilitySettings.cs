@@ -462,6 +462,39 @@ public class DurabilitySettings : IDescribeMyself
     internal bool ProvisionsOutgoingTimestampIndex => AlwaysProvisionOptionalSchemaObjects;
 
     /// <summary>
+    /// GH-6894. Whether the relational message stores create a partial index on the stale clock of the inbox rows a
+    /// node owns: <c>(timestamp)</c> filtered on <c>status = 'Incoming' and owner_id &lt;&gt; 0</c> on PostgreSQL,
+    /// SQL Server and SQLite. It serves the stale half of a <see cref="DurabilityMode.ServerlessWithOutbox"/>
+    /// durability pass's inbox recovery (the rows a request claimed and never finished, once
+    /// <see cref="InboxStaleTime"/> has run out), so neither the page read nor its count scans the inbox. Defaults
+    /// to true under <see cref="DurabilityMode.ServerlessWithOutbox"/> and false in every other mode, and to false
+    /// after <see cref="WolverineOptions.RestoreV6Defaults"/> unless set explicitly.
+    /// </summary>
+    /// <remarks>
+    /// Adding it to an existing inbox is a schema migration that reads the whole table, applied by AutoCreate at
+    /// startup and by <c>db-apply</c>/<c>resources setup</c> like every other Wolverine schema object. PostgreSQL
+    /// builds it with <c>CREATE INDEX CONCURRENTLY</c>, which does not block writes; SQL Server builds it offline,
+    /// which blocks writes to the inbox for the length of the build. When this is false the index is neither
+    /// created nor dropped, so one built ahead of an upgrade (online, by hand), or by another process of the same
+    /// application running ServerlessWithOutbox, is left alone. The recovery queries work with or without it. Only
+    /// created where the <c>timestamp</c> column is (see <see cref="AlwaysProvisionOptionalSchemaObjects"/>).
+    /// MySQL and Oracle have no partial indexes, and read the stale rows through their existing status-led
+    /// recover index instead, so this has no effect on them.
+    /// </remarks>
+    public bool ProvisionInboxStaleTimeIndex
+    {
+        get => _provisionInboxStaleTimeIndex ?? (Mode == DurabilityMode.ServerlessWithOutbox && !V6DefaultsRestored);
+        set => _provisionInboxStaleTimeIndex = value;
+    }
+
+    private bool? _provisionInboxStaleTimeIndex;
+
+    /// <summary>
+    /// Whether the relational stores create the partial index on the incoming <c>timestamp</c> column (GH-6894)
+    /// </summary>
+    internal bool ProvisionsIncomingStaleTimeIndex => ProvisionsIncomingTimestamp && ProvisionInboxStaleTimeIndex;
+
+    /// <summary>
     /// Whether the relational stores create the <c>load_factor</c> column on <c>wolverine_nodes</c> (GH-3959)
     /// </summary>
     internal bool ProvisionsNodeLoadFactor => AlwaysProvisionOptionalSchemaObjects || CapacityAwareAssignment;
@@ -1944,6 +1977,7 @@ public class DurabilitySettings : IDescribeMyself
 
         if (OutboxStaleTime.HasValue) desc.AddValue(nameof(OutboxStaleTime), OutboxStaleTime.Value);
         desc.AddValue(nameof(AlwaysProvisionOptionalSchemaObjects), AlwaysProvisionOptionalSchemaObjects);
+        if (ProvisionInboxStaleTimeIndex) desc.AddValue(nameof(ProvisionInboxStaleTimeIndex), ProvisionInboxStaleTimeIndex);
         if (UseTransactionScopedDurabilityPassLock) desc.AddValue(nameof(UseTransactionScopedDurabilityPassLock), UseTransactionScopedDurabilityPassLock);
         if (InboxStaleTime.HasValue) desc.AddValue(nameof(InboxStaleTime), InboxStaleTime.Value);
         if (MessageStorageSchemaName != null) desc.AddValue(nameof(MessageStorageSchemaName), MessageStorageSchemaName);
