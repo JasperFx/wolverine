@@ -22,7 +22,8 @@ public class relayed_invocations_and_global_policies_6899 : IAsyncLifetime
 
     private static readonly Type[] theEndpoints =
     [
-        typeof(RelayingChargeEndpoint), typeof(ThrowingChargeEndpoint), typeof(RelayingChargeWithItsOwnRetryEndpoint)
+        typeof(RelayingChargeEndpoint), typeof(ThrowingChargeEndpoint), typeof(RelayingChargeWithItsOwnRetryEndpoint),
+        typeof(RelayingRefusedChargeEndpoint), typeof(RelayingFlakyChargeEndpoint)
     ];
 
     public async ValueTask InitializeAsync()
@@ -34,6 +35,7 @@ public class relayed_invocations_and_global_policies_6899 : IAsyncLifetime
             opts.Durability.Mode = DurabilityMode.Solo;
             // The endpoints are found in this assembly, and the one message handler is named
             opts.Discovery.DisableConventionalDiscovery().IncludeType(typeof(RelayedChargeHandler));
+            opts.Discovery.IncludeType(typeof(RefusedChargeHandler)).IncludeType(typeof(FlakyChargeHandler));
             opts.Discovery.IncludeAssembly(typeof(relayed_invocations_and_global_policies_6899).Assembly);
 
             #region sample_one_application_wide_retry_for_handlers_and_endpoints
@@ -43,6 +45,11 @@ public class relayed_invocations_and_global_policies_6899 : IAsyncLifetime
             opts.Policies.OnException<GatewayDownException>().RetryTimes(2);
 
             #endregion
+
+            // Application-wide actions that end the request rather than run it again still apply to a relayed failure,
+            // as they did before GH-6899: on their own, and after the retries the handler already ran
+            opts.Policies.OnException<GatewayRefusedException>().RespondWithProblemDetails(503);
+            opts.Policies.OnException<GatewayFlakyException>().RetryTimes(2).Then.RespondWithProblemDetails(502);
         });
 
         builder.Services.AddWolverineHttp();
@@ -82,6 +89,38 @@ public class relayed_invocations_and_global_policies_6899 : IAsyncLifetime
         {
             // The test server may throw the exception that escaped the endpoint rather than answer 500
         }
+    }
+
+    private async Task<int> problemStatusAsync(string url, RelayedCharge charge, int status)
+    {
+        var result = await theHost.Scenario(x =>
+        {
+            x.Post.Json(charge).ToUrl(url);
+            x.StatusCodeShouldBe(status);
+            x.ContentTypeShouldBe("application/problem+json");
+        });
+
+        return (await result.ReadAsJsonAsync<Microsoft.AspNetCore.Mvc.ProblemDetails>())!.Status!.Value;
+    }
+
+    [Fact]
+    public async Task an_application_wide_response_still_answers_a_relayed_failure()
+    {
+        var charge = new RelayedCharge(Guid.NewGuid().ToString());
+
+        (await problemStatusAsync("/gh-6899/relay-refused", charge, 503)).ShouldBe(503);
+        Attempts.Count(charge.Id).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task an_application_wide_response_after_retries_answers_once_the_handlers_retries_are_spent()
+    {
+        var charge = new RelayedCharge(Guid.NewGuid().ToString());
+
+        (await problemStatusAsync("/gh-6899/relay-flaky", charge, 502)).ShouldBe(502);
+
+        // The handler's own three runs, not nine: only the retries are left out for the relayed failure
+        Attempts.Count(charge.Id).ShouldBe(3);
     }
 
     [Fact]
@@ -161,4 +200,42 @@ public static class RelayingChargeWithItsOwnRetryEndpoint
     [RetryNow(typeof(GatewayDownException), 0)]
     [WolverinePost("/gh-6899/relay-with-retry")]
     public static Task Post(RelayedCharge charge, IMessageBus bus) => bus.InvokeAsync(charge);
+}
+
+public record RefusedCharge(string Id);
+
+public record FlakyCharge(string Id);
+
+public class GatewayRefusedException : Exception;
+
+public class GatewayFlakyException : Exception;
+
+public static class RefusedChargeHandler
+{
+    public static void Handle(RefusedCharge charge)
+    {
+        Attempts.Next(charge.Id);
+        throw new GatewayRefusedException();
+    }
+}
+
+public static class FlakyChargeHandler
+{
+    public static void Handle(FlakyCharge charge)
+    {
+        Attempts.Next(charge.Id);
+        throw new GatewayFlakyException();
+    }
+}
+
+public static class RelayingRefusedChargeEndpoint
+{
+    [WolverinePost("/gh-6899/relay-refused")]
+    public static Task Post(RelayedCharge charge, IMessageBus bus) => bus.InvokeAsync(new RefusedCharge(charge.Id));
+}
+
+public static class RelayingFlakyChargeEndpoint
+{
+    [WolverinePost("/gh-6899/relay-flaky")]
+    public static Task Post(RelayedCharge charge, IMessageBus bus) => bus.InvokeAsync(new FlakyCharge(charge.Id));
 }

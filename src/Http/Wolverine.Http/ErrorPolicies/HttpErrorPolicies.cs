@@ -170,7 +170,15 @@ public sealed class HttpErrorPolicies
         {
             foreach (var (rule, level) in _rules)
             {
-                if (!rule.Match.Matches(exception) || alreadyApplied(exception, level)) continue;
+                if (!rule.Match.Matches(exception)) continue;
+
+                // GH-6899. The handler already ran this rule's retries inside InvokeAsync(), so only what the rule does
+                // after its retries is left for the endpoint
+                if (retriesAlreadyRan(exception, level))
+                {
+                    if (terminalActionOf(rule, level, attempt) is { } terminal) return terminal;
+                    continue;
+                }
 
                 // Out of attempts: like InvokeAsync(), the next rule gets its turn
                 var slot = slotFor(rule, attempt);
@@ -222,35 +230,48 @@ public sealed class HttpErrorPolicies
     {
         foreach (var (rule, level) in _rules)
         {
-            if (!rule.Match.Matches(exception) || alreadyApplied(exception, level)) continue;
+            if (!rule.Match.Matches(exception)) continue;
 
-            foreach (var slot in slotsFrom(rule, attempt))
-            {
-                foreach (var source in slot.Sources)
-                {
-                    if (source is IHttpContinuationSource http)
-                    {
-                        return new HttpFailureDecision(HttpFailureActionKind.Respond, Source: http);
-                    }
-
-                    if (source == DiscardEnvelopeSource.Instance) return HttpFailureDecision.Propagate;
-
-                    if (letsTheExceptionBubble(source, level)) return HttpFailureDecision.Stop;
-                }
-            }
+            if (terminalActionOf(rule, level, attempt) is { } terminal) return terminal;
         }
 
         return HttpFailureDecision.Stop;
     }
 
     /// <summary>
-    ///     GH-6899. An application-wide rule is passed over for an exception that an inline invocation
+    ///     The first action of <paramref name="rule" /> from <paramref name="attempt" /> on that ends the request rather
+    ///     than running it again: an HTTP response, <c>Discard()</c>, or <c>MoveToErrorQueue()</c> declared for HTTP.
+    ///     Null when the rule has none
+    /// </summary>
+    private static HttpFailureDecision? terminalActionOf(FailureRule rule, HttpErrorPolicyLevel level, int attempt)
+    {
+        foreach (var slot in slotsFrom(rule, attempt))
+        {
+            foreach (var source in slot.Sources)
+            {
+                if (source is IHttpContinuationSource http)
+                {
+                    return new HttpFailureDecision(HttpFailureActionKind.Respond, Source: http);
+                }
+
+                if (source == DiscardEnvelopeSource.Instance) return HttpFailureDecision.Propagate;
+
+                if (letsTheExceptionBubble(source, level)) return HttpFailureDecision.Stop;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    ///     GH-6899. An application-wide rule's retries are passed over for an exception that an inline invocation
     ///     (<c>IMessageBus.InvokeAsync()</c> in the endpoint) threw back after the message handler's error policies, the
     ///     same application-wide rules among them, were done with it. Running the request again would start the
-    ///     handler's retries over: one <c>RetryTimes(2)</c> would run the handler nine times. The endpoint's own rules
-    ///     and the ones declared in <c>MapWolverineEndpoints()</c> still apply
+    ///     handler's retries over: one <c>RetryTimes(2)</c> would run the handler nine times. What the rule does after
+    ///     its retries (an HTTP response, <c>Discard()</c>) still applies, as do the endpoint's own rules and the ones
+    ///     declared in <c>MapWolverineEndpoints()</c>, retries included
     /// </summary>
-    private static bool alreadyApplied(Exception exception, HttpErrorPolicyLevel level)
+    private static bool retriesAlreadyRan(Exception exception, HttpErrorPolicyLevel level)
         => level == HttpErrorPolicyLevel.Global && InlineFailures.PoliciesWereApplied(exception);
 
     /// <summary>
