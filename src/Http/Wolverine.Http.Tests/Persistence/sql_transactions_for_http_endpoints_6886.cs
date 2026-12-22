@@ -35,7 +35,13 @@ public class sql_transactions_for_http_endpoints_6886 : IAsyncLifetime
             await conn.DropSchemaAsync(Schema);
         }
 
-        var builder = WebApplication.CreateBuilder([]);
+        // Pinned, so a failing endpoint behaves the same here and on CI, which runs with ASPNETCORE_ENVIRONMENT set to
+        // Development: there the developer exception page turns the exception into a 500, while without it the
+        // TestServer hands the exception back to the scenario
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        {
+            EnvironmentName = "Development"
+        });
 
         builder.Host.UseWolverine(opts =>
         {
@@ -116,11 +122,12 @@ public class sql_transactions_for_http_endpoints_6886 : IAsyncLifetime
     {
         var id = Guid.NewGuid();
 
-        // The TestServer hands the unhandled exception back to the scenario instead of a 500
-        await Should.ThrowAsync<InvalidOperationException>(() => _host.Scenario(x =>
+        // The endpoint throws after its SQL ran; the developer exception page answers 500
+        await _host.Scenario(x =>
         {
             x.Post.Url($"/gh-6886/widgets/{id}/fail");
-        }));
+            x.StatusCodeShouldBe(500);
+        });
 
         (await readWritesAsync()).ShouldBeEmpty();
         (await countAsync("widgets")).ShouldBe(0);

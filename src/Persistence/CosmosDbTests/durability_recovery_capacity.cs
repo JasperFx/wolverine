@@ -22,8 +22,8 @@ public class durability_recovery_capacity(AppFixture fixture)
     [InlineData(9, 0, 100)] // One slot of headroom
     [InlineData(10, 0, 100)] // Negative allowance
     [InlineData(6, 4, 100)] // Exact fit is allowed, matching relational recovery
-    [InlineData(7, 2, 100)] // Oversized batches retain one slot of headroom
-    [InlineData(4, 5, 100)] // GH-6779: a pass goes on, a page at a time, while the listener has room
+    [InlineData(7, 0, 100)] // GH-6860: room for 2 is not room for a page of 4, so recovery waits for the restart limit
+    [InlineData(4, 4, 100)] // GH-6779 / GH-6860: a pass goes on a full page at a time, but takes no sliver of 1 after it
     [InlineData(4, 4, 1)] // GH-6779: InboxRecoveryMaxPagesPerPass = 1, the 6.x one page per pass
     public async Task recovery_respects_capacity_and_resumes(int depth, int expected, int maxPagesPerPass)
     {
