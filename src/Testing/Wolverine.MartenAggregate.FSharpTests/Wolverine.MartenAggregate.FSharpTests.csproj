@@ -27,6 +27,14 @@
     <ItemGroup>
         <ProjectReference Include="..\..\Samples\WolverineMartenAggregateFSharpSample\WolverineMartenAggregateFSharpSample.fsproj" />
         <ProjectReference Include="..\..\Persistence\Wolverine.Marten\Wolverine.Marten.csproj" />
+        <!-- GH-6887: the sample runs on the fixture's committed, pre-generated F# under TypeLoadMode.Static -->
+        <ProjectReference Include="..\Wolverine.MartenAggregate.FSharpFixture\Wolverine.MartenAggregate.FSharpFixture.fsproj" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <Compile Include="..\..\Servers.cs">
+            <Link>Servers.cs</Link>
+        </Compile>
     </ItemGroup>
 
 </Project>

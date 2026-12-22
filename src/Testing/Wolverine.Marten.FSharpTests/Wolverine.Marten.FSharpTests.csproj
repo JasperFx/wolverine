@@ -16,6 +16,7 @@
     <ItemGroup>
         <PackageReference Include="Microsoft.NET.Test.Sdk" />
         <PackageReference Include="Shouldly" />
+        <PackageReference Include="Alba" />
         <PackageReference Include="xunit.v3" />
         <PackageReference Include="xunit.runner.visualstudio">
             <PrivateAssets>all</PrivateAssets>
@@ -27,6 +28,14 @@
     <ItemGroup>
         <ProjectReference Include="..\..\Samples\WolverineMartenFSharpSample\WolverineMartenFSharpSample.fsproj" />
         <ProjectReference Include="..\..\Persistence\Wolverine.Marten\Wolverine.Marten.csproj" />
+        <!-- GH-6887: the sample runs on the fixture's committed, pre-generated F# under TypeLoadMode.Static -->
+        <ProjectReference Include="..\Wolverine.Marten.FSharpFixture\Wolverine.Marten.FSharpFixture.fsproj" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <Compile Include="..\..\Servers.cs">
+            <Link>Servers.cs</Link>
+        </Compile>
     </ItemGroup>
 
 </Project>

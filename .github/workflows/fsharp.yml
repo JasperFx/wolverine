@@ -17,6 +17,7 @@ on:
     paths:
       - 'src/Wolverine/**'
       - 'src/Wolverine.Actors/**'
+      - 'src/Wolverine.Grpc/**'
       - 'src/Http/**'
       - 'src/Persistence/**'
       - '**/*Frame.cs'
@@ -34,6 +35,7 @@ on:
       - 'src/Samples/WolverineMartenAggregateFSharpSample/**'
       - 'src/Samples/WolverineCosmosFSharpSample/**'
       - 'src/Extensions/Wolverine.FluentValidation/**'
+      - 'docker-compose.yml'
       - '.github/workflows/fsharp.yml'
   workflow_dispatch:
 
@@ -57,6 +59,12 @@ jobs:
           dotnet-version: |
             10.0.x
             11.0.x
+
+      # GH-6887: the F# Marten samples also run against PostgreSQL on their pre-generated F# (TypeLoadMode.Static).
+      # Started before the build so the database is up by the time those tests run.
+      - name: Start PostgreSQL
+        run: docker compose up -d postgresql
+
       - name: Build the F# solution
         run: dotnet build wolverine_fsharp.slnx -c "$config" --nologo
 
@@ -78,6 +86,9 @@ jobs:
       - name: Compile-gate (EF Core surface)
         run: dotnet test --project src/Testing/Wolverine.EfCore.FSharpTests/Wolverine.EfCore.FSharpTests.csproj -c "$config"
 
+      # GH-6887: these two also run each sample on the fixture's pre-generated F# under TypeLoadMode.Static, against
+      # PostgreSQL: a transactional handler, F# compiled queries streamed by HTTP endpoints, an aggregate handler
+      # returning IAsyncEnumerable<obj>, and an F# projection whose RaiseSideEffects publishes through Wolverine
       - name: Compile-gate (Marten document surface)
         run: dotnet test --project src/Testing/Wolverine.Marten.FSharpTests/Wolverine.Marten.FSharpTests.csproj -c "$config"
 
@@ -95,5 +106,7 @@ jobs:
       # `dotnet run -- codegen write --language fsharp` CLI end to end against the F# app, asserting it
       # exits 0 (every chain — including Wolverine's internal HandlerRegistry — emits F#) and that the
       # generated adapter matches the committed, run-verified Generated.fs.
+      # GH-6887: the F# HTTP app also streams IAsyncEnumerable<T> responses, answers IMessageBus.StreamAsync from F#
+      # handlers and hosts a code-first gRPC service written in F#
       - name: Behavioural run-step + codegen write --language fsharp (TypeLoadMode.Static)
         run: dotnet test --project src/Testing/Wolverine.Behavioural.FSharpTests/Wolverine.Behavioural.FSharpTests.csproj -c "$config"
