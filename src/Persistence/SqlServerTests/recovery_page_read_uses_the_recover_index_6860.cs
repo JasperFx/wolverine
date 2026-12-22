@@ -85,6 +85,29 @@ public class recovery_page_read_uses_the_recover_index_6860 : IAsyncLifetime
         await conn.CreateCommand(
                 $"update statistics {SchemaName}.{DatabaseConstants.IncomingTable} with fullscan")
             .ExecuteNonQueryAsync(CancellationToken.None);
+
+        // A plan cached by an earlier run is reused as it was compiled then, whatever this run's data looks like. Evict
+        // this schema's plans only (never the whole server's cache: other suites share it), so the page read is
+        // compiled here, against a backlog that is entirely recoverable, as it is when recovery starts
+        await conn.CreateCommand(
+                """
+                declare @handle varbinary(64);
+                declare plans cursor local fast_forward for
+                    select cp.plan_handle from sys.dm_exec_cached_plans cp
+                    cross apply sys.dm_exec_sql_text(cp.plan_handle) st
+                    where st.text like '%' + @schema + '.%' and st.text not like '%dm_exec_cached_plans%';
+                open plans;
+                fetch next from plans into @handle;
+                while @@fetch_status = 0
+                begin
+                    dbcc freeproccache(@handle) with no_infomsgs;
+                    fetch next from plans into @handle;
+                end
+                close plans;
+                deallocate plans;
+                """)
+            .With("schema", SchemaName)
+            .ExecuteNonQueryAsync(CancellationToken.None);
     }
 
     public async ValueTask DisposeAsync()
