@@ -170,7 +170,7 @@ public sealed class HttpErrorPolicies
         {
             foreach (var (rule, level) in _rules)
             {
-                if (!rule.Match.Matches(exception)) continue;
+                if (!rule.Match.Matches(exception) || alreadyApplied(exception, level)) continue;
 
                 // Out of attempts: like InvokeAsync(), the next rule gets its turn
                 var slot = slotFor(rule, attempt);
@@ -222,7 +222,7 @@ public sealed class HttpErrorPolicies
     {
         foreach (var (rule, level) in _rules)
         {
-            if (!rule.Match.Matches(exception)) continue;
+            if (!rule.Match.Matches(exception) || alreadyApplied(exception, level)) continue;
 
             foreach (var slot in slotsFrom(rule, attempt))
             {
@@ -242,6 +242,16 @@ public sealed class HttpErrorPolicies
 
         return HttpFailureDecision.Stop;
     }
+
+    /// <summary>
+    ///     GH-6899. An application-wide rule is passed over for an exception that an inline invocation
+    ///     (<c>IMessageBus.InvokeAsync()</c> in the endpoint) threw back after the message handler's error policies, the
+    ///     same application-wide rules among them, were done with it. Running the request again would start the
+    ///     handler's retries over: one <c>RetryTimes(2)</c> would run the handler nine times. The endpoint's own rules
+    ///     and the ones declared in <c>MapWolverineEndpoints()</c> still apply
+    /// </summary>
+    private static bool alreadyApplied(Exception exception, HttpErrorPolicyLevel level)
+        => level == HttpErrorPolicyLevel.Global && InlineFailures.PoliciesWereApplied(exception);
 
     /// <summary>
     ///     GH-6627. <c>MoveToErrorQueue()</c> declared for HTTP, on the endpoint or in <c>MapWolverineEndpoints()</c>: the

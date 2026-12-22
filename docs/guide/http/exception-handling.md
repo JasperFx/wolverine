@@ -343,6 +343,13 @@ To retry only some handlers, put the policy on the handler instead, with
 `[RetryNow(typeof(ConcurrencyException), 50, 100, 250)]` or in a `static void Configure(HandlerChain chain)` method.
 Keep the cooldowns short: the HTTP request is waiting on them.
 
+Since 7.2 an application-wide rule like this one applies to HTTP endpoints as well. It is not applied twice
+<Badge type="tip" text="7.4.1" />: when `InvokeAsync()` throws an exception back to the endpoint after the handler's
+error policies were done with it, the endpoint passes over the application-wide rules for that exception, so the request
+is not run again and the handler's retries do not start over. One `RetryTimes(2)` runs the handler three times, not
+nine. Rules declared on the endpoint itself or in `MapWolverineEndpoints()` still apply to such an exception, and an
+exception the endpoint throws itself still gets the application-wide rules.
+
 ::: warning
 A filter you pass to `AddMiddleware()` yourself still runs *before* the chain policies, so
 `chain => chain.IsTransactional` there misses the chains `AutoApplyTransactions()` makes transactional. To key your
@@ -762,6 +769,10 @@ A request is not retried when:
   on its attempts and cooldowns together. It is 2 seconds by default. Set it with `opts.RetryBudget` in
   `MapWolverineEndpoints()`, or per endpoint with `chain.RetryBudget`. When the budget runs out, the retries end
   early and the next action runs.
+* <Badge type="tip" text="7.4.1" /> the only rule that would retry it is an application-wide one
+  (`opts.Policies.OnException()`), and the exception came back from `IMessageBus.InvokeAsync()` after the handler's own
+  error policies, which include that rule, were done with it. See
+  [Retrying a Concurrency Failure Before Answering 409](#retrying-a-concurrency-failure-before-answering-409).
 
 ::: tip The first request to an endpoint, and your tests
 With dynamic code generation, the first request to an endpoint also builds the endpoint's code. From Wolverine 7.4
