@@ -382,3 +382,23 @@ The RavenDb integration is able to completely support the [Entity attribute usag
 
 
 
+
+## Inbox recovery
+
+A live node can lose track of a durable local message after it commits the inbox document. By default,
+Wolverine releases an owned `Incoming` document once its `LastOwnershipAt` timestamp is at least one hour old.
+The normal polling and queue capacity rules determine when a receiver claims and delivers it.
+Receiver heartbeats refresh queued and executing messages in batches roughly every third of the timeout.
+At the default, that costs about one write per held document every 20 minutes, plus an indexed check per recovery poll.
+Shorter timeouts increase the write rate.
+
+Set `opts.Durability.InboxStaleTime = null` on long-running hosts to turn off both the sweep and heartbeats.
+`RestoreV6Defaults()` also disables them unless you explicitly set a timeout. For a rolling upgrade, disable
+the sweep on all hosts first, upgrade every receiver, then enable it together. Older receivers can claim a
+timestamped document without refreshing it. An owned legacy document with a missing or null timestamp
+remains eligible for node removal recovery. A heartbeat or a new claim starts its clock.
+
+Keep host clocks synchronized and allow for clock skew, slow saves and heartbeat interruptions. The
+[serverless pass](/guide/serverless) has its own five-minute default and no receiver heartbeat.
+RavenDB change vectors guard updates on one server. They cannot exclude concurrent work on divergent replicas.
+Delivery remains at least once, so handlers should tolerate repeats.

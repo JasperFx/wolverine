@@ -32,6 +32,13 @@ public class RavenDbEnvelopeTransaction : IEnvelopeTransaction
 
         _context = context;
         Session = session;
+        Session.Advanced.OnBeforeStore += (_, args) =>
+        {
+            // A handler can stage a child long before it commits. Only start this clock for new
+            // documents from this transaction, never for a child retained by a reused session.
+            if (args.Entity is IncomingMessage child && _staged.Remove(child))
+                child.Assign(child.OwnerId, _store.Clock.GetUtcNow());
+        };
     }
 
     /// <summary>
@@ -129,13 +136,17 @@ public class RavenDbEnvelopeTransaction : IEnvelopeTransaction
         return new OutgoingMessage(envelope) { OwnerId = _outgoingOwnerId };
     }
 
-    public Task PersistIncomingAsync(Envelope envelope)
+    private readonly HashSet<IncomingMessage> _staged = new();
+
+    public async Task PersistIncomingAsync(Envelope envelope)
     {
-        return _store.StoreIncomingAsync(Session, envelope);
+        var child = await _store.StoreIncomingAsync(Session, envelope);
+        if (child.LastOwnershipAt.HasValue) _staged.Add(child);
     }
 
     public ValueTask RollbackAsync()
     {
+        _staged.Clear();
         return ValueTask.CompletedTask;
     }
 }
