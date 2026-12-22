@@ -1161,7 +1161,9 @@ Wolverine's error handling takes over as usual, retries included. A few rules:
 * It's opt-in. Nothing changes for a handler unless you call `AutoApplySqlTransactions()` or use `[SqlTransaction]`.
 * Don't commit or roll back the transaction yourself, and don't dispose the connection.
 * Your tables have to be in the same database as Wolverine's message storage. With database-per-tenant storage,
-  that's the tenant's database.
+  that's the tenant's database: the work, the "handled" mark and the outgoing messages all land there. With one
+  message database shared by every tenant, it's that database, and the handler can read the tenant from
+  `IMessageContext.TenantId`.
 * `AutoApplySqlTransactions()` leaves `[NonTransactional]` handlers and handlers that already get a transaction from
   Marten, Polecat, Fisher or EF Core alone. Don't use `[SqlTransaction]` on those either.
 * A saga in the [lightweight saga tables](#sagas-in-the-same-transaction) joins its storage's transaction. A saga kept
