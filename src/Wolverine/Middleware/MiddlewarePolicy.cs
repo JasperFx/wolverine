@@ -370,11 +370,9 @@ public class MiddlewarePolicy : IChainPolicy
             var scopedFinals = wrapWithFinals ? scopedTo(chain, _finals) : Array.Empty<MethodInfo>();
             if (scopedFinals.Length == 0)
             {
+                // GH-6870. ApplyToChain inserts the continuation for this call, after any cascading messages
+                // it returns. Yielding one here as well put a second stop check into the chain.
                 yield return call;
-                if (rules.TryFindContinuationHandler(chain, call, out var frame))
-                {
-                    yield return frame!;
-                }
             }
             else
             {
@@ -619,8 +617,21 @@ public class TryFinallyWrapperFrame : Frame
         _continuation = continuation;
         _finallys = finallys;
 
-        creates.AddRange(inner.Creates.Select(x => new Variable(x.VariableType, x.Usage)));
+        // GH-6870. Later frames bind to these, not to the variables the nested call creates: those are not
+        // in the chain's frame list, so a frame that used one pulled the call out ahead of this wrapper and
+        // ahead of the stop check generated inside it. A shadow this frame creates keeps that frame after
+        // the wrapper, which emits the stop before it continues.
+        foreach (var created in inner.Creates)
+        {
+            _ = new Variable(created.VariableType, created.Usage, this);
+        }
     }
+
+    /// <summary>
+    ///     The stop check generated inside the <c>try</c>, when this wrapper was built for a
+    ///     <c>Before</c> that returns one. Null when the call does not stop the chain.
+    /// </summary>
+    internal Frame? Continuation => _continuation;
 
     /// <summary>
     ///     The middleware <c>Finally</c> calls generated inside this frame's <c>finally</c> block. Exposed

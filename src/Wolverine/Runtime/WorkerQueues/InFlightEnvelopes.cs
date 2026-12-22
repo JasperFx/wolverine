@@ -13,8 +13,9 @@ namespace Wolverine.Runtime.WorkerQueues;
 /// <para>The rows are still claimed, so they are owned by this node again exactly as they were before the sweep, and
 /// no other node's recovery can take them. Only the enqueue is skipped.</para>
 ///
-/// <para>The lookup reads what <see cref="DurableReceiver" /> already keeps for GH-6431 and for batch members, so the
-/// receive path pays nothing for it. It runs once per recovered page, on the recovery path only.</para>
+/// <para>The lookup reads what <see cref="DurableReceiver" /> already keeps for GH-6431, for batch members, and for
+/// partitioned-slot expansion copies (GH-6867), so the receive path pays nothing for it. It runs once per recovered
+/// page, on the recovery path only.</para>
 /// </remarks>
 internal static class InFlightEnvelopes
 {

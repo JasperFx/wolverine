@@ -27,49 +27,104 @@ internal interface IMiddlewareStopFrame
 ///     Each of the call's other results is marked as depending on the stop check, so everything that takes one is
 ///     arranged after it. A chain whose frames were already in that order is generated exactly as before. What the
 ///     frames between the call and its stop take, such as cascading messages, stays ahead of the stop as it always
-///     was.
+///     was. GH-6870: a <c>Before</c> wrapped in a try/finally is not in the chain's frame list. The dependency hangs
+///     on the wrapper, which emits the stop before it continues, and on the shadows the wrapper publishes for the
+///     call's other results.
 /// </remarks>
 internal class MiddlewareStopOrdering : IMethodPreCompilationPolicy
 {
     public void Apply(IGeneratedMethod method)
     {
         var frames = method.Frames;
-
-        var stops = frames.OfType<IMiddlewareStopFrame>().ToArray();
-        if (stops.Length == 0) return;
+        var sites = stopSites(frames);
+        if (sites.Count == 0) return;
 
         // A stop value is never made to wait for another stop of the same call, or two stops would wait on each other.
         // Variables compare by type and name, so these compare by reference
-        var stopVariables = new HashSet<Variable>(stops.Select(x => x.StopVariable), ReferenceEqualityComparer.Instance);
+        var stopVariables = new HashSet<Variable>(sites.Select(x => x.Stop.StopVariable), ReferenceEqualityComparer.Instance);
 
-        for (var index = 0; index < stops.Length; index++)
+        for (var index = 0; index < sites.Count; index++)
         {
-            var stop = stops[index];
-            var frame = (Frame)stop;
-            if (stop.StopVariable.Creator is not { } call) continue;
+            var site = sites[index];
+            if (site.Stop.StopVariable.Creator is not { } call) continue;
 
-            var callIndex = frames.IndexOf(call);
-            var stopIndex = frames.IndexOf(frame);
-            if (callIndex < 0 || stopIndex < callIndex) continue;
-
-            var usedAheadOfTheStop = new HashSet<Variable>(ReferenceEqualityComparer.Instance);
-            for (var i = callIndex + 1; i < stopIndex; i++)
+            // GH-6870. A Before with Finally methods is nested in a TryFinallyWrapperFrame, call and stop
+            // together, so neither is in the chain's frame list. The wrapper emits the stop before it
+            // continues, and the dependency hangs on the wrapper: hanging it on the nested stop would pull
+            // that stop out into the method and emit the check twice.
+            var anchor = site.Anchor;
+            HashSet<Variable>? usedAheadOfTheStop = null;
+            if (site.Nested == null)
             {
-                usedAheadOfTheStop.UnionWith(inputsOf(frames[i]));
+                var callIndex = frames.IndexOf(call);
+                var stopIndex = frames.IndexOf(anchor);
+                if (callIndex < 0 || stopIndex < callIndex) continue;
+
+                usedAheadOfTheStop = new HashSet<Variable>(ReferenceEqualityComparer.Instance);
+                for (var i = callIndex + 1; i < stopIndex; i++)
+                {
+                    usedAheadOfTheStop.UnionWith(inputsOf(frames[i]));
+                }
             }
 
             Variable? stopped = null;
-            foreach (var result in call.Creates.ToArray())
+            foreach (var result in resultsBesideTheStop(call, site.Nested, stopVariables, usedAheadOfTheStop))
             {
-                if (!ReferenceEquals(result.Creator, call)) continue;
-                if (stopVariables.Contains(result)) continue;
-                if (usedAheadOfTheStop.Contains(result)) continue;
-
-                stopped ??= stoppedVariableOf(frame, index);
+                stopped ??= stoppedVariableOf(anchor, index);
                 if (!result.Dependencies.Any(x => ReferenceEquals(x, stopped)))
                 {
                     result.Dependencies.Add(stopped);
                 }
+            }
+        }
+    }
+
+    private readonly record struct StopSite(IMiddlewareStopFrame Stop, Frame Anchor, TryFinallyWrapperFrame? Nested);
+
+    // A top-level stop, and a stop nested in a try/finally wrapper. The wrapper is the anchor for the
+    // nested one: it is the frame the arranger can see.
+    private static List<StopSite> stopSites(IList<Frame> frames)
+    {
+        var sites = new List<StopSite>();
+        foreach (var frame in frames)
+        {
+            switch (frame)
+            {
+                case IMiddlewareStopFrame stop:
+                    sites.Add(new StopSite(stop, frame, null));
+                    break;
+
+                case TryFinallyWrapperFrame wrapper when wrapper.Continuation is IMiddlewareStopFrame stop:
+                    sites.Add(new StopSite(stop, wrapper, wrapper));
+                    break;
+            }
+        }
+
+        return sites;
+    }
+
+    // The call's other results, plus the same-named shadows a try/finally wrapper publishes for them.
+    // Downstream frames bind to whichever of the two the arranger finds first.
+    private static IEnumerable<Variable> resultsBesideTheStop(Frame call, TryFinallyWrapperFrame? wrapper,
+        HashSet<Variable> stopVariables, HashSet<Variable>? usedAheadOfTheStop)
+    {
+        foreach (var result in call.Creates)
+        {
+            if (!ReferenceEquals(result.Creator, call)) continue;
+            if (stopVariables.Contains(result)) continue;
+            if (usedAheadOfTheStop != null && usedAheadOfTheStop.Contains(result)) continue;
+
+            yield return result;
+
+            if (wrapper == null) continue;
+
+            foreach (var shadow in wrapper.Creates)
+            {
+                if (ReferenceEquals(shadow, result)) continue;
+                if (shadow.VariableType != result.VariableType || shadow.Usage != result.Usage) continue;
+                if (stopVariables.Contains(shadow)) continue;
+
+                yield return shadow;
             }
         }
     }
