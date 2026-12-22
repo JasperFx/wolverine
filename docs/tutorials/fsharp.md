@@ -970,6 +970,32 @@ type TakeSpacesInTurnHandler =
   Name the record type when you box an event (`box { SpaceTaken.Garage = ...; Driver = ... }`): F# infers a record
   expression's type from its field names, and a command with the same fields as the event declared after it wins
 
+* **Wolverine's in-memory prototyping store** (`UseInMemoryStoreForPrototyping()`): the store-agnostic session
+  contracts, `[Entity]`, storage actions, `[All]` / `[FirstOrDefault]` / `[Queryable]`, sagas, and the aggregate handler
+  workflow with `[WriteModel]` and `[ReadModel]`, whose F# aggregate folds its events in a projection that overrides
+  `Evolve` (registered with `ConfigureProjections()`). These run on their pre-generated F# in Wolverine's CI:
+
+<!-- snippet: sample_fsharp_in_memory_store -->
+<a id='snippet-sample_fsharp_in_memory_store'></a>
+```fs
+/// The store-agnostic session contract, opened on the in-memory store and committed after the handler
+type AddMemoryNoteHandler =
+    static member Handle(command: AddMemoryNote, session: IDocumentSessionOperations) : unit =
+        session.Store({ MemoryNote.Id = command.NoteId; Text = command.Text })
+
+type RenameMemoryNote = { NoteId: Guid; Text: string }
+
+/// An [Entity] loaded from the store, and a storage action returned
+type RenameMemoryNoteHandler =
+    static member Handle(command: RenameMemoryNote, [<Entity("NoteId")>] note: MemoryNote) : IStorageAction<MemoryNote> =
+        Storage.Store({ note with Text = command.Text }) :> IStorageAction<_>
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.Core.FSharpFixture/Storage.fs#L31-L43' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_in_memory_store' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+* **Redis, Amazon S3 and Azure Blob Storage document persistence**: `[Entity]` loads, storage actions and (on Redis)
+  sagas. Wolverine's CI compiles their generated F# but does not run it, since that needs Redis, LocalStack and Azurite
+
 ## What F# Can't Write, and What to Write Instead <Badge type="tip" text="7.3" />
 
 Some of what the C# samples show depends on C# language features or a C# source generator. Wolverine supports every one
@@ -1034,7 +1060,8 @@ These still have no F# code generation, so an F# application can't use them on p
   and the wrapper Wolverine generates around a stub or a hand-written service class has no F# rendering yet. Write the
   service code-first in F# instead (above). gRPC tenant detection and `[Deduplicated]` on a gRPC service have no F#
   rendering yet either
-* **Wolverine's in-memory, Amazon S3, Azure Blob Storage and Redis persistence frames** <Badge type="tip" text="7.4" />
+* **Not exercised from F# at runtime** <Badge type="tip" text="7.4" />: the Redis, Amazon S3 and Azure Blob Storage
+  frames render F# that compiles, but Wolverine's CI does not run it against those services
 
 `wolverine-diagnostics fsharp-coverage` lists every frame that still has no F# rendering under "Remaining".
 

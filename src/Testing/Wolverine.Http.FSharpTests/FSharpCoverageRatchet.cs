@@ -77,7 +77,13 @@ public class FSharpCoverageRatchet
         typeof(Wolverine.Grpc.WolverineGrpcOptions).Assembly,
 
         // GH-6893: every EF Core frame renders F#, or is marked as one no chain can reach
-        typeof(Wolverine.EntityFrameworkCore.EfCoreOp).Assembly
+        typeof(Wolverine.EntityFrameworkCore.EfCoreOp).Assembly,
+
+        // GH-6893: and every in-memory store, Redis, Amazon S3 and Azure Blob Storage frame
+        typeof(Wolverine.InMemory.WolverineOptionsInMemoryExtensions).Assembly,
+        typeof(Wolverine.Redis.WolverineRedisPersistenceExtensions).Assembly,
+        typeof(Wolverine.AmazonS3.WolverineAmazonS3Extensions).Assembly,
+        typeof(Wolverine.AzureBlobStorage.WolverineAzureBlobStorageExtensions).Assembly
     ];
 
     [Fact]

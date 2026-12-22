@@ -11,6 +11,7 @@ namespace Wolverine.Core.FSharpTests;
 ///     compiles with the in-box F# compiler — no extra CI tooling. Mirrors JasperFx#384's
 ///     <c>FSharpCompilationGate</c>.
 /// </summary>
+[Collection("CoreFSharp")]
 public class FSharpCompileGate
 {
     private readonly ITestOutputHelper _output;

@@ -56,6 +56,13 @@ public class CreateEventPublisher : SyncFrame
         writer.Write($"var {Publisher.Usage} = new {typeof(RecordingEventPublisher).FullNameInCode()}();");
         Next?.GenerateCode(method, writer);
     }
+
+    // GH-6893: a custom frame has to write F# too to be used in an F# application
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.Write($"let {Publisher.Usage} = {typeof(RecordingEventPublisher).FSharpName()}()");
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }
 
 public interface IBatchItemRepository

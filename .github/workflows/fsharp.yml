@@ -20,6 +20,7 @@ on:
       - 'src/Wolverine.Grpc/**'
       - 'src/Http/**'
       - 'src/Persistence/**'
+      - 'src/Transports/Redis/Wolverine.Redis/**'
       - '**/*Frame.cs'
       - 'wolverine_fsharp.slnx'
       - 'src/Testing/Wolverine.Core.FSharp*/**'
@@ -77,6 +78,8 @@ jobs:
       # runs the test assemblies in parallel). Each gate shells a nested `dotnet build` of its F# fixture, and
       # both fixtures transitively build Debug Wolverine.dll — concurrent nested builds race on
       # obj/Debug/.../refint/Wolverine.dll (IOException "used by another process"). Serializing avoids it.
+      # GH-6893: also compiles the F# generated for F# handlers on the in-memory store, Redis, Amazon S3 and Azure Blob
+      # Storage, and runs the in-memory ones on that F# under TypeLoadMode.Static
       - name: Compile-gate + fsharp-coverage (Core surface)
         run: dotnet test --project src/Testing/Wolverine.Core.FSharpTests/Wolverine.Core.FSharpTests.csproj -c "$config"
 

@@ -69,4 +69,26 @@ internal class QueryFrame : AsyncFrame
 
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>GH-6893. [All], [FirstOrDefault] and [Queryable] against the in-memory store</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        var query = $"{_session!.FSharpUsage}.{nameof(IDocumentReadOperations.Query)}<{_entityType.FSharpName()}>()";
+        var extensions = typeof(DocumentQueryableExtensions).FSharpName();
+
+        switch (_shape)
+        {
+            case Shape.All:
+                writer.Write($"let! {Result.Usage} = {extensions}.{nameof(DocumentQueryableExtensions.ToListAsync)}({query}, {_cancellation!.FSharpUsage})");
+                break;
+            case Shape.FirstOrDefault:
+                writer.Write($"let! {Result.Usage} = {extensions}.{nameof(DocumentQueryableExtensions.FirstOrDefaultAsync)}({query}, {_cancellation!.FSharpUsage})");
+                break;
+            default:
+                writer.Write($"let {Result.Usage} : {Result.VariableType.FSharpName()} = {query}");
+                break;
+        }
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }

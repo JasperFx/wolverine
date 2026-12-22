@@ -40,6 +40,10 @@ internal class S3TenantSource
 
     public string Expression =>
         _tenantId?.Usage ?? (_context == null ? "null" : $"{_context.Usage}.{nameof(IMessageBus.TenantId)}");
+
+    /// <summary>GH-6893. <see cref="Expression" /> as F#</summary>
+    public string FSharpExpression =>
+        _tenantId?.FSharpUsage ?? (_context == null ? "null" : $"{_context.FSharpUsage}.{nameof(IMessageBus.TenantId)}");
 }
 
 /// <summary>
@@ -81,6 +85,17 @@ internal class LoadS3DocumentFrame : AsyncFrame
             $"var {Document.Usage} = await {typeof(S3StorageActionApplier).FullNameInCode()}.{nameof(S3StorageActionApplier.LoadAsync)}<{Document.VariableType.FullNameInCode()}>({_session!.Usage}, {_id.Usage}, {_tenant.Expression}, {_cancellation!.Usage}).ConfigureAwait(false);");
 
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6893</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment(
+            $"Load the {Document.VariableType.NameInCode()} from S3, or null if it is not there");
+        writer.Write(
+            $"let! {Document.Usage} = {typeof(S3StorageActionApplier).FSharpName()}.{nameof(S3StorageActionApplier.LoadAsync)}<{Document.VariableType.FSharpName()}>({_session!.FSharpUsage}, {_id.FSharpUsage}, {_tenant.FSharpExpression}, {_cancellation!.FSharpUsage})");
+
+        Next?.GenerateFSharpCode(method, writer);
     }
 }
 
@@ -126,5 +141,14 @@ internal class S3WriteFrame : AsyncFrame
             $"await {typeof(S3StorageActionApplier).FullNameInCode()}.{_methodName}<{_documentType.FullNameInCode()}>({_session!.Usage}, {_value.Usage}, {_tenant.Expression}, {_cancellation!.Usage}).ConfigureAwait(false);");
 
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6893</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.Write(
+            $"do! {typeof(S3StorageActionApplier).FSharpName()}.{_methodName}<{_documentType.FSharpName()}>({_session!.FSharpUsage}, {_value.FSharpUsage}, {_tenant.FSharpExpression}, {_cancellation!.FSharpUsage})");
+
+        Next?.GenerateFSharpCode(method, writer);
     }
 }
