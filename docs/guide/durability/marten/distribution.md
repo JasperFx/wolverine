@@ -319,8 +319,9 @@ have to bounce the pod once the database recovers:
   exactly that pool. The count starts over once the shard has run cleanly for longer than the ceiling.
 * Only a *paused* shard is restarted. A projection rebuild stops shards and leaves their old failure in place, so
   Wolverine leaves a stopped shard alone, and never touches a shard whose projection is being rebuilt.
-* `ProgressionOutOfOrder` is never restarted, whatever the exception says. It means two processes are running
-  the same shard, and a restart would add a third.
+* `ProgressionOutOfOrder` is never restarted here, whatever the exception says. It means two processes are running
+  the same shard, and a restart would add a third. See [below](#a-shard-stopped-on-progressionoutoforder) for what
+  happens once the other copy is gone.
 * CritterWatch (or anything else wired to `OnRestarted`) is told about the restart, so the "paused" alert
   doesn't just sit there until the shard happens to read healthy again.
 
@@ -340,6 +341,30 @@ How good the transient classification is depends on your database driver. Npgsql
 box. Polecat and Fisher register their own rules for SQL Server and SQLite errors, because neither
 `Microsoft.Data.SqlClient` nor `Microsoft.Data.Sqlite` reports transient errors on its own.
 :::
+
+### A shard stopped on ProgressionOutOfOrder <Badge type="tip" text="7.4.1" /> {#a-shard-stopped-on-progressionoutoforder}
+
+<!-- Jeremy to review -->
+A `ProgressionOutOfOrder` failure means two copies of one shard were running at the same time, on two nodes or in
+two processes. The daemon stops the copy that lost the race. That copy stays registered on its node, and that node may
+still own the shard's assignment row, but it isn't running and nothing restarts it on its own. Each node's
+reconciliation sweep (`opts.Durability.LocalAgentReconciliationThreshold`) sorts out what's left:
+
+* When a node runs a copy whose assignment row belongs to another node, it asks that node whether it really runs the
+  shard. If the owner is running it, the local copy is stopped, just like before. If the owner says it isn't (a shard
+  stopped on a failure doesn't count as running), the node takes the assignment row for its own running copy instead
+  of stopping it. The old owner's sweep then stops its dead copy. If the owner doesn't answer, the row stays where it
+  is and the local copy is stopped.
+* A node holding a shard stopped on `ProgressionOutOfOrder` asks every other live node whether it runs that shard.
+  When every node answers that it doesn't, and no other node's assignment row claims it, the node restarts the
+  shard. It waits at least `HealthCheckPollingTime` after the failure first, doubling that for each further attempt,
+  and gives up after three restarts that end in the same failure, at which point the shard is left alone for you to
+  look at. The count starts over once the shard has run cleanly for `TransientFailureRestartMaxBackoff`. Every
+  restart is logged as a warning, and CritterWatch is told about it the same way as the transient-failure restarts
+  above.
+
+Before 7.4.1, the sweep stopped the healthy copy whenever the failed copy owned the row, which left the shard running
+nowhere until the next deployment ([GH-6892](https://github.com/JasperFx/wolverine/issues/6892)).
 
 ### Rebuilding, rewinding or rebuilding one document from a tool <Badge type="tip" text="7.0" />
 
