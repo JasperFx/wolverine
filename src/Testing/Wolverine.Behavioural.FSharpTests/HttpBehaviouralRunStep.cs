@@ -393,6 +393,163 @@ public class HttpBehaviouralRunStep
         summary.ShouldBe(new GreetingSummary(2, "Luke,Leia"));
     }
 
+    // GH-6893: [FromForm] on an F# record (record constructor) and on a class with settable properties: scalar, array,
+    // list and file values
+    [Theory]
+    [InlineData(TypeLoadMode.Static)]
+    [InlineData(TypeLoadMode.Dynamic)]
+    public async Task form_binding_in_fsharp(TypeLoadMode mode)
+    {
+        await using var host = await hostFor(mode);
+
+        var signup = new MultipartFormDataContent
+        {
+            { new StringContent("Jeremy"), "name" },
+            { new StringContent("50"), "age" },
+            { new StringContent("red"), "tags" },
+            { new StringContent("blue"), "tags" },
+            { new StringContent("3"), "scores" },
+            { new StringContent("4"), "scores" },
+            { new StringContent("7"), "lucky" },
+            { new StringContent("13"), "lucky" },
+            { new ByteArrayContent([1, 2, 3]), "badge", "badge.png" }
+        };
+
+        var signedUp = await host.Scenario(x => x.Post.MultipartFormData(signup).ToUrl("/fsharp/forms/signup"));
+        (await signedUp.ReadAsTextAsync()).ShouldBe("Jeremy|50|red,blue|3,4|7,13|badge.png:3");
+
+        // URL-encoded, no file
+        var plain = await host.Scenario(x => x.Post
+            .FormData(new Dictionary<string, string> { ["name"] = "Han", ["age"] = "32" })
+            .ToUrl("/fsharp/forms/signup"));
+        (await plain.ReadAsTextAsync()).ShouldBe("Han|32||||none");
+
+        var profile = new MultipartFormDataContent
+        {
+            { new StringContent("Admiral"), "Title" },
+            { new StringContent("a"), "Notes" },
+            { new StringContent("b"), "Notes" },
+            { new StringContent("1"), "Ranks" },
+            { new StringContent("2"), "Ranks" },
+            { new StringContent("5"), "Codes" },
+            { new ByteArrayContent([1]), "Avatar", "avatar.jpg" },
+            { new ByteArrayContent([2]), "Attachments", "one.txt" },
+            { new ByteArrayContent([3]), "Attachments", "two.txt" }
+        };
+
+        var profiled = await host.Scenario(x => x.Post.MultipartFormData(profile).ToUrl("/fsharp/forms/profile"));
+        (await profiled.ReadAsTextAsync()).ShouldBe("Admiral|a,b|1,2|5|avatar.jpg|3");
+    }
+
+    // GH-6893: IFormFile and IFormFileCollection endpoint arguments
+    [Theory]
+    [InlineData(TypeLoadMode.Static)]
+    [InlineData(TypeLoadMode.Dynamic)]
+    public async Task file_arguments_in_fsharp(TypeLoadMode mode)
+    {
+        await using var host = await hostFor(mode);
+
+        var one = new MultipartFormDataContent { { new ByteArrayContent([1, 2, 3, 4]), "document", "doc.pdf" } };
+        var single = await host.Scenario(x => x.Post.MultipartFormData(one).ToUrl("/fsharp/files/one"));
+        (await single.ReadAsTextAsync()).ShouldBe("doc.pdf:4");
+
+        var many = new MultipartFormDataContent
+        {
+            { new ByteArrayContent([1]), "a", "first.txt" },
+            { new ByteArrayContent([2]), "b", "second.txt" }
+        };
+        var all = await host.Scenario(x => x.Post.MultipartFormData(many).ToUrl("/fsharp/files/many"));
+        (await all.ReadAsTextAsync()).ShouldBe("first.txt,second.txt");
+    }
+
+    // GH-6893: [Writes] response writers chosen by the Accept header, by substring and by RFC 9110 negotiation, loose
+    // (falling back to JSON) and strict (406)
+    [Theory]
+    [InlineData(TypeLoadMode.Static)]
+    [InlineData(TypeLoadMode.Dynamic)]
+    public async Task content_negotiation_in_fsharp(TypeLoadMode mode)
+    {
+        await using var host = await hostFor(mode);
+
+        var text = await host.Scenario(x =>
+        {
+            x.Get.Url("/fsharp/conneg/shipment");
+            x.WithRequestHeader("Accept", "text/plain");
+            x.ContentTypeShouldBe("text/plain");
+        });
+        (await text.ReadAsTextAsync()).ShouldBe("UPS #7");
+
+        var csv = await host.Scenario(x =>
+        {
+            x.Get.Url("/fsharp/conneg/shipment");
+            x.WithRequestHeader("Accept", "text/csv");
+        });
+        (await csv.ReadAsTextAsync()).ShouldBe("Id,Carrier\n7,UPS");
+
+        var json = await host.Scenario(x =>
+        {
+            x.Get.Url("/fsharp/conneg/shipment");
+            x.WithRequestHeader("Accept", "application/json");
+        });
+        (await json.ReadAsJsonAsync<Shipment>())!.Carrier.ShouldBe("UPS");
+
+        await host.Scenario(x =>
+        {
+            x.Get.Url("/fsharp/conneg/shipment/strict");
+            x.WithRequestHeader("Accept", "text/html");
+            x.StatusCodeShouldBe(406);
+        });
+
+        var negotiated = await host.Scenario(x =>
+        {
+            x.Get.Url("/fsharp/negotiated/shipment");
+            x.WithRequestHeader("Accept", "text/plain");
+        });
+        (await negotiated.ReadAsTextAsync()).ShouldBe("FedEx #9");
+
+        var negotiatedJson = await host.Scenario(x =>
+        {
+            x.Get.Url("/fsharp/negotiated/shipment");
+            x.WithRequestHeader("Accept", "*/*");
+        });
+        (await negotiatedJson.ReadAsJsonAsync<Shipment>())!.Carrier.ShouldBe("FedEx");
+
+        var strictCsv = await host.Scenario(x =>
+        {
+            x.Get.Url("/fsharp/negotiated/shipment/strict");
+            x.WithRequestHeader("Accept", "text/csv");
+        });
+        (await strictCsv.ReadAsTextAsync()).ShouldBe("Id,Carrier\n10,USPS");
+
+        await host.Scenario(x =>
+        {
+            x.Get.Url("/fsharp/negotiated/shipment/strict");
+            x.WithRequestHeader("Accept", "text/html");
+            x.StatusCodeShouldBe(406);
+        });
+    }
+
+    // GH-6893: a service the app sources from HttpContext.RequestServices, and the WriteContentType and
+    // WriteContentLength frames a ModifyHttpChainAttribute written in F# adds
+    [Theory]
+    [InlineData(TypeLoadMode.Static)]
+    [InlineData(TypeLoadMode.Dynamic)]
+    public async Task request_services_and_content_headers_in_fsharp(TypeLoadMode mode)
+    {
+        await using var host = await hostFor(mode);
+
+        var greeting = await host.Scenario(x => x.Get.Url("/fsharp/request-services/Leia"));
+        (await greeting.ReadAsTextAsync()).ShouldBe("Hello, Leia");
+
+        var headers = await host.Scenario(x =>
+        {
+            x.Get.Url("/fsharp/content-headers/hello");
+            x.ContentTypeShouldBe("text/x-fsharp");
+            x.Header("Content-Length").SingleValueShouldEqual("5");
+        });
+        (await headers.ReadAsTextAsync()).ShouldBe("hello");
+    }
+
     /// <summary>
     ///     Generation gate: regenerate the app's Internal/Generated F# exactly as <c>codegen write --language fsharp</c>
     ///     does, then <c>dotnet build</c> the app, so the committed code cannot drift from what the frames emit.

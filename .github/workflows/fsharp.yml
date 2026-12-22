@@ -110,5 +110,6 @@ jobs:
       # generated adapter matches the committed, run-verified Generated.fs.
       # GH-6887: the F# HTTP app also streams IAsyncEnumerable<T> responses, answers IMessageBus.StreamAsync from F#
       # handlers and hosts a code-first gRPC service written in F#
+      # GH-6893: and binds forms and files, negotiates content, and sources a service from HttpContext.RequestServices
       - name: Behavioural run-step + codegen write --language fsharp (TypeLoadMode.Static)
         run: dotnet test --project src/Testing/Wolverine.Behavioural.FSharpTests/Wolverine.Behavioural.FSharpTests.csproj -c "$config"

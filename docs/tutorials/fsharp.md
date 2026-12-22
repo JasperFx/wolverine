@@ -806,6 +806,73 @@ type StoreItemHandler =
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineFSharpSample/Handlers.fs#L34-L41' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_efcore_dbcontext_abstraction' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+* **HTTP form and file binding**: `[<FromForm>]` on a `[<CLIMutable>]` record, which binds through its record
+  constructor, or on a class with settable properties, with scalar, array, list, `IFormFile` and `IFormFileCollection`
+  members, and `IFormFile` or `IFormFileCollection` endpoint arguments:
+
+<!-- snippet: sample_fsharp_from_form_record -->
+<a id='snippet-sample_fsharp_from_form_record'></a>
+```fs
+/// A [<CLIMutable>] record binds from the form through its record constructor
+[<CLIMutable>]
+type SignupForm =
+    { Name: string
+      Age: int
+      Tags: string[]
+      Scores: int[]
+      Lucky: List<int>
+      Badge: IFormFile }
+
+type SignupEndpoint =
+    [<WolverinePost("/fsharp/forms/signup")>]
+    static member Post([<FromForm>] form: SignupForm) =
+        let badge = if isNull form.Badge then "none" else $"{form.Badge.FileName}:{form.Badge.Length}"
+        $"{form.Name}|{form.Age}|{String.Join(',', form.Tags)}|{String.Join(',', form.Scores)}|{String.Join(',', form.Lucky)}|{badge}"
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.Behavioural.FSharpHttpApp/Forms.fs#L16-L32' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_from_form_record' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+<!-- snippet: sample_fsharp_form_files -->
+<a id='snippet-sample_fsharp_form_files'></a>
+```fs
+type FileEndpoints =
+    /// One named file
+    [<WolverinePost("/fsharp/files/one")>]
+    static member PostOne(document: IFormFile) = $"{document.FileName}:{document.Length}"
+
+    /// Every file of the request
+    [<WolverinePost("/fsharp/files/many")>]
+    static member PostMany(files: IFormFileCollection) =
+        String.Join(",", files |> Seq.map (fun file -> file.FileName))
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.Behavioural.FSharpHttpApp/Forms.fs#L50-L60' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_form_files' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+* **Content negotiation**: `[<Writes>]` response writers chosen by the `Accept` header, including
+  `[<NegotiateMediaTypes>]` and `[<StrictConneg>]`. A writer may return `Task`, `ValueTask` or nothing:
+
+<!-- snippet: sample_fsharp_content_negotiation -->
+<a id='snippet-sample_fsharp_content_negotiation'></a>
+```fs
+/// [Writes] methods picked by the Accept header, falling back to JSON when none matches
+type ShipmentEndpoint =
+    [<WolverineGet("/fsharp/conneg/shipment")>]
+    static member Get() : Shipment = { Id = 7; Carrier = "UPS" }
+
+    [<Writes("text/plain")>]
+    static member WriteText(context: HttpContext, shipment: Shipment) : Task =
+        context.Response.WriteAsync($"{shipment.Carrier} #{shipment.Id}")
+
+    [<Writes("text/csv")>]
+    static member WriteCsv(context: HttpContext, shipment: Shipment) : ValueTask =
+        ValueTask(context.Response.WriteAsync($"Id,Carrier\n{shipment.Id},{shipment.Carrier}"))
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.Behavioural.FSharpHttpApp/Forms.fs#L64-L77' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_content_negotiation' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+* **A service sourced from `HttpContext.RequestServices`** with `SourceServiceFromHttpContext<T>()`, and Wolverine's
+  `WriteContentType` and `WriteContentLength` frames added by a `ModifyHttpChainAttribute` written in F#
+
 ## What F# Can't Write, and What to Write Instead <Badge type="tip" text="7.3" />
 
 Some of what the C# samples show depends on C# language features or a C# source generator. Wolverine supports every one
@@ -865,8 +932,7 @@ These still have no F# code generation, so an F# application can't use them on p
 
 * **C# `union` response types**: an F# discriminated union is not a C# union, so there is nothing for an F# handler to
   return. Not tried in F#
-* **HTTP form and file binding** (`[FromForm]` types, `IFormFile` and form collections), **content negotiation**,
-  **message batching** and the **MassTransit shim** <Badge type="tip" text="7.4" />
+* **Message batching** and the **MassTransit shim** <Badge type="tip" text="7.4" />
 * **Proto-first and hand-written gRPC services** <Badge type="tip" text="7.4" />. `Grpc.Tools` writes the service
   base class and messages from a `.proto` file as C# only, so a proto-first service needs a C# project for its stubs,
   and the wrapper Wolverine generates around a stub or a hand-written service class has no F# rendering yet. Write the

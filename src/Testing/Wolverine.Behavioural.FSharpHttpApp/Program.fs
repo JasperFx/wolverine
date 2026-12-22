@@ -28,12 +28,14 @@ let configure (opts: WolverineOptions) =
 /// The services the app's HTTP endpoints and gRPC service need
 let addServices (services: IServiceCollection) =
     services.AddWolverineHttp() |> ignore
+    // GH-6893: resolved from HttpContext.RequestServices, see mapEndpoints
+    services.AddScoped<IRequestGreeting, RequestGreeting>() |> ignore
     services.AddCodeFirstGrpc() |> ignore
     services.AddWolverineGrpc() |> ignore
 
 /// Maps the HTTP endpoints and the gRPC services
 let mapEndpoints (app: WebApplication) =
-    app.MapWolverineEndpoints()
+    app.MapWolverineEndpoints(fun opts -> opts.SourceServiceFromHttpContext<IRequestGreeting>())
     app.MapWolverineGrpcServices() |> ignore
 
 /// Answers the JasperFx CLI too: `dotnet run -- codegen write --language fsharp` writes Internal/Generated

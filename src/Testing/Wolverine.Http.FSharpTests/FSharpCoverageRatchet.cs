@@ -32,21 +32,8 @@ public class FSharpCoverageRatchet
     /// </summary>
     private static readonly string[] _remainingBaseline =
     [
-        // This one really is in the GLOBAL namespace, not Wolverine.Http.CodeGen -- which is what
-        // the_baseline_only_lists_frames_that_still_exist caught when this list was first written from
-        // the issue's summary table rather than from the tally. AsParametersBindingFrame and
-        // AssignPropertyFrame, its neighbours there, render F# since GH-6843.
-        "FormBindingFrame",
-        "Wolverine.Http.CodeGen.FormFileCollectionPropertyFrame",
-        "Wolverine.Http.CodeGen.FormFilePropertyFrame",
-        "Wolverine.Http.CodeGen.FromFileValue",
-        "Wolverine.Http.CodeGen.FromFileValues",
-        "Wolverine.Http.CodeGen.ParsedArrayFormValue",
-        "Wolverine.Http.CodeGen.ParsedCollectionFormValue",
-        "Wolverine.Http.CodeGen.RequestServicesFrame",
-        "Wolverine.Http.CodeGen.WriteContentLength",
-        "Wolverine.Http.CodeGen.WriteContentType",
-        "Wolverine.Http.ContentNegotiation.ContentNegotiationWriteFrame",
+        // GH-6893: form and file binding, content negotiation, RequestServicesFrame, WriteContentLength and
+        // WriteContentType render F#, run by the F# HTTP app in Wolverine.Behavioural.FSharpTests
         "Wolverine.Runtime.Batching.BatchContextResolutionFrame",
         "Wolverine.Shims.MassTransit.ConsumeContextFrame",
 

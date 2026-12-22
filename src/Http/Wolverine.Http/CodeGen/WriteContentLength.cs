@@ -21,4 +21,12 @@ public class WriteContentLength : SyncFrame
             $"{HttpGraph.Context}.{nameof(HttpContext.Response)}.{nameof(HttpResponse.ContentLength)} = {_stringVariable.Usage}.Length;");
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>GH-6893</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.Write(
+            $"{HttpGraph.Context}.{nameof(HttpContext.Response)}.{nameof(HttpResponse.ContentLength)} <- System.Nullable<int64>(int64 {_stringVariable.FSharpUsage}.Length)");
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }
