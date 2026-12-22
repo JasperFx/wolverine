@@ -198,7 +198,7 @@ own projects.
 | `CIHttp` | Wolverine.Http.Tests | postgresql | |
 | `CIHttpAspVersioning` | Wolverine.Http.AspVersioning.Tests | none | net10.0 |
 | `CIHttpCompat` | Wolverine.Http.Compat.Tests | none | runs net10.0 and net11.0 itself (GH-5147) |
-| `CITutorialSamples` | TutorialSamples (the code in `docs/tutorials`) | postgresql, sqlserver | net10.0 |
+| `CITutorialSamples` | TutorialSamples (the code in `docs/tutorials`) | postgresql, sqlserver, rabbitmq | net10.0 |
 | `CIGrpc` | Wolverine.Grpc.Tests | none | |
 | `CIAspireHosting` | Wolverine.Aspire.Hosting.Tests | none from compose | starts the AspireWith* sample AppHosts through Aspire.Hosting.Testing, which run their own Pulsar / LocalStack / Pub/Sub emulator containers on random ports; net10.0 |
 | `CIOtel` | TracingTests | rabbitmq | |
