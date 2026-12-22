@@ -88,6 +88,14 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
     // started with, so the end of an older execution never takes away the entry of a newer one already waiting or
     // running, as it could with more than one execution slot. Read the state with stateOf().
     private readonly ConcurrentDictionary<Envelope, int> _executions = new(ReferenceEqualityComparer.Instance);
+
+    // GH-6867. Partitioned-slot expansion copies (GH-5695) run inside their original envelope's execution, so they
+    // are not entries in _executions. InboxCustody holds them only when the InboxStaleTime heartbeat is on, and
+    // CollectInFlight reads custody only for batch members (GH-6869). Their inbox rows stay Incoming until each
+    // copy finishes. An id stays here from the moment the copy is stored until LeaveExpandedCopy or
+    // AbandonExpandedCopy, so inbox recovery on this node does not queue the copy again.
+    private readonly ConcurrentDictionary<Guid, byte> _expandedCopiesInFlight = new();
+
     private const int WaitingToStart = 0;
     private const int ReleasedBeforeStart = 1;
     private const int Running = 2;
@@ -518,6 +526,8 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
         {
             copy.WasPersistedInInbox = true;
             enterCustody(copy);
+            // GH-6867. In flight whether or not the heartbeat put the copy in custody
+            _expandedCopiesInFlight.TryAdd(copy.Id, 0);
         }
 
         if (original.WasPersistedInInbox && original.Status != EnvelopeStatus.Handled)
@@ -544,6 +554,9 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
     /// </summary>
     internal void AbandonExpandedCopy(Envelope copy)
     {
+        // GH-6867. The row is being handed back, so recovery must be free to take it. The finally that
+        // follows still leaves custody.
+        _expandedCopiesInFlight.TryRemove(copy.Id, out _);
         abandon(copy);
     }
 
@@ -552,6 +565,9 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
     /// </summary>
     internal void LeaveExpandedCopy(Envelope copy)
     {
+        // GH-6867. The copy's run here is over, so recovery may take its row if it is still Incoming
+        _expandedCopiesInFlight.TryRemove(copy.Id, out _);
+
         // As the block's own execution does: the next heartbeat tick stops the heartbeat if custody is empty
         _custody.Leave(copy);
     }
@@ -1012,10 +1028,11 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
 
     /// <summary>
     /// GH-6805. Add to <paramref name="inFlight" /> the id of every envelope this receiver is still working on whose id
-    /// is among <paramref name="candidates" />: posted to the execution block and not finished there, or held as a
-    /// member of a batch that has not finished with it. Inbox recovery on this node leaves those alone, because their
-    /// rows are only back in the inbox's pool because this node was taken for dead while it kept working. Once the
-    /// execution block has faulted or finished, nothing there will run again, so only its batch members still count.
+    /// is among <paramref name="candidates" />: posted to the execution block and not finished there, held as a
+    /// member of a batch that has not finished with it, or a partitioned-slot expansion copy running inside its
+    /// original's execution (GH-6867). Inbox recovery on this node leaves those alone, because their rows are only
+    /// back in the inbox's pool because this node was taken for dead while it kept working. Once the execution block
+    /// has faulted or finished, nothing there will run again, so only its batch members still count.
     /// </summary>
     internal void CollectInFlight(HashSet<Guid> candidates, HashSet<Guid> inFlight)
     {
@@ -1028,6 +1045,16 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
                 // Handed back by a drain and never going to run here
                 if (stateOf(pair.Value) == ReleasedBeforeStart) continue;
                 if (candidates.Contains(pair.Key.Id)) inFlight.Add(pair.Key.Id);
+            }
+        }
+
+        // GH-6867. Expansion copies are not in the execution map: they run inside the original's execution, and
+        // custody holds them only while the InboxStaleTime heartbeat is on
+        if (executing && !_expandedCopiesInFlight.IsEmpty)
+        {
+            foreach (var id in _expandedCopiesInFlight.Keys)
+            {
+                if (candidates.Contains(id)) inFlight.Add(id);
             }
         }
 
