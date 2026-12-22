@@ -55,7 +55,13 @@ public static class SagaSqlTransaction
         var marked = await SqlTransactionScope.MarkHandledInTransactionAsync(context, storage.Database,
             storage.Connection, storage.Transaction, cancellation).ConfigureAwait(false);
 
-        if (marked) storage.AfterCommit(() => context.Envelope!.Status = EnvelopeStatus.Handled);
+        if (marked.Count > 0)
+        {
+            storage.AfterCommit(() =>
+            {
+                foreach (var envelope in marked) envelope.Status = EnvelopeStatus.Handled;
+            });
+        }
     }
 
     private static IDatabaseSagaStorage storageOf(object sagaStorage)

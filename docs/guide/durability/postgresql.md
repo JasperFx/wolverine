@@ -1248,6 +1248,42 @@ That needs a single, non-tenanted message database. HTTP endpoints, sagas and da
 claim on a connection of their own and give the claim back if the handler fails, as they do without a SQL
 transaction.
 
+#### Batched Handlers <Badge type="tip" text="7.4" /> {#batched-handlers-in-one-transaction}
+
+A [batched message handler](/guide/handlers/batching) writes the whole batch in one transaction. When the items
+arrived on a durable listener, each has its own inbox row, and the "handled" mark of every one of them commits in the
+same transaction:
+
+<!-- snippet: sample_batch_handler_with_a_sql_transaction -->
+<a id='snippet-sample_batch_handler_with_a_sql_transaction'></a>
+```cs
+public static class SqlTxBatchItemHandler
+{
+    private static int _batches;
+    public static int Batches => _batches;
+    public static void Reset() => _batches = 0;
+
+    // The whole batch in one transaction, along with the "handled" mark of every item
+    public static async Task Handle(SqlTxBatchItem[] items, NpgsqlConnection connection,
+        NpgsqlTransaction transaction)
+    {
+        Interlocked.Increment(ref _batches);
+
+        foreach (var item in items)
+        {
+            await using var insert = new NpgsqlCommand(
+                "insert into sql_tx_batch_6886.items (id) values ($1)", connection, transaction);
+            insert.Parameters.AddWithValue(item.Id);
+            await insert.ExecuteNonQueryAsync();
+        }
+    }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/PostgresqlTests/Transactions/sql_transactions_for_batched_handlers_6886.cs#L137-L161' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_batch_handler_with_a_sql_transaction' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+If the batch handler throws, nothing is committed, and the batch's error handling takes over as usual.
+
 #### Sagas <Badge type="tip" text="7.4" /> {#sagas-in-the-same-transaction}
 
 A saga stored in the [lightweight saga tables](/guide/durability/sagas#lightweight-saga-storage) already loads and

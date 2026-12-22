@@ -103,8 +103,8 @@ public sealed class SqlTransactionScope : IAsyncDisposable, IDisposable
 
         await Transaction.CommitAsync(cancellation).ConfigureAwait(false);
 
-        // Only now that the mark is durable, or a rolled-back transaction leaves the status stale
-        if (marked) _context.Envelope!.Status = EnvelopeStatus.Handled;
+        // Only now that the marks are durable, or a rolled-back transaction leaves the status stale
+        foreach (var envelope in marked) envelope.Status = EnvelopeStatus.Handled;
 
         // GH-6886. A logical deduplication claim in this transaction is kept now, before the flush that can still fail
         _onDeduplicationClaimCommitted?.Invoke();
@@ -156,21 +156,51 @@ public sealed class SqlTransactionScope : IAsyncDisposable, IDisposable
 
     /// <summary>
     /// Marks the incoming envelope handled in <paramref name="transaction" /> when this execution owns its inbox row
-    /// in <paramref name="database" />. True when it wrote the mark, so the caller sets the envelope's status once the
-    /// transaction commits.
+    /// in <paramref name="database" />, and since GH-6886 every member of a batch that has its own row there. Returns
+    /// the envelopes it marked, so the caller sets their status once the transaction commits.
     /// </summary>
-    internal static async Task<bool> MarkHandledInTransactionAsync(MessageContext context, IMessageDatabase database,
-        DbConnection connection, DbTransaction transaction, CancellationToken cancellation)
+    internal static async Task<IReadOnlyList<Envelope>> MarkHandledInTransactionAsync(MessageContext context,
+        IMessageDatabase database, DbConnection connection, DbTransaction transaction, CancellationToken cancellation)
     {
         var envelope = context.Envelope;
 
-        // No envelope or no destination: nothing a listener received. F13: a handler that rescheduled its envelope
-        // handed the row back as Scheduled, so it is not this execution's to mark
-        if (envelope?.Destination == null || context.HasRescheduledEnvelope) return false;
+        // F13: a handler that rescheduled its envelope handed the row back as Scheduled, so it is not this
+        // execution's to mark
+        if (envelope == null || context.HasRescheduledEnvelope) return [];
 
-        // GH-5423: eager idempotency already wrote this execution's Handled row into the transaction. Otherwise
-        // only a row in THIS database (GH-5045), and not one an earlier commit of this execution marked (GH-6051)
-        if (context.EagerIdempotencyRowWritten || !envelope.WasPersistedInInbox ||
+        var marked = new List<Envelope>();
+
+        // GH-5423: eager idempotency already wrote this execution's Handled row into the transaction
+        if (!context.EagerIdempotencyRowWritten &&
+            await tryMarkAsync(context, database, connection, transaction, envelope, cancellation)
+                .ConfigureAwait(false))
+        {
+            marked.Add(envelope);
+        }
+
+        // GH-6886. A batch has no row of its own, but each member that arrived on a durable listener has one. Marked
+        // here, they commit with the batch's work, and the receiver leaves a member it finds Handled alone
+        if (envelope.Batch != null)
+        {
+            foreach (var member in envelope.Batch)
+            {
+                if (await tryMarkAsync(context, database, connection, transaction, member, cancellation)
+                        .ConfigureAwait(false))
+                {
+                    marked.Add(member);
+                }
+            }
+        }
+
+        return marked;
+    }
+
+    private static async Task<bool> tryMarkAsync(MessageContext context, IMessageDatabase database,
+        DbConnection connection, DbTransaction transaction, Envelope envelope, CancellationToken cancellation)
+    {
+        // No destination: nothing a listener received. Otherwise only a row in THIS database (GH-5045), and not one an
+        // earlier commit of this execution marked (GH-6051)
+        if (envelope.Destination == null || !envelope.WasPersistedInInbox ||
             envelope.Status == EnvelopeStatus.Handled || !envelope.InboxRowIsIn(database, context.Runtime.Storage))
         {
             return false;
