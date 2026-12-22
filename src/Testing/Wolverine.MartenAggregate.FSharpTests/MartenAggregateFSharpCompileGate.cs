@@ -9,6 +9,7 @@ namespace Wolverine.MartenAggregate.FSharpTests;
 ///     <c>dotnet build</c> on the checked-in F# fixture and asserts a clean build. Mirrors the
 ///     Core/Http/EfCore/Marten surface gates.
 /// </summary>
+[Collection("MartenAggregateFSharp")]
 public class MartenAggregateFSharpCompileGate
 {
     private readonly ITestOutputHelper _output;
