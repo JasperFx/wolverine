@@ -521,6 +521,253 @@ type CompareItemsHandler =
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineFSharpSample/Reads.fs#L41-L63' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_efcore_query_plans' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+### Streams, gRPC, Compiled Queries and Projection Side Effects in F# <Badge type="tip" text="7.4" />
+
+Wolverine 7.4 also renders these as F#, and each one runs on its pre-generated F# under `TypeLoadMode.Static` in
+Wolverine's own CI (the Marten ones against PostgreSQL):
+
+* **`IAsyncEnumerable<T>` from handlers and endpoints**: a handler answering `IMessageBus.StreamAsync<T>()`, one taking
+  a whole stream from `IMessageBus.StreamAsync<TRequest, TResponse>()`, one whose `IAsyncEnumerable<obj>` cascades
+  every message it yields, `[StreamResponse]` endpoints written as NDJSON, a JSON array or Server-Sent Events, and an
+  aggregate handler returning its events as an `IAsyncEnumerable<obj>`
+* **Code-first gRPC services**: a `[ServiceContract]` interface written in F#, whose implementation Wolverine generates
+  as F#, with unary, server streaming and client streaming methods and a `Validate` hook returning `Status?`
+* **Marten compiled queries** written in F# and returned from an HTTP endpoint, which streams their JSON straight to
+  the response (`UseMartenCompiledQueryResultPolicy()`)
+* **`RaiseSideEffects`** overridden in an F# projection to publish messages through Wolverine
+* **`[Entity(MaybeSoftDeleted = false)]`** on Marten
+
+F# has no `IAsyncEnumerable` builder of its own. `AsyncEnumerable.ToAsyncEnumerable()` in the .NET 10 base library
+turns a `seq` into one, and [FSharp.Control.TaskSeq](https://github.com/fsprojects/FSharp.Control.TaskSeq)'s
+`taskSeq { }` can await between items. F#'s `task { }` has no `for` loop over an `IAsyncEnumerable` either, so the F#
+Wolverine generates walks the enumerator itself. Here are message handlers that stream, take a stream and cascade:
+
+<!-- snippet: sample_fsharp_async_enumerable_handlers -->
+<a id='snippet-sample_fsharp_async_enumerable_handlers'></a>
+```fs
+/// Streams its answer back to IMessageBus.StreamAsync<int>
+type CountToHandler =
+    static member Handle(command: CountTo) : IAsyncEnumerable<int> =
+        AsyncEnumerable.ToAsyncEnumerable(seq { 1 .. command.Limit })
+
+/// Cascades every message it yields
+type StartCountdownHandler =
+    static member Handle(command: StartCountdown) : IAsyncEnumerable<obj> =
+        AsyncEnumerable.ToAsyncEnumerable(seq { for i in command.From .. -1 .. 1 -> box { Remaining = i } })
+
+/// Takes a whole stream of readings from IMessageBus.StreamAsync<Reading, ReadingSummary>
+type ReadingSummaryHandler =
+    static member Handle(readings: IAsyncEnumerable<Reading>, cancellation: CancellationToken) : Task<ReadingSummary> =
+        task {
+            let! all = AsyncEnumerable.ToListAsync(readings, cancellation)
+            return { Count = all.Count; Last = (if all.Count = 0 then 0 else all[all.Count - 1].Sequence) }
+        }
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.Behavioural.FSharpHttpApp/Streams.fs#L52-L70' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_async_enumerable_handlers' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+And endpoints that stream their response:
+
+<!-- snippet: sample_fsharp_stream_response -->
+<a id='snippet-sample_fsharp_stream_response'></a>
+```fs
+type ReadingsEndpoint =
+    /// Newline-delimited JSON, one line per reading, written as each one is read
+    [<WolverineGet("/fsharp/readings/ndjson"); StreamResponse>]
+    static member NdJson() : IAsyncEnumerable<Reading> = Readings.take 3
+
+    /// One JSON array, streamed
+    [<WolverineGet("/fsharp/readings/array"); StreamResponse(StreamFormat.JsonArray)>]
+    static member Array() : IAsyncEnumerable<Reading> = Readings.take 3
+
+    /// Server-Sent Events, one event per reading
+    [<WolverineGet("/fsharp/readings/sse"); StreamResponse(StreamFormat.ServerSentEvents)>]
+    static member Sse() : IAsyncEnumerable<Reading> = Readings.take 3
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.Behavioural.FSharpHttpApp/Streams.fs#L21-L34' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_stream_response' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+An aggregate handler can return its events as an `IAsyncEnumerable<obj>`:
+
+<!-- snippet: sample_fsharp_aggregate_handler_async_enumerable -->
+<a id='snippet-sample_fsharp_aggregate_handler_async_enumerable'></a>
+```fs
+type IncrementInStepsHandler =
+    [<AggregateHandler>]
+    static member Handle(command: IncrementInSteps, counter: Counter) : IAsyncEnumerable<obj> =
+        AsyncEnumerable.ToAsyncEnumerable(seq { for _ in 1 .. command.Steps -> box { By = 1 } })
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineMartenAggregateFSharpSample/Streaming.fs#L14-L19' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_aggregate_handler_async_enumerable' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+A code-first gRPC contract and its messages in F#. `[<CLIMutable>]` gives protobuf-net the parameterless constructor and
+settable properties it needs:
+
+<!-- snippet: sample_fsharp_code_first_grpc_contract -->
+<a id='snippet-sample_fsharp_code_first_grpc_contract'></a>
+```fs
+[<CLIMutable; ProtoContract>]
+type GreetRequest = { [<ProtoMember(1)>] Name: string }
+
+[<CLIMutable; ProtoContract>]
+type GreetManyRequest =
+    { [<ProtoMember(1)>] Name: string
+      [<ProtoMember(2)>] Count: int }
+
+[<CLIMutable; ProtoContract>]
+type GreetReply = { [<ProtoMember(1)>] Message: string }
+
+[<CLIMutable; ProtoContract>]
+type GreetingSummary =
+    { [<ProtoMember(1)>] Count: int
+      [<ProtoMember(2)>] Names: string }
+
+[<ServiceContract; WolverineGrpcService>]
+type IGreeterService =
+    /// Unary: forwarded to IMessageBus.InvokeAsync<GreetReply>
+    abstract Greet: request: GreetRequest * context: CallContext -> Task<GreetReply>
+
+    /// Server streaming: forwarded to IMessageBus.StreamAsync<GreetReply>
+    abstract GreetMany: request: GreetManyRequest * context: CallContext -> IAsyncEnumerable<GreetReply>
+
+    /// Client streaming: forwarded to IMessageBus.StreamAsync<GreetRequest, GreetingSummary>
+    abstract CollectGreetings: requests: IAsyncEnumerable<GreetRequest> * context: CallContext -> Task<GreetingSummary>
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.Behavioural.FSharpHttpApp/Grpc.fs#L18-L45' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_code_first_grpc_contract' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+The handlers behind it are ordinary Wolverine handlers:
+
+<!-- snippet: sample_fsharp_grpc_handlers -->
+<a id='snippet-sample_fsharp_grpc_handlers'></a>
+```fs
+type GreetHandler =
+    /// Refuses the call with this status before the handler runs; a null Status? lets it through
+    static member Validate(request: GreetRequest) : Nullable<Status> =
+        if String.IsNullOrWhiteSpace request.Name then
+            Nullable(Status(StatusCode.InvalidArgument, "A name is required"))
+        else
+            Nullable()
+
+    static member Handle(request: GreetRequest) : GreetReply = { Message = $"Hello, {request.Name}" }
+
+type GreetManyHandler =
+    static member Handle(request: GreetManyRequest) : IAsyncEnumerable<GreetReply> =
+        AsyncEnumerable.ToAsyncEnumerable(seq { for i in 1 .. request.Count -> { Message = $"Hello {i}, {request.Name}" } })
+
+type CollectGreetingsHandler =
+    static member Handle(requests: IAsyncEnumerable<GreetRequest>, cancellation: CancellationToken) : Task<GreetingSummary> =
+        task {
+            let! all = AsyncEnumerable.ToListAsync(requests, cancellation)
+            return { Count = all.Count; Names = all |> Seq.map (fun x -> x.Name) |> String.concat "," }
+        }
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.Behavioural.FSharpHttpApp/Grpc.fs#L47-L68' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_grpc_handlers' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+A Marten compiled query's `QueryIs()` returns an expression tree, and F# only turns a lambda into one where a method
+parameter asks for an `Expression<...>`, so the query hands its lambda to a small helper. The helper does one more
+thing. F# writes a lambda nested inside the tree, like the predicate handed to `Where()`, as a call to
+`LeafExpressionConverter.QuotationToLambdaExpression` rather than as the lambda itself, and Marten's LINQ parser refuses
+that with a `NotSupportedException`. The helper puts the lambda in its place, leaving the tree C# would have written:
+
+<!-- snippet: sample_fsharp_compiled_query_endpoints -->
+<a id='snippet-sample_fsharp_compiled_query_endpoints'></a>
+```fs
+/// F# writes a lambda nested inside an expression tree, like the predicate handed to Where(), as a call that converts an
+/// F# quotation when it runs, where C# writes the lambda itself. Marten's LINQ parser only reads the lambda, so this puts
+/// the lambda each of those calls builds in its place, and drops the cast F# adds to upcast the query's result
+type private CSharpShapedExpression() =
+    inherit ExpressionVisitor()
+
+    override this.VisitMethodCall(node: MethodCallExpression) =
+        if node.Method.DeclaringType.FullName = "Microsoft.FSharp.Linq.RuntimeHelpers.LeafExpressionConverter"
+           && node.Method.Name = "QuotationToLambdaExpression" then
+            let lambda = Expression.Lambda(node).Compile().DynamicInvoke() :?> Expression
+            Expression.Quote(this.Visit lambda) :> Expression
+        else
+            base.VisitMethodCall node
+
+    override this.VisitUnary(node: UnaryExpression) =
+        if node.NodeType = ExpressionType.Convert && not node.Type.IsValueType
+           && node.Type.IsAssignableFrom node.Operand.Type then
+            this.Visit node.Operand
+        else
+            base.VisitUnary node
+
+/// F# turns a lambda into a LINQ expression tree only where a method parameter asks for one, and QueryIs() returns
+/// the tree, so a compiled query hands its lambda to this
+type CompiledQueries =
+    static member Of<'TDoc, 'TOut>(query: Expression<Func<IMartenQueryable<'TDoc>, 'TOut>>) =
+        CSharpShapedExpression().Visit query :?> Expression<Func<IMartenQueryable<'TDoc>, 'TOut>>
+
+/// Every product with this name
+type ProductsNamedQuery() =
+    member val Name = "" with get, set
+
+    interface ICompiledListQuery<Product> with
+        member this.QueryIs() =
+            CompiledQueries.Of(fun (q: IMartenQueryable<Product>) ->
+                q.Where(fun p -> p.Name = this.Name) :> IEnumerable<Product>)
+
+/// The product with this id, or nothing
+type ProductByIdQuery() =
+    member val Id = Guid.Empty with get, set
+
+    interface ICompiledQuery<Product, Product> with
+        member this.QueryIs() =
+            CompiledQueries.Of(fun (q: IMartenQueryable<Product>) -> q.FirstOrDefault(fun p -> p.Id = this.Id))
+
+/// How many products there are
+type ProductCountQuery() =
+    interface ICompiledQuery<Product, int> with
+        member this.QueryIs() = CompiledQueries.Of(fun (q: IMartenQueryable<Product>) -> q.Count())
+
+type ProductQueryEndpoints =
+    /// A JSON array, streamed from the database
+    [<WolverineGet("/fsharp/products/named/{name}")>]
+    static member Named(name: string) = ProductsNamedQuery(Name = name)
+
+    /// One JSON document, or a 404 when there is none
+    [<WolverineGet("/fsharp/products/{id}")>]
+    static member ById(id: Guid) = ProductByIdQuery(Id = id)
+
+    /// A number, written as text
+    [<WolverineGet("/fsharp/products/count")>]
+    static member Count() = ProductCountQuery()
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineMartenFSharpSample/CompiledQueries.fs#L14-L76' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_compiled_query_endpoints' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+An F# projection overriding `RaiseSideEffects`, which publishes a message with the same commit when the events take a
+tally over ten:
+
+<!-- snippet: sample_fsharp_raise_side_effects -->
+<a id='snippet-sample_fsharp_raise_side_effects'></a>
+```fs
+type TallyProjection() =
+    inherit SingleStreamProjection<Tally, Guid>()
+
+    override _.Evolve(snapshot: Tally, _id: Guid, e: IEvent) : Tally =
+        match e.Data with
+        | :? TallyStarted as started -> { Id = started.Id; Total = 0 }
+        | :? Tallied as tallied -> { snapshot with Total = snapshot.Total + tallied.Amount }
+        | _ -> snapshot
+
+    /// Runs after the slice's events are folded. Inline, the message goes out with the same commit
+    override _.RaiseSideEffects(_operations: IDocumentOperations, slice: IEventSlice<Tally>) : ValueTask =
+        let tally = slice.Snapshot
+        let added = slice.Events() |> Seq.sumBy (fun e -> match e.Data with :? Tallied as t -> t.Amount | _ -> 0)
+
+        // Only the commit that takes the tally over the line publishes
+        if not (isNull (box tally)) && tally.Total >= 10 && tally.Total - added < 10 then
+            slice.PublishMessage({ TallyId = tally.Id; Total = tally.Total })
+
+        ValueTask.CompletedTask
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineMartenAggregateFSharpSample/SideEffects.fs#L22-L42' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_raise_side_effects' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
 ## What F# Can't Write, and What to Write Instead <Badge type="tip" text="7.3" />
 
 Some of what the C# samples show depends on C# language features or a C# source generator. Wolverine supports every one
@@ -578,11 +825,16 @@ type ImportProductsHandler =
 
 These still have no F# code generation, so an F# application can't use them on pre-generated code:
 
-* **`IAsyncEnumerable<T>` returns** from an aggregate handler, and **C# `union` response types**: F# has no
-  `IAsyncEnumerable` builder without a library like FSharp.Control.TaskSeq, and an F# discriminated union is not a
-  C# union. Neither has been tried in F#
+* **C# `union` response types**: an F# discriminated union is not a C# union, so there is nothing for an F# handler to
+  return. Not tried in F#
 * **HTTP form and file binding** (`[FromForm]` types, `IFormFile` and form collections), **content negotiation**,
   **message batching** and the **MassTransit shim** <Badge type="tip" text="7.4" />
+* **Proto-first and hand-written gRPC services** <Badge type="tip" text="7.4" />. `Grpc.Tools` writes the service
+  base class and messages from a `.proto` file as C# only, so a proto-first service needs a C# project for its stubs,
+  and the wrapper Wolverine generates around a stub or a hand-written service class has no F# rendering yet. Write the
+  service code-first in F# instead (above). gRPC tenant detection and `[Deduplicated]` on a gRPC service have no F#
+  rendering yet either
+* **Wolverine's in-memory, Amazon S3, Azure Blob Storage and Redis persistence frames** <Badge type="tip" text="7.4" />
 
 `wolverine-diagnostics fsharp-coverage` lists every frame that still has no F# rendering under "Remaining".
 
@@ -598,6 +850,8 @@ These still have no F# code generation, so an F# application can't use them on p
 - **Generic attributes**: use the non-generic form, as in `[<DocumentExists(typeof<User>)>]` (see the table above).
 - **Saga timeouts**: a `TimeoutMessage` subclass is a class that overrides ``<Clone>$``.
 - **Marten `Insert` / `Update` from F#**: `session.Insert<T>([| doc |])`, never `session.Insert(doc)`.
+- **`IAsyncEnumerable<T>`**: build one with `AsyncEnumerable.ToAsyncEnumerable()` or FSharp.Control.TaskSeq.
+- **Compiled queries**: hand `QueryIs()`'s lambda to a method taking an `Expression<...>` so F# builds the tree.
 - **Regenerate after changing policies**: the generated F# carries the middleware your policies added, and a stale
   adapter keeps its old middleware under `TypeLoadMode.Static` without complaint.
 

@@ -668,6 +668,7 @@ internal sealed class ForwardCodeFirstUnaryFrame : SyncFrame
     private readonly MethodInfo _rpc;
     private readonly InjectedField _busField;
     private Variable? _cancellationToken;
+    private Variable? _request;
 
     public ForwardCodeFirstUnaryFrame(MethodInfo rpc, InjectedField busField)
     {
@@ -686,6 +687,12 @@ internal sealed class ForwardCodeFirstUnaryFrame : SyncFrame
     {
         _cancellationToken = chain.FindVariable(typeof(CancellationToken));
         yield return _cancellationToken;
+
+        // GH-6887. The request argument, so F# names it in the member signature rather than discarding it
+        _request = CodeFirstFSharp.FindRequest(chain, _rpc);
+        if (_request != null) yield return _request;
+
+        if (CodeFirstFSharp.FindCallContext(chain) is { } callContext) yield return callContext;
     }
 
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
@@ -710,6 +717,19 @@ internal sealed class ForwardCodeFirstUnaryFrame : SyncFrame
             writer.Write("return result;");
         }
     }
+
+    /// <summary>
+    ///     GH-6887. The F# form of <see cref="GenerateCode" />: the bus call is the member's value, or inside
+    ///     <c>task { }</c> it is bound with <c>let!</c> and returned after the frames that follow it
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        var responseType = _rpc.ReturnType.GetGenericArguments()[0];
+        var busInvoke =
+            $"{_busField.FSharpUsage}.{nameof(IMessageBus.InvokeAsync)}<{responseType.FSharpName()}>({CodeFirstFSharp.RequestUsage(_request, _rpc)}, {_cancellationToken!.FSharpUsage})";
+
+        CodeFirstFSharp.WriteForward(method, writer, busInvoke, Next);
+    }
 }
 
 /// <summary>
@@ -724,6 +744,7 @@ internal sealed class ForwardCodeFirstServerStreamFrame : SyncFrame
     private readonly MethodInfo _rpc;
     private readonly InjectedField _busField;
     private Variable? _cancellationToken;
+    private Variable? _request;
 
     public ForwardCodeFirstServerStreamFrame(MethodInfo rpc, InjectedField busField)
     {
@@ -735,6 +756,12 @@ internal sealed class ForwardCodeFirstServerStreamFrame : SyncFrame
     {
         _cancellationToken = chain.FindVariable(typeof(CancellationToken));
         yield return _cancellationToken;
+
+        // GH-6887. The request argument, so F# names it in the member signature rather than discarding it
+        _request = CodeFirstFSharp.FindRequest(chain, _rpc);
+        if (_request != null) yield return _request;
+
+        if (CodeFirstFSharp.FindCallContext(chain) is { } callContext) yield return callContext;
     }
 
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
@@ -746,6 +773,18 @@ internal sealed class ForwardCodeFirstServerStreamFrame : SyncFrame
         writer.Write(
             $"return {_busField.Usage}.{nameof(IMessageBus.StreamAsync)}<{responseType.FullNameInCode()}>({requestName}, {_cancellationToken!.Usage});");
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>
+    ///     GH-6887. The F# form of <see cref="GenerateCode" />. <see cref="IMessageBus.StreamAsync{T}(object, CancellationToken)" />
+    ///     answers synchronously, so its stream is the member's value
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        var responseType = _rpc.ReturnType.GetGenericArguments()[0];
+        writer.Write(
+            $"{_busField.FSharpUsage}.{nameof(IMessageBus.StreamAsync)}<{responseType.FSharpName()}>({CodeFirstFSharp.RequestUsage(_request, _rpc)}, {_cancellationToken!.FSharpUsage})");
+        Next?.GenerateFSharpCode(method, writer);
     }
 }
 
@@ -765,6 +804,7 @@ internal sealed class ForwardCodeFirstClientStreamFrame : SyncFrame
     private readonly MethodInfo _rpc;
     private readonly InjectedField _busField;
     private Variable? _cancellationToken;
+    private Variable? _request;
 
     public ForwardCodeFirstClientStreamFrame(MethodInfo rpc, InjectedField busField)
     {
@@ -783,6 +823,12 @@ internal sealed class ForwardCodeFirstClientStreamFrame : SyncFrame
     {
         _cancellationToken = chain.FindVariable(typeof(CancellationToken));
         yield return _cancellationToken;
+
+        // GH-6887. The inbound stream argument, so F# names it in the member signature rather than discarding it
+        _request = CodeFirstFSharp.FindRequest(chain, _rpc);
+        if (_request != null) yield return _request;
+
+        if (CodeFirstFSharp.FindCallContext(chain) is { } callContext) yield return callContext;
     }
 
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
@@ -809,5 +855,62 @@ internal sealed class ForwardCodeFirstClientStreamFrame : SyncFrame
             Next?.GenerateCode(method, writer);
             writer.Write("return result;");
         }
+    }
+    /// <summary>GH-6887. The F# form of <see cref="GenerateCode" /></summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        var requestType = _rpc.GetParameters()[0].ParameterType.GetGenericArguments()[0];
+        var responseType = _rpc.ReturnType.GetGenericArguments()[0];
+
+        var busInvoke =
+            $"{_busField.FSharpUsage}.{nameof(IMessageBus.StreamAsync)}<{requestType.FSharpName()}, {responseType.FSharpName()}>({CodeFirstFSharp.RequestUsage(_request, _rpc)}, {_cancellationToken!.FSharpUsage})";
+
+        CodeFirstFSharp.WriteForward(method, writer, busInvoke, Next);
+    }
+}
+
+/// <summary>
+///     GH-6887. What the F# forms of the code-first forwarding frames share
+/// </summary>
+internal static class CodeFirstFSharp
+{
+    /// <summary>
+    ///     The RPC method's first argument: the request, or the inbound stream of a client-streaming method
+    /// </summary>
+    public static Variable? FindRequest(IMethodVariables chain, MethodInfo rpc)
+    {
+        var parameter = rpc.GetParameters()[0];
+        return parameter.Name != null &&
+               chain.TryFindVariableByName(parameter.ParameterType, parameter.Name, out var request)
+            ? request
+            : null;
+    }
+
+    /// <summary>
+    ///     The <see cref="CallContext" /> argument the cancellation token is read from. A frame that reads the token
+    ///     uses it too, so F# names it in the member signature rather than discarding it
+    /// </summary>
+    public static Variable? FindCallContext(IMethodVariables chain)
+        => chain.TryFindVariable(typeof(CallContext), VariableSource.Existing);
+
+    public static string RequestUsage(Variable? request, MethodInfo rpc)
+        => request?.FSharpUsage ?? rpc.GetParameters()[0].Name ?? "arg0";
+
+    /// <summary>
+    ///     A bus call returning a task: the member's value when nothing follows it outside <c>task { }</c>,
+    ///     otherwise awaited with <c>let!</c>, the frames that follow written, and the result returned
+    /// </summary>
+    public static void WriteForward(GeneratedMethod method, ISourceWriter writer, string busInvoke, Frame? next)
+    {
+        if (method.AsyncMode != AsyncMode.AsyncTask)
+        {
+            writer.Write(busInvoke);
+            next?.GenerateFSharpCode(method, writer);
+            return;
+        }
+
+        writer.Write($"let! result = {busInvoke}");
+        next?.GenerateFSharpCode(method, writer);
+        writer.Write("return result");
     }
 }

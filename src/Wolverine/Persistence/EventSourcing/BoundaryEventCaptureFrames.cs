@@ -94,6 +94,15 @@ internal class ApplyBoundaryEventsFromAsyncEnumerableFrame : AsyncFrame
             $"await foreach (var {variableName} in {_returnValue.Usage}) {_boundary!.Usage}.{nameof(IEventBoundary<string>.AppendOne)}({variableName});");
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>GH-6887. The F# form of <see cref="GenerateCode" />, walking the enumerator by hand</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment(Description);
+        AsyncEnumerableFSharp.WriteAppendEach(writer, (_modelType.Name + "Event").ToCamelCase(),
+            _returnValue.FSharpUsage, $"{_boundary!.FSharpUsage}.{nameof(IEventBoundary<string>.AppendOne)}");
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }
 
 /// <summary>

@@ -9,6 +9,7 @@ namespace Wolverine.MartenAggregate.FSharpTests;
 ///     <c>dotnet build</c> on the checked-in F# fixture and asserts a clean build. Mirrors the
 ///     Core/Http/EfCore/Marten surface gates.
 /// </summary>
+[Collection("MartenAggregateFSharp")]
 public class MartenAggregateFSharpCompileGate
 {
     private readonly ITestOutputHelper _output;
@@ -61,6 +62,18 @@ public class MartenAggregateFSharpCompileGate
         code.ShouldContain("let counter_BatchItem = batchedQuery.Events.FetchLatest<WolverineMartenAggregateFSharpSample.Counter>(");
         code.ShouldContain("let! counter = counter_BatchItem");
         code.ShouldContain("then System.Threading.Tasks.Task.FromResult<WolverineMartenAggregateFSharpSample.Ledger>(Unchecked.defaultof<WolverineMartenAggregateFSharpSample.Ledger>) else batchedQuery.Events.FetchLatest<");
+    }
+
+    // GH-6887: the events of an IAsyncEnumerable<obj> return are appended one at a time, the enumerator walked by hand
+    // because F#'s task { } has no for loop over an IAsyncEnumerable
+    [Fact]
+    public void an_async_enumerable_of_events_renders_as_fsharp()
+    {
+        var code = MartenAggregateFSharpCodegenSample.GenerateCode();
+
+        code.ShouldContain("use counterEventEnumerator = outgoing1.GetAsyncEnumerator()");
+        code.ShouldContain("let! counterEventNext = counterEventEnumerator.MoveNextAsync()");
+        code.ShouldContain("if counterEventNext then eventStreamOfCounter.AppendOne(counterEventEnumerator.Current) else counterEventMore <- false");
     }
 
     private static async Task<(int ExitCode, string Output)> RunDotnetAsync(string arguments)

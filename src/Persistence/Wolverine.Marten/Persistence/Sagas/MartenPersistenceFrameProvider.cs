@@ -604,6 +604,24 @@ internal class SetVariableToNullIfSoftDeletedFrame : AsyncFrame
         Next?.GenerateCode(method, writer);
     }
 
+    /// <summary>
+    ///     GH-6887. The F# form of <see cref="GenerateCode" />. F# cannot assign to the loaded document's binding, so a
+    ///     soft deleted document is shadowed by a binding of the same name holding null, which every frame after this
+    ///     one reads
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment("If the document is soft deleted, set the variable to null");
+
+        var metadataType = typeof(DocumentMetadata).FSharpName();
+        writer.WriteLine(
+            $"let! {_entityMetadata.Usage} = if isNull (box {_entity.FSharpUsage}) then {typeof(Task).FSharpName()}.FromResult<{metadataType}>(null) else {_documentSession.FSharpUsage}.{nameof(IDocumentSession.MetadataForAsync)}({_entity.FSharpUsage})");
+        writer.WriteLine(
+            $"let {_entity.Usage} = if not (isNull {_entityMetadata.Usage}) && {_entityMetadata.Usage}.{nameof(DocumentMetadata.Deleted)} then Unchecked.defaultof<{_entity.VariableType.FSharpName()}> else {_entity.FSharpUsage}");
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
+
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
         _documentSession = chain.FindVariable(typeof(IDocumentSession));

@@ -640,3 +640,101 @@ type UndoReplyHandler1296914807(outboxedSessionFactory: Wolverine.Marten.Publish
                 ()
         }
 
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type IncrementInStepsHandler637565260(outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _outboxedSessionFactory = outboxedSessionFactory
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            // The actual message body
+            let incrementInSteps = context.Envelope.Message :?> WolverineMartenAggregateFSharpSample.IncrementInSteps
+
+            let counter_Id = incrementInSteps.CounterId
+            // Building the Marten session
+            use documentSession = _outboxedSessionFactory.OpenSession(context)
+            // Application-specific Open Telemetry auditing
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("counter.id", incrementInSteps.CounterId) |> ignore
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenAggregateFSharpSample.IncrementInStepsHandler") |> ignore
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenAggregateFSharpSample.IncrementInStepsHandler") |> ignore
+            // Loading Marten aggregate as part of the aggregate handler workflow
+            let! eventStreamOfCounter = documentSession.Events.FetchForWriting<WolverineMartenAggregateFSharpSample.Counter>(counter_Id, cancellation)
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.stream.id", counter_Id.ToString()) |> ignore
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.stream.type", "WolverineMartenAggregateFSharpSample.Counter") |> ignore
+            
+            // The actual message execution
+            let outgoing1 = WolverineMartenAggregateFSharpSample.IncrementInStepsHandler.Handle(incrementInSteps, eventStreamOfCounter.Aggregate)
+
+            // Apply events to Marten event stream
+            use counterEventEnumerator = outgoing1.GetAsyncEnumerator()
+            let mutable counterEventMore = true
+            while counterEventMore do
+                let! counterEventNext = counterEventEnumerator.MoveNextAsync()
+                if counterEventNext then eventStreamOfCounter.AppendOne(counterEventEnumerator.Current) else counterEventMore <- false
+            
+            // Save all pending changes to this Marten session
+            do! documentSession.SaveChangesAsync(cancellation)
+
+            
+            // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
+            do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
+
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type AddToTallyHandler1491311529(outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _outboxedSessionFactory = outboxedSessionFactory
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            // The actual message body
+            let addToTally = context.Envelope.Message :?> WolverineMartenAggregateFSharpSample.AddToTally
+
+            let tally_Id = addToTally.TallyId
+            // Building the Marten session
+            use documentSession = _outboxedSessionFactory.OpenSession(context)
+            // Application-specific Open Telemetry auditing
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("tally.id", addToTally.TallyId) |> ignore
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenAggregateFSharpSample.AddToTallyHandler") |> ignore
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenAggregateFSharpSample.AddToTallyHandler") |> ignore
+            // Loading Marten aggregate as part of the aggregate handler workflow
+            let! eventStreamOfTally = documentSession.Events.FetchForWriting<WolverineMartenAggregateFSharpSample.Tally>(tally_Id, cancellation)
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.stream.id", tally_Id.ToString()) |> ignore
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.stream.type", "WolverineMartenAggregateFSharpSample.Tally") |> ignore
+            
+            // The actual message execution
+            let outgoing1 = WolverineMartenAggregateFSharpSample.AddToTallyHandler.Handle(addToTally, eventStreamOfTally.Aggregate)
+
+            if not (isNull (box outgoing1)) then
+                eventStreamOfTally.AppendOne(outgoing1)
+            
+            // Save all pending changes to this Marten session
+            do! documentSession.SaveChangesAsync(cancellation)
+
+            
+            // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
+            do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
+
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type TallyReachedTenHandler6685020() =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, _cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        // The actual message body
+        let tallyReachedTen = context.Envelope.Message :?> WolverineMartenAggregateFSharpSample.TallyReachedTen
+
+        if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+            (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenAggregateFSharpSample.TallyReachedTenHandler") |> ignore
+            (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenAggregateFSharpSample.TallyReachedTenHandler") |> ignore
+        
+        // The actual message execution
+        WolverineMartenAggregateFSharpSample.TallyReachedTenHandler.Handle(tallyReachedTen)
+
+        System.Threading.Tasks.Task.CompletedTask
+

@@ -2,10 +2,14 @@
 
 namespace Internal.Generated.WolverineHandlers
 
+open Microsoft.AspNetCore.Http
+open Microsoft.AspNetCore.Routing
 open Microsoft.Extensions.Logging
 open System
+open System.Linq
 open System.Threading
 open System.Threading.Tasks
+open Wolverine.Http
 open Wolverine.Marten
 open Wolverine.Marten.Publishing
 open Wolverine.Persistence
@@ -62,8 +66,8 @@ type RenameProductCommandHandler878548494(loggerForMessage: Microsoft.Extensions
                 (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenFSharpSample.RenameProductHandler") |> ignore
                 (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenFSharpSample.RenameProductHandler") |> ignore
             // Verify that WolverineMartenFSharpSample.Product exists
-            let! docExists2 = documentSession.CheckExistsAsync<WolverineMartenFSharpSample.Product>((context.Envelope.Message :?> WolverineMartenFSharpSample.RenameProductCommand).ProductId, cancellation)
-            if not docExists2 then
+            let! docExists7 = documentSession.CheckExistsAsync<WolverineMartenFSharpSample.Product>((context.Envelope.Message :?> WolverineMartenFSharpSample.RenameProductCommand).ProductId, cancellation)
+            if not docExists7 then
                 Microsoft.Extensions.Logging.LoggerExtensions.LogWarning((_loggerForMessage :> Microsoft.Extensions.Logging.ILogger), "Marten data requirement failure: {Message}", [| box "No Product with the specified identity exists" |])
                 raise (Wolverine.Persistence.RequiredDataMissingException("No Product with the specified identity exists"))
             
@@ -375,10 +379,10 @@ type RequireProductsBesideSuppliersHandler1403440886(loggerForMessage: Microsoft
             let martenDataRequirementIEnumerable = WolverineMartenFSharpSample.RequireProductsBesideSuppliersHandler.Before(requireProductsBesideSuppliers)
             let batchedQuery = documentSession.CreateBatchQuery()
 
-            let materializedDataReqs5 = System.Collections.Generic.List<Wolverine.Marten.Requirements.IMartenDataRequirement>()
-            for dataReq5 in martenDataRequirementIEnumerable do
-                dataReq5.RegisterInBatch(batchedQuery)
-                materializedDataReqs5.Add(dataReq5)
+            let materializedDataReqs19 = System.Collections.Generic.List<Wolverine.Marten.Requirements.IMartenDataRequirement>()
+            for dataReq19 in martenDataRequirementIEnumerable do
+                dataReq19.RegisterInBatch(batchedQuery)
+                materializedDataReqs19.Add(dataReq19)
 
             let suppliers_BatchItem = batchedQuery.Query<WolverineMartenFSharpSample.Supplier>().ToList()
 
@@ -386,8 +390,8 @@ type RequireProductsBesideSuppliersHandler1403440886(loggerForMessage: Microsoft
 
 
             // Evaluate Marten data requirement(s)
-            for dataReqCheck5 in materializedDataReqs5 do
-                do! dataReqCheck5.CheckFromBatch((_loggerForMessage :> Microsoft.Extensions.Logging.ILogger))
+            for dataReqCheck19 in materializedDataReqs19 do
+                do! dataReqCheck19.CheckFromBatch((_loggerForMessage :> Microsoft.Extensions.Logging.ILogger))
             if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
                 (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenFSharpSample.RequireProductsBesideSuppliersHandler") |> ignore
                 (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenFSharpSample.RequireProductsBesideSuppliersHandler") |> ignore
@@ -963,5 +967,128 @@ type NoteProductHandler672205673(outboxedSessionFactory: Wolverine.Marten.Publis
             // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
             do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
 
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type ShowLiveSupplierHandler1771787465(loggerForMessage: Microsoft.Extensions.Logging.ILogger<WolverineMartenFSharpSample.ShowLiveSupplier>, outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _loggerForMessage = loggerForMessage
+    let _outboxedSessionFactory = outboxedSessionFactory
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            // Building the Marten session
+            use documentSession = _outboxedSessionFactory.OpenSession(context)
+            
+            // Try to load the entity document
+            let! supplier = documentSession.LoadAsync<WolverineMartenFSharpSample.Supplier>((context.Envelope.Message :?> WolverineMartenFSharpSample.ShowLiveSupplier).SupplierId, cancellation)
+            // The actual message body
+            let showLiveSupplier = context.Envelope.Message :?> WolverineMartenFSharpSample.ShowLiveSupplier
+
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenFSharpSample.ShowLiveSupplierHandler") |> ignore
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenFSharpSample.ShowLiveSupplierHandler") |> ignore
+            // If the document is soft deleted, set the variable to null
+            let! supplierMetadata = if isNull (box supplier) then System.Threading.Tasks.Task.FromResult<Marten.Storage.Metadata.DocumentMetadata>(null) else documentSession.MetadataForAsync(supplier)
+            let supplier = if not (isNull supplierMetadata) && supplierMetadata.Deleted then Unchecked.defaultof<WolverineMartenFSharpSample.Supplier> else supplier
+            let result_of_Assert = Wolverine.Runtime.Handlers.EntityIsNotNullGuard<WolverineMartenFSharpSample.Supplier>.Assert(supplier, (_loggerForMessage :> Microsoft.Extensions.Logging.ILogger), "supplier", context.Envelope)
+            // Evaluate whether or not the execution should stop based on the HandlerContinuation value
+            if result_of_Assert = Wolverine.HandlerContinuation.Stop then
+                ()
+            else
+                
+                // The actual message execution
+                WolverineMartenFSharpSample.ShowLiveSupplierHandler.Handle(showLiveSupplier, supplier)
+
+                
+                // Save all pending changes to this Marten session
+                do! documentSession.SaveChangesAsync(cancellation)
+
+                
+                // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
+                do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
+
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type GET_fsharp_products_count(wolverineHttpOptions: Wolverine.Http.WolverineHttpOptions, outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory, wolverineRuntime: Wolverine.Runtime.IWolverineRuntime) =
+    inherit Wolverine.Http.HttpHandler(wolverineHttpOptions)
+    let _wolverineHttpOptions = wolverineHttpOptions
+    let _outboxedSessionFactory = outboxedSessionFactory
+    let _wolverineRuntime = wolverineRuntime
+
+    override this.Handle(httpContext: Microsoft.AspNetCore.Http.HttpContext) : System.Threading.Tasks.Task =
+        task {
+            let messageContext = Wolverine.Runtime.MessageContext(_wolverineRuntime)
+            Wolverine.Http.Runtime.UserNameMiddleware.Apply(httpContext, messageContext)
+            Wolverine.Http.Runtime.RequestIdMiddleware.Apply(httpContext, messageContext)
+            // Building the Marten session
+            use documentSession = _outboxedSessionFactory.OpenSession(messageContext)
+            if not (isNull (Wolverine.Http.HttpHandler.RequestActivity(httpContext))) then (Wolverine.Http.HttpHandler.RequestActivity(httpContext)).SetTag("handler.type", "WolverineMartenFSharpSample.ProductQueryEndpoints").SetTag("http.route", "/fsharp/products/count").SetTag("http.request.method", "GET") |> ignore
+            
+            // The actual HTTP request handler execution
+            let productCountQuery = WolverineMartenFSharpSample.ProductQueryEndpoints.Count()
+
+            let! result_of_QueryAsync = documentSession.QueryAsync<WolverineMartenFSharpSample.Product, int>(productCountQuery, httpContext.RequestAborted)
+            do! Wolverine.Http.HttpHandler.WriteString(httpContext, result_of_QueryAsync.ToString(), 404)
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type GET_fsharp_products_id(wolverineHttpOptions: Wolverine.Http.WolverineHttpOptions, outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory, wolverineRuntime: Wolverine.Runtime.IWolverineRuntime) =
+    inherit Wolverine.Http.HttpHandler(wolverineHttpOptions)
+    let _wolverineHttpOptions = wolverineHttpOptions
+    let _outboxedSessionFactory = outboxedSessionFactory
+    let _wolverineRuntime = wolverineRuntime
+
+    override this.Handle(httpContext: Microsoft.AspNetCore.Http.HttpContext) : System.Threading.Tasks.Task =
+        task {
+            let messageContext = Wolverine.Runtime.MessageContext(_wolverineRuntime)
+            Wolverine.Http.Runtime.UserNameMiddleware.Apply(httpContext, messageContext)
+            Wolverine.Http.Runtime.RequestIdMiddleware.Apply(httpContext, messageContext)
+            // Building the Marten session
+            use documentSession = _outboxedSessionFactory.OpenSession(messageContext)
+            if not (isNull (Wolverine.Http.HttpHandler.RequestActivity(httpContext))) then (Wolverine.Http.HttpHandler.RequestActivity(httpContext)).SetTag("handler.type", "WolverineMartenFSharpSample.ProductQueryEndpoints").SetTag("http.route", "/fsharp/products/{id}").SetTag("http.request.method", "GET") |> ignore
+            let id_rawValue = (httpContext.GetRouteValue("id") :?> string)
+            if isNull id_rawValue then
+                httpContext.Response.StatusCode <- 404
+                ()
+            else
+                match System.Guid.TryParse(id_rawValue, System.Globalization.CultureInfo.InvariantCulture) with
+                    | true, id ->
+                        
+                        // The actual HTTP request handler execution
+                        let productByIdQuery = WolverineMartenFSharpSample.ProductQueryEndpoints.ById(id)
+
+                        do! Marten.AspNetCore.QueryableExtensions.WriteOne<WolverineMartenFSharpSample.Product, WolverineMartenFSharpSample.Product>((documentSession :> Marten.IQuerySession), productByIdQuery, httpContext, "application/json", 200)
+                    | _ ->
+                        httpContext.Response.StatusCode <- 404
+                        ()
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type GET_fsharp_products_named_name(wolverineHttpOptions: Wolverine.Http.WolverineHttpOptions, outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory, wolverineRuntime: Wolverine.Runtime.IWolverineRuntime) =
+    inherit Wolverine.Http.HttpHandler(wolverineHttpOptions)
+    let _wolverineHttpOptions = wolverineHttpOptions
+    let _outboxedSessionFactory = outboxedSessionFactory
+    let _wolverineRuntime = wolverineRuntime
+
+    override this.Handle(httpContext: Microsoft.AspNetCore.Http.HttpContext) : System.Threading.Tasks.Task =
+        task {
+            let messageContext = Wolverine.Runtime.MessageContext(_wolverineRuntime)
+            Wolverine.Http.Runtime.UserNameMiddleware.Apply(httpContext, messageContext)
+            Wolverine.Http.Runtime.RequestIdMiddleware.Apply(httpContext, messageContext)
+            // Building the Marten session
+            use documentSession = _outboxedSessionFactory.OpenSession(messageContext)
+            if not (isNull (Wolverine.Http.HttpHandler.RequestActivity(httpContext))) then (Wolverine.Http.HttpHandler.RequestActivity(httpContext)).SetTag("handler.type", "WolverineMartenFSharpSample.ProductQueryEndpoints").SetTag("http.route", "/fsharp/products/named/{name}").SetTag("http.request.method", "GET") |> ignore
+            let name = (httpContext.GetRouteValue("name") :?> string)
+            if isNull (name) then
+                httpContext.Response.StatusCode <- 404
+                ()
+            else
+                
+                // The actual HTTP request handler execution
+                let productsNamedQuery = WolverineMartenFSharpSample.ProductQueryEndpoints.Named(name)
+
+                do! Marten.AspNetCore.QueryableExtensions.WriteArray<WolverineMartenFSharpSample.Product, System.Collections.Generic.IEnumerable<WolverineMartenFSharpSample.Product>>((documentSession :> Marten.IQuerySession), productsNamedQuery, httpContext, "application/json", 200)
         }
 
