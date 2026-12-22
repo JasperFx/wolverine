@@ -26,10 +26,12 @@ internal class OpenInMemorySessionFrame : AsyncFrame
     public OpenInMemorySessionFrame(Type sessionType)
     {
         _sessionType = sessionType;
-        ReturnVariable = new Variable(sessionType, this);
+        _returnVariable = new SessionVariable(sessionType, this);
     }
 
-    public Variable ReturnVariable { get; }
+    private readonly SessionVariable _returnVariable;
+
+    public Variable ReturnVariable => _returnVariable;
 
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
@@ -41,6 +43,9 @@ internal class OpenInMemorySessionFrame : AsyncFrame
                 _justCast = true;
                 yield return documentSession;
                 ReturnVariable.OverrideName($"(({typeof(IInMemoryQuerySession).FullNameInCode()}){documentSession.Usage})");
+
+                // GH-6893: F# has no C-style cast. A document session is a query session, so upcast it
+                _returnVariable.FSharpCast = $"({documentSession.FSharpUsage} :> {typeof(IInMemoryQuerySession).FSharpName()})";
                 yield break;
             }
         }
@@ -74,6 +79,37 @@ internal class OpenInMemorySessionFrame : AsyncFrame
         }
 
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6893. `await using var` becomes `use`, which disposes the session asynchronously in task { }</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        if (!_justCast)
+        {
+            var methodName = _sessionType == typeof(IInMemoryQuerySession)
+                ? nameof(InMemorySessionFactory.QuerySession)
+                : nameof(InMemorySessionFactory.OpenSession);
+
+            var context = _context?.FSharpUsage ?? "null";
+            var arguments = _tenantId == null ? context : $"{context}, {_tenantId.FSharpUsage}";
+
+            writer.WriteComment("Opening a session on the in-memory prototyping store");
+            writer.Write($"use {ReturnVariable.Usage} = {_factory.FSharpUsage}.{methodName}({arguments})");
+        }
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
+
+    /// <summary>The session variable, which renders its own F# upcast when it is the document session seen as a query session</summary>
+    private sealed class SessionVariable : Variable
+    {
+        public SessionVariable(Type variableType, Frame creator) : base(variableType, creator)
+        {
+        }
+
+        public string? FSharpCast { get; set; }
+
+        public override string FSharpUsage => FSharpCast ?? base.FSharpUsage;
     }
 }
 
@@ -115,6 +151,18 @@ internal class CreateInMemorySessionFrame : AsyncFrame
         }
 
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6893</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        if (_context != null)
+        {
+            writer.WriteComment("This message handler is configured for Eager idempotency checks");
+            writer.Write($"do! {_context.FSharpUsage}.{nameof(MessageContext.AssertEagerIdempotencyAsync)}({_cancellation!.FSharpUsage})");
+        }
+
+        Next?.GenerateFSharpCode(method, writer);
     }
 }
 
@@ -185,5 +233,16 @@ internal class SessionContractFrame : SyncFrame
 
         writer.Write($"{_contractType.FullNameInCode()} {Variable.Usage} = {source};");
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6893. Upcasts the session to the contract, or reads its event store API</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        var source = _isEvents
+            ? $"({_session.FSharpUsage} :> {typeof(IDocumentSessionOperations).FSharpName()}).{nameof(IDocumentSessionOperations.Events)} :> {_contractType.FSharpName()}"
+            : $"{_session.FSharpUsage} :> {_contractType.FSharpName()}";
+
+        writer.Write($"let {Variable.Usage} = {source}");
+        Next?.GenerateFSharpCode(method, writer);
     }
 }

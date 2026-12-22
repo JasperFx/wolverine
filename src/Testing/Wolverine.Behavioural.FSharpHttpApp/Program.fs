@@ -1,5 +1,6 @@
 module WolverineBehaviouralFSharpHttpApp.Program
 
+open System
 open System.Reflection
 open JasperFx
 open Microsoft.AspNetCore.Builder
@@ -24,16 +25,32 @@ let configure (opts: WolverineOptions) =
     opts.Discovery.IncludeType<GreetHandler>() |> ignore
     opts.Discovery.IncludeType<GreetManyHandler>() |> ignore
     opts.Discovery.IncludeType<CollectGreetingsHandler>() |> ignore
+    opts.Discovery.IncludeType<WhoAmIHandler>() |> ignore
+    opts.Discovery.IncludeType<ReserveSeatHandler>() |> ignore
+
+    // GH-6893: a batched handler taking IBatchContext, and a MassTransit-style consumer
+    opts.BatchMessagesOf<Tally>(fun batching ->
+        batching.BatchSize <- 10
+        batching.TriggerTime <- TimeSpan.FromMilliseconds 250.0)
+    |> ignore
+    opts.Discovery.IncludeType<TallyBatchHandler>() |> ignore
+    opts.Discovery.IncludeType<PlaceOrderConsumer>() |> ignore
+    opts.Discovery.IncludeType<OrderPlacedHandler>() |> ignore
 
 /// The services the app's HTTP endpoints and gRPC service need
 let addServices (services: IServiceCollection) =
     services.AddWolverineHttp() |> ignore
+    // GH-6893: resolved from HttpContext.RequestServices, see mapEndpoints
+    services.AddScoped<IRequestGreeting, RequestGreeting>() |> ignore
     services.AddCodeFirstGrpc() |> ignore
-    services.AddWolverineGrpc() |> ignore
+    // GH-6893: the gRPC services detect the tenant from the x-tenant metadata header
+    services.AddWolverineGrpc(fun grpc -> grpc.TenantId.IsRequestHeaderValue("x-tenant")) |> ignore
+    // GH-6893: the deduplicator behind the [Deduplicated] gRPC call
+    services.AddSingleton<Wolverine.Persistence.IMessageDeduplicator, InMemoryDeduplicator>() |> ignore
 
 /// Maps the HTTP endpoints and the gRPC services
 let mapEndpoints (app: WebApplication) =
-    app.MapWolverineEndpoints()
+    app.MapWolverineEndpoints(fun opts -> opts.SourceServiceFromHttpContext<IRequestGreeting>())
     app.MapWolverineGrpcServices() |> ignore
 
 /// Answers the JasperFx CLI too: `dotnet run -- codegen write --language fsharp` writes Internal/Generated

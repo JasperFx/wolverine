@@ -622,6 +622,20 @@ type GreetingSummary =
     { [<ProtoMember(1)>] Count: int
       [<ProtoMember(2)>] Names: string }
 
+/// GH-6893: asks the service which tenant the call was made for
+[<CLIMutable; ProtoContract>]
+type WhoAmIRequest = { [<ProtoMember(1)>] Caller: string }
+
+[<CLIMutable; ProtoContract>]
+type WhoAmIReply = { [<ProtoMember(1)>] Tenant: string }
+
+/// GH-6893: a call guarded by [Deduplicated], claimed on the idempotency-key request metadata
+[<CLIMutable; ProtoContract>]
+type ReserveSeatRequest = { [<ProtoMember(1)>] Seat: string }
+
+[<CLIMutable; ProtoContract>]
+type ReserveSeatReply = { [<ProtoMember(1)>] Seat: string }
+
 [<ServiceContract; WolverineGrpcService>]
 type IGreeterService =
     /// Unary: forwarded to IMessageBus.InvokeAsync<GreetReply>
@@ -632,8 +646,15 @@ type IGreeterService =
 
     /// Client streaming: forwarded to IMessageBus.StreamAsync<GreetRequest, GreetingSummary>
     abstract CollectGreetings: requests: IAsyncEnumerable<GreetRequest> * context: CallContext -> Task<GreetingSummary>
+
+    /// GH-6893: the tenant Wolverine detected from the call's metadata, which it puts on the message it invokes
+    abstract WhoAmI: request: WhoAmIRequest * context: CallContext -> Task<WhoAmIReply>
+
+    /// GH-6893: a second call with the same idempotency-key is refused with AlreadyExists
+    [<Wolverine.Attributes.Deduplicated>]
+    abstract ReserveSeat: request: ReserveSeatRequest * context: CallContext -> Task<ReserveSeatReply>
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.Behavioural.FSharpHttpApp/Grpc.fs#L18-L45' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_code_first_grpc_contract' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.Behavioural.FSharpHttpApp/Grpc.fs#L18-L66' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_code_first_grpc_contract' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 The handlers behind it are ordinary Wolverine handlers:
@@ -662,7 +683,7 @@ type CollectGreetingsHandler =
             return { Count = all.Count; Names = all |> Seq.map (fun x -> x.Name) |> String.concat "," }
         }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.Behavioural.FSharpHttpApp/Grpc.fs#L47-L68' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_grpc_handlers' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.Behavioural.FSharpHttpApp/Grpc.fs#L68-L89' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_grpc_handlers' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 A Marten compiled query's `QueryIs()` returns an expression tree, and F# only turns a lambda into one where a method
@@ -768,6 +789,236 @@ type TallyProjection() =
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineMartenAggregateFSharpSample/SideEffects.fs#L22-L42' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_raise_side_effects' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+### EF Core on Pre-Generated F#, and the Rest of the Frames <Badge type="tip" text="7.4" />
+
+Wolverine 7.4 renders these as F# too, each one exercised by an F# sample or test in Wolverine's own CI:
+
+* **The F# EF Core sample runs on its pre-generated F#** under `TypeLoadMode.Static`, with Npgsql for the `DbContext`
+  and PostgreSQL message persistence behind the EF Core outbox: a transactional handler cascading a message, a
+  `[Deduplicated]` handler, query plans, `[All]`, `[FirstOrDefault]`, `[Queryable]` and an `EfCoreOp` side effect
+* **A handler taking an abstraction its `DbContext` implements**, registered with
+  `UseEntityFrameworkCoreTransactions().WithDbContextAbstraction<IItemStore, ItemsDbContext>()`. The generated F#
+  casts the abstraction back to the `DbContext` and runs the EF Core transaction around it:
+
+<!-- snippet: sample_fsharp_efcore_item_store -->
+<a id='snippet-sample_fsharp_efcore_item_store'></a>
+```fs
+/// GH-6893: an abstraction the DbContext implements, registered with WithDbContextAbstraction, so a handler can take
+/// it in place of the DbContext and still get Wolverine's EF Core transaction
+type IItemStore =
+    abstract AddItem: item: Item -> unit
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineFSharpSample/Domain.fs#L20-L25' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_efcore_item_store' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+`ItemsDbContext` implements it with `interface IItemStore with member this.AddItem(item) = ...`, and the handler takes
+the abstraction:
+
+<!-- snippet: sample_fsharp_efcore_dbcontext_abstraction -->
+<a id='snippet-sample_fsharp_efcore_dbcontext_abstraction'></a>
+```fs
+/// GH-6893: a transactional handler taking IItemStore, which ItemsDbContext implements. Wolverine resolves the
+/// abstraction, casts it to the DbContext, and runs the EF Core transaction around that
+type StoreItemHandler =
+    [<Transactional>]
+    static member Handle(command: StoreItemCommand, store: IItemStore) : unit =
+        store.AddItem({ Id = Guid.NewGuid(); Name = command.Name })
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineFSharpSample/Handlers.fs#L34-L41' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_efcore_dbcontext_abstraction' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+* **HTTP form and file binding**: `[<FromForm>]` on a `[<CLIMutable>]` record, which binds through its record
+  constructor, or on a class with settable properties, with scalar, array, list, `IFormFile` and `IFormFileCollection`
+  members, and `IFormFile` or `IFormFileCollection` endpoint arguments:
+
+<!-- snippet: sample_fsharp_from_form_record -->
+<a id='snippet-sample_fsharp_from_form_record'></a>
+```fs
+/// A [<CLIMutable>] record binds from the form through its record constructor
+[<CLIMutable>]
+type SignupForm =
+    { Name: string
+      Age: int
+      Tags: string[]
+      Scores: int[]
+      Lucky: List<int>
+      Badge: IFormFile }
+
+type SignupEndpoint =
+    [<WolverinePost("/fsharp/forms/signup")>]
+    static member Post([<FromForm>] form: SignupForm) =
+        let badge = if isNull form.Badge then "none" else $"{form.Badge.FileName}:{form.Badge.Length}"
+        $"{form.Name}|{form.Age}|{String.Join(',', form.Tags)}|{String.Join(',', form.Scores)}|{String.Join(',', form.Lucky)}|{badge}"
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.Behavioural.FSharpHttpApp/Forms.fs#L16-L32' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_from_form_record' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+<!-- snippet: sample_fsharp_form_files -->
+<a id='snippet-sample_fsharp_form_files'></a>
+```fs
+type FileEndpoints =
+    /// One named file
+    [<WolverinePost("/fsharp/files/one")>]
+    static member PostOne(document: IFormFile) = $"{document.FileName}:{document.Length}"
+
+    /// Every file of the request
+    [<WolverinePost("/fsharp/files/many")>]
+    static member PostMany(files: IFormFileCollection) =
+        String.Join(",", files |> Seq.map (fun file -> file.FileName))
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.Behavioural.FSharpHttpApp/Forms.fs#L50-L60' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_form_files' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+* **Content negotiation**: `[<Writes>]` response writers chosen by the `Accept` header, including
+  `[<NegotiateMediaTypes>]` and `[<StrictConneg>]`. A writer may return `Task`, `ValueTask` or nothing:
+
+<!-- snippet: sample_fsharp_content_negotiation -->
+<a id='snippet-sample_fsharp_content_negotiation'></a>
+```fs
+/// [Writes] methods picked by the Accept header, falling back to JSON when none matches
+type ShipmentEndpoint =
+    [<WolverineGet("/fsharp/conneg/shipment")>]
+    static member Get() : Shipment = { Id = 7; Carrier = "UPS" }
+
+    [<Writes("text/plain")>]
+    static member WriteText(context: HttpContext, shipment: Shipment) : Task =
+        context.Response.WriteAsync($"{shipment.Carrier} #{shipment.Id}")
+
+    [<Writes("text/csv")>]
+    static member WriteCsv(context: HttpContext, shipment: Shipment) : ValueTask =
+        ValueTask(context.Response.WriteAsync($"Id,Carrier\n{shipment.Id},{shipment.Carrier}"))
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.Behavioural.FSharpHttpApp/Forms.fs#L64-L77' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_content_negotiation' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+* **A service sourced from `HttpContext.RequestServices`** with `SourceServiceFromHttpContext<T>()`, and Wolverine's
+  `WriteContentType` and `WriteContentLength` frames added by a `ModifyHttpChainAttribute` written in F#
+
+* **Message batching**: a batch handler taking the array of messages and `IBatchContext`, configured with
+  `opts.BatchMessagesOf<T>()`:
+
+<!-- snippet: sample_fsharp_batch_handler -->
+<a id='snippet-sample_fsharp_batch_handler'></a>
+```fs
+/// Handles Tally messages in batches, configured with opts.BatchMessagesOf<Tally>()
+type TallyBatchHandler =
+    static member Handle(tallies: Tally[], batch: IBatchContext) =
+        let names = tallies |> Array.map (fun t -> t.Name) |> Array.sort
+        HttpSink.record $"""batch {String.Join(",", names)} of {batch.Members.Count} ({batch.BatchId <> Guid.Empty})"""
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.Behavioural.FSharpHttpApp/Messaging.fs#L13-L19' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_batch_handler' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+* **The MassTransit shim**: an `IConsumer<T>` taking `ConsumeContext<T>`. F# implements an interface explicitly, so
+  give the class a public `Consume` method for Wolverine to find and have the interface call it:
+
+<!-- snippet: sample_fsharp_masstransit_consumer -->
+<a id='snippet-sample_fsharp_masstransit_consumer'></a>
+```fs
+/// Wolverine finds the public Consume method. F# implements interfaces explicitly, so the class exposes one and the
+/// interface implementation calls it
+type PlaceOrderConsumer() =
+    member this.Consume(context: ConsumeContext<PlaceOrder>) : Task =
+        HttpSink.record $"consumed {context.Message.OrderId}"
+        context.Publish({ OrderPlaced.OrderId = context.Message.OrderId })
+
+    interface IConsumer<PlaceOrder> with
+        member this.Consume(context) = this.Consume(context)
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.Behavioural.FSharpHttpApp/Messaging.fs#L24-L34' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_masstransit_consumer' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+* **Dynamic Consistency Boundary (DCB) handlers**: a `[<DcbModel>]` boundary model loaded from the `EventTagQuery` a
+  `Load` method returns, deciding with one event returned, a `seq<obj>`, an `IAsyncEnumerable<obj>`, or by taking
+  `IEventBoundary<T>` itself. The JasperFx.Events source generator, which infers a boundary model and writes its
+  evolver, is C# only, so in F# mark the model `[<BoundaryAggregate>]` and fold its events in a projection that
+  overrides `Evolve`, registered `Live`. Registering the projection asks Marten for an identity matching the stream
+  identity, so the model carries an `Id` it never uses:
+
+<!-- snippet: sample_fsharp_dcb_boundary_model -->
+<a id='snippet-sample_fsharp_dcb_boundary_model'></a>
+```fs
+/// The boundary model the handlers decide on. The JasperFx.Events source generator, which would infer it a boundary
+/// aggregate from its [DcbModel] use and write its evolver, is C# only, so F# marks it [<BoundaryAggregate>] and folds
+/// the events in a projection that overrides Evolve, registered Live. Registering the projection asks Marten for an
+/// identity matching the store's stream identity, so the model carries a Guid Id it never uses: a boundary's events
+/// come from many streams
+[<BoundaryAggregate>]
+[<CLIMutable>]
+type GarageSpaces = { Id: Guid; Spaces: int; Taken: int }
+
+type GarageSpacesProjection() =
+    inherit SingleStreamProjection<GarageSpaces, Guid>()
+
+    override _.Evolve(snapshot: GarageSpaces, id: Guid, e: IEvent) : GarageSpaces =
+        let current = if isNull (box snapshot) then { Id = id; Spaces = 0; Taken = 0 } else snapshot
+        match e.Data with
+        | :? GarageOpened as opened -> { current with Spaces = opened.Spaces }
+        | :? SpaceTaken -> { current with Taken = current.Taken + 1 }
+        | _ -> current
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineMartenAggregateFSharpSample/Dcb.fs#L21-L40' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_dcb_boundary_model' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+<!-- snippet: sample_fsharp_dcb_handler -->
+<a id='snippet-sample_fsharp_dcb_handler'></a>
+```fs
+/// The boundary's events come from the EventTagQuery Load returns. The one event returned is appended to the boundary
+type TakeSpaceHandler =
+    static member Load(command: TakeSpace) = GarageRules.query command.Garage
+
+    static member Handle(command: TakeSpace, [<DcbModel>] garage: GarageSpaces) : SpaceTaken =
+        GarageRules.assertFree garage 1
+        { SpaceTaken.Garage = command.Garage; Driver = command.Driver }
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineMartenAggregateFSharpSample/Dcb.fs#L52-L60' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_dcb_handler' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+<!-- snippet: sample_fsharp_dcb_async_enumerable -->
+<a id='snippet-sample_fsharp_dcb_async_enumerable'></a>
+```fs
+/// Events returned as an IAsyncEnumerable<obj>, each one appended to the boundary as it is read
+type TakeSpacesInTurnHandler =
+    static member Load(command: TakeSpacesInTurn) = GarageRules.query command.Garage
+
+    static member Handle(command: TakeSpacesInTurn, [<DcbModel>] garage: GarageSpaces) : IAsyncEnumerable<obj> =
+        GarageRules.assertFree garage command.Drivers.Length
+        AsyncEnumerable.ToAsyncEnumerable(seq { for driver in command.Drivers -> box { SpaceTaken.Garage = command.Garage; Driver = driver } })
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineMartenAggregateFSharpSample/Dcb.fs#L75-L83' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_dcb_async_enumerable' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+  Name the record type when you box an event (`box { SpaceTaken.Garage = ...; Driver = ... }`): F# infers a record
+  expression's type from its field names, and a command with the same fields as the event declared after it wins
+
+* **Wolverine's in-memory prototyping store** (`UseInMemoryStoreForPrototyping()`): the store-agnostic session
+  contracts, `[Entity]`, storage actions, `[All]` / `[FirstOrDefault]` / `[Queryable]`, sagas, and the aggregate handler
+  workflow with `[WriteModel]` and `[ReadModel]`, whose F# aggregate folds its events in a projection that overrides
+  `Evolve` (registered with `ConfigureProjections()`). These run on their pre-generated F# in Wolverine's CI:
+
+<!-- snippet: sample_fsharp_in_memory_store -->
+<a id='snippet-sample_fsharp_in_memory_store'></a>
+```fs
+/// The store-agnostic session contract, opened on the in-memory store and committed after the handler
+type AddMemoryNoteHandler =
+    static member Handle(command: AddMemoryNote, session: IDocumentSessionOperations) : unit =
+        session.Store({ MemoryNote.Id = command.NoteId; Text = command.Text })
+
+type RenameMemoryNote = { NoteId: Guid; Text: string }
+
+/// An [Entity] loaded from the store, and a storage action returned
+type RenameMemoryNoteHandler =
+    static member Handle(command: RenameMemoryNote, [<Entity("NoteId")>] note: MemoryNote) : IStorageAction<MemoryNote> =
+        Storage.Store({ note with Text = command.Text }) :> IStorageAction<_>
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.Core.FSharpFixture/Storage.fs#L31-L43' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_in_memory_store' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+* **Redis, Amazon S3 and Azure Blob Storage document persistence**: `[Entity]` loads, storage actions and (on Redis)
+  sagas. Wolverine's CI compiles their generated F# but does not run it, since that needs Redis, LocalStack and Azurite
+* **Tenant detection and `[Deduplicated]` on a code-first gRPC service** written in F#: the tenant detected from the
+  call's metadata is set on the bus, and a repeated idempotency key is refused with `AlreadyExists`
+
 ## What F# Can't Write, and What to Write Instead <Badge type="tip" text="7.3" />
 
 Some of what the C# samples show depends on C# language features or a C# source generator. Wolverine supports every one
@@ -827,14 +1078,14 @@ These still have no F# code generation, so an F# application can't use them on p
 
 * **C# `union` response types**: an F# discriminated union is not a C# union, so there is nothing for an F# handler to
   return. Not tried in F#
-* **HTTP form and file binding** (`[FromForm]` types, `IFormFile` and form collections), **content negotiation**,
-  **message batching** and the **MassTransit shim** <Badge type="tip" text="7.4" />
 * **Proto-first and hand-written gRPC services** <Badge type="tip" text="7.4" />. `Grpc.Tools` writes the service
   base class and messages from a `.proto` file as C# only, so a proto-first service needs a C# project for its stubs,
-  and the wrapper Wolverine generates around a stub or a hand-written service class has no F# rendering yet. Write the
-  service code-first in F# instead (above). gRPC tenant detection and `[Deduplicated]` on a gRPC service have no F#
-  rendering yet either
-* **Wolverine's in-memory, Amazon S3, Azure Blob Storage and Redis persistence frames** <Badge type="tip" text="7.4" />
+  and the wrapper Wolverine generates around a stub (the `Forward...ToMessageBusFrame` frames) has no F# rendering. A
+  hand-written service class is wrapped by a generated delegation class (`DelegateToInnerServiceFrame`) that has no F#
+  rendering yet either. Write the service code-first in F# instead (above): its contract is an F# interface, its
+  methods are Wolverine handlers, and tenant detection and `[Deduplicated]` work there
+* **Not exercised from F# at runtime** <Badge type="tip" text="7.4" />: the Redis, Amazon S3 and Azure Blob Storage
+  frames render F# that compiles, but Wolverine's CI does not run it against those services
 
 `wolverine-diagnostics fsharp-coverage` lists every frame that still has no F# rendering under "Remaining".
 
@@ -852,6 +1103,8 @@ These still have no F# code generation, so an F# application can't use them on p
 - **Marten `Insert` / `Update` from F#**: `session.Insert<T>([| doc |])`, never `session.Insert(doc)`.
 - **`IAsyncEnumerable<T>`**: build one with `AsyncEnumerable.ToAsyncEnumerable()` or FSharp.Control.TaskSeq.
 - **Compiled queries**: hand `QueryIs()`'s lambda to a method taking an `Expression<...>` so F# builds the tree.
+- **DCB boundary models**: `[<BoundaryAggregate>]` plus a `Live` projection overriding `Evolve` (7.4).
+- **Boxed record events**: name the record type (`{ SpaceTaken.Garage = ... }`) when two records share field names.
 - **Regenerate after changing policies**: the generated F# carries the middleware your policies added, and a stale
   adapter keeps its old middleware under `TypeLoadMode.Static` without complaint.
 

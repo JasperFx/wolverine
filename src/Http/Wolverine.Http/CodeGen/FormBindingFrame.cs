@@ -84,12 +84,12 @@ internal class FormBindingFrame : SyncFrame
     public FormBindingFrame([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicProperties)] Type queryType, HttpChain chain){
         Variable = new Variable(queryType, this);
 
+        // GH-6893: a [<CLIMutable>] F# record binds through its record constructor, as [FromQuery] does (GH-6843)
         var constructors = queryType.GetConstructors();
-        if (constructors.Length > 1)
-            throw new InvalidHttpBindingException(
-                $"Wolverine can only bind form values to a type with only one public constructor. {queryType.FullNameInCode()} has multiple constructors");
-
-        _constructor = constructors.Single();
+        _constructor = BindingConstructor.TryFor(queryType) ?? (constructors.Length > 1
+            ? throw new InvalidHttpBindingException(
+                $"Wolverine can only bind form values to a type with only one public constructor. {queryType.FullNameInCode()} has multiple constructors")
+            : constructors.Single());
         foreach (var parameter in _constructor.GetParameters())
         {
             if (parameter.ParameterType == typeof(IFormFile))
@@ -167,6 +167,24 @@ internal class FormBindingFrame : SyncFrame
         }
         
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>
+    ///     GH-6893. A [FromForm] type: a record expression for an F# record, a constructor call otherwise, then the
+    ///     settable properties, which this frame writes inline
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment("Binding Form values to the argument marked with [FromForm]");
+        writer.Write(BindingConstructor.FSharpConstruction(Variable, _constructor, _parameters));
+
+        var rest = FSharpInlineFrames.NextOf(this);
+        foreach (var frame in _props.OfType<Frame>().Reverse())
+        {
+            rest = FSharpInlineFrames.Through(frame, rest);
+        }
+
+        rest(method, writer);
     }
 
      public override IEnumerable<Variable> FindVariables(IMethodVariables chain)

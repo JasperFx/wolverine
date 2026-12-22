@@ -88,6 +88,30 @@ internal class LoadAggregateFrame : AsyncFrame
 
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>GH-6893. The aggregate handler workflow against the in-memory store</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment("Loading the aggregate from the in-memory prototyping store");
+
+        var events = $"({_session!.FSharpUsage} :> {typeof(IDocumentSessionOperations).FSharpName()}).{nameof(IDocumentSessionOperations.Events)}";
+        var aggregate = _request.AggregateType.FSharpName();
+
+        var call = _request.LoadStyle == ModelConcurrencyStyle.Exclusive
+            ? $"{nameof(IEventStoreOperations.FetchForExclusiveWriting)}<{aggregate}>({_rawIdentity.FSharpUsage}, {_token!.FSharpUsage})"
+            : _version == null
+                ? $"{nameof(IEventStoreOperations.FetchForWriting)}<{aggregate}>({_rawIdentity.FSharpUsage}, {_token!.FSharpUsage})"
+                : $"{nameof(IEventStoreOperations.FetchForWriting)}<{aggregate}>({_rawIdentity.FSharpUsage}, {_version.FSharpUsage}, {_token!.FSharpUsage})";
+
+        writer.WriteLine($"let! {Stream.Usage} = {events}.{call}");
+
+        if (_request.AlwaysEnforceConsistency)
+        {
+            writer.WriteLine($"{Stream.Usage}.{nameof(IEventStream<string>.AlwaysEnforceConsistency)} <- true");
+        }
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }
 
 /// <summary>
@@ -124,5 +148,14 @@ internal class FetchLatestAggregateFrame : AsyncFrame
         writer.Write(
             $"var {Aggregate.Usage} = await {events}.{nameof(IEventStoreOperations.FetchLatest)}<{Aggregate.VariableType.FullNameInCode()}>({_identity.Usage}, {_token.Usage});");
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6893</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        var events = $"({_session.FSharpUsage} :> {typeof(IDocumentSessionOperations).FSharpName()}).{nameof(IDocumentSessionOperations.Events)}";
+        writer.Write(
+            $"let! {Aggregate.Usage} = {events}.{nameof(IEventStoreOperations.FetchLatest)}<{Aggregate.VariableType.FSharpName()}>({_identity.FSharpUsage}, {_token.FSharpUsage})");
+        Next?.GenerateFSharpCode(method, writer);
     }
 }

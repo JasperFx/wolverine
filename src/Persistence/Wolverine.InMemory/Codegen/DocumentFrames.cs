@@ -52,6 +52,23 @@ internal class LoadDocumentFrame : AsyncFrame
 
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>GH-6893. A saga or an [Entity] loaded from the in-memory store</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteLine("");
+        writer.WriteComment("Try to load the existing document from the in-memory prototyping store");
+
+        // As in C#: a strong-typed id goes through the object overload
+        var id = _id.VariableType == typeof(Guid) || _id.VariableType == typeof(string)
+            ? _id.FSharpUsage
+            : $"(box {_id.FSharpUsage})";
+
+        writer.Write(
+            $"let! {Document.Usage} = {_session!.FSharpUsage}.LoadAsync<{Document.VariableType.FSharpName()}>({id}, {_cancellation!.FSharpUsage})");
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }
 
 /// <summary>Queues a document operation -- Store or Delete -- on the chain's session.</summary>
@@ -80,6 +97,15 @@ internal class DocumentOperationFrame : SyncFrame
         writer.WriteComment("Register the document operation with the in-memory session");
         writer.Write($"{_session!.Usage}.{_methodName}({_document.Usage});");
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6893</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteLine("");
+        writer.WriteComment("Register the document operation with the in-memory session");
+        writer.Write($"{_session!.FSharpUsage}.{_methodName}({_document.FSharpUsage})");
+        Next?.GenerateFSharpCode(method, writer);
     }
 }
 

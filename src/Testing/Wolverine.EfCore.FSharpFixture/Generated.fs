@@ -8,7 +8,6 @@ open System
 open System.Collections.Generic
 open System.Threading
 open System.Threading.Tasks
-open Wolverine.Persistence
 open Wolverine.Runtime
 open Wolverine.Runtime.Handlers
 
@@ -61,11 +60,10 @@ type CreateItemCommandHandler670389475(serviceScopeFactory: Microsoft.Extensions
         }
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
-type CreateItemOnceCommandHandler2021569536(serviceScopeFactory: Microsoft.Extensions.DependencyInjection.IServiceScopeFactory, domainEventScraperIEnumerable: System.Collections.Generic.IEnumerable<Wolverine.EntityFrameworkCore.IDomainEventScraper>, messageDeduplicator: Wolverine.Persistence.IMessageDeduplicator) =
+type CreateItemOnceCommandHandler2021569536(serviceScopeFactory: Microsoft.Extensions.DependencyInjection.IServiceScopeFactory, domainEventScraperIEnumerable: System.Collections.Generic.IEnumerable<Wolverine.EntityFrameworkCore.IDomainEventScraper>) =
     inherit Wolverine.Runtime.Handlers.MessageHandler()
     let _serviceScopeFactory = serviceScopeFactory
     let _domainEventScraperIEnumerable = domainEventScraperIEnumerable
-    let _messageDeduplicator = messageDeduplicator
 
     override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
         task {
@@ -79,47 +77,46 @@ type CreateItemOnceCommandHandler2021569536(serviceScopeFactory: Microsoft.Exten
             let missingDeduplicationId = System.String.IsNullOrWhiteSpace((context.Envelope.Message :?> WolverineFSharpSample.CreateItemOnceCommand).RequestId)
             if missingDeduplicationId then
                 raise (Wolverine.Persistence.MissingDeduplicationIdException("Message Handler for WolverineFSharpSample.CreateItemOnceCommand"))
-            let! isDuplicateMessageClaimed = if System.String.IsNullOrWhiteSpace((context.Envelope.Message :?> WolverineFSharpSample.CreateItemOnceCommand).RequestId) then System.Threading.Tasks.ValueTask<bool>(true) else Wolverine.Persistence.MessageDeduplicatorExtensions.TryClaimForEnvelopeAsync(_messageDeduplicator, (context.Envelope.Message :?> WolverineFSharpSample.CreateItemOnceCommand).RequestId, context.Envelope, System.Nullable<System.TimeSpan>(System.TimeSpan.FromTicks(6000000000L)), null, cancellation)
-            let isDuplicateMessage = not isDuplicateMessageClaimed
-            // GH-4180: this logical deduplication id has already been handled, so discard this message
-            if isDuplicateMessage then
-                Wolverine.Runtime.MessageDeduplicationOutcomes.Record(context, Wolverine.Persistence.DeduplicatedExecutionOutcome.Duplicate, "WolverineFSharpSample.CreateItemOnceHandler")
+
+            // Enroll the DbContext & IMessagingContext in the outgoing Wolverine outbox transaction
+            let efCoreEnvelopeTransaction = Wolverine.EntityFrameworkCore.Internals.EfCoreEnvelopeTransaction(itemsDbContext, context, _domainEventScraperIEnumerable)
+            do! context.EnlistInOutboxAsync(efCoreEnvelopeTransaction)
+            // Start the actual database transaction if one does not already exist
+            if isNull itemsDbContext.Database.CurrentTransaction then
+                let! _ = itemsDbContext.Database.BeginTransactionAsync(cancellation)
                 ()
-            else
-                try
-
-                    // Enroll the DbContext & IMessagingContext in the outgoing Wolverine outbox transaction
-                    let efCoreEnvelopeTransaction = Wolverine.EntityFrameworkCore.Internals.EfCoreEnvelopeTransaction(itemsDbContext, context, _domainEventScraperIEnumerable)
-                    do! context.EnlistInOutboxAsync(efCoreEnvelopeTransaction)
-                    // Start the actual database transaction if one does not already exist
-                    if isNull itemsDbContext.Database.CurrentTransaction then
-                        let! _ = itemsDbContext.Database.BeginTransactionAsync(cancellation)
-                        ()
-                    try
-                        if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
-                            (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineFSharpSample.CreateItemOnceHandler") |> ignore
-                            (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineFSharpSample.CreateItemOnceHandler") |> ignore
-                        
-                        // The actual message execution
-                        WolverineFSharpSample.CreateItemOnceHandler.Handle(createItemOnceCommand, itemsDbContext)
-
-                        
-                        // Added by EF Core Transaction Middleware
-                        let! result_of_SaveChangesAsync = itemsDbContext.SaveChangesAsync(cancellation)
-
-                        // Commit the EF Core transaction before writing the response (GH-2917). The outbox flush follows in its own frame (GH-4742)
-                        do! efCoreEnvelopeTransaction.CommitAsync(cancellation, false)
-                        // GH-2917/GH-4742: flush the outbox after the commit and before the response is written
-                        do! Wolverine.EntityFrameworkCore.EfCoreOutboxFlushing.FlushOutgoingMessagesAsync(context)
-                    with ex ->
-                        do! efCoreEnvelopeTransaction.RollbackAsync()
-                        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex).Throw()
+            try
+                // GH-5108: claim the logical deduplication id inside this EF Core transaction
+                let! isDuplicateMessageClaimed = if System.String.IsNullOrWhiteSpace((context.Envelope.Message :?> WolverineFSharpSample.CreateItemOnceCommand).RequestId) then System.Threading.Tasks.Task.FromResult(true) else efCoreEnvelopeTransaction.TryClaimDeduplicationIdAsync((context.Envelope.Message :?> WolverineFSharpSample.CreateItemOnceCommand).RequestId, System.Nullable<System.TimeSpan>(System.TimeSpan.FromTicks(6000000000L)), cancellation)
+                let isDuplicateMessage = not isDuplicateMessageClaimed
+                // GH-4180: this logical deduplication id has already been handled, so discard this message
+                if isDuplicateMessage then
+                    Wolverine.Runtime.MessageDeduplicationOutcomes.Record(context, Wolverine.Persistence.DeduplicatedExecutionOutcome.Duplicate, "WolverineFSharpSample.CreateItemOnceHandler")
+                    ()
+                else
+                    // GH-5108: the claim is held by the EF Core transaction, so it commits or rolls back with this work and needs no release
                     if not (System.String.IsNullOrWhiteSpace((context.Envelope.Message :?> WolverineFSharpSample.CreateItemOnceCommand).RequestId)) then
-                        Wolverine.Runtime.MessageDeduplicationOutcomes.Record(context, Wolverine.Persistence.DeduplicatedExecutionOutcome.Claimed, "WolverineFSharpSample.CreateItemOnceHandler")
-                with deduplicatedExecutionException ->
-                    if not (System.String.IsNullOrWhiteSpace((context.Envelope.Message :?> WolverineFSharpSample.CreateItemOnceCommand).RequestId)) then
-                        do! _messageDeduplicator.ReleaseAsync((context.Envelope.Message :?> WolverineFSharpSample.CreateItemOnceCommand).RequestId, null, cancellation)
-                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(deduplicatedExecutionException).Throw()
+                        let deduplicationClaimKept () =
+                            Wolverine.Runtime.MessageDeduplicationOutcomes.Record(context, Wolverine.Persistence.DeduplicatedExecutionOutcome.Claimed, "WolverineFSharpSample.CreateItemOnceHandler")
+                        efCoreEnvelopeTransaction.OnDeduplicationClaimCommitted(fun () -> deduplicationClaimKept ())
+                    if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                        (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineFSharpSample.CreateItemOnceHandler") |> ignore
+                        (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineFSharpSample.CreateItemOnceHandler") |> ignore
+                    
+                    // The actual message execution
+                    WolverineFSharpSample.CreateItemOnceHandler.Handle(createItemOnceCommand, itemsDbContext)
+
+                    
+                    // Added by EF Core Transaction Middleware
+                    let! result_of_SaveChangesAsync = itemsDbContext.SaveChangesAsync(cancellation)
+
+                    // Commit the EF Core transaction before writing the response (GH-2917). The outbox flush follows in its own frame (GH-4742)
+                    do! efCoreEnvelopeTransaction.CommitAsync(cancellation, false)
+                    // GH-2917/GH-4742: flush the outbox after the commit and before the response is written
+                    do! Wolverine.EntityFrameworkCore.EfCoreOutboxFlushing.FlushOutgoingMessagesAsync(context)
+            with ex ->
+                do! efCoreEnvelopeTransaction.RollbackAsync()
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex).Throw()
         }
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
@@ -361,6 +358,51 @@ type LookupItemHandler1768038108(serviceScopeFactory: Microsoft.Extensions.Depen
                 
                 // The actual message execution
                 WolverineFSharpSample.LookupItemHandler.Handle(lookupItem, itemNamed_result)
+
+                
+                // Added by EF Core Transaction Middleware
+                let! result_of_SaveChangesAsync = itemsDbContext.SaveChangesAsync(cancellation)
+
+                // Commit the EF Core transaction before writing the response (GH-2917). The outbox flush follows in its own frame (GH-4742)
+                do! efCoreEnvelopeTransaction.CommitAsync(cancellation, false)
+                // GH-2917/GH-4742: flush the outbox after the commit and before the response is written
+                do! Wolverine.EntityFrameworkCore.EfCoreOutboxFlushing.FlushOutgoingMessagesAsync(context)
+            with ex ->
+                do! efCoreEnvelopeTransaction.RollbackAsync()
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex).Throw()
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type StoreItemCommandHandler1078443118(serviceScopeFactory: Microsoft.Extensions.DependencyInjection.IServiceScopeFactory, domainEventScraperIEnumerable: System.Collections.Generic.IEnumerable<Wolverine.EntityFrameworkCore.IDomainEventScraper>) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _serviceScopeFactory = serviceScopeFactory
+    let _domainEventScraperIEnumerable = domainEventScraperIEnumerable
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            use serviceScope = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.CreateAsyncScope(_serviceScopeFactory)
+            Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<Wolverine.Runtime.ScopedMessageContextHolder>(serviceScope.ServiceProvider).Context <- context
+            // This service has been marked as requiring service location independent of Wolverine's ability to use constructor injection of everything else
+            let itemStore = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<WolverineFSharpSample.IItemStore>(serviceScope.ServiceProvider)
+            // The actual message body
+            let storeItemCommand = context.Envelope.Message :?> WolverineFSharpSample.StoreItemCommand
+
+            let itemsDbContext = match box itemStore with | :? WolverineFSharpSample.ItemsDbContext as concrete -> concrete | _ -> raise (System.Exception("DbContext abstraction - itemStore must be implemented by WolverineFSharpSample.ItemsDbContext."))
+
+            // Enroll the DbContext & IMessagingContext in the outgoing Wolverine outbox transaction
+            let efCoreEnvelopeTransaction = Wolverine.EntityFrameworkCore.Internals.EfCoreEnvelopeTransaction(itemsDbContext, context, _domainEventScraperIEnumerable)
+            do! context.EnlistInOutboxAsync(efCoreEnvelopeTransaction)
+            // Start the actual database transaction if one does not already exist
+            if isNull itemsDbContext.Database.CurrentTransaction then
+                let! _ = itemsDbContext.Database.BeginTransactionAsync(cancellation)
+                ()
+            try
+                if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                    (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineFSharpSample.StoreItemHandler") |> ignore
+                    (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineFSharpSample.StoreItemHandler") |> ignore
+                
+                // The actual message execution
+                WolverineFSharpSample.StoreItemHandler.Handle(storeItemCommand, itemStore)
 
                 
                 // Added by EF Core Transaction Middleware

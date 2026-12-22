@@ -31,6 +31,7 @@
         <Compile Include="Sagas.fs" />
         <Compile Include="Streaming.fs" />
         <Compile Include="SideEffects.fs" />
+        <Compile Include="Dcb.fs" />
         <Compile Include="Program.fs" />
     </ItemGroup>
 

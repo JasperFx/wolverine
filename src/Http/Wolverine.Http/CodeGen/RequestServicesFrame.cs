@@ -46,4 +46,13 @@ internal class RequestServicesFrame : SyncFrame
         
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>GH-6893. A service sourced from HttpContext.RequestServices (SourceServiceFromHttpContext&lt;T&gt;())</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment("This app is configured to source this service from the HttpContext.RequestServices");
+        writer.WriteLine($"let {Service.Usage} = {typeof(ServiceProviderServiceExtensions).FSharpName()}.{nameof(ServiceProviderServiceExtensions.GetRequiredService)}<{Service.VariableType.FSharpName()}>(httpContext.{nameof(HttpContext.RequestServices)})");
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }

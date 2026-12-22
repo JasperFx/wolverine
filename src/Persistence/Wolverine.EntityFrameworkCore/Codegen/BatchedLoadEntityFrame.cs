@@ -5,6 +5,7 @@ using JasperFx.CodeGeneration.Model;
 using JasperFx.Core.Reflection;
 using Microsoft.EntityFrameworkCore;
 using Weasel.EntityFrameworkCore.Batching;
+using Wolverine.Configuration;
 
 namespace Wolverine.EntityFrameworkCore.Codegen;
 
@@ -23,6 +24,10 @@ namespace Wolverine.EntityFrameworkCore.Codegen;
 // chunk M (LoggerVariableSource) / chunk P (saga frame providers) pattern.
 [UnconditionalSuppressMessage("AOT", "IL3050",
     Justification = "Task<>.MakeGenericType over runtime saga type at codegen; AOT consumers run pre-generated frames in TypeLoadMode.Static. See AOT guide.")]
+[FSharpEmit(Skip = true,
+    Reason = "GH-6893: unreachable. No policy or frame provider inserts this frame -- EF Core batched reads go through " +
+             "EFCoreBatchingPolicy and the query plan frames, which render F# -- so no handler chain, C# or F#, ever " +
+             "contains it. Only the frame's own unit tests construct it.")]
 internal class BatchedLoadEntityFrame : SyncFrame
 {
     private readonly Type _dbContextType;
@@ -94,6 +99,10 @@ internal class BatchedLoadEntityFrame : SyncFrame
 /// by multiple <see cref="BatchedLoadEntityFrame"/> instances in the same handler chain.
 /// Insert this frame before any <see cref="BatchedLoadEntityFrame"/> frames.
 /// </summary>
+[FSharpEmit(Skip = true,
+    Reason = "GH-6893: unreachable. No policy or frame provider inserts this frame -- EF Core batched reads go through " +
+             "EFCoreBatchingPolicy and the query plan frames, which render F# -- so no handler chain, C# or F#, ever " +
+             "contains it. Only the frame's own unit tests construct it.")]
 internal class CreateBatchQueryFrame : SyncFrame
 {
     private Variable? _context;
@@ -128,6 +137,10 @@ internal class CreateBatchQueryFrame : SyncFrame
 /// pending entity-load tasks queued by <see cref="BatchedLoadEntityFrame"/> instances.
 /// Insert this frame after all <see cref="BatchedLoadEntityFrame"/> frames.
 /// </summary>
+[FSharpEmit(Skip = true,
+    Reason = "GH-6893: unreachable. No policy or frame provider inserts this frame -- EF Core batched reads go through " +
+             "EFCoreBatchingPolicy and the query plan frames, which render F# -- so no handler chain, C# or F#, ever " +
+             "contains it. Only the frame's own unit tests construct it.")]
 internal class ExecuteBatchQueryFrame : AsyncFrame
 {
     private readonly Variable _batchQuery;

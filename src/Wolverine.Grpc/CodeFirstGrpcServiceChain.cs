@@ -291,8 +291,14 @@ public partial class CodeFirstGrpcServiceChain : Chain<CodeFirstGrpcServiceChain
 
                 generatedMethod.AsyncMode = AsyncMode.AsyncTask;
 
+                // GH-6893: unary and client-streaming methods both return Task<TResponse>
+                var responseType = rpc.Method.ReturnType.IsGenericType
+                    ? rpc.Method.ReturnType.GetGenericArguments()[0]
+                    : null;
+
                 foreach (var frame in GrpcDeduplication.BuildFrames(this, deduplication,
-                             $"{contextArg.Usage}.{nameof(CallContext.ServerCallContext)}", deduplicatorField!, deduplicationOutcomesField!))
+                             $"{contextArg.Usage}.{nameof(CallContext.ServerCallContext)}", deduplicatorField!, deduplicationOutcomesField!,
+                             responseType))
                 {
                     generatedMethod.Frames.Add(frame);
                 }
@@ -905,6 +911,16 @@ internal static class CodeFirstFSharp
         if (method.AsyncMode != AsyncMode.AsyncTask)
         {
             writer.Write(busInvoke);
+            next?.GenerateFSharpCode(method, writer);
+            return;
+        }
+
+        // GH-6893: inside a deduplication try, keep the response for the release frame to return after it
+        if (GrpcReleaseDeduplicationIdOnFailureFrame.KeepsTheResponse(method))
+        {
+            var name = GrpcReleaseDeduplicationIdOnFailureFrame.FSharpResultName;
+            writer.Write($"let! {name}_Value = {busInvoke}");
+            writer.Write($"{name} <- {name}_Value");
             next?.GenerateFSharpCode(method, writer);
             return;
         }

@@ -8,6 +8,7 @@ namespace Wolverine.EfCore.FSharpTests;
 ///     the sample's EF Core handler chain, then shells <c>dotnet build</c> on the checked-in F# fixture
 ///     and asserts a clean build. Mirrors the Core/Http surface gates.
 /// </summary>
+[Collection("EfCoreFSharp")]
 public class EfCoreFSharpCompileGate
 {
     private readonly ITestOutputHelper _output;

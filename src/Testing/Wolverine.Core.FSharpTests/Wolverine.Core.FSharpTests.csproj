@@ -29,6 +29,8 @@
         <ProjectReference Include="..\..\Wolverine\Wolverine.csproj" />
         <!-- GH-6753: the lightweight saga tables, rendered from a SQLite-backed host -->
         <ProjectReference Include="..\..\Persistence\Wolverine.Sqlite\Wolverine.Sqlite.csproj" />
+        <!-- GH-6893: F# handlers on the in-memory store, Redis, S3 and Blob Storage, with their generated F# -->
+        <ProjectReference Include="..\Wolverine.Core.FSharpFixture\Wolverine.Core.FSharpFixture.fsproj" />
     </ItemGroup>
 
 </Project>

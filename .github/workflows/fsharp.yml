@@ -20,6 +20,7 @@ on:
       - 'src/Wolverine.Grpc/**'
       - 'src/Http/**'
       - 'src/Persistence/**'
+      - 'src/Transports/Redis/Wolverine.Redis/**'
       - '**/*Frame.cs'
       - 'wolverine_fsharp.slnx'
       - 'src/Testing/Wolverine.Core.FSharp*/**'
@@ -77,12 +78,16 @@ jobs:
       # runs the test assemblies in parallel). Each gate shells a nested `dotnet build` of its F# fixture, and
       # both fixtures transitively build Debug Wolverine.dll — concurrent nested builds race on
       # obj/Debug/.../refint/Wolverine.dll (IOException "used by another process"). Serializing avoids it.
+      # GH-6893: also compiles the F# generated for F# handlers on the in-memory store, Redis, Amazon S3 and Azure Blob
+      # Storage, and runs the in-memory ones on that F# under TypeLoadMode.Static
       - name: Compile-gate + fsharp-coverage (Core surface)
         run: dotnet test --project src/Testing/Wolverine.Core.FSharpTests/Wolverine.Core.FSharpTests.csproj -c "$config"
 
       - name: Compile-gate + fsharp-coverage (Http surface)
         run: dotnet test --project src/Testing/Wolverine.Http.FSharpTests/Wolverine.Http.FSharpTests.csproj -c "$config"
 
+      # GH-6893: also runs the EF Core sample on the fixture's pre-generated F# under TypeLoadMode.Static, against
+      # PostgreSQL (Npgsql for the DbContext, PostgreSQL message persistence behind the EF Core outbox)
       - name: Compile-gate (EF Core surface)
         run: dotnet test --project src/Testing/Wolverine.EfCore.FSharpTests/Wolverine.EfCore.FSharpTests.csproj -c "$config"
 
@@ -108,5 +113,6 @@ jobs:
       # generated adapter matches the committed, run-verified Generated.fs.
       # GH-6887: the F# HTTP app also streams IAsyncEnumerable<T> responses, answers IMessageBus.StreamAsync from F#
       # handlers and hosts a code-first gRPC service written in F#
+      # GH-6893: and binds forms and files, negotiates content, and sources a service from HttpContext.RequestServices
       - name: Behavioural run-step + codegen write --language fsharp (TypeLoadMode.Static)
         run: dotnet test --project src/Testing/Wolverine.Behavioural.FSharpTests/Wolverine.Behavioural.FSharpTests.csproj -c "$config"

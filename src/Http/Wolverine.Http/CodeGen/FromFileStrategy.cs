@@ -102,6 +102,14 @@ internal class FromFileValue : SyncFrame
             $"var {Variable.Usage} = {_form!.Usage}.Files.GetFile({_formName.ToStringLiteral()});");
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>GH-6893. An <see cref="IFormFile" /> argument</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment("Retrieve the named file from the request");
+        writer.Write($"let {Variable.Usage} = {_form!.FSharpUsage}.Files.GetFile({_formName.ToStringLiteral()})");
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }
 
 internal class FromFileValues : SyncFrame
@@ -126,6 +134,14 @@ internal class FromFileValues : SyncFrame
         writer.Write(
             $"var {Variable.Usage} = {_form!.Usage}.Files;");
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6893. An <see cref="IFormFileCollection" /> argument</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment("Retrieve files from the request");
+        writer.Write($"let {Variable.Usage} = {_form!.FSharpUsage}.Files");
+        Next?.GenerateFSharpCode(method, writer);
     }
 }
 
@@ -163,6 +179,17 @@ internal class FormFilePropertyFrame : SyncFrame, IReadHttpFrame
         }
 
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6893. An <see cref="IFormFile" /> constructor argument or property of a [FromForm] type</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        var file = $"{_form!.FSharpUsage}.Files.GetFile({_formName.ToStringLiteral()})";
+        writer.Write(Mode == AssignMode.WriteToProperty && _property != null
+            ? $"{_property} <- {file}"
+            : $"let {Variable.Usage} = {file}");
+
+        Next?.GenerateFSharpCode(method, writer);
     }
 
     public void AssignToProperty(string usage)
@@ -206,6 +233,16 @@ internal class FormFileCollectionPropertyFrame : SyncFrame, IReadHttpFrame
         }
 
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6893. An <see cref="IFormFileCollection" /> constructor argument or property of a [FromForm] type</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.Write(Mode == AssignMode.WriteToProperty && _property != null
+            ? $"{_property} <- {_form!.FSharpUsage}.Files"
+            : $"let {Variable.Usage} = {_form!.FSharpUsage}.Files");
+
+        Next?.GenerateFSharpCode(method, writer);
     }
 
     public void AssignToProperty(string usage)

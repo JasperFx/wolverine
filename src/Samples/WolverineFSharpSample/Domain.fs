@@ -17,6 +17,13 @@ type CreateItemCommand = { Name: string }
 /// The event cascaded out after the item is created.
 type ItemCreated = { Id: Guid }
 
+// begin-snippet: sample_fsharp_efcore_item_store
+/// GH-6893: an abstraction the DbContext implements, registered with WithDbContextAbstraction, so a handler can take
+/// it in place of the DbContext and still get Wolverine's EF Core transaction
+type IItemStore =
+    abstract AddItem: item: Item -> unit
+// end-snippet
+
 /// The sample's EF Core DbContext. Wolverine's EF Core integration enrolls this in its
 /// transactional outbox; the generated handler adapter constructs/commits an EfCoreEnvelopeTransaction
 /// around it.
@@ -36,3 +43,6 @@ type ItemsDbContext(options: DbContextOptions<ItemsDbContext>) =
     member this.Shelves
         with get () = this.shelves
         and set v = this.shelves <- v
+
+    interface IItemStore with
+        member this.AddItem(item: Item) = this.Items.Add(item) |> ignore

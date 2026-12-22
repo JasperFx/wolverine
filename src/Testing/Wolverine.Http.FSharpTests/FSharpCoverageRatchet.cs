@@ -32,37 +32,18 @@ public class FSharpCoverageRatchet
     /// </summary>
     private static readonly string[] _remainingBaseline =
     [
-        // This one really is in the GLOBAL namespace, not Wolverine.Http.CodeGen -- which is what
-        // the_baseline_only_lists_frames_that_still_exist caught when this list was first written from
-        // the issue's summary table rather than from the tally. AsParametersBindingFrame and
-        // AssignPropertyFrame, its neighbours there, render F# since GH-6843.
-        "FormBindingFrame",
-        "Wolverine.Http.CodeGen.FormFileCollectionPropertyFrame",
-        "Wolverine.Http.CodeGen.FormFilePropertyFrame",
-        "Wolverine.Http.CodeGen.FromFileValue",
-        "Wolverine.Http.CodeGen.FromFileValues",
-        "Wolverine.Http.CodeGen.ParsedArrayFormValue",
-        "Wolverine.Http.CodeGen.ParsedCollectionFormValue",
-        "Wolverine.Http.CodeGen.RequestServicesFrame",
-        "Wolverine.Http.CodeGen.WriteContentLength",
-        "Wolverine.Http.CodeGen.WriteContentType",
-        "Wolverine.Http.ContentNegotiation.ContentNegotiationWriteFrame",
-        "Wolverine.Runtime.Batching.BatchContextResolutionFrame",
-        "Wolverine.Shims.MassTransit.ConsumeContextFrame",
+        // GH-6893: form and file binding, content negotiation, RequestServicesFrame, WriteContentLength,
+        // WriteContentType, BatchContextResolutionFrame and the MassTransit ConsumeContextFrame render F#, run by the
+        // F# HTTP app in Wolverine.Behavioural.FSharpTests
 
-        // GH-6887: the code-first gRPC frames and the service registry render F#. These are proto-first (whose stubs
-        // Grpc.Tools writes as C# only), the hand-written service wrapper, tenant detection and deduplication
-        "Wolverine.Grpc.ClaimGrpcDeduplicationIdWithLeaseFrame",
+        // GH-6887: the code-first gRPC frames and the service registry render F#; GH-6893 added tenant detection and
+        // [Deduplicated] on a code-first service. These remain: the proto-first wrapper (whose stubs Grpc.Tools writes as
+        // C# only) and the hand-written service's delegation wrapper, whose generated F# type is not written yet
         "Wolverine.Grpc.DelegateToInnerServiceFrame",
-        "Wolverine.Grpc.ExtendGrpcDeduplicationLeaseFrame",
         "Wolverine.Grpc.ForwardBidiStreamToMessageBusFrame",
         "Wolverine.Grpc.ForwardClientStreamToMessageBusFrame",
         "Wolverine.Grpc.ForwardServerStreamToMessageBusFrame",
-        "Wolverine.Grpc.ForwardUnaryToMessageBusFrame",
-        "Wolverine.Grpc.GrpcDeduplicationStopFrame",
-        "Wolverine.Grpc.MultiTenancy.DetectGrpcTenantIdFrame",
-        "Wolverine.Grpc.ReadGrpcDeduplicationIdFrame",
-        "Wolverine.Grpc.RecordGrpcDeduplicationOutcomeFrame"
+        "Wolverine.Grpc.ForwardUnaryToMessageBusFrame"
     ];
 
     /// <summary>
@@ -88,7 +69,16 @@ public class FSharpCoverageRatchet
         typeof(Wolverine.RavenDb.IRavenDbOp).Assembly,
 
         // GH-6887: the code-first gRPC frames render F#
-        typeof(Wolverine.Grpc.WolverineGrpcOptions).Assembly
+        typeof(Wolverine.Grpc.WolverineGrpcOptions).Assembly,
+
+        // GH-6893: every EF Core frame renders F#, or is marked as one no chain can reach
+        typeof(Wolverine.EntityFrameworkCore.EfCoreOp).Assembly,
+
+        // GH-6893: and every in-memory store, Redis, Amazon S3 and Azure Blob Storage frame
+        typeof(Wolverine.InMemory.WolverineOptionsInMemoryExtensions).Assembly,
+        typeof(Wolverine.Redis.WolverineRedisPersistenceExtensions).Assembly,
+        typeof(Wolverine.AmazonS3.WolverineAmazonS3Extensions).Assembly,
+        typeof(Wolverine.AzureBlobStorage.WolverineAzureBlobStorageExtensions).Assembly
     ];
 
     [Fact]

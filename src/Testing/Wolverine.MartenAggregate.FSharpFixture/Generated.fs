@@ -684,6 +684,151 @@ type IncrementInStepsHandler637565260(outboxedSessionFactory: Wolverine.Marten.P
         }
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type OpenGarageHandler851857328(outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _outboxedSessionFactory = outboxedSessionFactory
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            // Building the Marten session
+            use documentSession = _outboxedSessionFactory.OpenSession(context)
+            // The actual message body
+            let openGarage = context.Envelope.Message :?> WolverineMartenAggregateFSharpSample.OpenGarage
+
+            let eventTagQuery = WolverineMartenAggregateFSharpSample.OpenGarageHandler.Load(openGarage)
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenAggregateFSharpSample.OpenGarageHandler") |> ignore
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenAggregateFSharpSample.OpenGarageHandler") |> ignore
+            // Loading DCB boundary model via FetchForWritingByTags
+            let! eventBoundaryOfGarageSpaces = documentSession.Events.FetchForWritingByTags<WolverineMartenAggregateFSharpSample.GarageSpaces>(eventTagQuery, cancellation)
+            Wolverine.Persistence.EventSourcing.DcbBoundaryTracking.Loaded(context, eventTagQuery, eventBoundaryOfGarageSpaces)
+            
+            // The actual message execution
+            WolverineMartenAggregateFSharpSample.OpenGarageHandler.Handle(openGarage, eventBoundaryOfGarageSpaces)
+
+            
+            // Save all pending changes to this Marten session
+            do! documentSession.SaveChangesAsync(cancellation)
+
+            
+            // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
+            do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
+
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type TakeSpaceHandler617364044(outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _outboxedSessionFactory = outboxedSessionFactory
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            // Building the Marten session
+            use documentSession = _outboxedSessionFactory.OpenSession(context)
+            // The actual message body
+            let takeSpace = context.Envelope.Message :?> WolverineMartenAggregateFSharpSample.TakeSpace
+
+            let eventTagQuery = WolverineMartenAggregateFSharpSample.TakeSpaceHandler.Load(takeSpace)
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenAggregateFSharpSample.TakeSpaceHandler") |> ignore
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenAggregateFSharpSample.TakeSpaceHandler") |> ignore
+            // Loading DCB boundary model via FetchForWritingByTags
+            let! eventBoundaryOfGarageSpaces = documentSession.Events.FetchForWritingByTags<WolverineMartenAggregateFSharpSample.GarageSpaces>(eventTagQuery, cancellation)
+            Wolverine.Persistence.EventSourcing.DcbBoundaryTracking.Loaded(context, eventTagQuery, eventBoundaryOfGarageSpaces)
+            
+            // The actual message execution
+            let outgoing1 = WolverineMartenAggregateFSharpSample.TakeSpaceHandler.Handle(takeSpace, eventBoundaryOfGarageSpaces.Aggregate)
+
+            if not (isNull (box outgoing1)) then
+                eventBoundaryOfGarageSpaces.AppendOne(outgoing1)
+            
+            // Save all pending changes to this Marten session
+            do! documentSession.SaveChangesAsync(cancellation)
+
+            
+            // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
+            do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
+
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type TakeSpacesHandler1086862787(outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _outboxedSessionFactory = outboxedSessionFactory
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            // Building the Marten session
+            use documentSession = _outboxedSessionFactory.OpenSession(context)
+            // The actual message body
+            let takeSpaces = context.Envelope.Message :?> WolverineMartenAggregateFSharpSample.TakeSpaces
+
+            let eventTagQuery = WolverineMartenAggregateFSharpSample.TakeSpacesHandler.Load(takeSpaces)
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenAggregateFSharpSample.TakeSpacesHandler") |> ignore
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenAggregateFSharpSample.TakeSpacesHandler") |> ignore
+            // Loading DCB boundary model via FetchForWritingByTags
+            let! eventBoundaryOfGarageSpaces = documentSession.Events.FetchForWritingByTags<WolverineMartenAggregateFSharpSample.GarageSpaces>(eventTagQuery, cancellation)
+            Wolverine.Persistence.EventSourcing.DcbBoundaryTracking.Loaded(context, eventTagQuery, eventBoundaryOfGarageSpaces)
+            
+            // The actual message execution
+            let outgoing1 = WolverineMartenAggregateFSharpSample.TakeSpacesHandler.Handle(takeSpaces, eventBoundaryOfGarageSpaces.Aggregate)
+
+            if not (isNull (box outgoing1)) then
+                
+                // Capturing events returned from handler and appending via DCB boundary
+                eventBoundaryOfGarageSpaces.AppendMany(outgoing1)
+
+            
+            // Save all pending changes to this Marten session
+            do! documentSession.SaveChangesAsync(cancellation)
+
+            
+            // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
+            do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
+
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type TakeSpacesInTurnHandler744101975(outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _outboxedSessionFactory = outboxedSessionFactory
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            // Building the Marten session
+            use documentSession = _outboxedSessionFactory.OpenSession(context)
+            // The actual message body
+            let takeSpacesInTurn = context.Envelope.Message :?> WolverineMartenAggregateFSharpSample.TakeSpacesInTurn
+
+            let eventTagQuery = WolverineMartenAggregateFSharpSample.TakeSpacesInTurnHandler.Load(takeSpacesInTurn)
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenAggregateFSharpSample.TakeSpacesInTurnHandler") |> ignore
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenAggregateFSharpSample.TakeSpacesInTurnHandler") |> ignore
+            // Loading DCB boundary model via FetchForWritingByTags
+            let! eventBoundaryOfGarageSpaces = documentSession.Events.FetchForWritingByTags<WolverineMartenAggregateFSharpSample.GarageSpaces>(eventTagQuery, cancellation)
+            Wolverine.Persistence.EventSourcing.DcbBoundaryTracking.Loaded(context, eventTagQuery, eventBoundaryOfGarageSpaces)
+            
+            // The actual message execution
+            let outgoing1 = WolverineMartenAggregateFSharpSample.TakeSpacesInTurnHandler.Handle(takeSpacesInTurn, eventBoundaryOfGarageSpaces.Aggregate)
+
+            // Append events from async enumerable to DCB boundary for WolverineMartenAggregateFSharpSample.GarageSpaces
+            use garageSpacesEventEnumerator = outgoing1.GetAsyncEnumerator()
+            let mutable garageSpacesEventMore = true
+            while garageSpacesEventMore do
+                let! garageSpacesEventNext = garageSpacesEventEnumerator.MoveNextAsync()
+                if garageSpacesEventNext then eventBoundaryOfGarageSpaces.AppendOne(garageSpacesEventEnumerator.Current) else garageSpacesEventMore <- false
+            
+            // Save all pending changes to this Marten session
+            do! documentSession.SaveChangesAsync(cancellation)
+
+            
+            // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
+            do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
+
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
 type AddToTallyHandler1491311529(outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
     inherit Wolverine.Runtime.Handlers.MessageHandler()
     let _outboxedSessionFactory = outboxedSessionFactory

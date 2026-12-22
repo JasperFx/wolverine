@@ -58,4 +58,14 @@ internal class ConsumeContextFrame : SyncFrame
 
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>GH-6893. An <see cref="IConsumer{T}" /> written in F#</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        var concreteType = typeof(WolverineConsumeContext<>).MakeGenericType(_messageType);
+        writer.WriteLine(
+            $"let {Variable.Usage} = {concreteType.FSharpName()}({_context!.FSharpUsage}, {_message!.FSharpUsage}) :> {Variable.VariableType.FSharpName()}");
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }

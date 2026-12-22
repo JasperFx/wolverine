@@ -206,9 +206,108 @@ internal class ContentNegotiationWriteFrame : AsyncFrame
         Next?.GenerateCode(method, writer);
     }
 
-    private string BuildMethodCall(ContentTypeWriter contentWriter)
+    /// <summary>
+    ///     GH-6893. The same dispatch as F#: an if/elif chain on the Accept header (or on the negotiated writer's index),
+    ///     where every branch is complete on its own since F# has no early return
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
     {
-        var typeName = contentWriter.HandlerType.FullNameInCode();
+        // Inside a task { } body each write is awaited. When the body is instead a bare trailing Task expression
+        // (AsyncMode.ReturnFromLastNode), every branch must itself be a Task
+        var awaited = method.AsyncMode == AsyncMode.AsyncTask;
+        var context = _httpContext!.FSharpUsage;
+        var json = $"this.{nameof(HttpHandler.WriteJsonAsync)}({context}, {_resourceVariable.FSharpUsage}, {_missingStatusCode})";
+
+        void writeJson() => writer.Write(awaited ? $"do! {json}" : json);
+
+        void writeWith(ContentTypeWriter contentWriter)
+        {
+            writer.Write($"{context}.Response.ContentType <- {contentWriter.ContentType.ToStringLiteral()}");
+            var call = BuildMethodCall(contentWriter, true);
+            var returnType = contentWriter.Method.ReturnType;
+
+            if (contentWriter.IsAsync)
+            {
+                writer.Write(awaited
+                    ? $"do! {call}"
+                    : returnType == typeof(ValueTask) ? $"{call}.AsTask()" : call);
+                return;
+            }
+
+            writer.Write(returnType == typeof(void) ? call : $"{call} |> ignore");
+            if (!awaited) writer.Write("System.Threading.Tasks.Task.CompletedTask");
+        }
+
+        void writeNotAcceptable()
+        {
+            writer.Write($"{context}.Response.StatusCode <- 406");
+            if (!awaited) writer.Write("System.Threading.Tasks.Task.CompletedTask");
+        }
+
+        if (Negotiate)
+        {
+            var offered = _mode == ConnegMode.Loose
+                ? _writers.Select(x => x.ContentType).Prepend("application/json").ToList()
+                : _writers.Select(x => x.ContentType).ToList();
+
+            writer.WriteComment("GH-6278: RFC 9110 content negotiation on the Accept header, 406 when nothing matches");
+            writer.Write(
+                $"let writerIndex = {typeof(HttpHandler).FSharpName()}.{nameof(HttpHandler.NegotiateWriter)}({context}, {string.Join("|", offered).ToStringLiteral()})");
+
+            var index = 0;
+            if (_mode == ConnegMode.Loose)
+            {
+                writer.Write($"BLOCK:if writerIndex = {index++} then");
+                writeJson();
+                writer.FinishBlock();
+            }
+
+            foreach (var contentWriter in _writers)
+            {
+                writer.Write($"BLOCK:{(index == 0 ? "if" : "elif")} writerIndex = {index++} then");
+                writeWith(contentWriter);
+                writer.FinishBlock();
+            }
+
+            writer.Write("BLOCK:else");
+            writeNotAcceptable();
+            writer.FinishBlock();
+        }
+        else
+        {
+            writer.WriteComment("Content negotiation: selecting response writer based on Accept header");
+            writer.Write($"let acceptHeader = {context}.Request.Headers.Accept.ToString()");
+
+            var first = true;
+            foreach (var contentWriter in _writers)
+            {
+                writer.Write($"BLOCK:{(first ? "if" : "elif")} acceptHeader.Contains({contentWriter.ContentType.ToStringLiteral()}) then");
+                first = false;
+                writeWith(contentWriter);
+                writer.FinishBlock();
+            }
+
+            writer.Write("BLOCK:else");
+            if (_mode == ConnegMode.Loose)
+            {
+                writer.WriteComment("Fallback to JSON serialization");
+                writeJson();
+            }
+            else
+            {
+                writer.WriteComment("Strict content negotiation: return 406 Not Acceptable");
+                writeNotAcceptable();
+            }
+
+            writer.FinishBlock();
+        }
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
+
+    private string BuildMethodCall(ContentTypeWriter contentWriter, bool fsharp = false)
+    {
+        var typeName = fsharp ? contentWriter.HandlerType.FSharpName() : contentWriter.HandlerType.FullNameInCode();
         var methodName = contentWriter.Method.Name;
 
         // Build parameter list from method signature
@@ -219,11 +318,11 @@ internal class ContentNegotiationWriteFrame : AsyncFrame
         {
             if (param.ParameterType == typeof(Microsoft.AspNetCore.Http.HttpContext))
             {
-                args.Add(_httpContext!.Usage);
+                args.Add(fsharp ? _httpContext!.FSharpUsage : _httpContext!.Usage);
             }
             else if (param.ParameterType.IsAssignableFrom(_resourceVariable.VariableType))
             {
-                args.Add(_resourceVariable.Usage);
+                args.Add(fsharp ? _resourceVariable.FSharpUsage : _resourceVariable.Usage);
             }
             else
             {

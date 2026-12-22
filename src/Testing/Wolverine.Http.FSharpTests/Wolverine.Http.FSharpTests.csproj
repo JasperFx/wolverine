@@ -31,6 +31,12 @@
         <ProjectReference Include="..\..\Persistence\Wolverine.RavenDb\Wolverine.RavenDb.csproj" />
         <!-- GH-6887: the fsharp-coverage ratchet holds the gRPC frames too -->
         <ProjectReference Include="..\..\Wolverine.Grpc\Wolverine.Grpc.csproj" />
+        <!-- GH-6893: and the EF Core, in-memory store, Redis, Amazon S3 and Azure Blob Storage frames -->
+        <ProjectReference Include="..\..\Persistence\Wolverine.EntityFrameworkCore\Wolverine.EntityFrameworkCore.csproj" />
+        <ProjectReference Include="..\..\Persistence\Wolverine.InMemory\Wolverine.InMemory.csproj" />
+        <ProjectReference Include="..\..\Transports\Redis\Wolverine.Redis\Wolverine.Redis.csproj" />
+        <ProjectReference Include="..\..\Persistence\Wolverine.AmazonS3\Wolverine.AmazonS3.csproj" />
+        <ProjectReference Include="..\..\Persistence\Wolverine.AzureBlobStorage\Wolverine.AzureBlobStorage.csproj" />
     </ItemGroup>
 
 </Project>

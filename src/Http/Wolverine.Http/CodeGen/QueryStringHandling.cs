@@ -53,7 +53,7 @@ internal static class StrictQueryBinding
     /// the first unparseable value and rejects with it; the F# form rejects with the same, first, value.
     /// </summary>
     public static void WriteFSharpParsedValues(ISourceWriter writer, string key, Type elementType, string listUsage,
-        string valueUsage, string? rejectedUsage, bool isoDateOnly)
+        string valueUsage, string? rejectedUsage, bool isoDateOnly, string source = "httpContext.Request.Query")
     {
         writer.Write($"let {listUsage} = System.Collections.Generic.List<{elementType.FSharpName()}>()");
         if (rejectedUsage != null)
@@ -64,7 +64,8 @@ internal static class StrictQueryBinding
         // A property's name is capitalized, and an uppercase identifier in a pattern is warning FS0049
         valueUsage = char.ToLowerInvariant(valueUsage[0]) + valueUsage[1..];
 
-        writer.Write($"BLOCK:for {valueUsage} in httpContext.Request.Query.[{key.ToStringLiteral()}] do");
+        // GH-6893: the form collection too, for repeated form values
+        writer.Write($"BLOCK:for {valueUsage} in {source}.[{key.ToStringLiteral()}] do");
 
         // Enums parse case-insensitively, matching the scalar binder
         writer.Write($"BLOCK:match {ParsingCode.FSharpTryParse(elementType, valueUsage, isoDateOnly)} with");
