@@ -473,6 +473,11 @@ select {owner} from owners where {owner} is not null";
         return counts;
     }
 
+    // GH-6806: ask Npgsql for a DateTimeOffset rather than taking its default CLR type for timestamptz,
+    // which is NodaTime's Instant once the NodaTime plugin is registered anywhere in the process
+    protected override DateTimeOffset? readOldestOutgoing(DbDataReader reader)
+        => reader.GetFieldValue<DateTimeOffset>(0).ToUniversalTime();
+
     private async Task<int> estimateTableCount(string tableName)
     {
         // Use pg_class reltuples for a fast estimation instead of expensive count(*).

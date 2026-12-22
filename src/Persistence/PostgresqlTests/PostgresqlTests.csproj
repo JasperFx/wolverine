@@ -12,6 +12,8 @@
         <PackageReference Include="GitHubActionsTestLogger" PrivateAssets="All" />
         <PackageReference Include="NSubstitute"/>
         <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+        <!-- GH-6806: a data source that reads timestamptz as NodaTime.Instant -->
+        <PackageReference Include="Npgsql.NodaTime" />
         <PackageReference Include="xunit.v3"/>
         <PackageReference Include="xunit.runner.visualstudio">
             <PrivateAssets>all</PrivateAssets>
