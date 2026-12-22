@@ -159,14 +159,41 @@ public partial class SqlServerMessageStore : IMessageStoreWithDurabilityPass, IS
         return countAsync(builder, token);
     }
 
+    // GH-6894. The ids come from two index-only branches and the rows through the primary key: the rows owned by
+    // any node from the GH-4316 recover index, and the stale owned rows from the stale index (a seek on the stale
+    // clock). As one `select top (@limit) ... where status = 'Incoming' and (owner_id = 0 or timestamp <= <cutoff>)`
+    // no index could serve the OR, so every page, and the count after it, was a clustered index scan of an inbox
+    // dominated by retained Handled rows. The outer predicate repeats the inner one, so a row is returned only while it
+    // is still recoverable
     public Task<IReadOnlyList<Envelope>> LoadRecoverableIncomingAsync(DateTimeOffset? staleBefore, Guid[] excluded,
         int limit, CancellationToken token)
     {
+        var table = $"{SchemaName}.{DatabaseConstants.IncomingTable}";
         var builder = new SqlServerDbCommandBuilder();
-        builder.Append("select top (");
-        builder.AppendParameter(limit);
-        builder.Append($") {DatabaseConstants.IncomingFields} from {SchemaName}.{DatabaseConstants.IncomingTable}");
-        writeRecoverableIncomingPredicate(builder, staleBefore, excluded);
+        builder.Append($"select {DatabaseConstants.IncomingFields} from {table} where ");
+
+        if (appliesInboxStaleTime(staleBefore))
+        {
+            builder.Append(
+                $"{DatabaseConstants.Status} = '{EnvelopeStatus.Incoming}' and ({DatabaseConstants.OwnerId} = {TransportConstants.AnyNode} or ({DatabaseConstants.OwnerId} <> {TransportConstants.AnyNode} and {DatabaseConstants.Timestamp} <= ");
+            builder.AppendCutoff(this, Durability.InboxStaleTime!.Value);
+            builder.Append($")) and {DatabaseConstants.Id} in (select top (");
+            builder.AppendParameter(limit);
+            builder.Append($") {DatabaseConstants.Id} from (select {DatabaseConstants.Id} from {table}");
+            writeUnownedIncomingPredicate(builder, excluded);
+            builder.Append($" union all select {DatabaseConstants.Id} from {table}");
+            writeStaleOwnedIncomingPredicate(builder, excluded);
+            builder.Append(") recoverable)");
+        }
+        else
+        {
+            builder.Append(
+                $"{DatabaseConstants.Status} = '{EnvelopeStatus.Incoming}' and {DatabaseConstants.OwnerId} = {TransportConstants.AnyNode} and {DatabaseConstants.Id} in (select top (");
+            builder.AppendParameter(limit);
+            builder.Append($") {DatabaseConstants.Id} from {table}");
+            writeUnownedIncomingPredicate(builder, excluded);
+            builder.Append(")");
+        }
 
         return loadIncomingAsync(builder, token);
     }
@@ -174,9 +201,18 @@ public partial class SqlServerMessageStore : IMessageStoreWithDurabilityPass, IS
     public Task<int> CountRecoverableIncomingAsync(DateTimeOffset? staleBefore, Guid[] excluded,
         CancellationToken token)
     {
+        var table = $"{SchemaName}.{DatabaseConstants.IncomingTable}";
         var builder = new SqlServerDbCommandBuilder();
-        builder.Append($"select count(*) from {SchemaName}.{DatabaseConstants.IncomingTable}");
-        writeRecoverableIncomingPredicate(builder, staleBefore, excluded);
+        builder.Append($"select (select count(*) from {table}");
+        writeUnownedIncomingPredicate(builder, excluded);
+        builder.Append(")");
+
+        if (appliesInboxStaleTime(staleBefore))
+        {
+            builder.Append($" + (select count(*) from {table}");
+            writeStaleOwnedIncomingPredicate(builder, excluded);
+            builder.Append(")");
+        }
 
         return countAsync(builder, token);
     }
@@ -190,28 +226,31 @@ public partial class SqlServerMessageStore : IMessageStoreWithDurabilityPass, IS
         writeExcluded(builder, excluded);
     }
 
-    // status = 'Incoming' and (owner_id = 0 [or timestamp <= @stale]) [and id not in (@excluded)]
-    private void writeRecoverableIncomingPredicate(DbCommandBuilder builder, DateTimeOffset? staleBefore,
-        Guid[] excluded)
+    // Only when InboxStaleTime is set: the timestamp column is always there since 7.0 (GH-5193), unless
+    // AlwaysProvisionOptionalSchemaObjects is off, in which case only with InboxStaleTime. A row owned by any node was
+    // never claimed by a live request, so it is recoverable at once, and a row a node claimed is once its stale clock
+    // runs out
+    private bool appliesInboxStaleTime(DateTimeOffset? staleBefore)
     {
-        builder.Append($" where {DatabaseConstants.Status} = '{EnvelopeStatus.Incoming}'");
+        return staleBefore.HasValue && Durability.InboxStaleTime.HasValue;
+    }
 
-        // Only when InboxStaleTime is set: the timestamp column is always there since 7.0 (GH-5193), unless
-        // AlwaysProvisionOptionalSchemaObjects is off, in which case only with InboxStaleTime. A row owned by any node was never claimed
-        // by a live request, so it is recoverable at once, and a row a node claimed is once its stale clock runs out
-        if (staleBefore.HasValue && Durability.InboxStaleTime.HasValue)
-        {
-            builder.Append(
-                $" and ({DatabaseConstants.OwnerId} = {TransportConstants.AnyNode} or {DatabaseConstants.Timestamp} <= ");
-            // GH-6823: on the database's clock, which writes the timestamp column. staleBefore only says to apply the stale time
-            builder.AppendCutoff(this, Durability.InboxStaleTime.Value);
-            builder.Append(")");
-        }
-        else
-        {
-            builder.Append($" and {DatabaseConstants.OwnerId} = {TransportConstants.AnyNode}");
-        }
+    // status = 'Incoming' and owner_id = 0 [and id not in (@excluded)]: exactly the GH-4316 recover index's filter
+    private static void writeUnownedIncomingPredicate(DbCommandBuilder builder, Guid[] excluded)
+    {
+        builder.Append(
+            $" where {DatabaseConstants.Status} = '{EnvelopeStatus.Incoming}' and {DatabaseConstants.OwnerId} = {TransportConstants.AnyNode}");
+        writeExcluded(builder, excluded);
+    }
 
+    // status = 'Incoming' and owner_id <> 0 and timestamp <= <cutoff> [and id not in (@excluded)]: the GH-6894 stale
+    // index's filter and key
+    private void writeStaleOwnedIncomingPredicate(DbCommandBuilder builder, Guid[] excluded)
+    {
+        builder.Append(
+            $" where {DatabaseConstants.Status} = '{EnvelopeStatus.Incoming}' and {DatabaseConstants.OwnerId} <> {TransportConstants.AnyNode} and {DatabaseConstants.Timestamp} <= ");
+        // GH-6823: on the database's clock, which writes the timestamp column. staleBefore only says to apply the stale time
+        builder.AppendCutoff(this, Durability.InboxStaleTime!.Value);
         writeExcluded(builder, excluded);
     }
 

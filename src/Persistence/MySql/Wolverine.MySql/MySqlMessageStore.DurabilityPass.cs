@@ -178,12 +178,28 @@ internal partial class MySqlMessageStore : IMessageStoreWithDurabilityPass, ISta
         return countAsync(builder, token);
     }
 
+    // GH-6894. Two branches, each a range of the GH-6785 status-led recover index (status, owner_id, received_at): the
+    // rows owned by any node, read from the index alone, and the owned rows, filtered on their stale clock. As one
+    // `WHERE status = 'Incoming' AND (owner_id = 0 OR timestamp <= <cutoff>)` the status-led indexes already kept it to
+    // the Incoming rows, but the OR needed every one of them looked up in the table (EXPLAIN ANALYZE, 2,025 Incoming rows
+    // behind 40k Handled ones: count 1.6 ms before, 0.9 ms after). No partial indexes here, so no stale index either:
+    // one on the stale clock would hold every row of the inbox, the retained Handled ones included
     public Task<IReadOnlyList<Envelope>> LoadRecoverableIncomingAsync(DateTimeOffset? staleBefore, Guid[] excluded,
         int limit, CancellationToken token)
     {
+        var table = $"{SchemaName}.{DatabaseConstants.IncomingTable}";
         var builder = new DbCommandBuilder(new MySqlCommand());
-        builder.Append($"SELECT {DatabaseConstants.IncomingFields} FROM {SchemaName}.{DatabaseConstants.IncomingTable}");
-        writeRecoverableIncomingPredicate(builder, staleBefore, excluded);
+        builder.Append($"(SELECT {DatabaseConstants.IncomingFields} FROM {table}");
+        writeUnownedIncomingPredicate(builder, excluded);
+        builder.Append(")");
+
+        if (appliesInboxStaleTime(staleBefore))
+        {
+            builder.Append($" UNION ALL (SELECT {DatabaseConstants.IncomingFields} FROM {table}");
+            writeStaleOwnedIncomingPredicate(builder, excluded);
+            builder.Append(")");
+        }
+
         builder.Append(" LIMIT ");
         builder.AppendParameter(limit);
 
@@ -193,9 +209,18 @@ internal partial class MySqlMessageStore : IMessageStoreWithDurabilityPass, ISta
     public Task<int> CountRecoverableIncomingAsync(DateTimeOffset? staleBefore, Guid[] excluded,
         CancellationToken token)
     {
+        var table = $"{SchemaName}.{DatabaseConstants.IncomingTable}";
         var builder = new DbCommandBuilder(new MySqlCommand());
-        builder.Append($"SELECT COUNT(*) FROM {SchemaName}.{DatabaseConstants.IncomingTable}");
-        writeRecoverableIncomingPredicate(builder, staleBefore, excluded);
+        builder.Append($"SELECT (SELECT COUNT(*) FROM {table}");
+        writeUnownedIncomingPredicate(builder, excluded);
+        builder.Append(")");
+
+        if (appliesInboxStaleTime(staleBefore))
+        {
+            builder.Append($" + (SELECT COUNT(*) FROM {table}");
+            writeStaleOwnedIncomingPredicate(builder, excluded);
+            builder.Append(")");
+        }
 
         return countAsync(builder, token);
     }
@@ -209,28 +234,30 @@ internal partial class MySqlMessageStore : IMessageStoreWithDurabilityPass, ISta
         writeExcluded(builder, excluded);
     }
 
-    // status = 'Incoming' and (owner_id = 0 [or timestamp <= @stale]) [and id not in (@excluded)]
-    private void writeRecoverableIncomingPredicate(DbCommandBuilder builder, DateTimeOffset? staleBefore,
-        Guid[] excluded)
+    // Only when InboxStaleTime is set: the timestamp column is always there since 7.0 (GH-5193), unless
+    // AlwaysProvisionOptionalSchemaObjects is off, in which case only with InboxStaleTime. A row owned by any node was
+    // never claimed by a live request, so it is recoverable at once, and a row a node claimed is once its stale clock
+    // runs out
+    private bool appliesInboxStaleTime(DateTimeOffset? staleBefore)
     {
-        builder.Append($" WHERE {DatabaseConstants.Status} = '{EnvelopeStatus.Incoming}'");
+        return staleBefore.HasValue && Durability.InboxStaleTime.HasValue;
+    }
 
-        // Only when InboxStaleTime is set: the timestamp column is always there since 7.0 (GH-5193), unless
-        // AlwaysProvisionOptionalSchemaObjects is off, in which case only with InboxStaleTime. A row owned by any node was never claimed
-        // by a live request, so it is recoverable at once, and a row a node claimed is once its stale clock runs out
-        if (staleBefore.HasValue && Durability.InboxStaleTime.HasValue)
-        {
-            builder.Append(
-                $" AND ({DatabaseConstants.OwnerId} = {TransportConstants.AnyNode} OR {DatabaseConstants.Timestamp} <= ");
-            // GH-6823: on the database's clock, which writes the timestamp column. staleBefore only says to apply the stale time
-            builder.AppendCutoff(this, Durability.InboxStaleTime.Value);
-            builder.Append(")");
-        }
-        else
-        {
-            builder.Append($" AND {DatabaseConstants.OwnerId} = {TransportConstants.AnyNode}");
-        }
+    // status = 'Incoming' and owner_id = 0 [and id not in (@excluded)]
+    private static void writeUnownedIncomingPredicate(DbCommandBuilder builder, Guid[] excluded)
+    {
+        builder.Append(
+            $" WHERE {DatabaseConstants.Status} = '{EnvelopeStatus.Incoming}' AND {DatabaseConstants.OwnerId} = {TransportConstants.AnyNode}");
+        writeExcluded(builder, excluded);
+    }
 
+    // status = 'Incoming' and owner_id <> 0 and timestamp <= <cutoff> [and id not in (@excluded)]
+    private void writeStaleOwnedIncomingPredicate(DbCommandBuilder builder, Guid[] excluded)
+    {
+        builder.Append(
+            $" WHERE {DatabaseConstants.Status} = '{EnvelopeStatus.Incoming}' AND {DatabaseConstants.OwnerId} <> {TransportConstants.AnyNode} AND {DatabaseConstants.Timestamp} <= ");
+        // GH-6823: on the database's clock, which writes the timestamp column. staleBefore only says to apply the stale time
+        builder.AppendCutoff(this, Durability.InboxStaleTime!.Value);
         writeExcluded(builder, excluded);
     }
 

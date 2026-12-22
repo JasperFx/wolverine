@@ -58,6 +58,23 @@ internal class IncomingEnvelopeTable : Table
             Predicate = $"{DatabaseConstants.Status} = 'Incoming' AND {DatabaseConstants.OwnerId} = 0"
         });
 
+        // GH-6894: the stale half of a ServerlessWithOutbox pass's inbox recovery, `status = 'Incoming' and
+        // owner_id <> 0 and timestamp <= <cutoff>`, the rows a request claimed and never finished. Partial on the owned
+        // Incoming rows. Opt-in outside ServerlessWithOutbox, and ignored rather than dropped when not provisioned
+        var staleIndexName = $"idx_{Identifier.Name}_stale";
+        if (durability.ProvisionsIncomingStaleTimeIndex)
+        {
+            Indexes.Add(new IndexDefinition(staleIndexName)
+            {
+                Columns = [DatabaseConstants.Timestamp],
+                Predicate = $"{DatabaseConstants.Status} = 'Incoming' AND {DatabaseConstants.OwnerId} <> 0"
+            });
+        }
+        else
+        {
+            IgnoreIndex(staleIndexName);
+        }
+
         Indexes.Add(new IndexDefinition($"idx_{Identifier.Name}_keep_until")
         {
             Columns = [DatabaseConstants.KeepUntil],
