@@ -811,7 +811,8 @@ To check only the contract, without a handler, read the payload with the endpoin
 
 ## Dynamic Consistency Boundaries {#dynamic-consistency-boundaries}
 
-For a decision whose consistency boundary is a tag query rather than one stream:
+For a decision whose consistency boundary is a tag query rather than one stream (the jasperfx.net tutorial
+[Event Sourcing with Dynamic Consistency Boundaries](https://jasperfx.net/news/event-sourcing-with-dynamic-consistency-boundaries) builds and specifies a whole application this way):
 
 ```csharp
 await GivenEvents<SeatAvailability>(theScreeningId.Value,

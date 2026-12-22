@@ -767,6 +767,12 @@ For more details on how natural keys work at the Polecat level, see the [Polecat
 The [Dynamic Consistency Boundary](https://dcb.events/) pattern enables event-sourced handlers to work across **multiple event streams simultaneously** within a single consistency boundary. This is essential for domain logic that naturally spans multiple entities.
 :::
 
+::: info Tutorial
+For a complete application built this way, see the jasperfx.net tutorial
+[Event Sourcing with Dynamic Consistency Boundaries](https://jasperfx.net/news/event-sourcing-with-dynamic-consistency-boundaries). It walks through the HotelManagement sample with
+Wolverine, Marten and Bobcat, and the Wolverine side of it is the same with Polecat.
+:::
+
 Traditional aggregate handlers work with a single event stream at a time. But some business decisions require state from multiple streams -- for example, subscribing a student to a course requires checking both the student's enrollment history and the course's capacity. The DCB pattern solves this by loading events from multiple streams based on **event tags**, projecting them into a single aggregate state, and appending new events atomically.
 
 ### How It Works
