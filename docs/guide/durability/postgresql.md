@@ -1142,7 +1142,7 @@ public static class PlainSqlTransaction
     public static ValueTask FinallyAsync(NpgsqlConnection connection) => connection.DisposeAsync();
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/PostgresqlTests/plain_sql_handler_in_one_transaction.cs#L172-L227' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_plain_sql_transaction_middleware' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/PostgresqlTests/plain_sql_handler_in_one_transaction.cs#L187-L242' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_plain_sql_transaction_middleware' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Apply it to the handlers that take an `NpgsqlTransaction`:
@@ -1154,7 +1154,7 @@ Apply it to the handlers that take an `NpgsqlTransaction`:
 opts.Policies.AddMiddleware(typeof(PlainSqlTransaction), chain => chain.HandlerCalls()
     .Any(call => call.Method.GetParameters().Any(p => p.ParameterType == typeof(NpgsqlTransaction))));
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/PostgresqlTests/plain_sql_handler_in_one_transaction.cs#L51-L57' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_applying_plain_sql_transaction_middleware' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/PostgresqlTests/plain_sql_handler_in_one_transaction.cs#L52-L58' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_applying_plain_sql_transaction_middleware' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Those handlers then run their SQL on the connection and transaction they are given, and return or publish messages as
@@ -1179,7 +1179,7 @@ public static class RecordPaymentHandler
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/PostgresqlTests/plain_sql_handler_in_one_transaction.cs#L233-L251' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_plain_sql_handler' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/PostgresqlTests/plain_sql_handler_in_one_transaction.cs#L248-L266' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_plain_sql_handler' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 A few things to know:
