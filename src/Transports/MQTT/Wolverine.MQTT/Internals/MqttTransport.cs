@@ -202,7 +202,13 @@ public class MqttTransport : TransportBase<MqttTopic>, IAsyncDisposable, IDescri
 
         var topics = Topics[MqttTopic.WolverineTopicsName];
         topics.RoutingType = RoutingMode.ByTopic;
-        topics.OutgoingRules.Add(new TopicRoutingRule()); // this will make any messages use the auto resolved topic name
+
+        // This will make any messages use the auto resolved topic name. GH-6885: added only once, so that a second
+        // initialization leaves no duplicate rule in the routing configuration
+        if (!topics.OutgoingRules.OfType<TopicRoutingRule>().Any())
+        {
+            topics.OutgoingRules.Add(new TopicRoutingRule());
+        }
 
         _logger = runtime.LoggerFactory.CreateLogger<MqttTransport>();
 
