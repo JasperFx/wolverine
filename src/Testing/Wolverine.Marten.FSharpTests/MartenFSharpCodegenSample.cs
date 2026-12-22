@@ -55,7 +55,11 @@ public static class MartenFSharpCodegenSample
         typeof(ReserveSeatBesideSuppliersHandler),
         typeof(LogVisitHandler),
         typeof(LogVisitFromEnvelopeHandler),
-        typeof(CountVisitFromEnvelopeHandler)
+        typeof(CountVisitFromEnvelopeHandler),
+
+        // GH-6753: [Queryable] and IEventStoreOperations
+        typeof(BrowseProductsHandler),
+        typeof(NoteProductHandler)
     ];
 
     private static readonly Type[] ReadMessageTypes =
@@ -76,7 +80,9 @@ public static class MartenFSharpCodegenSample
         typeof(ReserveSeat),
         typeof(ReserveSeatBesideSuppliers),
         typeof(LogVisit),
-        typeof(LogVisitFromEnvelope)
+        typeof(LogVisitFromEnvelope),
+        typeof(BrowseProducts),
+        typeof(NoteProduct)
     ];
 
     public static string GenerateCode()

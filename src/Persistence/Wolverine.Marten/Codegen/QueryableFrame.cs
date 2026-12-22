@@ -33,6 +33,18 @@ internal class QueryableFrame : SyncFrame
         Next?.GenerateCode(method, writer);
     }
 
+    /// <summary>GH-6753. The F# form, upcast from Marten's own queryable type</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        var queryableType = Result.VariableType.FSharpName();
+
+        writer.WriteComment($"The raw Marten IQueryable for {_elementType.NameInCode()}");
+        writer.Write(
+            $"let {Result.Usage} : {queryableType} = {_source!.FSharpUsage}.Query<{_elementType.FSharpName()}>() :> {queryableType}");
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
+
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
         _source = chain.FindVariable(typeof(IQuerySession));
