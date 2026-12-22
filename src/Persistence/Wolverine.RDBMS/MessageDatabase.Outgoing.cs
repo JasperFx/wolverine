@@ -39,7 +39,8 @@ public abstract partial class MessageDatabase<T>
     public abstract Task DiscardAndReassignOutgoingAsync(Envelope[] discards, Envelope[] reassigned, int nodeId);
     public abstract Task DeleteOutgoingAsync(Envelope[] envelopes);
 
-    public async Task<IReadOnlyList<Envelope>> LoadOutgoingAsync(Uri destination)
+    // Virtual for GH-6888: SQL Server falls back to an unhinted page read when its hinted one cannot be planned
+    public virtual async Task<IReadOnlyList<Envelope>> LoadOutgoingAsync(Uri destination)
     {
         return await _dataSource.CreateCommand(_outgoingEnvelopeSql)
             .With("destination", destination.ToString(), AddressParameterType)
