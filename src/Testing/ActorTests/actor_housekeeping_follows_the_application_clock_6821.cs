@@ -108,6 +108,11 @@ public abstract class actor_housekeeping_follows_the_application_clock_6821<TBac
         _clock.Advance(1.Seconds());
         await Poll.UntilAsync(() => !slotOf(identity).TryFind(identity, out _), 10.Seconds());
 
+        // The actor leaves the slot's memory first and its registry row is marked after, so wait for the row
+        await Poll.UntilAsync(async () =>
+            (await theRegistry.FindAsync(new Uri(identity), TestContext.Current.CancellationToken))?.Record.Status ==
+            ActorStatus.Passivated, 10.Seconds());
+
         var passivated = await theRegistry.FindAsync(new Uri(identity), TestContext.Current.CancellationToken);
         passivated!.Record.Status.ShouldBe(ActorStatus.Passivated);
         passivated.Record.LastActivity.ShouldBe(Start.Add(10.Minutes()), 1.Milliseconds());
