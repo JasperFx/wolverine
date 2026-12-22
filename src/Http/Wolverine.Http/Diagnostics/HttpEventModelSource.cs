@@ -182,7 +182,9 @@ internal sealed class HttpEventModelSource : IEventModelDefinitionSource
             // (or an event) — mirrors HttpGraphUsageSource's cascading-message rule
             FirstReturnValueIsResponse = !chain.NoContent && chain.Method.Creates.Any(),
             IsQuery = methods.All(m => m is "GET" or "HEAD"),
-            RequiredRoles = RequiredRolesOf(chain)
+            RequiredRoles = RequiredRolesOf(chain),
+            // GH-6903: an [Entity] keyed by a route value is not keyed by the request body
+            RouteParameters = chain.RoutePattern?.Parameters.Select(x => x.Name).ToArray() ?? Array.Empty<string>()
         };
     }
 

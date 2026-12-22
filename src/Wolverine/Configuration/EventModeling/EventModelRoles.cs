@@ -66,6 +66,13 @@ public sealed record EventModelSliceSeed(
     ///     <c>[Authorize(Roles = "...")]</c>). They become the slice's <see cref="EventModelSliceDescriptor.Actor" />.
     /// </summary>
     public IReadOnlyList<string> RequiredRoles { get; init; } = Array.Empty<string>();
+
+    /// <summary>
+    ///     GH-6903. The names of the trigger's route parameters, for an HTTP endpoint. An <c>[Entity]</c> parameter
+    ///     looks for its identity in the route before the request body, so a name the route supplies is not a member of
+    ///     the command, and the slice records no <see cref="EventModelSliceDescriptor.ReadKeys" /> entry for it.
+    /// </summary>
+    public IReadOnlyList<string> RouteParameters { get; init; } = Array.Empty<string>();
 }
 
 /// <summary>
@@ -395,6 +402,8 @@ public static class EventModelRoles
             // is what upstream expects: it renders as one element, not two, and the link computation needs
             // the produce side and the read side named separately to join them at all.
             ReadsFrom = roles.ReadsFrom.Select(TypeDescriptor.For).ToList(),
+            // GH-6903 (jasperfx#1429): the command member each [Entity] parameter is loaded by
+            ReadKeys = readKeysOf(chain, seed),
             EventTags = eventTags,
             Reads = reads,
             // The actor is named by the roles it needs, because the code knows nothing else about who calls
@@ -822,6 +831,83 @@ public static class EventModelRoles
         if (chain.Tags.TryGetValue("BoundaryHandling", out var boundary) && boundary is BoundaryHandlingTag tag)
         {
             roles.AddBoundary(tag.AggregateType);
+        }
+    }
+
+    /// <summary>
+    ///     GH-6903 (jasperfx#1429). The keyed reads of the slice: for each <c>[Entity]</c> parameter (or an attribute
+    ///     deriving from it, such as <c>[Document]</c> or <c>[FromMarten]</c>), the read model it loads, keyed by the
+    ///     member of the command that supplies its identity. That member is found by the names <c>[Entity]</c> tries:
+    ///     the attribute's argument, then <c>{Type}Id</c>, then <c>Id</c>. A declared keyed read,
+    ///     <c>Reads&lt;Inventories, AddItem&gt;(x =&gt; x.ProductId)</c>, that the code keys by another member is then a
+    ///     <see cref="HotspotOrigin.SourceDisagreement" /> on <see cref="EventModelRole.ReadKeys" /> in the merged model.
+    /// </summary>
+    /// <remarks>
+    ///     Read off the signature like everything else here, so it matches what <c>[Entity]</c> does at code generation
+    ///     by name only: the store's identity type is not known when a model is described, so a member of the right name
+    ///     but the wrong type still counts. No key is recorded when the identity does not come from the command: a
+    ///     route value, a query string, a header, a claim or a method; a slice with no command type; or an entity the
+    ///     store finds by the member it maps as the identity (GH-6552), which only the store knows.
+    /// </remarks>
+    [UnconditionalSuppressMessage("Trimming", "IL2070",
+        Justification = "Diagnostic only: reads the public members of the chain's own command type, which handler discovery already roots. Should the trimmer drop one, the slice records no key for that read; nothing fails.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2075",
+        Justification = "Diagnostic only: reads the public members of the chain's own command type, which handler discovery already roots. Should the trimmer drop one, the slice records no key for that read; nothing fails.")]
+    private static IReadOnlyList<ReadKeyDescriptor> readKeysOf(IChain chain, EventModelSliceSeed seed)
+    {
+        if (seed.CommandType is not { } command) return Array.Empty<ReadKeyDescriptor>();
+
+        var keys = new List<ReadKeyDescriptor>();
+        foreach (var call in chain.HandlerCalls())
+        {
+            var parameters = call.Method.GetParameters();
+            foreach (var parameter in parameters)
+            {
+                if (parameter.GetCustomAttribute<EntityAttribute>(true) is not { } entity) continue;
+
+                var readModel = TypeDescriptor.For(parameter.ParameterType);
+                if (keys.Any(x => EventModelSliceDescriptor.SameType(x.ReadModel, readModel))) continue;
+
+                if (keyMemberOf(entity, parameter, parameters, command, seed) is { } member)
+                {
+                    keys.Add(new ReadKeyDescriptor(readModel, member) { Message = TypeDescriptor.For(command) });
+                }
+            }
+        }
+
+        return keys;
+
+        static string? keyMemberOf(EntityAttribute entity, ParameterInfo parameter, ParameterInfo[] parameters,
+            Type command, EventModelSliceSeed seed)
+        {
+            if (entity.ValueSource is not (ValueSource.Anything or ValueSource.InputMember)) return null;
+
+            // The names, in the order EntityAttribute.Modify() tries them
+            var names = new List<string>();
+            if (!string.IsNullOrEmpty(entity.ArgumentName)) names.Add(entity.ArgumentName);
+            names.Add(parameter.ParameterType.Name + "Id");
+            names.Add("Id");
+
+            foreach (var name in names)
+            {
+                // An HTTP endpoint looks in the route, then the query string (another parameter of the endpoint method),
+                // before the request body, so a name either one supplies is not keyed by the command
+                if (seed.TriggerKind == TriggerKind.Http && entity.ValueSource == ValueSource.Anything &&
+                    (seed.RouteParameters.Any(x => x.Equals(name, StringComparison.OrdinalIgnoreCase)) ||
+                     parameters.Any(x => x != parameter && x.ParameterType != command &&
+                                         string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase))))
+                {
+                    return null;
+                }
+
+                var member = (MemberInfo?)command.GetProperties()
+                                 .FirstOrDefault(x => x.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+                             ?? command.GetFields()
+                                 .FirstOrDefault(x => x.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+                if (member is not null) return member.Name;
+            }
+
+            return null;
         }
     }
 
