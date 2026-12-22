@@ -30,7 +30,7 @@ using Table = Weasel.Oracle.Tables.Table;
 
 namespace Wolverine.Oracle;
 
-internal partial class OracleMessageStore : IMessageDatabase, IMessageInbox, IMessageOutbox, IMessageStoreAdmin, IDeadLetters, IScheduledMessages, ISagaSupport, IExternalDbTransportStore, IDatabaseClockSql
+internal partial class OracleMessageStore : IMessageDatabase, IMessageInbox, IMessageOutbox, IMessageStoreAdmin, IDeadLetters, IScheduledMessages, ISagaSupport, IExternalDbTransportStore, IDatabaseClockSql, IReleaseOutgoingOwnership
 {
     private readonly OracleDataSource _dataSource;
     private readonly DatabaseSettings _settings;

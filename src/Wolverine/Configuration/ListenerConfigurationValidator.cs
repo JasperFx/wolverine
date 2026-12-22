@@ -41,10 +41,24 @@ internal static class ListenerConfigurationValidator
     /// listener for redelivery. Failure policies live on the handler graph rather than on an endpoint, so the
     /// endpoint-scoped checks below cannot work this out for themselves and it is computed once by the caller.
     /// </param>
+    /// <param name="pausePoliciesConfigured">
+    /// True when any error policy pauses the listener with AndPauseProcessing(). Like the requeue policies, these live
+    /// on the handler graph and are computed once by the caller.
+    /// </param>
     internal static void AssertValid(IEnumerable<Endpoint> endpoints, ILogger? logger,
-        bool requeuePoliciesConfigured = false)
+        bool requeuePoliciesConfigured = false, bool pausePoliciesConfigured = false)
     {
+        endpoints = endpoints.ToArray();
         var problems = endpoints.SelectMany(x => Validate(x, requeuePoliciesConfigured)).ToArray();
+
+        if (pausePoliciesConfigured)
+        {
+            var warning = PausePolicyWarning(endpoints);
+            if (warning != null)
+            {
+                logger?.LogWarning(warning);
+            }
+        }
 
         foreach (var problem in problems.Where(x => x.Severity == ListenerConfigurationSeverity.Warning))
         {
@@ -56,6 +70,35 @@ internal static class ListenerConfigurationValidator
         {
             throw new InvalidListenerConfigurationException(fatal.Message);
         }
+    }
+
+    /// <summary>
+    /// GH-6872. AndPauseProcessing() on an error policy pauses the listener the failed message came from. A buffered local
+    /// queue has nothing to pause: its pause is a no-op, so the queue kept handling (and failing) every message while
+    /// the policy read as though it would stop. An error policy belongs to a handler chain or to the whole
+    /// application, not to a queue, and local queues are buffered by default, so this is one warning that names the
+    /// queues rather than a refusal to start or a warning per queue.
+    /// </summary>
+    internal static string? PausePolicyWarning(IEnumerable<Endpoint> endpoints)
+    {
+        var queues = endpoints
+            .OfType<LocalQueue>()
+            .Where(x => x.Role == EndpointRole.Application && x.Mode != EndpointMode.Durable)
+            .Select(x => x.EndpointName)
+            .OrderBy(x => x)
+            .ToArray();
+
+        if (queues.Length == 0)
+        {
+            return null;
+        }
+
+        return "An error policy uses AndPauseProcessing(), which cannot pause a local queue that is not durable: " +
+               "a message that fails in one of these queues still gets the rest of its policy (the requeue, the retry), " +
+               "but the queue keeps processing. " +
+               $"Local queues that will not pause: {string.Join(", ", queues.Select(x => $"'{x}'"))}. " +
+               "Add UseDurableInbox() to a queue that should pause, or opts.Policies.UseDurableLocalQueues() for all of " +
+               "them. Listeners on a message broker pause in every mode.";
     }
 
     internal static IEnumerable<ListenerConfigurationProblem> Validate(Endpoint endpoint,

@@ -1,4 +1,5 @@
 ﻿using Microsoft.Extensions.Logging;
+using Wolverine.Persistence.Durability;
 
 namespace Wolverine.Runtime.Agents;
 
@@ -124,8 +125,18 @@ public partial class NodeAgentController
         var existed = await _persistence.MarkHealthCheckAsync(skeleton, token);
         if (existed)
         {
+            // GH-6863: only after a fence whose release could not reach every database
+            if (Volatile.Read(ref _pendingOutgoingReleases) != null)
+            {
+                await retryPendingOutgoingReleasesAsync();
+            }
+
             return;
         }
+
+        // GH-6863: a peer ejected this node while it was still alive, which released its outbox rows for recovery
+        // elsewhere. Stop sending what it still holds in memory before anything else
+        await fenceOutboxAfterEjectionAsync();
 
         var node = buildLocalNode(load);
         await _persistence.ReregisterNodeAsync(node, token);
@@ -645,6 +656,11 @@ public partial class NodeAgentController
             }
 
             await _persistence.DeleteAsync(staleNode.NodeId, staleNode.AssignedNodeNumber);
+
+            // GH-6864: and in every ancillary store (with its tenant databases), so those rows come back at
+            // ejection like the main database's do instead of waiting on each database's orphan sweep. Best-effort.
+            await releaseEjectedNodeElsewhereAsync(staleNode.AssignedNodeNumber);
+
             _staleObservations.Remove(staleNode.NodeId);
             ejected.Add(staleNode);
 
@@ -664,6 +680,88 @@ public partial class NodeAgentController
         if (ejected.Count != 0)
         {
             await _observer.StaleNodes(ejected);
+        }
+    }
+
+    // GH-6863. The databases whose outbox rows this node could not release after its last outbox fence, retried on
+    // every heartbeat until they are all done. Null when there is nothing to retry
+    private IReadOnlyList<IMessageStore>? _pendingOutgoingReleases;
+
+    /// <summary>
+    ///     GH-6863. This node found its row gone: a peer ejected it while it was alive (a long pause, a frozen VM), and
+    ///     the ejection released its inbox and outbox rows for recovery on other nodes. Two steps, in this order:
+    ///     <list type="number">
+    ///         <item>
+    ///             Raise <see cref="DurabilitySettings.OutboxFence" />, so every durable sending agent drops the
+    ///             envelopes it was handed before now instead of sending them. Another node may already have recovered
+    ///             and sent them.
+    ///         </item>
+    ///         <item>
+    ///             Release this node's outbox rows in every database (<c>owner_id = 0</c>). That covers the dropped
+    ///             envelopes whose rows were written after the ejection, which nobody released: recovery sends them
+    ///             once. Rows another node already claimed or sent are not this node's any more and are untouched.
+    ///         </item>
+    ///     </list>
+    ///     The release comes after the raise so that no envelope can be dropped with a row the release missed. The node
+    ///     then re-registers as before.
+    /// </summary>
+    private async Task fenceOutboxAfterEjectionAsync()
+    {
+        var settings = _runtime.DurabilitySettings;
+        var fence = Interlocked.Increment(ref settings.OutboxFence);
+
+        _logger.LogWarning(
+            "Node {NodeNumber} was ejected by its peers while it was still running, which released its outbox envelopes for recovery on other nodes. It drops the outgoing envelopes it was still holding in memory (outbox fence {Fence}) and releases its outbox rows, so each of those messages is sent by recovery instead of a second time from here",
+            settings.AssignedNodeNumber, fence);
+
+        await releaseOutgoingOwnershipAsync(null);
+    }
+
+    private Task retryPendingOutgoingReleasesAsync()
+    {
+        var pending = Interlocked.Exchange(ref _pendingOutgoingReleases, null);
+        return pending == null ? Task.CompletedTask : releaseOutgoingOwnershipAsync(pending);
+    }
+
+    private async Task releaseOutgoingOwnershipAsync(IReadOnlyList<IMessageStore>? only)
+    {
+        try
+        {
+            // Null for a substituted runtime in unit tests
+            var stores = _runtime.Stores;
+            if (stores == null) return;
+
+            var failed = await stores.ReleaseOutgoingOwnershipAsync(_runtime.DurabilitySettings.OutgoingOwnerId, only,
+                _logger);
+            if (failed.Count != 0)
+            {
+                Interlocked.Exchange(ref _pendingOutgoingReleases, failed);
+            }
+        }
+        catch (Exception e)
+        {
+            // Never expected: the release is best-effort per database and reports its failures
+            _logger.LogError(e, "Error releasing the outbox rows of node {NodeNumber} after it was ejected",
+                _runtime.DurabilitySettings.AssignedNodeNumber);
+        }
+    }
+
+    private async Task releaseEjectedNodeElsewhereAsync(int nodeNumber)
+    {
+        try
+        {
+            // Null for a substituted runtime in unit tests
+            var stores = _runtime.Stores;
+            if (stores == null) return;
+
+            await stores.ReleaseOwnershipOfEjectedNodeAsync(nodeNumber, _logger);
+        }
+        catch (Exception e)
+        {
+            // Never expected (the release is best-effort per database), but it must not cost the health check
+            _logger.LogWarning(e,
+                "Error releasing the envelopes of ejected node number {NodeNumber} outside the main database; the orphaned message sweeps will release them",
+                nodeNumber);
         }
     }
 

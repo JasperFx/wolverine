@@ -66,6 +66,43 @@ public class PartitionedMessagingExtensionsTests
    
     }
 
+    // GH-6862: a message with no group id goes to a random slot, and every slot -- the last one
+    // included -- has to be reachable. 4,000 picks over at most 9 slots miss a slot with a
+    // probability below 1e-200, so this is deterministic in practice.
+    [Theory]
+    [InlineData(3)]
+    [InlineData(5)]
+    [InlineData(7)]
+    [InlineData(9)]
+    public void ungrouped_messages_reach_every_slot_including_the_last(int slotCount)
+    {
+        var forProcessing = new int[slotCount];
+        var forSending = new int[slotCount];
+
+        for (var i = 0; i < 4000; i++)
+        {
+            // No grouping rule covers this message and it has no explicit GroupId
+            var envelope = ObjectMother.Envelope();
+            envelope.Message = new UngroupedMessage();
+
+            var processingSlot = envelope.SlotForProcessing(slotCount, theRules);
+            processingSlot.ShouldBeInRange(0, slotCount - 1);
+            forProcessing[processingSlot]++;
+
+            var sendingSlot = envelope.SlotForSending(slotCount, theRules);
+            sendingSlot.ShouldBeInRange(0, slotCount - 1);
+            forSending[sendingSlot]++;
+        }
+
+        for (var slot = 0; slot < slotCount; slot++)
+        {
+            forProcessing[slot].ShouldBeGreaterThan(0, $"SlotForProcessing never picked slot {slot} of {slotCount}");
+            forSending[slot].ShouldBeGreaterThan(0, $"SlotForSending never picked slot {slot} of {slotCount}");
+        }
+    }
+
+    public record UngroupedMessage;
+
     [Theory]
     [InlineData(3)]
     [InlineData(5)]

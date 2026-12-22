@@ -354,6 +354,9 @@ internal class DurableSendingAgent : SendingAgent
 
         await storeOutgoingAsync(envelope);
 
+        // GH-6863. After the row is written, never before
+        StampOutboxFence(envelope);
+
         // GH-5016: a send with no outbox transaction behind it, like a Wolverine.HTTP endpoint without
         // transactional middleware. Nothing can be trusted to run after a serverless request completes, so
         // send it right now instead of handing it to the background sending block
@@ -431,6 +434,9 @@ internal class DurableSendingAgent : SendingAgent
         setDefaults(envelope);
 
         await storeOutgoingAsync(envelope);
+
+        // GH-6863. After the row is written, never before
+        StampOutboxFence(envelope);
 
         return true;
     }

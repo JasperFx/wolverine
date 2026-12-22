@@ -357,6 +357,9 @@ public sealed partial class WolverineOptions
         CodeGeneration.Sources.Add(new TenantIdSource());
         CodeGeneration.Sources.Add(new Runtime.Batching.BatchContextVariableSource());
 
+        // GH-6865: a stop check is arranged ahead of anything that takes what its middleware returned
+        CodeGeneration.MethodPreCompilation.Add(new Middleware.MiddlewareStopOrdering());
+
         // MassTransit shim variable sources
         CodeGeneration.Sources.Add(new Shims.MassTransit.ConsumeContextVariableSource());
         CodeGeneration.Sources.Add(new Shims.MassTransit.MassTransitInterfaceVariableSource());

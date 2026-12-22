@@ -240,6 +240,14 @@ public partial class Envelope
     internal int AckAttempts { get; set; }
 
     /// <summary>
+    /// GH-6863. The <see cref="DurabilitySettings.OutboxFence" /> a durable sending agent saw when this envelope was
+    /// handed to it. The agent does not send an envelope from before the latest fence: its node was ejected while it
+    /// held it, so its outbox row may already have been recovered and sent by another node. Runtime-only.
+    /// </summary>
+    [JsonIgnore]
+    internal int OutboxFence { get; set; }
+
+    /// <summary>
     /// GH-4012. Records one settle attempt against this delivery's shared budget, returning false
     /// when the budget is already spent.
     ///
@@ -862,6 +870,7 @@ public partial class Envelope
         HasBeenAcked = false;
         HasSentFailureAcknowledgement = false;
         AckAttempts = 0;
+        OutboxFence = 0;
         WireTap = null;
         Store = null;
     }

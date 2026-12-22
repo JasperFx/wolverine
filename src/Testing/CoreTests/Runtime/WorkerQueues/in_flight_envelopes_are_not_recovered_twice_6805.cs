@@ -207,6 +207,50 @@ public class in_flight_envelopes_are_not_recovered_twice_6805 : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_requeue_already_running_in_another_slot_stays_in_flight_when_the_run_that_posted_it_ends_6868()
+    {
+        // GH-6868. Two execution slots, so the requeued run can start while the run that requeued it is still ending.
+        // The older run's end used to remove the newer run's entry, leaving it untracked for the rest of its run
+        theEndpoint.MaxDegreeOfParallelism = 2;
+        var receiver = buildReceiver();
+
+        var envelope = anEnvelopeWithARow();
+        var finishFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishSecond = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        _behaviours[envelope.Id] = async (e, channel, attempt) =>
+        {
+            if (attempt == 1)
+            {
+                // Requeued, and still running when the requeue starts
+                await channel.DeferAsync(e);
+                await finishFirst.Task;
+            }
+            else
+            {
+                secondEntered.TrySetResult();
+                await finishSecond.Task;
+            }
+        };
+
+        await receiver.EnqueueAsync(envelope);
+        await secondEntered.Task.WaitAsync(10.Seconds(), TestContext.Current.CancellationToken);
+
+        // The first run ends while the second is still running
+        finishFirst.SetResult();
+        await Task.Delay(250.Milliseconds(), TestContext.Current.CancellationToken);
+
+        inFlight(envelope).ShouldContain(envelope.Id);
+        receiver.StillRunning().ShouldContain(envelope);
+
+        // And the second run's own end takes the entry away: nothing is left behind
+        finishSecond.SetResult();
+        await waitForAsync(() => receiver.ExecutionEntryCount == 0, "The execution map kept an entry after both runs ended");
+        inFlight(envelope).ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task every_way_out_of_an_execution_stops_counting_the_envelope()
     {
         var receiver = buildReceiver();
@@ -254,9 +298,20 @@ public class in_flight_envelopes_are_not_recovered_twice_6805 : IAsyncLifetime
         receiver.WaitingToStartCount.ShouldBe(0);
     }
 
-    [Fact]
-    public async Task an_envelope_a_drain_handed_back_before_it_started_is_not_in_flight()
+    [Theory]
+    [InlineData(false)]
+    // GH-6869. With the InboxStaleTime heartbeat on, custody holds the queued envelope until its turn in the execution
+    // block comes round, after the running handler. Reading custody as in flight left its released row claimed and
+    // never queued
+    [InlineData(true)]
+    public async Task an_envelope_a_drain_handed_back_before_it_started_is_not_in_flight(bool inboxHeartbeat)
     {
+        if (inboxHeartbeat)
+        {
+            theRuntime.Storage.Inbox.Returns(Substitute.For<IMessageInbox, IMessageInboxHeartbeat>());
+            theRuntime.DurabilitySettings.InboxStaleTime = 5.Minutes();
+        }
+
         var clock = new FakeTimeProvider();
         theRuntime.DurabilitySettings.Clock = clock;
         theRuntime.DurabilitySettings.DrainTimeout = 30.Seconds();
@@ -264,6 +319,7 @@ public class in_flight_envelopes_are_not_recovered_twice_6805 : IAsyncLifetime
             .Returns(Task.CompletedTask);
 
         var receiver = buildReceiver();
+        receiver.HasInboxHeartbeat.ShouldBe(inboxHeartbeat);
 
         var running = anEnvelopeWithARow();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -309,13 +365,13 @@ public class in_flight_envelopes_are_not_recovered_twice_6805 : IAsyncLifetime
         var candidates = new HashSet<Guid> { member.Id, Guid.NewGuid() };
 
         var found = new HashSet<Guid>();
-        custody.CollectHeld(candidates, found);
+        custody.CollectBatchMembers(candidates, found);
         found.ShouldBe([member.Id]);
 
         // The batch's terminal clears the flag on every member it settles
         member.InBatch = false;
         found.Clear();
-        custody.CollectHeld(candidates, found);
+        custody.CollectBatchMembers(candidates, found);
         found.ShouldBeEmpty();
 
         custody.Clear();
