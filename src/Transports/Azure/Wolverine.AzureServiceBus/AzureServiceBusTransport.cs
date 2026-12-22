@@ -424,22 +424,30 @@ public partial class AzureServiceBusTransport : BrokerTransport<AzureServiceBusE
 
         var queue = Queues[queueName];
 
-        queue.Options.AutoDeleteOnIdle = 5.Minutes();
-        queue.Mode = EndpointMode.BufferedInMemory;
-        queue.IsListener = true;
-        queue.EndpointName = ResponseEndpointName;
-        queue.IsUsedForReplies = true;
-        queue.Role = EndpointRole.System;
-
+        // GH-6883. tryBuildSystemEndpoints runs twice during startup. Endpoint.Compile applies
+        // IEndpointPolicy only once, so re-assigning these defaults on a later pass would undo a
+        // policy that customized the response queue (for example Mode = Inline).
+        if (queue.Role != EndpointRole.System)
+        {
+            queue.Options.AutoDeleteOnIdle = 5.Minutes();
+            queue.Mode = EndpointMode.BufferedInMemory;
+            queue.IsListener = true;
+            queue.EndpointName = ResponseEndpointName;
+            queue.IsUsedForReplies = true;
+            queue.Role = EndpointRole.System;
+        }
 
         var retryName =
             SanitizeIdentifier(PrefixSystemQueueName($"wolverine.retries.{runtime.Options.ServiceName}").ToLowerInvariant());
         var retryQueue = Queues[retryName];
-        retryQueue.Mode = EndpointMode.BufferedInMemory;
-        retryQueue.IsListener = true;
-        retryQueue.EndpointName = RetryEndpointName;
-        retryQueue.Role = EndpointRole.System;
-        
+        if (retryQueue.Role != EndpointRole.System)
+        {
+            retryQueue.Mode = EndpointMode.BufferedInMemory;
+            retryQueue.IsListener = true;
+            retryQueue.EndpointName = RetryEndpointName;
+            retryQueue.Role = EndpointRole.System;
+        }
+
         RetryQueue = retryQueue;
     }
 
