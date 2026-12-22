@@ -154,8 +154,13 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable, IDe
 
         var topics = Topics[KafkaTopic.WolverineTopicsName];
         topics.RoutingType = RoutingMode.ByTopic;
-        topics.OutgoingRules.Add(
-            new TopicRoutingRule()); // t
+
+        // GH-6885. This runs once per pass, and there are two when resource setup runs before the host starts, so
+        // the rule that sends each message to its resolved topic name is added only once
+        if (!topics.OutgoingRules.OfType<TopicRoutingRule>().Any())
+        {
+            topics.OutgoingRules.Add(new TopicRoutingRule());
+        }
 
         // GH-6169. Here and not only where the tiers are registered, in ConnectAsync: a configuration that can never
         // work would otherwise be retried until WolverineOptions.BrokerInitializationTimeout ran out
