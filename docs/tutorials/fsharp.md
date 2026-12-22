@@ -518,7 +518,7 @@ type CompareItemsHandler =
         ignore first
         ignore second
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineFSharpSample/Reads.fs#L40-L63' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_efcore_query_plans' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineFSharpSample/Reads.fs#L41-L63' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_efcore_query_plans' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ## What F# Can't Write, and What to Write Instead <Badge type="tip" text="7.3" />
