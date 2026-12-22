@@ -1191,6 +1191,9 @@ A few things to know:
   `context.Storage` is the multi-tenanted store, not an `IMessageDatabase`, and the cast throws an
   `InvalidCastException`. First-class support for this is [#6819](https://github.com/JasperFx/wolverine/issues/6819).
 * The transaction only covers the database. A call to another service can still happen twice, so give it an idempotency key.
+* If another node already handled the message, which can happen after a [paused node comes back](/guide/durability/leadership-and-troubleshooting#messages-a-paused-node-was-still-working-on),
+  `MarkIncomingEnvelopeAsHandledInTransactionAsync()` throws a `DuplicateIncomingEnvelopeException` before the commit.
+  Your work is rolled back and Wolverine discards the duplicate.
 
 ## Integration with Marten
 

@@ -46,7 +46,8 @@ public class plain_sql_handler_in_one_transaction : IAsyncLifetime
                 opts.Discovery.DisableConventionalDiscovery()
                     .IncludeType(typeof(RecordPaymentHandler))
                     .IncludeType(typeof(FailingPaymentHandler))
-                    .IncludeType(typeof(PaymentRecordedHandler));
+                    .IncludeType(typeof(PaymentRecordedHandler))
+                    .IncludeType(typeof(PaymentHandledElsewhereHandler));
 
                 #region sample_applying_plain_sql_transaction_middleware
 
@@ -126,6 +127,20 @@ public class plain_sql_handler_in_one_transaction : IAsyncLifetime
         var writes = await readWritesAsync();
         writes.Select(x => x.What).OrderBy(x => x).ShouldBe(["handled", "payment", "sent"]);
         writes.Select(x => x.Transaction).Distinct().Count().ShouldBe(1);
+    }
+
+    // GH-6866. A node paused past StaleNodeTimeout resumes and finishes a message another node already recovered
+    // and handled. The handled mark in AfterAsync refuses to commit it, so the payment is not written twice and the
+    // envelope is discarded as the duplicate it is
+    [Fact]
+    public async Task work_another_node_already_handled_is_not_committed_again()
+    {
+        var id = Guid.NewGuid();
+        var tracked = await publishAndWaitAsync(new PaymentHandledElsewhere(id, 10));
+
+        tracked.Discarded.SingleMessage<PaymentHandledElsewhere>().Id.ShouldBe(id);
+        tracked.Executed.MessagesOf<PaymentRecorded>().ShouldBeEmpty();
+        (await countAsync("payments")).ShouldBe(0);
     }
 
     private Task<ITrackedSession> publishAndWaitAsync(object message)
@@ -272,5 +287,28 @@ public static class PaymentRecordedHandler
 {
     public static void Handle(PaymentRecorded message)
     {
+    }
+}
+
+public record PaymentHandledElsewhere(Guid Id, decimal Amount);
+
+public static class PaymentHandledElsewhereHandler
+{
+    public static async Task<PaymentRecorded> Handle(PaymentHandledElsewhere command, NpgsqlConnection connection,
+        NpgsqlTransaction transaction, Envelope envelope)
+    {
+        // What the node that recovered the row did while this one was frozen: handled the message and committed
+        await using (var other = new NpgsqlConnection(Servers.PostgresConnectionString))
+        {
+            await other.OpenAsync();
+            await using var update = new NpgsqlCommand(
+                "update plain_sql.wolverine_incoming_envelopes set status = 'Handled', owner_id = 0, keep_until = now() + interval '1 day' where id = $1",
+                other);
+            update.Parameters.AddWithValue(envelope.Id);
+            (await update.ExecuteNonQueryAsync()).ShouldBe(1);
+        }
+
+        return await RecordPaymentHandler.Handle(new RecordPayment(command.Id, command.Amount), connection,
+            transaction);
     }
 }

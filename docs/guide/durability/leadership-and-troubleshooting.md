@@ -135,9 +135,12 @@ inbox recovery as well as the recovery of listeners that only run on one node, l
 
 Across nodes, it depends on how your handler commits its work:
 
-* Handlers that commit through Marten, through EF Core, or through RavenDB mark the inbox message as handled inside
+* Handlers that commit through Marten, Polecat, Fisher, EF Core or RavenDB mark the inbox message as handled inside
   the same transaction as your work. If another node already handled that message, the transaction fails rather than
-  committing the work a second time, and the duplicate is discarded.
+  committing the work a second time, and the duplicate is discarded. Polecat and Fisher <Badge type="tip" text="7.4" />
+  got this check in Wolverine 7.4 ([#6866](https://github.com/JasperFx/wolverine/issues/6866)).
+* So do [plain SQL handlers](/guide/durability/postgresql#plain-sql-handlers) that mark the message handled with
+  `IMessageDatabase.MarkIncomingEnvelopeAsHandledInTransactionAsync()` before they commit, as the sample middleware does.
 * Every other handler should be idempotent. See [Idempotent Message Delivery](/guide/durability/idempotency) for the
   tools Wolverine gives you for that.
 
