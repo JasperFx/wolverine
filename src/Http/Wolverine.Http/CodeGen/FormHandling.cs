@@ -142,6 +142,33 @@ internal class ParsedCollectionFormValue : SyncFrame, IReadHttpFrame
         Next?.GenerateCode(method, writer);
     }
 
+    /// <summary>GH-6893. Repeated form values bound to a list, as an argument or a property of a [FromForm] type</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        // In property mode Variable.Usage is the property ("form.Ids"), so the list is built in a local first
+        var listUsage = Mode == AssignMode.WriteToVariable
+            ? Variable.Usage
+            : $"{Variable.LocalNameRoot()}_List";
+
+        if (_collectionElementType == typeof(string))
+        {
+            writer.Write(
+                $"let {listUsage} = System.Collections.Generic.List<string>({_form!.FSharpUsage}.[{Variable.Name.ToStringLiteral()}])");
+        }
+        else
+        {
+            StrictQueryBinding.WriteFSharpParsedValues(writer, Variable.Name, _collectionElementType, listUsage,
+                $"{Variable.LocalNameRoot()}Value", null, IsoDateOnly, _form!.FSharpUsage);
+        }
+
+        if (Mode == AssignMode.WriteToProperty)
+        {
+            writer.Write($"{Variable.Usage} <- {listUsage}");
+        }
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
+
     public static bool CanParse(Type argType)
     {
         if (!argType.IsGenericType)
@@ -256,6 +283,33 @@ internal class ParsedArrayFormValue : SyncFrame, IReadHttpFrame
         }
         
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6893. Repeated form values bound to an array, as an argument or a property of a [FromForm] type</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        var elementType = Variable.VariableType.GetElementType()!;
+        var formName = Variable.Name.ToStringLiteral();
+
+        if (elementType == typeof(string))
+        {
+            writer.Write(Mode == AssignMode.WriteToVariable
+                ? $"let {Variable.Usage} = {_form!.FSharpUsage}.[{formName}].ToArray()"
+                : $"{_property} <- {_form!.FSharpUsage}.[{formName}].ToArray()");
+        }
+        else
+        {
+            var list = $"{Variable.Usage}_List";
+            StrictQueryBinding.WriteFSharpParsedValues(writer, Variable.Name, elementType, list,
+                $"{Variable.Usage}Value", null, IsoDateOnly, _form!.FSharpUsage);
+
+            // As in C#: an argument always gets the array, a property only when there was at least one value
+            writer.Write(Mode == AssignMode.WriteToVariable
+                ? $"let {Variable.Usage} = {list}.ToArray()"
+                : $"if {list}.Count > 0 then {_property} <- {list}.ToArray()");
+        }
+
+        Next?.GenerateFSharpCode(method, writer);
     }
 }
 

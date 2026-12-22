@@ -268,8 +268,11 @@ public partial class HandWrittenGrpcServiceChain : Chain<HandWrittenGrpcServiceC
 
                 generatedMethod.AsyncMode = AsyncMode.AsyncTask;
 
+                // GH-6895: a deduplicated method is unary, so it returns Task<TResponse>, which the F# release frame keeps
+                // in a local outside its try
                 foreach (var frame in GrpcDeduplication.BuildFrames(this, deduplication,
-                             $"{contextParam.Name}.{nameof(CallContext.ServerCallContext)}", deduplicatorField!, deduplicationOutcomesField!))
+                             $"{contextParam.Name}.{nameof(CallContext.ServerCallContext)}", deduplicatorField!, deduplicationOutcomesField!,
+                             rpc.Method.ReturnType.GetGenericArguments()[0]))
                 {
                     generatedMethod.Frames.Add(frame);
                 }
@@ -516,9 +519,11 @@ internal sealed class DelegateToInnerServiceFrame : SyncFrame
         var parameters = _interfaceMethod.GetParameters();
         var args = string.Join(", ", parameters.Select((p, i) => p.Name ?? $"arg{i}"));
 
+        // GH-6895: typed as the contract, so a service class that implements an RPC explicitly (as every F# class does)
+        // is still called through it
         var innerType = _serviceClassType.FullNameInCode();
         writer.Write(
-            $"var inner = {typeof(Microsoft.Extensions.DependencyInjection.ActivatorUtilities).FullNameInCode()}"
+            $"{_interfaceMethod.DeclaringType!.FullNameInCode()} inner = {typeof(Microsoft.Extensions.DependencyInjection.ActivatorUtilities).FullNameInCode()}"
             + $".GetServiceOrCreateInstance<{innerType}>({_spField.Usage});");
 
         var call = $"inner.{_interfaceMethod.Name}({args})";
@@ -534,5 +539,35 @@ internal sealed class DelegateToInnerServiceFrame : SyncFrame
             writer.Write($"return {call};");
             Next?.GenerateCode(method, writer);
         }
+    }
+
+    /// <summary>GH-6895. The RPC's arguments, so F# names them in the member's signature rather than discarding them</summary>
+    public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
+        => ProtoFirstFSharp.FindArguments(chain, _interfaceMethod);
+
+    /// <summary>
+    ///     GH-6895. The F# form of <see cref="GenerateCode" />. An F# class implements an interface explicitly, so the
+    ///     inner service is upcast to the contract before its member is called. The call is the member's value, or
+    ///     inside <c>task { }</c> it is bound with <c>let!</c> and returned after the frames that follow it
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        var parameters = _interfaceMethod.GetParameters();
+        var args = string.Join(", ", parameters.Select((p, i) => p.Name ?? $"arg{i}"));
+
+        writer.Write(
+            $"let inner = {typeof(Microsoft.Extensions.DependencyInjection.ActivatorUtilities).FSharpName()}"
+            + $".GetServiceOrCreateInstance<{_serviceClassType.FSharpName()}>({_spField.FSharpUsage})");
+
+        var call = $"(inner :> {_interfaceMethod.DeclaringType!.FSharpName()}).{_interfaceMethod.Name}({args})";
+
+        if (method.AsyncMode == AsyncMode.AsyncTask && _interfaceMethod.ReturnType == typeof(Task))
+        {
+            writer.Write($"do! {call}");
+            Next?.GenerateFSharpCode(method, writer);
+            return;
+        }
+
+        CodeFirstFSharp.WriteForward(method, writer, call, Next);
     }
 }

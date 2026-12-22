@@ -40,6 +40,10 @@ internal class RedisTenantSource
 
     public string Expression =>
         _tenantId?.Usage ?? (_context == null ? "null" : $"{_context.Usage}.{nameof(IMessageBus.TenantId)}");
+
+    /// <summary>GH-6893. <see cref="Expression" /> as F#</summary>
+    public string FSharpExpression =>
+        _tenantId?.FSharpUsage ?? (_context == null ? "null" : $"{_context.FSharpUsage}.{nameof(IMessageBus.TenantId)}");
 }
 
 /// <summary>
@@ -56,6 +60,12 @@ internal abstract class RedisFrame : AsyncFrame
     protected string Tenant => _tenant.Expression;
 
     protected static string Applier => typeof(RedisStorageActionApplier).FullNameInCode();
+
+    // GH-6893: the same as F#
+    protected string FSharpSession => _session!.FSharpUsage;
+    protected string FSharpCancellation => _cancellation!.FSharpUsage;
+    protected string FSharpTenant => _tenant.FSharpExpression;
+    protected static string FSharpApplier => typeof(RedisStorageActionApplier).FSharpName();
 
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
@@ -94,6 +104,16 @@ internal class LoadRedisDocumentFrame : RedisFrame
             $"var {Document.Usage} = await {Applier}.{nameof(RedisStorageActionApplier.LoadAsync)}<{Document.VariableType.FullNameInCode()}>({Session}, {_id.Usage}, {Tenant}, {Cancellation}).ConfigureAwait(false);");
 
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6893</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment($"Load the {Document.VariableType.NameInCode()} from Redis, or null if it is not there");
+        writer.Write(
+            $"let! {Document.Usage} = {FSharpApplier}.{nameof(RedisStorageActionApplier.LoadAsync)}<{Document.VariableType.FSharpName()}>({FSharpSession}, {_id.FSharpUsage}, {FSharpTenant}, {FSharpCancellation})");
+
+        Next?.GenerateFSharpCode(method, writer);
     }
 }
 
@@ -135,6 +155,21 @@ internal class LoadRedisSagaFrame : RedisFrame
 
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>GH-6893</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        var state = $"{Saga.Usage}_State";
+
+        writer.WriteLine("");
+        writer.WriteComment("Load the saga from Redis with the revision to compare the eventual write against");
+        writer.Write(
+            $"let! {state} = {FSharpApplier}.{nameof(RedisStorageActionApplier.LoadSagaAsync)}<{Saga.VariableType.FSharpName()}>({FSharpSession}, {_sagaId.FSharpUsage}, {FSharpTenant}, {FSharpCancellation})");
+        writer.Write($"let {Saga.Usage} : {Saga.VariableType.FSharpName()} = {state}.Saga");
+        writer.Write($"let {VersionVariableName(Saga)} : string = {state}.Version");
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }
 
 /// <summary>
@@ -157,6 +192,15 @@ internal class RedisSagaInsertFrame : RedisFrame
 
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>GH-6893</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.Write(
+            $"do! {FSharpApplier}.{nameof(RedisStorageActionApplier.InsertSagaAsync)}<{_saga.VariableType.FSharpName()}>({FSharpSession}, {_saga.FSharpUsage}, {FSharpTenant}, {FSharpCancellation})");
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }
 
 /// <summary>
@@ -178,6 +222,15 @@ internal class RedisSagaUpdateFrame : RedisFrame
             $"await {Applier}.{nameof(RedisStorageActionApplier.UpdateSagaAsync)}<{_saga.VariableType.FullNameInCode()}>({Session}, {_saga.Usage}, {LoadRedisSagaFrame.VersionVariableName(_saga)}, {Tenant}, {Cancellation}).ConfigureAwait(false);");
 
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6893</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.Write(
+            $"do! {FSharpApplier}.{nameof(RedisStorageActionApplier.UpdateSagaAsync)}<{_saga.VariableType.FSharpName()}>({FSharpSession}, {_saga.FSharpUsage}, {LoadRedisSagaFrame.VersionVariableName(_saga)}, {FSharpTenant}, {FSharpCancellation})");
+
+        Next?.GenerateFSharpCode(method, writer);
     }
 }
 
@@ -203,6 +256,15 @@ internal class RedisSagaDeleteFrame : RedisFrame
             $"await {Applier}.{nameof(RedisStorageActionApplier.DeleteSagaAsync)}<{_saga.VariableType.FullNameInCode()}>({Session}, {_sagaId.Usage}, {LoadRedisSagaFrame.VersionVariableName(_saga)}, {Tenant}, {Cancellation}).ConfigureAwait(false);");
 
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6893</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.Write(
+            $"do! {FSharpApplier}.{nameof(RedisStorageActionApplier.DeleteSagaAsync)}<{_saga.VariableType.FSharpName()}>({FSharpSession}, {_sagaId.FSharpUsage}, {LoadRedisSagaFrame.VersionVariableName(_saga)}, {FSharpTenant}, {FSharpCancellation})");
+
+        Next?.GenerateFSharpCode(method, writer);
     }
 }
 
@@ -231,5 +293,14 @@ internal class RedisWriteFrame : RedisFrame
             $"await {Applier}.{_methodName}<{_documentType.FullNameInCode()}>({Session}, {_value.Usage}, {Tenant}, {Cancellation}).ConfigureAwait(false);");
 
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6893</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.Write(
+            $"do! {FSharpApplier}.{_methodName}<{_documentType.FSharpName()}>({FSharpSession}, {_value.FSharpUsage}, {FSharpTenant}, {FSharpCancellation})");
+
+        Next?.GenerateFSharpCode(method, writer);
     }
 }

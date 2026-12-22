@@ -12,6 +12,8 @@
         <ProjectReference Include="..\..\Wolverine\Wolverine.csproj" />
     </ItemGroup>
     <ItemGroup>
+        <!-- GHSA-r5w3-c3gf-w53h: the patched YamlDotNet over the transitive one -->
+        <PackageReference Include="YamlDotNet" />
         <PackageReference Include="Bobcat.EventModel" />
         <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
     </ItemGroup>

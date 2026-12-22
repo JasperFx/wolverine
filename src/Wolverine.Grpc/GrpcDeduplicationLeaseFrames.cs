@@ -67,6 +67,20 @@ internal class ClaimGrpcDeduplicationIdWithLeaseFrame : AsyncFrame
         Next?.GenerateCode(method, writer);
     }
 
+    /// <summary>GH-6893</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment("GH-6809: claim the key on a lease, extended to the deduplication window on success");
+        writer.Write($"let mutable {Variable.Usage} = false");
+        writer.Write($"BLOCK:if not (System.String.IsNullOrWhiteSpace({_deduplicationId.FSharpUsage})) then");
+        writer.Write(
+            $"let! {Variable.Usage}_Claimed = {typeof(MessageDeduplicatorExtensions).FSharpName()}.{nameof(MessageDeduplicatorExtensions.TryClaimWithLeaseAsync)}({_deduplicatorUsage}, {_deduplicationId.FSharpUsage}, {DeduplicationWindowRendering.FSharpWindow(_lease)}, {DeduplicationWindowRendering.FSharpWindow(_window)}, {DeduplicationWindowRendering.FSharpMarker(_ancillaryStoreMarker)}, {_cancellationUsage})");
+        writer.Write($"{Variable.Usage} <- not {Variable.Usage}_Claimed");
+        writer.FinishBlock();
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
+
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
         yield return _deduplicationId;
@@ -106,6 +120,17 @@ internal class ExtendGrpcDeduplicationLeaseFrame : SyncFrame
         _then?.GenerateEmbedded(method, writer);
 
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6893</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.Write(
+            $"do! {typeof(MessageDeduplicatorExtensions).FSharpName()}.{nameof(MessageDeduplicatorExtensions.ExtendLeasedClaimAsync)}({_deduplicatorUsage}, {_deduplicationId.FSharpUsage}, {DeduplicationWindowRendering.FSharpWindow(_lease)}, {DeduplicationWindowRendering.FSharpWindow(_window)}, {DeduplicationWindowRendering.FSharpMarker(_ancillaryStoreMarker)})");
+
+        _then?.GenerateFSharpEmbedded(method, writer);
+
+        Next?.GenerateFSharpCode(method, writer);
     }
 
     // The id is already a dependency of the release frame this is embedded in

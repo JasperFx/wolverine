@@ -8,6 +8,7 @@ namespace Wolverine.EfCore.FSharpTests;
 ///     the sample's EF Core handler chain, then shells <c>dotnet build</c> on the checked-in F# fixture
 ///     and asserts a clean build. Mirrors the Core/Http surface gates.
 /// </summary>
+[Collection("EfCoreFSharp")]
 public class EfCoreFSharpCompileGate
 {
     private readonly ITestOutputHelper _output;
@@ -23,6 +24,11 @@ public class EfCoreFSharpCompileGate
         var code = EfCoreFSharpCodegenSample.GenerateCode();
         var generatedFile = EfCoreFSharpCodegenSample.DefaultGeneratedFilePath();
         File.WriteAllText(generatedFile, code);
+
+        // GH-6753: the tenanted transaction frames, rendered from a second host into their own file
+        var tenanted = EfCoreFSharpCodegenSample.GenerateTenantedCode();
+        File.WriteAllText(EfCoreFSharpCodegenSample.TenantedGeneratedFilePath(), tenanted);
+        _output.WriteLine(tenanted);
 
         File.Exists(generatedFile).ShouldBeTrue();
         _output.WriteLine(code);

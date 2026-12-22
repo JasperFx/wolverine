@@ -90,4 +90,48 @@ internal sealed class DetectGrpcTenantIdFrame : AsyncFrame
 
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>
+    ///     GH-6893. A code-first gRPC service written in F#: the detection is awaited in the method's task { }, and the
+    ///     detected tenant is set on the wrapper's bus with an F# property assignment
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.BlankLine();
+        writer.WriteComment("Tenant Id detection");
+        if (_detection.ZeroConfigDefaultApplied)
+        {
+            writer.WriteComment(
+                "(zero-config default: no explicit TenantId configuration, detecting the 'tenant-id' metadata header stamped by the Wolverine gRPC client interceptor)");
+        }
+
+        for (var i = 0; i < _detection.Strategies.Count; i++)
+        {
+            writer.WriteComment($"{i + 1}. {_detection.Strategies[i]}");
+        }
+
+        writer.Write(
+            $"let! {TenantId.Usage} = {_optionsField.FSharpUsage}.{nameof(WolverineGrpcOptions.TryDetectTenantIdAsync)}({_serverCallContextExpression})");
+
+        if (_detection.AssertTenantExists)
+        {
+            writer.Write(
+                $"{typeof(GrpcTenantDetection).FSharpName()}.{nameof(GrpcTenantDetection.AssertTenantIdExists)}({TenantId.Usage})");
+        }
+
+        if (_busField != null)
+        {
+            writer.Write(
+                $"if not (System.String.{nameof(string.IsNullOrEmpty)}({TenantId.Usage})) then {_busField.FSharpUsage}.{nameof(IMessageBus.TenantId)} <- {TenantId.Usage}");
+        }
+        else if (_serviceProviderField != null)
+        {
+            writer.Write(
+                $"{typeof(GrpcTenantDetection).FSharpName()}.{nameof(GrpcTenantDetection.TryApplyToAmbientContext)}({_serviceProviderField.FSharpUsage}, {TenantId.Usage})");
+        }
+
+        writer.BlankLine();
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }

@@ -54,8 +54,72 @@ public static class MartenAggregateFSharpCodegenSample
         typeof(CloseReturn),
 
         // The undo reply chain every compensating saga gets, which an F# application pre-generates too
-        typeof(Wolverine.Persistence.Sagas.UndoReply<ReturnRequest>)
+        typeof(Wolverine.Persistence.Sagas.UndoReply<ReturnRequest>),
+
+        // GH-6887: an aggregate handler returning its events as an IAsyncEnumerable<obj>
+        typeof(IncrementInSteps),
+
+        // GH-6893: DCB handlers deciding on a boundary model, returning one event, a seq<obj> and an
+        // IAsyncEnumerable<obj>, and taking IEventBoundary<T> itself
+        typeof(OpenGarage),
+        typeof(TakeSpace),
+        typeof(TakeSpaces),
+        typeof(TakeSpacesInTurn),
+
+        // GH-6887: the aggregate handler behind an F# projection that overrides RaiseSideEffects, and the handler for
+        // the message the projection publishes
+        typeof(AddToTally),
+        typeof(TallyReachedTen)
     ];
+
+    /// <summary>
+    ///     GH-6887. The configuration shared by the code generation and by the sample run on that pre-generated F#
+    ///     (<see cref="fsharp_sample_runs_on_pre_generated_code" />), so both build the same chains under the same type
+    ///     names
+    /// </summary>
+    public static void Configure(WolverineOptions opts, string connectionString, string? schemaName = null)
+    {
+        // The projections are registered: a load by natural key asks the store for the aggregate's key types, and the
+        // sample run folds the aggregates with them
+        opts.Services.AddMarten(m =>
+            {
+                m.Connection(connectionString);
+                if (schemaName != null) m.DatabaseSchemaName = schemaName;
+
+                m.Projections.Add(new CounterProjection(), ProjectionLifecycle.Inline);
+                m.Projections.Add(new LedgerProjection(), ProjectionLifecycle.Inline);
+
+                // GH-6842: the F# saga's own Evolve projection replaces Wolverine's snapshot of it
+                m.Projections.Add(new ReturnRequestProjection(), ProjectionLifecycle.Inline);
+
+                // GH-6887: an F# projection overriding RaiseSideEffects
+                m.Projections.Add(new TallyProjection(), ProjectionLifecycle.Inline);
+
+                // GH-6893: the DCB boundary model, its events tagged by garage and folded by an F# projection
+                m.Events.RegisterTagType<GarageId>("garage");
+                m.Events.AddEventType<GarageOpened>();
+                m.Events.AddEventType<SpaceTaken>();
+                m.Projections.Add(new GarageSpacesProjection(), ProjectionLifecycle.Live);
+            })
+            .IntegrateWithWolverine();
+
+        opts.Policies.AutoApplyTransactions();
+
+        opts.Discovery.DisableConventionalDiscovery();
+        opts.Discovery.IncludeType<IncrementHandler>();
+        opts.Discovery.IncludeType<LedgerHandler>();
+        opts.Discovery.IncludeType<ReturnRequest>();
+        opts.Discovery.IncludeType<IncrementInStepsHandler>();
+        opts.Discovery.IncludeType<AddToTallyHandler>();
+        opts.Discovery.IncludeType<TallyReachedTenHandler>();
+        opts.Discovery.IncludeType<OpenGarageHandler>();
+        opts.Discovery.IncludeType<TakeSpaceHandler>();
+        opts.Discovery.IncludeType<TakeSpacesHandler>();
+        opts.Discovery.IncludeType<TakeSpacesInTurnHandler>();
+
+        // GH-5401: read-your-writes on the aggregate handler
+        opts.Policies.Add(new WaitForTheCounterProjection());
+    }
 
     public static string GenerateCode()
     {
@@ -63,33 +127,7 @@ public static class MartenAggregateFSharpCodegenSample
         try
         {
             using var host = Host.CreateDefaultBuilder()
-                .UseWolverine(opts =>
-                {
-                    // No projection registration needed: codegen only emits the FetchForWriting<Counter>
-                    // call; the F# projection's convention Apply/Create can't be source-gen-dispatched
-                    // (the JasperFx.Events generator is C#-only) and isn't required to render the chain.
-                    // The Ledger projection is registered, because a load by natural key asks the store for the
-                    // aggregate's key types
-                    opts.Services.AddMarten(m =>
-                        {
-                            m.Connection(ConnectionString);
-                            m.Projections.Add(new LedgerProjection(), ProjectionLifecycle.Inline);
-
-                            // GH-6842: the F# saga's own Evolve projection replaces Wolverine's snapshot of it
-                            m.Projections.Add(new ReturnRequestProjection(), ProjectionLifecycle.Inline);
-                        })
-                        .IntegrateWithWolverine();
-
-                    opts.Policies.AutoApplyTransactions();
-
-                    opts.Discovery.DisableConventionalDiscovery();
-                    opts.Discovery.IncludeType<IncrementHandler>();
-                    opts.Discovery.IncludeType<LedgerHandler>();
-                    opts.Discovery.IncludeType<ReturnRequest>();
-
-                    // GH-5401: read-your-writes on the aggregate handler
-                    opts.Policies.Add(new WaitForTheCounterProjection());
-                })
+                .UseWolverine(opts => Configure(opts, ConnectionString))
                 .Build();
 
             // Force HandlerGraph.Compile() without starting the host (no Roslyn, no DB connection).

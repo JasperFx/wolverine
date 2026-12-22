@@ -325,8 +325,14 @@ public partial class GrpcServiceChain : Chain<GrpcServiceChain, ModifyGrpcServic
 
                 generatedMethod.AsyncMode = AsyncMode.AsyncTask;
 
+                // GH-6895: unary and client-streaming methods return Task<TResponse>, which the F# release frame keeps
+                // in a local outside its try
+                var responseType = rpc.Method.ReturnType.IsGenericType
+                    ? rpc.Method.ReturnType.GetGenericArguments()[0]
+                    : null;
+
                 foreach (var frame in GrpcDeduplication.BuildFrames(this, deduplication, contextName,
-                             deduplicatorField!, deduplicationOutcomesField!))
+                             deduplicatorField!, deduplicationOutcomesField!, responseType))
                 {
                     generatedMethod.Frames.Add(frame);
                 }
@@ -648,6 +654,24 @@ internal sealed class ForwardUnaryToMessageBusFrame : SyncFrame
         }
     }
 
+    /// <summary>GH-6895. The RPC's arguments, so F# names them in the override's signature rather than discarding them</summary>
+    public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
+        => ProtoFirstFSharp.FindArguments(chain, _rpc);
+
+    /// <summary>
+    ///     GH-6895. The F# form of <see cref="GenerateCode" />: the bus call is the override's value, or inside
+    ///     <c>task { }</c> it is bound with <c>let!</c> and returned after the frames that follow it
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        var parameters = _rpc.GetParameters();
+        var responseType = _rpc.ReturnType.GetGenericArguments()[0];
+        var busInvoke =
+            $"{_busField.FSharpUsage}.{nameof(IMessageBus.InvokeAsync)}<{responseType.FSharpName()}>({ParameterName(parameters, 0)}, {ProtoFirstFSharp.Cancellation(parameters, 1)})";
+
+        CodeFirstFSharp.WriteForward(method, writer, busInvoke, Next);
+    }
+
     // Grpc.Tools always emits parameter names, but reflection over optimized assemblies can return null.
     // A stable fallback keeps the generated source compilable even in those odd cases.
     internal static string ParameterName(ParameterInfo[] parameters, int index)
@@ -687,6 +711,28 @@ internal sealed class ForwardServerStreamToMessageBusFrame : AsyncFrame
         writer.FinishBlock();
 
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6895</summary>
+    public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
+        => ProtoFirstFSharp.FindArguments(chain, _rpc);
+
+    /// <summary>
+    ///     GH-6895. F#'s <c>task { }</c> has no loop over an <see cref="IAsyncEnumerable{T}"/>, so the stream is written
+    ///     through <see cref="WolverineGrpcStreamAdapters.WriteAllAsync{T}"/>
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        var parameters = _rpc.GetParameters();
+        var responseType = parameters[1].ParameterType.GetGenericArguments()[0];
+        var cancellation = ProtoFirstFSharp.Cancellation(parameters, 2);
+        var requestName = ForwardUnaryToMessageBusFrame.ParameterName(parameters, 0);
+        var streamWriterName = ForwardUnaryToMessageBusFrame.ParameterName(parameters, 1);
+
+        writer.Write(
+            $"do! {typeof(WolverineGrpcStreamAdapters).FSharpName()}.{nameof(WolverineGrpcStreamAdapters.WriteAllAsync)}({_busField.FSharpUsage}.{nameof(IMessageBus.StreamAsync)}<{responseType.FSharpName()}>({requestName}, {cancellation}), {streamWriterName}, {cancellation})");
+
+        Next?.GenerateFSharpCode(method, writer);
     }
 }
 
@@ -744,6 +790,38 @@ internal sealed class ForwardBidiStreamToMessageBusFrame : AsyncFrame
 
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>GH-6895</summary>
+    public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
+        => ProtoFirstFSharp.FindArguments(chain, _rpc);
+
+    /// <summary>
+    ///     GH-6895. The F# form of <see cref="GenerateCode" />. A <c>while</c> condition in F#'s <c>task { }</c> cannot
+    ///     await, so the loop runs on a mutable flag that the awaited <c>MoveNext</c> clears, and each request's
+    ///     responses are written through <see cref="WolverineGrpcStreamAdapters.WriteAllAsync{T}"/>
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        var parameters = _rpc.GetParameters();
+        var readerName = ForwardUnaryToMessageBusFrame.ParameterName(parameters, 0);
+        var writerName = ForwardUnaryToMessageBusFrame.ParameterName(parameters, 1);
+        var responseType = parameters[1].ParameterType.GetGenericArguments()[0];
+        var cancellation = ProtoFirstFSharp.Cancellation(parameters, 2);
+
+        writer.Write("let mutable readingRequests = true");
+        writer.Write("BLOCK:while readingRequests do");
+        writer.Write($"let! hasRequest = {readerName}.{nameof(IAsyncStreamReader<object>.MoveNext)}({cancellation})");
+        writer.Write("BLOCK:if hasRequest then");
+        writer.Write(
+            $"do! {typeof(WolverineGrpcStreamAdapters).FSharpName()}.{nameof(WolverineGrpcStreamAdapters.WriteAllAsync)}({_busField.FSharpUsage}.{nameof(IMessageBus.StreamAsync)}<{responseType.FSharpName()}>({readerName}.{nameof(IAsyncStreamReader<object>.Current)}, {cancellation}), {writerName}, {cancellation})");
+        writer.FinishBlock();
+        writer.Write("BLOCK:else");
+        writer.Write("readingRequests <- false");
+        writer.FinishBlock();
+        writer.FinishBlock();
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }
 
 /// <summary>
@@ -800,6 +878,52 @@ internal sealed class ForwardClientStreamToMessageBusFrame : AsyncFrame
             writer.Write("return result;");
         }
     }
+
+    /// <summary>GH-6895</summary>
+    public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
+        => ProtoFirstFSharp.FindArguments(chain, _rpc);
+
+    /// <summary>GH-6895. The F# form of <see cref="GenerateCode" /></summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        var parameters = _rpc.GetParameters();
+        var readerName = ForwardUnaryToMessageBusFrame.ParameterName(parameters, 0);
+        var requestType = parameters[0].ParameterType.GetGenericArguments()[0];
+        var responseType = _rpc.ReturnType.GetGenericArguments()[0];
+        var cancellation = ProtoFirstFSharp.Cancellation(parameters, 1);
+
+        var busInvoke =
+            $"{_busField.FSharpUsage}.{nameof(IMessageBus.StreamAsync)}<{requestType.FSharpName()}, {responseType.FSharpName()}>" +
+            $"({typeof(WolverineGrpcStreamAdapters).FSharpName()}.{nameof(WolverineGrpcStreamAdapters.ReadAllAsync)}({readerName}, {cancellation}), {cancellation})";
+
+        CodeFirstFSharp.WriteForward(method, writer, busInvoke, Next);
+    }
+}
+
+/// <summary>
+///     GH-6895. What the F# forms of the proto-first forwarding frames share
+/// </summary>
+internal static class ProtoFirstFSharp
+{
+    /// <summary>
+    ///     The arguments of the overridden RPC method. A frame that names them returns them from
+    ///     <see cref="Frame.FindVariables"/>, or F# discards them in the override's signature (<c>_request</c>)
+    /// </summary>
+    public static IEnumerable<Variable> FindArguments(IMethodVariables chain, MethodInfo rpc)
+    {
+        foreach (var parameter in rpc.GetParameters())
+        {
+            if (parameter.Name != null &&
+                chain.TryFindVariableByName(parameter.ParameterType, parameter.Name, out var argument))
+            {
+                yield return argument;
+            }
+        }
+    }
+
+    /// <summary>The call's cancellation token, read off the RPC's <see cref="ServerCallContext"/> argument</summary>
+    public static string Cancellation(ParameterInfo[] parameters, int contextIndex)
+        => $"{ForwardUnaryToMessageBusFrame.ParameterName(parameters, contextIndex)}.{nameof(ServerCallContext.CancellationToken)}";
 }
 
 /// <summary>
@@ -836,5 +960,14 @@ internal sealed class GrpcValidateShortCircuitFrame : SyncFrame
         writer.BlankLine();
 
         Next?.GenerateCode(method, writer);
+    }
+    /// <summary>GH-6887. The F# form of <see cref="GenerateCode" />: <c>raise</c> leaves the member as C#'s throw does</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.Write(
+            $"if {_statusVariable.FSharpUsage}.{nameof(Nullable<Status>.HasValue)} then raise ({typeof(RpcException).FSharpName()}({_statusVariable.FSharpUsage}.{nameof(Nullable<Status>.Value)}))");
+        writer.BlankLine();
+
+        Next?.GenerateFSharpCode(method, writer);
     }
 }

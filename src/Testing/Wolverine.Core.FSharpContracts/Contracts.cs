@@ -288,3 +288,97 @@ public class GenericCountingSaga<T> : Saga
         }
     }
 }
+
+// -----------------------------------------------------------------------------
+// GH-6753: documented middleware with no F# rendering before 7.4. [AlwaysPublishResponse],
+// [WolverineLogging(MessageStartingLevel = ...)] with an audited member, and a Result type
+// registered with UseResultType<T>() returned from a Before method and from the handler.
+// -----------------------------------------------------------------------------
+
+/// <summary>Answered with a response that is also published.</summary>
+public record AskForAnswer(string Question);
+
+/// <summary>The response to <see cref="AskForAnswer" />.</summary>
+public record Answer(string Text);
+
+public class AskForAnswerHandler
+{
+    [AlwaysPublishResponse]
+    public Answer Handle(AskForAnswer command) => new(command.Question);
+}
+
+/// <summary>Logged as it starts, with its audited member.</summary>
+public record VerboseCommand([property: Audit] string Name);
+
+public class VerboseCommandHandler
+{
+    [WolverineLogging(MessageStartingLevel = Microsoft.Extensions.Logging.LogLevel.Information)]
+    public void Handle(VerboseCommand command)
+    {
+    }
+}
+
+/// <summary>A Result type registered with UseResultType</summary>
+public record OperationResult(bool Succeeded, object? Value, string[] Errors)
+{
+    public static OperationResult Ok(object? value = null) => new(true, value, []);
+    public static OperationResult Fail(string error) => new(false, null, [error]);
+}
+
+/// <summary>Checked by a Before method returning an <see cref="OperationResult" />.</summary>
+public record CheckedOperation(int Amount);
+
+/// <summary>Cascaded out of a successful <see cref="OperationResult" />.</summary>
+public record OperationDone(int Amount);
+
+public class CheckedOperationHandler
+{
+    public OperationResult Before(CheckedOperation command) =>
+        command.Amount > 0 ? OperationResult.Ok() : OperationResult.Fail("Amount must be positive");
+
+    public OperationResult Handle(CheckedOperation command) => OperationResult.Ok(new OperationDone(command.Amount));
+}
+
+// -----------------------------------------------------------------------------
+// GH-6753: sagas on the lightweight saga tables of a relational message store, rendered
+// by Wolverine.Core.FSharpTests from a host persisting messages with SQLite.
+// -----------------------------------------------------------------------------
+
+/// <summary>Starts a <see cref="LightweightOrderSaga" />.</summary>
+public record StartLightweightOrder(Guid Id);
+
+/// <summary>Continues a <see cref="LightweightOrderSaga" />.</summary>
+public record PackLightweightOrder(Guid LightweightOrderSagaId);
+
+/// <summary>Finishes a <see cref="LightweightOrderSaga" />.</summary>
+public record ShipLightweightOrder(Guid LightweightOrderSagaId);
+
+/// <summary>A saga kept in the lightweight saga tables: inserted, updated and deleted.</summary>
+public class LightweightOrderSaga : Saga
+{
+    public Guid Id { get; set; }
+    public bool Packed { get; set; }
+
+    public static LightweightOrderSaga Start(StartLightweightOrder command) => new() { Id = command.Id };
+
+    public void Handle(PackLightweightOrder command) => Packed = true;
+
+    public void Handle(ShipLightweightOrder command) => MarkCompleted();
+}
+
+/// <summary>Starts a <see cref="LightweightResequencer" />.</summary>
+public record StartLightweightResequencer(Guid Id);
+
+/// <summary>Handled in order by a <see cref="LightweightResequencer" />.</summary>
+public record LightweightStep(Guid LightweightResequencerId, int? Order) : SequencedMessage;
+
+/// <summary>A resequencer saga, whose handlers are guarded by ShouldProceed.</summary>
+public class LightweightResequencer : ResequencerSaga<LightweightStep>
+{
+    public Guid Id { get; set; }
+    public int Steps { get; set; }
+
+    public static LightweightResequencer Start(StartLightweightResequencer command) => new() { Id = command.Id };
+
+    public void Handle(LightweightStep step) => Steps++;
+}

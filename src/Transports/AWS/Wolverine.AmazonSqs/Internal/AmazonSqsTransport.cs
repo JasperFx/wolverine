@@ -49,6 +49,9 @@ public class AmazonSqsTransport : BrokerTransport<AmazonSqsQueue>, IAsyncDisposa
     internal AmazonSqsQueue? ControlQueue { get; set; }
     private Task? _keepAliveTask;
 
+    // GH-6884. The response queue's node identity from the first pass, as AzureServiceBusTransport keeps its own (#5202)
+    private string? _responseNode;
+
     public AmazonSqsTransport(string protocol) : base(protocol, "Amazon SQS", ["aws", "sqs"])
     {
         Queues = new LightweightCache<string, AmazonSqsQueue>(name => new AmazonSqsQueue(name, this));
@@ -349,22 +352,34 @@ public class AmazonSqsTransport : BrokerTransport<AmazonSqsQueue>, IAsyncDisposa
         // one broker) would share one response queue and cross-deliver each other's replies. Use the
         // always-unique UniqueNodeId in Solo; Balanced gets a unique AssignedNodeNumber via election.
         // See #3189.
-        var responseNode = SystemReplyEndpoint.NodeIdentity(runtime);
+        // GH-6884. Resource setup run before the host starts makes a first pass here, and AssignedNodeNumber can
+        // change before the second pass at start up. The identity from the first pass is kept, so the runtime
+        // listens to the response queue that setup provisioned instead of building a second one
+        _responseNode ??= SystemReplyEndpoint.NodeIdentity(runtime);
         var responseName = SanitizeSqsName(
-            PrefixSystemQueueName($"wolverine.response.{runtime.Options.ServiceName}.{responseNode}"))
+            PrefixSystemQueueName($"wolverine.response.{runtime.Options.ServiceName}.{_responseNode}"))
             .ToLowerInvariant();
 
+        // GH-6883. This runs once per pass, and there are two when resource setup runs before the host starts.
+        // Endpoint.Compile() applies the endpoint policies only once, so the defaults are given only to a queue
+        // this method creates: assigning them again on the second pass undid a policy on the response queue
+        var isNew = !Queues.Contains(responseName);
         var queue = Queues[responseName];
-        queue.Mode = EndpointMode.BufferedInMemory;
+        if (isNew)
+        {
+            queue.Mode = EndpointMode.BufferedInMemory;
+            queue.DeadLetterQueueName = null;
+            queue.Configuration.Attributes ??= new Dictionary<string, string>();
+            queue.Configuration.Attributes["MessageRetentionPeriod"] = "300";
+        }
+
         queue.IsListener = true;
         queue.EndpointName = ResponseEndpointName;
         queue.IsUsedForReplies = true;
         queue.Role = EndpointRole.System;
-        queue.DeadLetterQueueName = null;
-        queue.Configuration.Attributes ??= new Dictionary<string, string>();
-        queue.Configuration.Attributes["MessageRetentionPeriod"] = "300";
 
-        SystemQueues.Add(queue);
+        // A second pass added the same queue again, and the keep-alive loop tagged it twice per tick
+        if (!SystemQueues.Contains(queue)) SystemQueues.Add(queue);
     }
 
     public override async ValueTask ConnectAsync(IWolverineRuntime runtime)

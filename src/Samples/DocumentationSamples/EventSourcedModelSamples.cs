@@ -93,6 +93,10 @@ public class SeatAvailability
 {
     public Guid Id { get; set; }
     public int SeatsLeft { get; set; }
+
+    // JasperFx 3.36 writes the evolver a [DcbModel] model is folded with, and refuses (JFXEVT007) a model with
+    // nothing to fold its events
+    public void Apply(SeatReserved e) => SeatsLeft--;
 }
 
 #region sample_using_dcb_model_attribute

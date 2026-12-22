@@ -28,6 +28,14 @@
     <ItemGroup>
         <ProjectReference Include="..\..\Samples\WolverineFSharpSample\WolverineFSharpSample.fsproj" />
         <ProjectReference Include="..\..\Persistence\Wolverine.EntityFrameworkCore\Wolverine.EntityFrameworkCore.csproj" />
+        <!-- GH-6893: the sample runs on the fixture's committed, pre-generated F# under TypeLoadMode.Static -->
+        <ProjectReference Include="..\Wolverine.EfCore.FSharpFixture\Wolverine.EfCore.FSharpFixture.fsproj" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <Compile Include="..\..\Servers.cs">
+            <Link>Servers.cs</Link>
+        </Compile>
     </ItemGroup>
 
 </Project>

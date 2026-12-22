@@ -21,6 +21,36 @@ public interface IChainPolicy : IWolverinePolicy
     void Apply(IReadOnlyList<IChain> chains, GenerationRules rules, IServiceContainer container);
 }
 
+/// <summary>
+///     GH-6886. A policy that has to see the middleware every other registered policy adds, whatever order they were
+///     registered in, so it runs after them. It still runs before the policies that read
+///     <see cref="IChain.IsTransactional" /> last of all, such as eager idempotency for non-transactional chains.
+/// </summary>
+internal interface IRunsAfterOtherPolicies;
+
+/// <summary>
+///     GH-6886. Kept among a chain's <see cref="IChain.Tags" /> by something that has to see the chain's frames once every
+///     policy, attribute and implied middleware method has added its own, just before the code is generated.
+/// </summary>
+internal interface IFinalizesChain
+{
+    void FinalizeChain(IChain chain);
+}
+
+internal static class ChainFinalizerExtensions
+{
+    /// <summary>
+    ///     GH-6886. Runs the <see cref="IFinalizesChain" /> kept in the chain's tags
+    /// </summary>
+    public static void ApplyFinalizers(this IChain chain)
+    {
+        foreach (var finalizer in chain.Tags.Values.OfType<IFinalizesChain>().ToArray())
+        {
+            finalizer.FinalizeChain(chain);
+        }
+    }
+}
+
 internal class HandlerChainPolicy : IHandlerPolicy
 {
     private readonly IChainPolicy _inner;

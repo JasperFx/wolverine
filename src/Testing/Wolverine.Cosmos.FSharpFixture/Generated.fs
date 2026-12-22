@@ -107,6 +107,35 @@ type AddToTallyHandler1951210819(container: Microsoft.Azure.Cosmos.Container, ti
         }
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type BrowseThingsHandler59242406(container: Microsoft.Azure.Cosmos.Container) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _container = container
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, _cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            // The actual message body
+            let browseThings = context.Envelope.Message :?> WolverineCosmosFSharpSample.BrowseThings
+
+
+            // Enlist in CosmosDB outbox transaction
+            context.EnlistInOutbox(Wolverine.CosmosDb.Internals.CosmosDbEnvelopeTransaction(_container, context))
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineCosmosFSharpSample.BrowseThingsHandler") |> ignore
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineCosmosFSharpSample.BrowseThingsHandler") |> ignore
+            // The raw CosmosDb IQueryable for Thing
+            // NOTE: this container is shared across every document type; filter accordingly
+            let things : System.Linq.IQueryable<WolverineCosmosFSharpSample.Thing> = _container.GetItemLinqQueryable<WolverineCosmosFSharpSample.Thing>() :> System.Linq.IQueryable<WolverineCosmosFSharpSample.Thing>
+            
+            // The actual message execution
+            WolverineCosmosFSharpSample.BrowseThingsHandler.Handle(browseThings, things)
+
+            
+            // Flush outgoing messages after the Cosmos DB writes
+            do! Wolverine.CosmosDb.Internals.CosmosDbOutboxFlushing.FlushOutgoingMessagesAsync(context)
+
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
 type ContinueThingHandler603355368(container: Microsoft.Azure.Cosmos.Container, timeProvider: System.TimeProvider) =
     inherit Wolverine.Runtime.Handlers.MessageHandler()
     let _container = container

@@ -348,7 +348,7 @@ internal class ReadHttpFrame : SyncFrame, IReadHttpFrame
 
     private void writeStringValue(ISourceWriter writer, GeneratedMethod method)
     {
-        var assignTo = Mode == AssignMode.WriteToVariable ? $"var {Variable.Usage}" : _property;
+        var assignTo = Mode == AssignMode.WriteToVariable ? $"{stringDeclaration()} {Variable.Usage}" : _property;
 
         if (DefaultValueCode != null)
         {
@@ -373,6 +373,17 @@ internal class ReadHttpFrame : SyncFrame, IReadHttpFrame
                 writer.FinishBlock();
             }
         }
+    }
+
+    /// <summary>
+    ///     GH-6896. A query string or form value is a <c>StringValues</c>, so <c>var</c> would declare the local as one
+    ///     while <see cref="Variable" /> claims a string, and any later frame that uses a string member on it
+    ///     (<c>.Length</c>, <c>.Trim()</c>) would not compile. Declaring it <c>string?</c> converts once, at the
+    ///     declaration, exactly as passing it to the handler did. Header and route values are strings already.
+    /// </summary>
+    private string stringDeclaration()
+    {
+        return _source is BindingSource.QueryString or BindingSource.Form ? "string?" : "var";
     }
 
     private void writeParsedValue(ISourceWriter writer, GeneratedMethod method)

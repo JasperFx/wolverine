@@ -62,6 +62,16 @@ public static class StatusCodeEndpoints
     public static int Post(CheckedNumber command) => command.Number > 0 ? 201 : 400;
 }
 
+// GH-6753: [ResponseCache] writes the cache-control and vary headers
+public static class ResponseCacheEndpoints
+{
+    [WolverineGet("/fsharp/cache/one"), ResponseCache(Duration = 3, VaryByHeader = "accept-encoding", NoStore = false)]
+    public static string GetOne() => "one";
+
+    [WolverineGet("/fsharp/cache/two"), ResponseCache(Duration = 10, NoStore = true)]
+    public static string GetTwo() => "two";
+}
+
 // A message handler whose Validate returns ProblemDetails, in an application that uses Wolverine.Http
 public record CheckedMessage(int Number);
 

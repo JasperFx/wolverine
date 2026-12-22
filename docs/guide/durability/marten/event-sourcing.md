@@ -1930,15 +1930,40 @@ public partial class SubscriptionState
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/Dcb/University/SubscriptionState.cs#L1-L61' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_wolverine_dcb_subscription_state' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-### Identity-less Boundary Aggregates with `[BoundaryAggregate]`
+### Identity-less Boundary Models <Badge type="tip" text="7.4" />
 
-A boundary aggregate is built from `Apply` / `Create` methods, and the source generator emits the evolver that `FetchForWritingByTags<T>()` (and `AggregateByTagsAsync<T>()`) resolve at runtime. The generator normally discovers the aggregate's identity (`TId`) from an `Id` property or an `[AggregateIdentity]` member. A *true* boundary aggregate, though, has **no single-stream identity** -- it spans multiple streams by tag -- so the generator cannot infer a `TId`, emits nothing, and the DCB fetch throws:
+A boundary model is built from `Apply` / `Create` methods, and the JasperFx.Events source generator emits the evolver that `FetchForWritingByTags<T>()` (and `AggregateByTagsAsync<T>()`) resolve at runtime. A *true* boundary model has **no single-stream identity** -- it spans multiple streams by tag -- so it has no `Id` property and no `[AggregateIdentity]` member for the generator to key the evolver on.
 
+From Wolverine 7.4 (on JasperFx 3.36, [jasperfx#1454](https://github.com/JasperFx/jasperfx/issues/1454)), using the type as a `[DcbModel]`, `[BoundaryModel]` or `[ReadDcbModel]` parameter is enough. The source generator sees that use and treats the type as a boundary model, with no attribute on it:
+
+```cs
+// No [BoundaryAggregate] and no Id: the [DcbModel] use below makes it a boundary model
+public class ParkingLotSpaces
+{
+    public int Spaces { get; private set; }
+    public int Taken { get; private set; }
+
+    public void Apply(ParkingLotOpened e) => Spaces = e.Spaces;
+    public void Apply(ParkingSpaceTaken e) => Taken++;
+}
+
+public static class TakeParkingSpaceHandler
+{
+    public static EventTagQuery Load(TakeParkingSpace command)
+        => EventTagQuery.For(command.Lot).AndEventsOfType<ParkingLotOpened, ParkingSpaceTaken>();
+
+    public static ParkingSpaceTaken Handle(TakeParkingSpace command, [DcbModel] ParkingLotSpaces? lot)
+    {
+        if (lot is null || lot.Taken >= lot.Spaces) throw new InvalidOperationException("The parking lot is full");
+        return new ParkingSpaceTaken(command.Lot, command.Driver);
+    }
+}
 ```
-JasperFx.Events.Projections.InvalidProjectionException : No source-generated dispatcher found for ...
-```
 
-Mark such an identity-less aggregate with `[BoundaryAggregate]` (from `JasperFx.Events.Aggregation`) to opt it into evolver generation:
+`[BoundaryAggregate]` (from `JasperFx.Events.Aggregation`) is still the explicit form, and you still need it when the source generator can't see the use:
+
+- **The model lives in another assembly than the handler.** The generator writes the evolver into the model's own assembly, which is where the runtime looks for it (`typeof(T).Assembly`), and it can only infer a boundary model from a use in that same assembly. Put `[BoundaryAggregate]` on the type in its own assembly. The generator warns about such a use with `JFXEVT022`.
+- **The boundary is fetched only by code the compiler can't see,** such as a model type chosen at runtime.
 
 ```cs
 using JasperFx.Events.Aggregation;
@@ -1946,7 +1971,7 @@ using JasperFx.Events.Aggregation;
 [BoundaryAggregate]
 public partial class SubscriptionState
 {
-    // No Id property, no [AggregateIdentity] — spans streams by tag only
+    // No Id property, no [AggregateIdentity] -- spans streams by tag only
     public CourseId? CourseId { get; private set; }
     public StudentId? StudentId { get; private set; }
 
@@ -1956,16 +1981,17 @@ public partial class SubscriptionState
 }
 ```
 
+A model that nothing can fold -- no identity, no `[BoundaryAggregate]` and no evolver from the generator, which in practice means one in another assembly -- used to fail on the first fetch with `InvalidProjectionException : No source-generated dispatcher found`. From 7.4 Wolverine refuses it when it generates the handler's code, with an `InvalidBoundaryModelException` that names the type and says to mark it `[BoundaryAggregate]` in its own assembly.
+
 Requirements:
 
-- The aggregate must be `partial` and live in an assembly that references the `JasperFx.Events.SourceGenerator` analyzer. See [Making sure the generator ran](https://shared-libs.jasperfx.net/codegen/diagnostics#making-sure-the-generator-ran-at-all) for the `JFXEVT900` build error that catches a missing generator at build time instead of at runtime.
-- The `[BoundaryAggregate]` attribute must sit on the type **in its own defining assembly** -- that is the compilation the generator emits into and the assembly the runtime scans (`typeof(T).Assembly`) when resolving the evolver.
+- The model's assembly must reference the `JasperFx.Events.SourceGenerator` analyzer. See [Making sure the generator ran](https://shared-libs.jasperfx.net/codegen/diagnostics#making-sure-the-generator-ran-at-all) for the `JFXEVT900` build error that catches a missing generator at build time instead of at runtime.
 
 ::: tip
-This is only needed for the **identity-less** case. An aggregate that carries an `Id` (or an `[AggregateIdentity]` member) -- like the `SubscriptionState` shown above, which keeps an `Id` and is registered as a live single-stream projection -- already gets an evolver and needs no marker.
+An aggregate that carries an `Id` (or an `[AggregateIdentity]` member) -- like the `SubscriptionState` shown above, which keeps an `Id` and is registered as a live single-stream projection -- already gets an evolver and needs no marker either.
 :::
 
-The `[BoundaryAggregate]` marker comes from JasperFx.Events / JasperFx.Events.SourceGenerator 2.0 and later ([jasperfx#324](https://github.com/JasperFx/jasperfx/issues/324)). See the [Marten DCB documentation](https://martendb.io/events/dcb) for the canonical attribute reference; the note here covers the Wolverine handler-side workflow.
+See the [Marten DCB documentation](https://martendb.io/events/dcb) for the canonical reference; the note here covers the Wolverine handler-side workflow.
 
 ### Using the `[DcbModel]` Attribute
 

@@ -14,6 +14,7 @@ namespace Wolverine.Core.FSharpTests;
 ///     saga-missing branch. The chain's postprocessors are written after that branch, where the shadowed binding
 ///     is null again, so the F# generation refuses such a chain instead of handing them null.
 /// </summary>
+[Collection("CoreFSharp")]
 public class saga_read_by_a_postprocessor
 {
     [Fact]

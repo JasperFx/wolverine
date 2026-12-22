@@ -67,4 +67,24 @@ public class LoadSagaOperation : AsyncFrame
 
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>GH-6753. The F# form of <see cref="GenerateCode" /></summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        if (InMemoryActor)
+        {
+            // F# has no `??`: take the in-memory copy, and only go to storage when there is none
+            writer.WriteComment("The actor's copy kept in memory by its slot, or else the one in storage");
+            writer.WriteLine(
+                $"let {Saga.Usage}_inMemory = {typeof(Wolverine.Actors.ActorMemory).FSharpName()}.{nameof(Wolverine.Actors.ActorMemory.TakeInMemory)}<{_sagaType.FSharpName()}>({_context!.FSharpUsage})");
+            writer.WriteLine(
+                $"let! {Saga.Usage} = if isNull (box {Saga.Usage}_inMemory) then {_storage.FSharpUsage}.LoadAsync({_sagaId.FSharpUsage}, {_cancellation.FSharpUsage}) else {typeof(Task).FSharpName()}.FromResult({Saga.Usage}_inMemory)");
+        }
+        else
+        {
+            writer.WriteLine($"let! {Saga.Usage} = {_storage.FSharpUsage}.LoadAsync({_sagaId.FSharpUsage}, {_cancellation.FSharpUsage})");
+        }
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }

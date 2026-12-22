@@ -17,8 +17,13 @@ on:
     paths:
       - 'src/Wolverine/**'
       - 'src/Wolverine.Actors/**'
+      - 'src/Wolverine.Grpc/**'
       - 'src/Http/**'
       - 'src/Persistence/**'
+      - 'src/Transports/Redis/Wolverine.Redis/**'
+      - 'src/EmulatorProbe.cs'
+      - 'src/LocalStack.cs'
+      - 'src/Azurite.cs'
       - '**/*Frame.cs'
       - 'wolverine_fsharp.slnx'
       - 'src/Testing/Wolverine.Core.FSharp*/**'
@@ -34,6 +39,7 @@ on:
       - 'src/Samples/WolverineMartenAggregateFSharpSample/**'
       - 'src/Samples/WolverineCosmosFSharpSample/**'
       - 'src/Extensions/Wolverine.FluentValidation/**'
+      - 'docker-compose.yml'
       - '.github/workflows/fsharp.yml'
   workflow_dispatch:
 
@@ -43,7 +49,8 @@ env:
 jobs:
   fsharp-codegen-compile-gate:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # GH-6895: 25 rather than 20, for pulling the LocalStack and Azurite images as well as PostgreSQL
+    timeout-minutes: 25
 
     steps:
       - name: Checkout
@@ -57,6 +64,14 @@ jobs:
           dotnet-version: |
             10.0.x
             11.0.x
+
+      # GH-6887: the F# Marten samples also run against PostgreSQL on their pre-generated F# (TypeLoadMode.Static).
+      # GH-6895: and the F# Redis, Amazon S3 and Azure Blob Storage handlers against redis-server, LocalStack and
+      # Azurite, the same docker compose services the main CI's Redis, CIAmazonS3 and CIAzureBlobStorage suites use.
+      # Started before the build so they are up by the time those tests run.
+      - name: Start PostgreSQL, Redis, LocalStack and Azurite
+        run: docker compose up -d postgresql redis-server localstack azurite
+
       - name: Build the F# solution
         run: dotnet build wolverine_fsharp.slnx -c "$config" --nologo
 
@@ -69,15 +84,23 @@ jobs:
       # runs the test assemblies in parallel). Each gate shells a nested `dotnet build` of its F# fixture, and
       # both fixtures transitively build Debug Wolverine.dll — concurrent nested builds race on
       # obj/Debug/.../refint/Wolverine.dll (IOException "used by another process"). Serializing avoids it.
+      # GH-6893: also compiles the F# generated for F# handlers on the in-memory store, Redis, Amazon S3 and Azure Blob
+      # Storage, and runs the in-memory ones on that F# under TypeLoadMode.Static. GH-6895: and the Redis, S3 and Blob
+      # Storage ones too, against the containers started above
       - name: Compile-gate + fsharp-coverage (Core surface)
         run: dotnet test --project src/Testing/Wolverine.Core.FSharpTests/Wolverine.Core.FSharpTests.csproj -c "$config"
 
       - name: Compile-gate + fsharp-coverage (Http surface)
         run: dotnet test --project src/Testing/Wolverine.Http.FSharpTests/Wolverine.Http.FSharpTests.csproj -c "$config"
 
+      # GH-6893: also runs the EF Core sample on the fixture's pre-generated F# under TypeLoadMode.Static, against
+      # PostgreSQL (Npgsql for the DbContext, PostgreSQL message persistence behind the EF Core outbox)
       - name: Compile-gate (EF Core surface)
         run: dotnet test --project src/Testing/Wolverine.EfCore.FSharpTests/Wolverine.EfCore.FSharpTests.csproj -c "$config"
 
+      # GH-6887: these two also run each sample on the fixture's pre-generated F# under TypeLoadMode.Static, against
+      # PostgreSQL: a transactional handler, F# compiled queries streamed by HTTP endpoints, an aggregate handler
+      # returning IAsyncEnumerable<obj>, and an F# projection whose RaiseSideEffects publishes through Wolverine
       - name: Compile-gate (Marten document surface)
         run: dotnet test --project src/Testing/Wolverine.Marten.FSharpTests/Wolverine.Marten.FSharpTests.csproj -c "$config"
 
@@ -95,5 +118,9 @@ jobs:
       # `dotnet run -- codegen write --language fsharp` CLI end to end against the F# app, asserting it
       # exits 0 (every chain — including Wolverine's internal HandlerRegistry — emits F#) and that the
       # generated adapter matches the committed, run-verified Generated.fs.
+      # GH-6887: the F# HTTP app also streams IAsyncEnumerable<T> responses, answers IMessageBus.StreamAsync from F#
+      # handlers and hosts a code-first gRPC service written in F#
+      # GH-6893: and binds forms and files, negotiates content, and sources a service from HttpContext.RequestServices
+      # GH-6895: and hosts a proto-first gRPC service (stubs from a C# project) and a hand-written one, both wrapped in F#
       - name: Behavioural run-step + codegen write --language fsharp (TypeLoadMode.Static)
         run: dotnet test --project src/Testing/Wolverine.Behavioural.FSharpTests/Wolverine.Behavioural.FSharpTests.csproj -c "$config"

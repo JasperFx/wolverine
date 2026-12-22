@@ -544,6 +544,14 @@ public sealed class SliceScaffoldOptions
     ///     <see cref="ScaffoldNoticeCodes.DeclareViewProjection" /> notice naming them, since one may be what builds it.
     /// </summary>
     public IReadOnlyList<TypeDescriptor> ProjectionsNamingNoDocument { get; set; } = [];
+
+    /// <summary>
+    ///     GH-6748. The application's assembly, where the scaffolded handlers go. A DCB decider declared in another
+    ///     assembly is marked <c>[BoundaryAggregate]</c> where the scaffold writes its <c>Apply</c> methods, because the
+    ///     source generator infers a boundary model only from a <c>[DcbModel]</c> use in the model's own assembly. Null
+    ///     treats every decider as the application's own.
+    /// </summary>
+    public System.Reflection.Assembly? ApplicationAssembly { get; set; }
 }
 
 /// <summary>
@@ -2900,9 +2908,19 @@ public static class SliceScaffolder
         }
 
         // GH-6370: the DCB guidance registers no live aggregation for a [BoundaryAggregate], which the source
-        // generator writes an evolver for
+        // generator writes an evolver for. GH-6748: nor for one the generator inferred from a [DcbModel] use
         private static bool isBoundaryAggregate(Type type)
-            => type.IsDefined(typeof(JasperFx.Events.Aggregation.BoundaryAggregateAttribute), true);
+            => JasperFx.Events.Aggregation.BoundaryAggregates.IsBoundaryAggregate(type);
+
+        /// <summary>
+        ///     GH-6748. Since JasperFx 3.36 (jasperfx#1454) the source generator writes the evolver of a type used as a
+        ///     <c>[DcbModel]</c> model with no <c>[BoundaryAggregate]</c> on it, but only from a use in the type's own
+        ///     assembly. A decider declared in another assembly than the application's, where the scaffold writes the
+        ///     handler that takes it, still needs the attribute.
+        /// </summary>
+        private bool needsBoundaryAggregateMark(Type decider)
+            => !isBoundaryAggregate(decider) && _options.ApplicationAssembly is { } application &&
+               decider.Assembly != application;
 
         /// <summary>
         ///     GH-6672. Whether an automation that hands its decision to a command of its own reads <paramref name="read" />
@@ -3519,7 +3537,8 @@ public static class SliceScaffolder
 
                     // The decider folds what the slice emits and, GH-6379, what its boundary reads. GH-6714: only the
                     // events the slice's declarations show it reads (boundaryTermOf), not every event carrying the tag.
-                    // GH-6714: it is a [BoundaryAggregate], marked where the scaffold writes its Apply methods
+                    // GH-6748: a boundary model the source generator infers from the [DcbModel] use (GH-6714 marked it
+                    // [BoundaryAggregate]; now only a decider in another assembly is)
                     var deciderState = stateType(model, slice, isView: false);
                     deciderState.Boundary = true;
 
@@ -3578,16 +3597,19 @@ public static class SliceScaffolder
                             "so its Load method is a TODO. A DCB tag is a strong-typed identifier (GH-4883)."));
                     }
 
-                    // GH-6370: a [BoundaryAggregate] is folded by the evolver the source generator writes for it, so
-                    // registering it as a live aggregation is advice the DCB guidance says not to follow. GH-6714: nor is it
-                    // for a decider not marked yet, which the scaffold marks where it writes the Apply methods
-                    var boundaryAggregate = _options.ResolveType(model) is { } deciderType && isBoundaryAggregate(deciderType);
-                    var markDecider = $"{decider} is marked [BoundaryAggregate] (JasperFx.Events.Aggregation) where the scaffold writes its Apply methods " +
+                    // GH-6370: a boundary model is folded by the evolver the source generator writes for it, so
+                    // registering it as a live aggregation is advice the DCB guidance says not to follow. GH-6748: the
+                    // generator writes it from the [DcbModel] use, with no [BoundaryAggregate], unless the decider is
+                    // declared in another assembly, which the scaffold marks where it writes the Apply methods
+                    var deciderNeedsMark = _options.ResolveType(model) is { } deciderType && needsBoundaryAggregateMark(deciderType);
+                    var markDecider = $"{decider} is declared in another assembly than the handler, where the source generator cannot see its [DcbModel] use, " +
+                                      "so it is marked [BoundaryAggregate] (JasperFx.Events.Aggregation) where the scaffold writes its Apply methods " +
                                       "-- mark it yourself if it has them all already -- so the source generator writes the evolver [DcbModel] " +
                                       "fetches it with, and it needs no registration of its own: no live single-stream aggregation.";
-                    var registerDecider = boundaryAggregate
-                        ? $". {decider} is a [BoundaryAggregate], folded by the evolver the source generator writes, so it needs no registration of its own."
-                        : ". " + markDecider;
+                    var registerDecider = deciderNeedsMark
+                        ? ". " + markDecider
+                        : $". {decider} is a DCB boundary model, folded by the evolver the source generator writes for its [DcbModel] use, " +
+                          "so it needs no [BoundaryAggregate] and no registration of its own.";
 
                     // GH-6379: only the tag types the store does not register already, when the scaffold can see the
                     // store's registrations (run against a host); otherwise every one, "if you haven't already"
@@ -3601,7 +3623,7 @@ public static class SliceScaffolder
                     if (tags.Count > 0 && toRegister.Count == 0)
                     {
                         // Every tag the decision reads is registered: the decider is all that may be left to say
-                        if (!boundaryAggregate)
+                        if (deciderNeedsMark)
                         {
                             Notices.Add(notice(ScaffoldNoticeCodes.RegisterDcbTags, ScaffoldNoticeKind.Edit, slice.Name,
                                 $"the event store registers the tag type(s) the decision reads ({string.Join(", ", alreadyRegistered)}) already. " +
@@ -4102,7 +4124,8 @@ public static class SliceScaffolder
                     if (!_options.ImplicitUsings) usings.Add("System");
 
                     // GH-6714: a DCB decider gets [BoundaryAggregate] with its Apply methods. Not before: on a class with none
-                    // it is error JFXEVT007, so a stub declared ahead of the scaffold goes in plain
+                    // it is error JFXEVT007, so a stub declared ahead of the scaffold goes in plain. GH-6748: only a decider
+                    // declared in another assembly than the application's, which the source generator cannot infer
                     var marks = markBoundaryAggregate(state, existing);
                     if (marks) usings.Add(BoundaryAggregateNamespace);
 
@@ -4114,7 +4137,8 @@ public static class SliceScaffolder
                     });
                     Notices.Add(notice(ScaffoldNoticeCodes.ApplyMethodsAdded, ScaffoldNoticeKind.Wrote, $"{existing.FullName} ({kind})",
                         $"added {signatures} to the existing {kind}" +
-                        (marks ? $" and marked it [{BoundaryAggregateAttribute}], so the source generator writes the evolver [DcbModel] fetches it with." : "."),
+                        (marks ? $" and marked it [{BoundaryAggregateAttribute}]: it is declared in another assembly than the handler, so the source " +
+                                 "generator writes the evolver [DcbModel] fetches it with only when it is marked." : "."),
                         path));
                     return path;
                 }
@@ -4180,7 +4204,6 @@ public static class SliceScaffolder
                     .ToList();
                 if (starters.Count == 0 && events.Count > 0) starters.Add(events[0]);
 
-                writeBoundaryAggregate(state, events, file);
                 writer.Write($"BLOCK:public record {identifier}({idType} Id)");
                 foreach (var e in events)
                 {
@@ -4197,7 +4220,6 @@ public static class SliceScaffolder
                 return filePath;
             }
 
-            writeBoundaryAggregate(state, events, file);
             writer.Write($"BLOCK:public class {identifier}");
             writer.WriteLine($"public {idType} Id {{ get; set; }}");
             writer.BlankLine();
@@ -4220,18 +4242,11 @@ public static class SliceScaffolder
         private const string BoundaryAggregateAttribute = "BoundaryAggregate";
         private const string BoundaryAggregateNamespace = "JasperFx.Events.Aggregation";
 
-        // GH-6714: a DCB decider the scaffold gives Apply methods, which is not marked [BoundaryAggregate] yet
-        private static bool markBoundaryAggregate(StateType state, Type existing)
-            => state.Boundary && !state.IsView && !isBoundaryAggregate(existing);
-
-        // GH-6714: a DCB decider the scaffold writes whole is a [BoundaryAggregate] from the start, when it folds anything
-        private static void writeBoundaryAggregate(StateType state, IReadOnlyList<TypeDescriptor> events, SliceFile file)
-        {
-            if (!state.Boundary || state.IsView || events.Count == 0) return;
-
-            file.Namespaces.Add(BoundaryAggregateNamespace);
-            file.Body.WriteLine($"[{BoundaryAggregateAttribute}]");
-        }
+        // GH-6714: a DCB decider the scaffold gives Apply methods, which is not marked [BoundaryAggregate] yet. GH-6748: and
+        // which the source generator cannot infer as a boundary model, because it is declared in another assembly. A
+        // decider the scaffold writes whole goes in the application's project beside its handler, so it is never marked
+        private bool markBoundaryAggregate(StateType state, Type existing)
+            => state.Boundary && !state.IsView && needsBoundaryAggregateMark(existing);
 
         /// <summary>
         ///     GH-6684. Does no slice of the model -- declared or with code behind it -- decide against the aggregate? So when
@@ -4714,8 +4729,9 @@ public static class SliceScaffolder
             public bool MultiStream { get; set; }
 
             /// <summary>
-            ///     GH-6714. A DCB slice's decider model: marked <c>[BoundaryAggregate]</c> where the scaffold writes its
-            ///     <c>Apply</c> methods, so the source generator writes the evolver <c>[DcbModel]</c> fetches it with.
+            ///     GH-6714. A DCB slice's decider model, whose evolver the source generator writes from its <c>[DcbModel]</c>
+            ///     use (GH-6748). Marked <c>[BoundaryAggregate]</c> where the scaffold writes its <c>Apply</c> methods only
+            ///     when it is declared in another assembly than the application's.
             /// </summary>
             public bool Boundary { get; set; }
         }

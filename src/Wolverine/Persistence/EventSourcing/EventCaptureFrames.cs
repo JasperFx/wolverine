@@ -84,6 +84,41 @@ internal class ApplyEventsFromAsyncEnumerableFrame : AsyncFrame, IReturnVariable
             $"await foreach (var {variableName} in {_returnValue.Usage}) {_stream!.Usage}.{nameof(IEventStream<string>.AppendOne)}({variableName});");
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>
+    ///     GH-6887. The F# form of <see cref="GenerateCode" />. F#'s <c>task { }</c> has no <c>for</c> over an
+    ///     <c>IAsyncEnumerable&lt;T&gt;</c>, so the enumerator is walked by hand, and <c>use</c> disposes it the way
+    ///     <c>await foreach</c> does
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment(Description);
+        AsyncEnumerableFSharp.WriteAppendEach(writer, (_aggregateType.Name + "Event").ToCamelCase(),
+            _returnValue.FSharpUsage, $"{_stream!.FSharpUsage}.{nameof(IEventStream<string>.AppendOne)}");
+        Next?.GenerateFSharpCode(method, writer);
+    }
+}
+
+/// <summary>
+///     GH-6887. F# for the <c>await foreach</c> the event capture frames write in C#, shared by the stream and the DCB
+///     boundary forms
+/// </summary>
+internal static class AsyncEnumerableFSharp
+{
+    /// <summary>
+    ///     Walks <paramref name="source" /> and hands each item to <paramref name="append" />, a method taking one
+    ///     argument. Only valid inside a <c>task { }</c>
+    /// </summary>
+    public static void WriteAppendEach(ISourceWriter writer, string variableName, string source, string append)
+    {
+        writer.WriteLine($"use {variableName}Enumerator = {source}.GetAsyncEnumerator()");
+        writer.WriteLine($"let mutable {variableName}More = true");
+        writer.Write($"BLOCK:while {variableName}More do");
+        writer.WriteLine($"let! {variableName}Next = {variableName}Enumerator.MoveNextAsync()");
+        writer.WriteLine(
+            $"if {variableName}Next then {append}({variableName}Enumerator.Current) else {variableName}More <- false");
+        writer.FinishBlock();
+    }
 }
 
 /// <summary>

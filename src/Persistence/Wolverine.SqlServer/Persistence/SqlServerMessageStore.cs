@@ -91,8 +91,19 @@ public partial class SqlServerMessageStore : MessageDatabase<SqlConnection>, ICo
         ILogger<SqlServerMessageStore> logger, IEnumerable<SagaTableDefinition> sagaTypes)
         : base(database, new SqlServerConnectionDataSource(database.ConnectionString!, database.ConfigureConnection), settings, logger, new ConnectionConfiguringSqlServerMigrator(database.ConfigureConnection), SqlServerProvider.Instance)
     {
+        // GH-6860. The page's ids come from the GH-4316 recoverable index, which holds exactly the rows this predicate
+        // asks for and carries the clustered key, and the rows are then read through the primary key. As one
+        // `select top (@limit) ... where <recoverable>`, the plan compiled while the whole backlog was recoverable was
+        // a clustered index scan that stops at the first @limit matches. Each page claimed the rows nearest the front
+        // of the key order, so every later page scanned past every row recovery had already taken: the page read grew
+        // with the backlog and the drain went quadratic (a full scan of a 100k inbox per page of 100 near the end).
+        // The outer predicate repeats the inner one, so a row is returned only while it is still recoverable here
+        var recoverable =
+            $"owner_id = {TransportConstants.AnyNode} and status = '{EnvelopeStatus.Incoming}' and {DatabaseConstants.ReceivedAt} = @address";
+        var incomingTable = $"{database.SchemaName}.{DatabaseConstants.IncomingTable}";
         _findAtLargeEnvelopesSql =
-            $"select top (@limit) {DatabaseConstants.IncomingFields} from {database.SchemaName}.{DatabaseConstants.IncomingTable} where owner_id = {TransportConstants.AnyNode} and status = '{EnvelopeStatus.Incoming}' and {DatabaseConstants.ReceivedAt} = @address";
+            $"select {DatabaseConstants.IncomingFields} from {incomingTable} where {recoverable} " +
+            $"and {DatabaseConstants.Id} in (select top (@limit) {DatabaseConstants.Id} from {incomingTable} where {recoverable})";
 
         _scheduledLockId = "Wolverine:Scheduled:" + database.ScheduledJobLockId.ToString();
         // Use the Wolverine-owned SqlServerAdvisoryLock (not Weasel.SqlServer.AdvisoryLock)
@@ -526,10 +537,61 @@ group by o.name, ps.index_id, i.name";
     /// </summary>
     public string DatabasePrincipal { get; set; } = "dbo";
 
+    /// <summary>
+    /// GH-6888. The outbox twin of the GH-6860 inbox page read: the page's ids come from the GH-4316 recover index
+    /// (<c>destination</c>, filtered on <c>owner_id = 0</c>), which covers the inner query, and the rows are then read
+    /// through the primary key. As one <c>select top N ... where owner_id = 0 and destination = @destination</c> the
+    /// plan is a clustered index scan that stops at the first N matches, and it is cached for every destination.
+    /// Recovered rows are deleted once sent, so with one destination that scan only passes the rows deleted since
+    /// the last ghost cleanup. With other destinations' rows, or rows a live node owns, in the outbox it passes all of
+    /// them: every page of a small destination scanned most of the table, and the last page of every drain all of it.
+    /// </summary>
+    /// <remarks>
+    /// The inner query is hinted <c>forceseek</c>. Without it, an outbox whose rows are all recoverable at one
+    /// destination, the state recovery starts in, costs both plans at next to nothing, and the optimizer stops at the
+    /// first one it finds ("good enough plan found"): as often as not the same clustered scan, cached for every
+    /// destination after it. The recover index is the only index that can seek <c>destination = @destination</c>
+    /// under <c>owner_id = 0</c>. A schema without it cannot plan the hint (error 8622), and
+    /// <see cref="LoadOutgoingAsync" /> then reads its pages without the hint from that point on
+    /// </remarks>
     protected override string determineOutgoingEnvelopeSql(DurabilitySettings settings)
     {
+        return outgoingPageSql(settings, "with (forceseek) ");
+    }
+
+    private string outgoingPageSql(DurabilitySettings settings, string innerHint)
+    {
+        var recoverable = $"owner_id = {TransportConstants.AnyNode} and destination = @destination";
+        var outgoingTable = $"{SchemaName}.{DatabaseConstants.OutgoingTable}";
         return
-            $"select top {settings.RecoveryBatchSize} {DatabaseConstants.OutgoingFields} from {SchemaName}.{DatabaseConstants.OutgoingTable} where owner_id = {TransportConstants.AnyNode} and destination = @destination";
+            $"select {DatabaseConstants.OutgoingFields} from {outgoingTable} where {recoverable} " +
+            $"and {DatabaseConstants.Id} in (select top {settings.RecoveryBatchSize} {DatabaseConstants.Id} from {outgoingTable} {innerHint}where {recoverable})";
+    }
+
+    // GH-6888. Error 8622: "Query processor could not produce a query plan because of the hints defined in this query"
+    private const int QueryHintsCannotBePlanned = 8622;
+    private string? _unhintedOutgoingPageSql;
+
+    public override async Task<IReadOnlyList<Envelope>> LoadOutgoingAsync(Uri destination)
+    {
+        if (_unhintedOutgoingPageSql == null)
+        {
+            try
+            {
+                return await base.LoadOutgoingAsync(destination);
+            }
+            catch (SqlException e) when (e.Number == QueryHintsCannotBePlanned)
+            {
+                Logger.LogWarning(
+                    "The outbox recovery page read in {Schema} cannot seek idx_{Table}_recover, so it reads without the index from now on. Apply the Wolverine schema migrations to add the index",
+                    SchemaName, DatabaseConstants.OutgoingTable);
+                _unhintedOutgoingPageSql = outgoingPageSql(Durability, "");
+            }
+        }
+
+        return await CreateCommand(_unhintedOutgoingPageSql)
+            .With("destination", destination.ToString(), AddressParameterType)
+            .FetchListAsync(r => DatabasePersistence.ReadOutgoingAsync(r, _cancellation), _cancellation);
     }
 
     public override Task DiscardAndReassignOutgoingAsync(Envelope[] discards, Envelope[] reassigned, int nodeId)

@@ -2,13 +2,14 @@
 using Microsoft.Extensions.Logging;
 using Weasel.Core;
 using Wolverine.Persistence.Durability;
+using Wolverine.RDBMS.Outbox;
 using Wolverine.Runtime.Interop;
 using Wolverine.Transports;
 using DbCommandBuilder = Weasel.Core.DbCommandBuilder;
 
 namespace Wolverine.RDBMS;
 
-public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage
+public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage, IHandledElsewhereCheck
 {
     protected string? _markEnvelopeAsHandledById;
     protected string _incrementIncomingEnvelopeAttempts;

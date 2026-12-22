@@ -3,6 +3,9 @@ using JasperFx;
 using JasperFx.CodeGeneration;
 using JasperFx.CodeGeneration.Model;
 using Marten;
+using Microsoft.AspNetCore.Builder;
+using Wolverine.Http;
+using Wolverine.Http.Marten;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Wolverine;
@@ -55,7 +58,14 @@ public static class MartenFSharpCodegenSample
         typeof(ReserveSeatBesideSuppliersHandler),
         typeof(LogVisitHandler),
         typeof(LogVisitFromEnvelopeHandler),
-        typeof(CountVisitFromEnvelopeHandler)
+        typeof(CountVisitFromEnvelopeHandler),
+
+        // GH-6753: [Queryable] and IEventStoreOperations
+        typeof(BrowseProductsHandler),
+        typeof(NoteProductHandler),
+
+        // GH-6887: [Entity(MaybeSoftDeleted = false)]
+        typeof(ShowLiveSupplierHandler)
     ];
 
     private static readonly Type[] ReadMessageTypes =
@@ -76,37 +86,67 @@ public static class MartenFSharpCodegenSample
         typeof(ReserveSeat),
         typeof(ReserveSeatBesideSuppliers),
         typeof(LogVisit),
-        typeof(LogVisitFromEnvelope)
+        typeof(LogVisitFromEnvelope),
+        typeof(BrowseProducts),
+        typeof(NoteProduct),
+        typeof(ShowLiveSupplier)
     ];
+
+    /// <summary>
+    ///     GH-6887. The configuration shared by the code generation and by the sample run on that pre-generated F#
+    ///     (<see cref="fsharp_sample_runs_on_pre_generated_code" />), so both build the same chains under the same type
+    ///     names
+    /// </summary>
+    public static void Configure(WolverineOptions opts, string connectionString, string? schemaName = null)
+    {
+        // Where the HTTP endpoints are found
+        opts.Discovery.IncludeAssembly(typeof(Product).Assembly);
+
+        opts.Services.AddMarten(m =>
+        {
+            m.Connection(connectionString);
+            if (schemaName != null) m.DatabaseSchemaName = schemaName;
+
+            // GH-6887: a deleted Supplier is kept, marked deleted, for [Entity(MaybeSoftDeleted = false)]
+            m.Schema.For<Supplier>().SoftDeleted();
+        }).IntegrateWithWolverine();
+
+        opts.Policies.AutoApplyTransactions();
+
+        opts.Discovery.DisableConventionalDiscovery();
+        opts.Discovery.IncludeType<CreateProductHandler>();
+        opts.Discovery.IncludeType<RenameProductHandler>();
+        opts.Discovery.IncludeType<ImportProductsHandler>();
+
+        // GH-6411: the reads that had no F# rendering, alone and batched
+        foreach (var handlerType in ReadHandlerTypes) opts.Discovery.IncludeType(handlerType);
+    }
+
+    /// <summary>
+    ///     GH-6887. The sample's HTTP endpoints: F# compiled queries streamed to the response
+    /// </summary>
+    public static void MapEndpoints(WebApplication app)
+    {
+        app.MapWolverineEndpoints(opts => opts.UseMartenCompiledQueryResultPolicy());
+    }
 
     public static string GenerateCode()
     {
         DynamicCodeBuilder.WithinCodegenCommand = true;
         try
         {
-            using var host = Host.CreateDefaultBuilder()
-                .UseWolverine(opts =>
-                {
-                    opts.Services.AddMarten(m => m.Connection(ConnectionString)).IntegrateWithWolverine();
+            var builder = WebApplication.CreateBuilder([]);
+            builder.Host.UseWolverine(opts => Configure(opts, ConnectionString));
+            builder.Services.AddWolverineHttp();
 
-                    opts.Policies.AutoApplyTransactions();
-
-                    opts.Discovery.DisableConventionalDiscovery();
-                    opts.Discovery.IncludeType<CreateProductHandler>();
-                    opts.Discovery.IncludeType<RenameProductHandler>();
-                    opts.Discovery.IncludeType<ImportProductsHandler>();
-
-                    // GH-6411: the reads that had no F# rendering, alone and batched
-                    foreach (var handlerType in ReadHandlerTypes) opts.Discovery.IncludeType(handlerType);
-
-                })
-                .Build();
+            using var app = builder.Build();
+            MapEndpoints(app);
 
             // Force HandlerGraph.Compile() without starting the host (no Roslyn, no DB connection).
-            _ = host.Services.GetServices<ICodeFileCollection>().ToArray();
+            _ = app.Services.GetServices<ICodeFileCollection>().ToArray();
 
-            var handlerGraph = host.Services.GetRequiredService<HandlerGraph>();
-            var serviceVariableSource = host.Services.GetService<IServiceVariableSource>();
+            var handlerGraph = app.Services.GetRequiredService<HandlerGraph>();
+            var serviceVariableSource = app.Services.GetService<IServiceVariableSource>();
             var generatedAssembly = handlerGraph.StartAssembly(handlerGraph.Rules);
 
             foreach (var messageType in new[] { typeof(CreateProductCommand), typeof(RenameProductCommand), typeof(ImportProducts) }.Concat(ReadMessageTypes))
@@ -122,6 +162,14 @@ public static class MartenFSharpCodegenSample
                 {
                     ((ICodeFile)chain).AssembleTypes(generatedAssembly);
                 }
+            }
+
+            // GH-6887: every HTTP endpoint of the sample, the compiled query endpoints
+            var httpGraph = app.Services.GetRequiredService<WolverineSupplementalCodeFiles>().Collections
+                .OfType<HttpGraph>().Single();
+            foreach (var chain in httpGraph.Chains.OrderBy(x => x.Description))
+            {
+                ((ICodeFile)chain).AssembleTypes(generatedAssembly);
             }
 
             return generatedAssembly.GenerateFSharpCode(serviceVariableSource);

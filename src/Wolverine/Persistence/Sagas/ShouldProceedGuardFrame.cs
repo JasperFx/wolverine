@@ -57,4 +57,25 @@ internal class ShouldProceedGuardFrame : Frame
 
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>GH-6753. The F# form of <see cref="GenerateCode" /></summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment("Resequencer guard - check message ordering");
+        writer.Write(
+            $"let! shouldProceed = {_saga.FSharpUsage}.{nameof(ResequencerSaga<SequencedMessage>.ShouldProceed)}({_message.FSharpUsage}, {_context!.FSharpUsage})");
+        writer.Write("BLOCK:if shouldProceed then");
+
+        foreach (var inner in _innerFrames)
+        {
+            inner.GenerateFSharpCode(method, writer);
+        }
+
+        // The guarded frames may end on a `let!`, which cannot close an `if` block
+        writer.Write("()");
+        writer.FinishBlock();
+        writer.BlankLine();
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }

@@ -57,4 +57,33 @@ internal class LogStartingActivity : SyncFrame
         
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>
+    ///     GH-6753. The F# form of <see cref="GenerateCode" />. C# reaches <c>LoggerExtensions.Log</c> as an extension
+    ///     method with a <c>params</c> array, which F# calls by name with the arguments boxed into the array
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment("Application specific auditing");
+
+        var args = new[] { $"box {_envelope!.FSharpUsage}.{nameof(Envelope.Id)}" }
+            .Concat(_members.Select(x => $"box {_input!.FSharpUsage}.{x.Member.Name}"))
+            .Join("; ");
+
+        writer.WriteLine(
+            $"{typeof(LoggerExtensions).FSharpName()}.{nameof(LoggerExtensions.Log)}({_logger!.FSharpUsage}, {typeof(LogLevel).FSharpName()}.{Level.ToString()}, {buildTemplate().ToStringLiteral()}, [| {args} |])");
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
+
+    private string buildTemplate()
+    {
+        var template = _members.Any(x => x.Member.Name.EqualsIgnoreCase("id")) ? $"Starting to process {_inputType.FullNameInCode()} ({{EnvelopeId}})" : $"Starting to process {_inputType.FullNameInCode()} ({{Id}})" ;
+        if (_members.Count != 0)
+        {
+            template += " with " + _members.Select(m => $"{m.MemberName}: {{{m.Member.Name}}}").Join(", ");
+        }
+
+        return template;
+    }
 }

@@ -466,6 +466,14 @@ tenant out of a running system is an operator action in [CritterWatch](https://g
 [Removing a Tenant from a Running System](/guide/durability/postgresql#removing-a-tenant-from-a-running-system).
 :::
 
+## Plain SQL Handlers in One Transaction <Badge type="tip" text="7.4" />
+
+A handler or HTTP endpoint that writes with plain ADO.NET can take a `OracleConnection` and `OracleTransaction` (or `DbConnection` and
+`DbTransaction`) as parameters. With `opts.Policies.AutoApplySqlTransactions()`, or `[SqlTransaction]` on the handler,
+Wolverine commits the handler's work, the inbox "handled" mark and the outgoing messages in one transaction on the
+Oracle message database. See [Plain SQL Handlers in One Transaction](/guide/durability/postgresql#sql-transactions) for
+the details, which are the same for Oracle.
+
 ## Lightweight Saga Usage
 
 See the details on [Lightweight Saga Storage](/guide/durability/sagas.html#lightweight-saga-storage) for more information.
@@ -486,6 +494,16 @@ The one exception is the [database queue fence](/guide/messaging/exclusive-node-
 <Badge type="tip" text="7.0" /> for exclusive queue listeners, which is opt-in. It holds a session-scoped `DBMS_LOCK`
 lock, because a row lock would be released by the first pop to commit, and so it needs
 `GRANT EXECUTE ON SYS.DBMS_LOCK` for the application's user. <!-- Jeremy to review -->
+
+### Migrating While Other Nodes Write <Badge type="tip" text="7.4" />
+
+By default, Oracle doesn't wait for locks during DDL. An `ALTER TABLE` or `CREATE INDEX` on a table that another session
+has an open transaction on fails at once with `ORA-00054`. That's what happens when a Wolverine node migrates its message
+storage on startup while other nodes, such as the 6.x nodes of a rolling upgrade, keep writing to the inbox.
+
+From Wolverine 7.4, the message store migration sets `DDL_LOCK_TIMEOUT` to 60 seconds for its own session, so each
+statement waits up to a minute for the other transactions to finish, as PostgreSQL and SQL Server do. The setting
+goes back to Oracle's default before the connection returns to the pool.
 
 ### Data Types
 

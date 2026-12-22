@@ -1,5 +1,34 @@
 # Migration Guide
 
+## Key Changes in 7.4
+
+* **A new inbox index under `ServerlessWithOutbox`.** The first start after the upgrade of an application in
+  `ServerlessWithOutbox` mode adds `idx_wolverine_incoming_envelopes_stale` on PostgreSQL, SQL Server and SQLite. The
+  durability pass reads the stale inbox rows through it. Before, each page of inbox recovery and its count read the
+  whole inbox table. See [The Inbox Stale Index](/guide/serverless#the-inbox-stale-index). Nothing changes in any
+  other durability mode unless you set `opts.Durability.ProvisionInboxStaleTimeIndex = true`, and MySQL and Oracle get no
+  new index. The index is applied the same way as every other Wolverine schema change: by AutoCreate at startup, or by
+  `resources setup` and `db-apply` when you migrate as part of the deployment. The DDL is:
+
+  ```sql
+  -- PostgreSQL: built concurrently, so writes to the inbox continue
+  CREATE INDEX CONCURRENTLY idx_wolverine_incoming_envelopes_stale ON <schema>.wolverine_incoming_envelopes
+      USING btree (timestamp) WHERE (status = 'Incoming' AND owner_id <> 0);
+
+  -- SQL Server: built offline, so writes to the inbox wait until it's done
+  CREATE INDEX idx_wolverine_incoming_envelopes_stale ON <schema>.wolverine_incoming_envelopes (timestamp)
+      WHERE ([status]='Incoming' AND [owner_id]<>0);
+  ```
+
+  On a laptop, with a 10 million row inbox (about 8 GB on PostgreSQL and 12 GB on SQL Server, 96% of it handled rows,
+  and 100,000 rows owned by a running process), the build took 2 to 3.5 seconds on PostgreSQL while writes continued.
+  SQL Server took 0.4 to 1.7 seconds, and writes to the inbox waited for that long. SQL Server builds the index from
+  the existing owner index, so its time depends on how many rows a process owns, not on the size of the table. A
+  plain `CREATE INDEX` on PostgreSQL would have blocked writes for 0.5 to 1.1 seconds. Adding the index made no
+  measurable difference to how fast messages are written to the inbox and marked as handled. If you can't afford
+  any wait on SQL Server, create the index yourself first, with `WITH (ONLINE = ON)` on an edition that supports it.
+  Wolverine sees it already there and leaves it alone.
+
 ## Key Changes in 7.3
 
 7.3 needs no code change. Behaviour you might notice:

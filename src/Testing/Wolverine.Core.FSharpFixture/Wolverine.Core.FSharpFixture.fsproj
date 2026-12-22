@@ -33,10 +33,23 @@
 
     <ItemGroup>
         <Compile Include="Generated.fs" />
+        <Compile Include="LightweightSagas.fs" />
+        <!-- GH-6893: F# handlers on the in-memory store, Redis, Amazon S3 and Azure Blob Storage, and the F# the
+             storage compile gate (Wolverine.Core.FSharpTests) generates for them -->
+        <Compile Include="Storage.fs" />
+        <Compile Include="InMemoryGenerated.fs" />
+        <Compile Include="StoresGenerated.fs" />
     </ItemGroup>
 
     <ItemGroup>
         <ProjectReference Include="..\Wolverine.Core.FSharpContracts\Wolverine.Core.FSharpContracts.csproj" />
+        <!-- GH-6753: the lightweight saga tables, rendered from a SQLite-backed host -->
+        <ProjectReference Include="..\..\Persistence\Wolverine.Sqlite\Wolverine.Sqlite.csproj" />
+        <!-- GH-6893 -->
+        <ProjectReference Include="..\..\Persistence\Wolverine.InMemory\Wolverine.InMemory.csproj" />
+        <ProjectReference Include="..\..\Transports\Redis\Wolverine.Redis\Wolverine.Redis.csproj" />
+        <ProjectReference Include="..\..\Persistence\Wolverine.AmazonS3\Wolverine.AmazonS3.csproj" />
+        <ProjectReference Include="..\..\Persistence\Wolverine.AzureBlobStorage\Wolverine.AzureBlobStorage.csproj" />
     </ItemGroup>
 
     <ItemGroup>

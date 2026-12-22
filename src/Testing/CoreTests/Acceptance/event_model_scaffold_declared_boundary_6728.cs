@@ -80,7 +80,9 @@ public class event_model_scaffold_declared_boundary_6728
     {
         var decider = fileOf(plan(narrowed()), "BookRoomDecision");
 
-        decider.ShouldContain("[BoundaryAggregate]\npublic class BookRoomDecision");
+        // GH-6748: the source generator infers it a boundary model from its [DcbModel] use
+        decider.ShouldContain("public class BookRoomDecision");
+        decider.ShouldNotContain("[BoundaryAggregate]");
         foreach (var read in new[] { nameof(RoomAdded), nameof(RoomBooked), nameof(CheckedOut), nameof(Registered) })
         {
             decider.ShouldContain($"public void Apply({read} e)");

@@ -263,6 +263,14 @@ that refers to the original message is completely processed. See [Durability and
 settlement](#durability-and-message-settlement) above for the full settlement model and why a durable listener
 is required for guaranteed delivery.
 
+### Plain SQL batches in one transaction <Badge type="tip" text="7.4" />
+
+A batch handler that takes a `DbConnection` and `DbTransaction`, or the provider's own types, under
+`AutoApplySqlTransactions()` or `[SqlTransaction]` writes the whole batch in one transaction on Wolverine's relational
+message database. The "handled" mark of every member's inbox row commits in that transaction too, so the batch's work
+and the members' settlement can't come apart. See
+[Batched Handlers](/guide/durability/postgresql#batched-handlers-in-one-transaction).
+
 ## Waiting for batches to finish <Badge type="tip" text="6.36" />
 
 Let's say you've got an integration test that causes some batched messages, and before the next test resets

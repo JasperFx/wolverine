@@ -1871,12 +1871,21 @@ public static EventTagQuery Load(BookRoom command)
 }
 ```
 
-`BookRoomDecision` becomes a `[BoundaryAggregate]` with `Apply(RoomAdded)`, `Apply(RoomBooked)`, `Apply(CheckedOut)` and
+`BookRoomDecision` gets `Apply(RoomAdded)`, `Apply(RoomBooked)`, `Apply(CheckedOut)` and
 `Apply(Registered)`, and nothing for the other events the model tags with the room, such as `RoomReadied`. The
 declared set wins even over what the slice appends: with `.Of<RoomAdded, CheckedOut>()` the decider gets no
 `Apply(RoomBooked)`, because its boundary never reads one. The decider then folds what its boundary reads, so once
 the handler exists `describe-event-model` raises no
 [boundary disagreement](#which-events-a-boundary-reads) for the slice.
+
+#### The decider needs no `[BoundaryAggregate]` <Badge type="tip" text="7.4" />
+
+From Wolverine 7.4 (on JasperFx 3.36), the scaffold no longer puts `[BoundaryAggregate]` on a DCB decider it writes or
+gives `Apply` methods. The JasperFx.Events source generator infers the decider a boundary model from the scaffolded
+handler's `[DcbModel]` parameter and writes its evolver. The one exception is a decider that already exists in another
+assembly than the application's. The generator can't see the `[DcbModel]` use from there, so the scaffold still marks
+that decider `[BoundaryAggregate]` where it adds the `Apply` methods, and its notice says why. Either way, the register
+notice never advises registering the decider as a live single-stream aggregation.
 
 A tag with no `.Of<...>()` is narrowed by the GH-6714 rule in the table above. Its TODO names the events left out
 and suggests `.Decides<T>().ByTag<TTag>(...).Of<E1, E2>()` to declare them. Before 7.2 that TODO said the model

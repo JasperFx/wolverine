@@ -465,7 +465,8 @@ public partial class HttpGraph : EndpointDataSource, ICodeFileCollectionWithServ
         var routePrefixPolicy = new RoutePrefixPolicy(wolverineHttpOptions);
         routePrefixPolicy.Apply(_chains, Rules, Container);
 
-        var policies = _options.Policies.OfType<IChainPolicy>();
+        // GH-6886: in registration order, except that an IRunsAfterOtherPolicies policy goes last
+        var policies = _options.Policies.OfType<IChainPolicy>().OrderBy(x => x is IRunsAfterOtherPolicies ? 1 : 0);
         foreach (var policy in policies) policy.Apply(_chains, Rules, Container);
 
         foreach (var policy in wolverineHttpOptions.Policies)
@@ -476,6 +477,9 @@ public partial class HttpGraph : EndpointDataSource, ICodeFileCollectionWithServ
 
             policy.Apply(_chains, Rules, Container);
         }
+
+        // GH-6886. Once every policy has had its say
+        foreach (var chain in _chains) chain.ApplyFinalizers();
 
         // GH-6575. Once every policy has had its say, and before the OpenAPI metadata is built
         foreach (var chain in _chains) chain.ResolveErrorPolicies(logger);

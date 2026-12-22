@@ -11,6 +11,7 @@ namespace Wolverine.Core.FSharpTests;
 ///     compiles with the in-box F# compiler — no extra CI tooling. Mirrors JasperFx#384's
 ///     <c>FSharpCompilationGate</c>.
 /// </summary>
+[Collection("CoreFSharp")]
 public class FSharpCompileGate
 {
     private readonly ITestOutputHelper _output;
@@ -27,6 +28,11 @@ public class FSharpCompileGate
         var code = FSharpCodegenSample.GenerateCode();
         var generatedFile = FSharpCodegenSample.DefaultGeneratedFilePath();
         File.WriteAllText(generatedFile, code);
+
+        // GH-6753: the lightweight saga storage frames, rendered from a SQLite-backed host into their own file
+        var lightweight = FSharpCodegenSample.GenerateLightweightSagaCode();
+        File.WriteAllText(FSharpCodegenSample.LightweightSagaGeneratedFilePath(), lightweight);
+        _output.WriteLine(lightweight);
 
         File.Exists(generatedFile).ShouldBeTrue();
         _output.WriteLine(code);

@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Globalization;
 using JasperFx.Core;
 using JasperFx.Core.Reflection;
 using Microsoft.Extensions.Logging;
@@ -422,6 +423,51 @@ public static class DatabasePersistence
                 DateTime time => new DateTimeOffset(DateTime.SpecifyKind(time, DateTimeKind.Utc)),
                 var other => DateTimeOffset.Parse(Convert.ToString(other, System.Globalization.CultureInfo.InvariantCulture)!,
                     System.Globalization.CultureInfo.InvariantCulture)
+            };
+        }
+    }
+
+    /// <summary>
+    ///     GH-6806. Read <c>select min(timestamp)</c> for <see cref="Wolverine.Logging.PersistedCounts.OldestOutgoing" />.
+    ///     <c>min()</c> always returns one row; an empty outbox yields <see cref="DBNull" />.
+    /// </summary>
+    /// <remarks>
+    ///     Ask the reader for <see cref="DateTimeOffset" /> rather than taking <c>ExecuteScalar</c>'s default
+    ///     CLR type. Npgsql materialises <c>timestamptz</c> as <see cref="DateTime" /> by default, and as
+    ///     <c>NodaTime.Instant</c> once the NodaTime plugin is registered — a type this assembly must not
+    ///     take a dependency on. SQL Server <c>datetime2</c> cannot be read as <see cref="DateTimeOffset" />,
+    ///     so that case falls back to the provider's native <see cref="DateTime" /> / TEXT forms.
+    ///     A value with no offset is UTC: assuming local silently shifts the head by the machine's offset
+    ///     (GH-3645, GH-4588).
+    /// </remarks>
+    internal static async Task<DateTimeOffset?> ReadOldestOutgoingTimestampAsync(DbDataReader reader,
+        CancellationToken cancellation = default)
+    {
+        if (!await reader.ReadAsync(cancellation) || await reader.IsDBNullAsync(0, cancellation))
+        {
+            return null;
+        }
+
+        try
+        {
+            return (await reader.GetFieldValueAsync<DateTimeOffset>(0, cancellation)).ToUniversalTime();
+        }
+        catch (InvalidCastException)
+        {
+            return reader.GetValue(0) switch
+            {
+                DateTimeOffset value => value.ToUniversalTime(),
+
+                // SQL Server datetime2 and MySQL DATETIME: Kind is Unspecified for these columns
+                DateTime value => new DateTimeOffset(
+                    value.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(value, DateTimeKind.Utc) : value,
+                    TimeSpan.Zero).ToUniversalTime(),
+
+                // SQLite stores the column as TEXT, e.g. "2026-09-23 19:26:15"
+                string value when DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed) => parsed,
+
+                _ => null
             };
         }
     }

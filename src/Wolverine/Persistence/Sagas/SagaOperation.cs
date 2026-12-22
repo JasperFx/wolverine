@@ -40,4 +40,11 @@ public class SagaOperation : AsyncFrame, ISagaOperation
         writer.WriteLine($"await {_storage.Usage}.{Operation}({Saga.Usage}, {_cancellation.Usage});");
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>GH-6753. The F# form of <see cref="GenerateCode" /></summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteLine($"do! {_storage.FSharpUsage}.{Operation}({Saga.FSharpUsage}, {_cancellation.FSharpUsage})");
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }

@@ -450,6 +450,15 @@ In the `Serverless` and `ServerlessWithOutbox` durability modes, which run no li
 created even with `EnableSystemQueues()`, so a cold start no longer leaves a queue behind for the orphan clean-up. <Badge type="tip" text="7.3" />
 :::
 
+The response queue is `BufferedInMemory` by default. An `IEndpointPolicy` can change that, or any other setting of the
+queue, and the change holds even when resource setup runs before the host starts. Before 7.4 that second pass put the
+queue's mode back to `BufferedInMemory`. <Badge type="tip" text="7.4" />
+
+The response queue's name is settled the first time Wolverine builds it, too. When resource setup runs before the host
+starts, the node listens to the queue that setup created, even if its node number changes before start up. Before 7.4
+the second pass built a second response queue, named after the new number, and the first was left for the orphan
+clean-up. <Badge type="tip" text="7.4" />
+
 System queues are automatically cleaned up when your application shuts down. Wolverine also tags each system queue with a `wolverine:last-active` timestamp and runs a background keep-alive timer. On startup, Wolverine scans for orphaned system queues (from crashed nodes) with the `wolverine-response-` or `wolverine-control-` prefix and deletes any that have been inactive for more than 5 minutes.
 
 ## Wolverine Control Queues <Badge type="tip" text="5.14" />

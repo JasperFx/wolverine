@@ -32,36 +32,17 @@ public class FSharpCoverageRatchet
     /// </summary>
     private static readonly string[] _remainingBaseline =
     [
-        // This one really is in the GLOBAL namespace, not Wolverine.Http.CodeGen -- which is what
-        // the_baseline_only_lists_frames_that_still_exist caught when this list was first written from
-        // the issue's summary table rather than from the tally. AsParametersBindingFrame and
-        // AssignPropertyFrame, its neighbours there, render F# since GH-6843.
-        "FormBindingFrame",
-        "Wolverine.Attributes.AlwaysPublishResponseFrame",
-        "Wolverine.Http.CodeGen.FormFileCollectionPropertyFrame",
-        "Wolverine.Http.CodeGen.FormFilePropertyFrame",
-        "Wolverine.Http.CodeGen.FromFileValue",
-        "Wolverine.Http.CodeGen.FromFileValues",
-        "Wolverine.Http.CodeGen.ParsedArrayFormValue",
-        "Wolverine.Http.CodeGen.ParsedCollectionFormValue",
-        "Wolverine.Http.CodeGen.RequestServicesFrame",
-        "Wolverine.Http.CodeGen.ResponseCacheFrame",
-        "Wolverine.Http.CodeGen.WriteContentLength",
-        "Wolverine.Http.CodeGen.WriteContentType",
-        "Wolverine.Http.ContentNegotiation.ContentNegotiationWriteFrame",
-        "Wolverine.Logging.LogStartingActivity",
-        "Wolverine.Middleware.ResultTypeHandlerFrame",
-        "Wolverine.Persistence.EventSourcing.ApplyBoundaryEventsFromAsyncEnumerableFrame",
-        "Wolverine.Persistence.EventSourcing.ApplyEventsFromAsyncEnumerableFrame",
-        // GH-4805: de-genericized (was `2). The leftover generic subclass is a source-compatibility
-        // shim nothing constructs, and carries [FSharpEmit(Skip)] rather than a second baseline entry.
-        "Wolverine.Persistence.Sagas.EnrollAndFetchSagaStorageFrame",
-        "Wolverine.Persistence.Sagas.LoadSagaOperation",
-        "Wolverine.Persistence.Sagas.SagaOperation",
-        "Wolverine.Persistence.Sagas.ShouldProceedGuardFrame",
-        "Wolverine.Runtime.Batching.BatchContextResolutionFrame",
-        "Wolverine.Runtime.Handlers.ResultUnwrapAndCascadeFrame",
-        "Wolverine.Shims.MassTransit.ConsumeContextFrame"
+        // GH-6893: form and file binding, content negotiation, RequestServicesFrame, WriteContentLength,
+        // WriteContentType, BatchContextResolutionFrame and the MassTransit ConsumeContextFrame render F#, run by the
+        // F# HTTP app in Wolverine.Behavioural.FSharpTests
+
+        // GH-6887: the code-first gRPC frames and the service registry render F#; GH-6893 added tenant detection and
+        // [Deduplicated] on a code-first service. GH-6895: the proto-first wrapper (the four Forward*ToMessageBusFrame
+        // frames, over stubs a C# project gets from Grpc.Tools) and the hand-written service's delegation wrapper
+        // (DelegateToInnerServiceFrame) render F# too, run by the F# HTTP app in Wolverine.Behavioural.FSharpTests.
+        //
+        // Nothing remains. A frame added from here on renders F#, or says why it can't with
+        // [FSharpEmit(Skip = true, Reason = "...")]
     ];
 
     /// <summary>
@@ -84,7 +65,19 @@ public class FSharpCoverageRatchet
         typeof(Wolverine.Actors.ActorExecution).Assembly,
 
         // GH-6841: every RavenDb frame renders F#
-        typeof(Wolverine.RavenDb.IRavenDbOp).Assembly
+        typeof(Wolverine.RavenDb.IRavenDbOp).Assembly,
+
+        // GH-6887: the code-first gRPC frames render F#
+        typeof(Wolverine.Grpc.WolverineGrpcOptions).Assembly,
+
+        // GH-6893: every EF Core frame renders F#, or is marked as one no chain can reach
+        typeof(Wolverine.EntityFrameworkCore.EfCoreOp).Assembly,
+
+        // GH-6893: and every in-memory store, Redis, Amazon S3 and Azure Blob Storage frame
+        typeof(Wolverine.InMemory.WolverineOptionsInMemoryExtensions).Assembly,
+        typeof(Wolverine.Redis.WolverineRedisPersistenceExtensions).Assembly,
+        typeof(Wolverine.AmazonS3.WolverineAmazonS3Extensions).Assembly,
+        typeof(Wolverine.AzureBlobStorage.WolverineAzureBlobStorageExtensions).Assembly
     ];
 
     [Fact]

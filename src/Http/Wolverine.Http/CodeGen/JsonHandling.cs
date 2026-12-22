@@ -1,4 +1,5 @@
 using Wolverine.Util;
+using System.Data.Common;
 using System.Reflection;
 using JasperFx;
 using JasperFx.CodeGeneration;
@@ -172,6 +173,13 @@ internal class JsonBodyParameterStrategy : IParameterStrategy
         // service-resolution path. Checked by base-type name so Wolverine.Http need not
         // reference Microsoft.EntityFrameworkCore.
         if (IsDbContext(parameter.ParameterType))
+        {
+            return false;
+        }
+
+        // GH-6886: an NpgsqlConnection or SqlTransaction is concrete as well, and it is the server's to supply
+        // ([SqlTransaction] or AutoApplySqlTransactions()), never the request body
+        if (parameter.ParameterType.CanBeCastTo<DbConnection>() || parameter.ParameterType.CanBeCastTo<DbTransaction>())
         {
             return false;
         }

@@ -71,6 +71,26 @@ internal class IncomingEnvelopeTable : Table
             Predicate = $"[{DatabaseConstants.Status}]='Incoming' AND [{DatabaseConstants.OwnerId}]=0"
         });
 
+        // GH-6894: the stale half of a ServerlessWithOutbox pass's inbox recovery and its count ask for
+        // `status = 'Incoming' and owner_id <> 0 and timestamp <= <cutoff>`, the rows a request claimed and never
+        // finished. The recover index above holds only unowned rows and the owner index carries neither status nor the
+        // stale clock, so without this both were clustered index scans. Filtered on the owned Incoming rows, the
+        // in-flight set. Opt-in outside ServerlessWithOutbox; when it is not provisioned it is ignored rather than
+        // dropped, so one built by hand (WITH (ONLINE = ON)) or by a serverless process sharing the schema stays
+        var staleIndexName = $"idx_{DatabaseConstants.IncomingTable}_stale";
+        if (durability.ProvisionsIncomingStaleTimeIndex)
+        {
+            Indexes.Add(new IndexDefinition(staleIndexName)
+            {
+                Columns = [DatabaseConstants.Timestamp],
+                Predicate = $"[{DatabaseConstants.Status}]='Incoming' AND [{DatabaseConstants.OwnerId}]<>0"
+            });
+        }
+        else
+        {
+            IgnoreIndex(staleIndexName);
+        }
+
         // GH-4316: the 60-second expired-handled cleanup probes `status = 'Handled' and
         // keep_until <= now`, which had no supporting index — a full scan of the largest slice of
         // the inbox on every cycle. Filtered on the Handled slice so the probe only ever touches

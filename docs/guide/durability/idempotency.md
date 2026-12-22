@@ -507,6 +507,11 @@ concurrent caller with the same key waits on the first one's uncommitted claim a
 commits, rather than doing its work and losing at commit time. `Lightweight` mode, a database-per-tenant
 `DbContext`, and EF Core sagas keep the compensating path below.
 
+Starting with Wolverine 7.4, a message handler in a [SQL transaction](/guide/durability/postgresql#sql-transactions)
+for plain ADO.NET (`AutoApplySqlTransactions()` or `[SqlTransaction]`) gets the same treatment, on a single,
+non-tenanted relational message store: the claim is written in the transaction Wolverine opened for the handler. HTTP
+endpoints, sagas and database-per-tenant message storage keep the compensating path below.
+
 The one case this cannot decide up front is two genuinely concurrent callers under the same key.
 Neither one's claim is committed yet, so neither is visible to the other, and both proceed. The
 deduplication table's primary key settles it at commit time: one transaction wins, and the loser is

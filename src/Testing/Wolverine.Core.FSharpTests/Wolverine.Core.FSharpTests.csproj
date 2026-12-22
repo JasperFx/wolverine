@@ -27,6 +27,25 @@
     <ItemGroup>
         <ProjectReference Include="..\Wolverine.Core.FSharpContracts\Wolverine.Core.FSharpContracts.csproj" />
         <ProjectReference Include="..\..\Wolverine\Wolverine.csproj" />
+        <!-- GH-6753: the lightweight saga tables, rendered from a SQLite-backed host -->
+        <ProjectReference Include="..\..\Persistence\Wolverine.Sqlite\Wolverine.Sqlite.csproj" />
+        <!-- GH-6893: F# handlers on the in-memory store, Redis, S3 and Blob Storage, with their generated F# -->
+        <ProjectReference Include="..\Wolverine.Core.FSharpFixture\Wolverine.Core.FSharpFixture.fsproj" />
+    </ItemGroup>
+
+    <!-- GH-6895: where LocalStack and Azurite live, shared with the Amazon S3 and Azure Blob Storage suites -->
+    <ItemGroup>
+        <!-- The shared helpers' [LocalStackFact] and [AzuriteFact] read xUnit's FactAttribute through a global using -->
+        <Using Include="Xunit" />
+        <Compile Include="../../EmulatorProbe.cs">
+            <Link>EmulatorProbe.cs</Link>
+        </Compile>
+        <Compile Include="../../LocalStack.cs">
+            <Link>LocalStack.cs</Link>
+        </Compile>
+        <Compile Include="../../Azurite.cs">
+            <Link>Azurite.cs</Link>
+        </Compile>
     </ItemGroup>
 
 </Project>

@@ -135,3 +135,35 @@ type ShipmentSaga() =
         member this.Version
             with get () = (this :> Saga).Version
             and set value = (this :> Saga).Version <- value
+
+// GH-6753: the rest of the reads the persistence docs show: the raw IQueryable, and the event store's write API
+
+type BrowseProducts = { Prefix: string }
+
+/// [Queryable] hands the handler Marten's raw IQueryable
+type BrowseProductsHandler =
+    static member Handle(command: BrowseProducts, [<Queryable>] products: IQueryable<Product>) : unit =
+        ignore (products.Where(fun p -> p.Name.StartsWith(command.Prefix)))
+
+type ProductNoted = { Note: string }
+
+type NoteProduct = { ProductId: Guid; Note: string }
+
+/// IEventStoreOperations injected into the handler
+type NoteProductHandler =
+    [<Wolverine.Attributes.Transactional>]
+    static member Handle(command: NoteProduct, events: Marten.Events.IEventStoreOperations) : unit =
+        events.Append(command.ProductId, [| box { Note = command.Note } |]) |> ignore
+
+/// GH-6887: a supplier that was soft deleted counts as missing
+type ShowLiveSupplier = { SupplierId: Guid }
+
+/// Records the suppliers ShowLiveSupplierHandler saw, for the sample's test to read
+module LiveSuppliers =
+    let seen = System.Collections.Concurrent.ConcurrentQueue<Guid>()
+
+type ShowLiveSupplierHandler =
+    /// Marten still loads a soft deleted document. MaybeSoftDeleted = false has Wolverine null it out, so the
+    /// required load stops the handler
+    static member Handle(_command: ShowLiveSupplier, [<Entity(MaybeSoftDeleted = false)>] supplier: Supplier) : unit =
+        LiveSuppliers.seen.Enqueue supplier.Id

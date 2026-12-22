@@ -32,6 +32,9 @@ internal interface IEFCoreBatchableFrame
     /// <summary>Emits the code that queues this frame's work into the shared
     /// batch (e.g. <c>var foo_BatchItem = spec.FetchAsync(batch, db);</c>).</summary>
     void WriteCodeToEnlistInBatchQuery(GeneratedMethod method, ISourceWriter writer);
+
+    /// <summary>GH-6753. The F# form of <see cref="WriteCodeToEnlistInBatchQuery" /></summary>
+    void WriteFSharpCodeToEnlistInBatchQuery(GeneratedMethod method, ISourceWriter writer);
 }
 
 /// <summary>
@@ -125,6 +128,26 @@ internal class EFCoreBatchFrame : AsyncFrame
         writer.BlankLine();
 
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6753. The F# form of <see cref="GenerateCode" /></summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteLine(
+            $"let {BatchQuery.Usage} = {typeof(BatchQueryExtensions).FSharpName()}" +
+            $".{nameof(BatchQueryExtensions.CreateBatchQuery)}({_dbContext!.FSharpUsage})");
+
+        foreach (var op in _operations)
+        {
+            writer.BlankLine();
+            op.WriteFSharpCodeToEnlistInBatchQuery(method, writer);
+        }
+
+        writer.BlankLine();
+        writer.WriteLine($"do! {BatchQuery.Usage}.{nameof(BatchedQuery.ExecuteAsync)}({_cancellation!.FSharpUsage})");
+        writer.BlankLine();
+
+        Next?.GenerateFSharpCode(method, writer);
     }
 
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)

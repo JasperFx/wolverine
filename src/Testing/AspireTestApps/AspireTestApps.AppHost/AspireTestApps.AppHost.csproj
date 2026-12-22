@@ -21,6 +21,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- GHSA-r5w3-c3gf-w53h: the patched YamlDotNet over the transitive one -->
+    <PackageReference Include="YamlDotNet" />
     <PackageReference Include="Aspire.Hosting.Kafka" />
     <PackageReference Include="Aspire.Hosting.RabbitMQ" />
   </ItemGroup>

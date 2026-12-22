@@ -99,7 +99,7 @@ public class event_model_scaffold_dcb_and_automation_6370
 
         var register = result.Notices.Single(x => x.Code == ScaffoldNoticeCodes.RegisterDcbTags).Message;
         register.ShouldNotContain("live single-stream aggregation");
-        register.ShouldContain("RollRoomDecision is a [BoundaryAggregate]");
+        register.ShouldContain("RollRoomDecision is a DCB boundary model, folded by the evolver the source generator writes for its [DcbModel] use");
         register.ShouldContain("opts.Events.RegisterTagType<RoomNumber>();");
     }
 
@@ -301,17 +301,23 @@ public class event_model_scaffold_dcb_and_automation_6370
     [Fact]
     public void the_tag_notice_leaves_out_the_tag_types_the_store_registers()
     {
+        // GH-6748: WindowDecision is no [BoundaryAggregate], and the handler goes in another assembly than it, so the
+        // source generator cannot infer it from the [DcbModel] use: only marking it is left to say
         var result = plan(declared(m => m.Command<ExtendWindow>().TriggeredBy(TriggerKind.MessageHandler)
                 .Decides<WindowDecision>().ByTag<BookingWeek>().Emits<WindowExtended>()),
-            options => options.RegisteredTagTypes = [typeof(BookingWeek)]);
+            options =>
+            {
+                options.RegisteredTagTypes = [typeof(BookingWeek)];
+                options.ApplicationAssembly = typeof(Wolverine.WolverineOptions).Assembly;
+            });
 
-        // WindowDecision is no [BoundaryAggregate], so only marking it is left to say
         var register = result.Notices.Single(x => x.Code == ScaffoldNoticeCodes.RegisterDcbTags).Message;
         register.ShouldNotContain("RegisterTagType");
         register.ShouldNotContain("if you haven't already");
         register.ShouldContain("registers the tag type(s) the decision reads (BookingWeek) already");
         // GH-6714: and that is to be marked [BoundaryAggregate], never registered as a live aggregation
-        register.ShouldContain("WindowDecision is marked [BoundaryAggregate]");
+        register.ShouldContain("WindowDecision is declared in another assembly than the handler");
+        register.ShouldContain("so it is marked [BoundaryAggregate]");
         register.ShouldNotContain("register WindowDecision as a live single-stream aggregation");
     }
 
