@@ -9,6 +9,7 @@ namespace Wolverine.Marten.FSharpTests;
 ///     <c>dotnet build</c> on the checked-in F# fixture and asserts a clean build. Mirrors the
 ///     Core/Http/EfCore surface gates.
 /// </summary>
+[Collection("MartenFSharp")]
 public class MartenFSharpCompileGate
 {
     private readonly ITestOutputHelper _output;
@@ -137,6 +138,16 @@ public class MartenFSharpCompileGate
         // The envelope's id, scoped to each of the message type's two chains
         code.ShouldContain("let deduplicationId = if isNull context.Envelope then null else context.Envelope.DeduplicationId");
         code.ShouldContain("let chainDeduplicationId = if System.String.IsNullOrWhiteSpace(deduplicationId) then deduplicationId else deduplicationId + \"|h:");
+    }
+
+    // GH-6887: a soft deleted document is shadowed with null, since F# cannot assign to the load's binding
+    [Fact]
+    public void a_soft_deleted_entity_is_shadowed_with_null()
+    {
+        var code = MartenFSharpCodegenSample.GenerateCode();
+
+        code.ShouldContain("let! supplierMetadata = if isNull (box supplier) then System.Threading.Tasks.Task.FromResult<Marten.Storage.Metadata.DocumentMetadata>(null) else documentSession.MetadataForAsync(supplier)");
+        code.ShouldContain("let supplier = if not (isNull supplierMetadata) && supplierMetadata.Deleted then Unchecked.defaultof<WolverineMartenFSharpSample.Supplier> else supplier");
     }
 
     // GH-6887: F# compiled queries returned from HTTP endpoints, written straight to the response

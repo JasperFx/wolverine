@@ -62,7 +62,10 @@ public static class MartenFSharpCodegenSample
 
         // GH-6753: [Queryable] and IEventStoreOperations
         typeof(BrowseProductsHandler),
-        typeof(NoteProductHandler)
+        typeof(NoteProductHandler),
+
+        // GH-6887: [Entity(MaybeSoftDeleted = false)]
+        typeof(ShowLiveSupplierHandler)
     ];
 
     private static readonly Type[] ReadMessageTypes =
@@ -85,7 +88,8 @@ public static class MartenFSharpCodegenSample
         typeof(LogVisit),
         typeof(LogVisitFromEnvelope),
         typeof(BrowseProducts),
-        typeof(NoteProduct)
+        typeof(NoteProduct),
+        typeof(ShowLiveSupplier)
     ];
 
     /// <summary>
@@ -102,6 +106,9 @@ public static class MartenFSharpCodegenSample
         {
             m.Connection(connectionString);
             if (schemaName != null) m.DatabaseSchemaName = schemaName;
+
+            // GH-6887: a deleted Supplier is kept, marked deleted, for [Entity(MaybeSoftDeleted = false)]
+            m.Schema.For<Supplier>().SoftDeleted();
         }).IntegrateWithWolverine();
 
         opts.Policies.AutoApplyTransactions();
