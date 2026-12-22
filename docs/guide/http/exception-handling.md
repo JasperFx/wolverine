@@ -448,6 +448,15 @@ chains so your OpenAPI document advertises it. It applies by default to chains d
 `[MaybeTenanted]` -- a chain that resolves no tenant cannot fail to resolve one -- and takes the same optional
 predicate the other mappings do.
 
+From Wolverine 7.4, two more cases are covered:
+
+* **An unknown tenant found out when the session is opened.** With a database per tenant in Marten, Polecat or Fisher,
+  the store throws `UnknownTenantIdException` as the endpoint's session is opened. That happens before the endpoint's
+  own code runs, and it used to escape as a 500 even with the mapping on. It's a 404 now
+* **Applications that detect a tenant id for every endpoint.** If you configure `opts.TenantId` (for example
+  `opts.TenantId.IsRouteArgumentNamed("tenant")`), every endpoint that isn't marked `[NotTenanted]` resolves a tenant,
+  so the default mapping now applies to those endpoints too, with no `[RequiresTenant]` needed
+
 ::: tip Why 404 and not 400
 404 reads as "the thing you addressed does not exist", which keeps 400 meaning "you did not say which
 tenant". Collapsing both onto one status loses the distinction a caller needs to tell a routing bug from a
@@ -753,6 +762,14 @@ A request is not retried when:
   on its attempts and cooldowns together. It is 2 seconds by default. Set it with `opts.RetryBudget` in
   `MapWolverineEndpoints()`, or per endpoint with `chain.RetryBudget`. When the budget runs out, the retries end
   early and the next action runs.
+
+::: tip The first request to an endpoint, and your tests
+With dynamic code generation, the first request to an endpoint also builds the endpoint's code, and that time
+counts against the budget. A first attempt that takes longer than the budget is not retried. Applications that
+run with pre-generated code, the default in Production, don't pay that cost. A test that expects a retry on a
+freshly started host should give the host a generous budget, such as `opts.RetryBudget = 1.Minutes()`, or the
+test will fail now and then on a slow build agent.
+:::
 
 Each retry is logged at Information level and recorded as a `wolverine.http.retry` event on the request's span.
 

@@ -65,6 +65,41 @@ public static class TenancyProblemMapping
     {
         return chain.TenancyMode is TenancyMode.Required or TenancyMode.Maybe;
     }
+
+    /// <summary>
+    /// GH-6874. The default set of chains: <see cref="IsTenanted(HttpChain)"/>, and also a chain
+    /// with no tenancy mode of its own in an application that detects a tenant id for every endpoint
+    /// (<c>opts.TenantId.IsRouteArgumentNamed(...)</c> and the like). Such a chain gets the tenant detection
+    /// frame, so it resolves a tenant and can fail to.
+    /// </summary>
+    internal static bool IsTenanted(HttpChain chain, WolverineHttpOptions options)
+    {
+        return IsTenanted(chain) || (chain.TenancyMode == null && options.TenantIdDetection.Strategies.Count > 0);
+    }
+
+    /// <summary>
+    /// GH-6874. The generated code's catch block for <see cref="UnknownTenantMiddleware"/> only covers what
+    /// runs inside its try block, and a Marten, Polecat or Fisher session is opened before that. With a
+    /// database per tenant, opening the session is exactly where an unknown tenant id is found out. So the
+    /// mapped chains also answer from around the generated handler, as <see cref="ConflictMapping"/> does for
+    /// a concurrency failure: only before the response has started, and leaving the failure to the
+    /// endpoint's error policies first.
+    /// </summary>
+    internal static RequestDelegate AnswerUnknownTenants(RequestDelegate inner) =>
+        async context =>
+        {
+            try
+            {
+                await inner(context).ConfigureAwait(false);
+            }
+            catch (UnknownTenantIdException e) when (!context.Response.HasStarted &&
+                                                     HttpErrorPolicyExecution.ShouldHandleInEndpoint(e))
+            {
+                var problem = ToUnknownTenantProblemDetails(e);
+                problem.Instance ??= context.Request.Path;
+                await Results.Problem(problem).ExecuteAsync(context).ConfigureAwait(false);
+            }
+        };
 }
 
 /// <summary>
@@ -85,6 +120,9 @@ public class UnknownTenantProblemPolicy : IHttpPolicy
         foreach (var chain in chains.Where(_filter))
         {
             chain.Metadata.ProducesProblem(TenancyProblemMapping.UnknownTenantStatusCode);
+
+            // GH-6874: and answers an unknown tenant thrown before the generated try block
+            chain.AnswersUnknownTenant = true;
         }
     }
 }
