@@ -1,20 +1,60 @@
+using JasperFx;
 using JasperFx.Descriptors;
 using JasperFx.Events.EventModeling;
+using Marten;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
 using Wolverine.Attributes;
 using Wolverine.Configuration.EventModeling;
 using Wolverine.Http.Diagnostics;
+using Wolverine.Marten;
 using Wolverine.Persistence;
+using Wolverine.Runtime;
 
 namespace Wolverine.Http.Tests;
 
 // GH-6903 (jasperfx#1429). An HTTP endpoint's [Entity] parameter keys its read by the request body's member as a message
 // handler's does, so a declared keyed read the endpoint keys differently is a SourceDisagreement. A name the route
 // supplies is looked up there first, so it is no member of the request body and records no key.
-public class event_model_read_keys_from_entity_6903
+public class event_model_read_keys_from_entity_6903 : IAsyncLifetime
 {
-    private static EventModelSliceDescriptor sliceOf<T>(System.Linq.Expressions.Expression<Action<T>> expression)
-        => HttpEventModelSource.ForChain(HttpChain.ChainFor(expression));
+    private WebApplication theApp = null!;
+    private HttpGraph theGraph = null!;
+
+    public ValueTask InitializeAsync()
+    {
+        var builder = WebApplication.CreateBuilder([]);
+
+        // [Entity] needs a store to build its chain. Marten points at an unreachable database (nothing listens on port
+        // 9999): the host is never started, so nothing connects.
+        builder.Services.AddMarten(opts =>
+        {
+            opts.Connection(
+                "Host=localhost;Port=9999;Database=does_not_exist;Username=nobody;Password=nobody;Timeout=2;Command Timeout=2");
+        }).IntegrateWithWolverine();
+
+        builder.Host.UseWolverine(opts =>
+        {
+            opts.Durability.Mode = DurabilityMode.MediatorOnly;
+            opts.Discovery.DisableConventionalDiscovery();
+        });
+        builder.Services.AddWolverineHttp();
+
+        theApp = builder.Build();
+        var runtime = theApp.Services.GetRequiredService<IWolverineRuntime>();
+        theGraph = new HttpGraph(runtime.Options, theApp.Services.GetRequiredService<IServiceContainer>());
+
+        return ValueTask.CompletedTask;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await theApp.DisposeAsync();
+    }
+
+    private EventModelSliceDescriptor sliceOf<T>(System.Linq.Expressions.Expression<Action<T>> expression)
+        => HttpEventModelSource.ForChain(HttpChain.ChainFor(expression, theGraph));
 
     private static readonly TypeDescriptor Stock = TypeDescriptor.For(typeof(Stock6903));
 
@@ -105,7 +145,7 @@ public class Stock6903
     public Guid Id { get; set; }
 }
 
-// Built by hand with HttpChain.ChainFor, never discovered: no store is configured to load the entities
+// Built by hand with HttpChain.ChainFor against a host that is never started, so never discovered
 [WolverineIgnore]
 public class StockEndpoints6903
 {
