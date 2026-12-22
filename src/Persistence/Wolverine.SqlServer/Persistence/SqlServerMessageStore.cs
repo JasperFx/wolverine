@@ -91,8 +91,19 @@ public partial class SqlServerMessageStore : MessageDatabase<SqlConnection>, ICo
         ILogger<SqlServerMessageStore> logger, IEnumerable<SagaTableDefinition> sagaTypes)
         : base(database, new SqlServerConnectionDataSource(database.ConnectionString!, database.ConfigureConnection), settings, logger, new ConnectionConfiguringSqlServerMigrator(database.ConfigureConnection), SqlServerProvider.Instance)
     {
+        // GH-6860. The page's ids come from the GH-4316 recoverable index, which holds exactly the rows this predicate
+        // asks for and carries the clustered key, and the rows are then read through the primary key. As one
+        // `select top (@limit) ... where <recoverable>`, the plan compiled while the whole backlog was recoverable was
+        // a clustered index scan that stops at the first @limit matches. Each page claimed the rows nearest the front
+        // of the key order, so every later page scanned past every row recovery had already taken: the page read grew
+        // with the backlog and the drain went quadratic (a full scan of a 100k inbox per page of 100 near the end).
+        // The outer predicate repeats the inner one, so a row is returned only while it is still recoverable here
+        var recoverable =
+            $"owner_id = {TransportConstants.AnyNode} and status = '{EnvelopeStatus.Incoming}' and {DatabaseConstants.ReceivedAt} = @address";
+        var incomingTable = $"{database.SchemaName}.{DatabaseConstants.IncomingTable}";
         _findAtLargeEnvelopesSql =
-            $"select top (@limit) {DatabaseConstants.IncomingFields} from {database.SchemaName}.{DatabaseConstants.IncomingTable} where owner_id = {TransportConstants.AnyNode} and status = '{EnvelopeStatus.Incoming}' and {DatabaseConstants.ReceivedAt} = @address";
+            $"select {DatabaseConstants.IncomingFields} from {incomingTable} where {recoverable} " +
+            $"and {DatabaseConstants.Id} in (select top (@limit) {DatabaseConstants.Id} from {incomingTable} where {recoverable})";
 
         _scheduledLockId = "Wolverine:Scheduled:" + database.ScheduledJobLockId.ToString();
         // Use the Wolverine-owned SqlServerAdvisoryLock (not Weasel.SqlServer.AdvisoryLock)
