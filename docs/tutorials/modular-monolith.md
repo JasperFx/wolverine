@@ -121,7 +121,7 @@ you also get:
 
 * Independent transactions for each handler -- assuming that you're using Wolverine transactional middleware anyway
 * Separate retry loops and potentially different [error handling policies](/guide/handlers/error-handling) for the message to each handler
-* The ability to mix and match [durable vs lighter weight "fire and forget"](/guide/runtime.html#endpoint-types) (`Buffered` in Wolverine parlance) semantics for different handlers
+* The ability to mix and match [durable vs lighter weight "fire and forget"](/guide/runtime#endpoint-types) (`Buffered` in Wolverine parlance) semantics for different handlers
 * Granular tracing and logging on the handlers
 
 ::: tip
@@ -145,16 +145,16 @@ To be honest, the Wolverine team would recommend just keeping your modules segre
 system gets subjectively big enough that you'd want them separated. 
 
 Do note that Wolverine identifies message types by default by the message type's full type name ([.NET namespace].[type name]). You can always override
-that explicitly through the [`[MessageIdentity]`](/guide/messages.html#message-type-name-or-alias) attribute, but you might
+that explicitly through the [`[MessageIdentity]`](/guide/messages#message-type-name-or-alias) attribute, but you might
 try to *not* have to move message types around in the namespace structure. The only real impact is on messages that are in flight
 in either external message queues or message persistence, so it does no harm to change namespaces if you are only in development and have not
 yet deployed to production. 
 
-For handler or HTTP endpoint discovery, you can tell Wolverine to look in additional assemblies. See [Assembly Discovery](/guide/handlers/discovery.html#assembly-discovery)
+For handler or HTTP endpoint discovery, you can tell Wolverine to look in additional assemblies. See [Assembly Discovery](/guide/handlers/discovery#assembly-discovery)
 for more information. As for [pre-generated code](/guide/codegen) with Wolverine, the least friction and idiomatic approach is to just have
 all Wolverine-generated code placed in the entry assembly. Wolverine expects that code to be there in `Production`, so run
 `dotnet run -- codegen write` as part of your build. That can be overridden if you have to by setting the "Application Assembly" as shown
-in the [Assembly Discovery](/guide/handlers/discovery.html#assembly-discovery) section in the documentation.
+in the [Assembly Discovery](/guide/handlers/discovery#assembly-discovery) section in the documentation.
 
 ## In Process vs External Messaging
 
@@ -344,7 +344,7 @@ for information about switching to Wolverine from MediatR.
 
 ## Test Automation Support
 
-Wolverine's [Tracked Sessions](/guide/testing.html#integration-testing-with-tracked-sessions) feature is purpose built
+Wolverine's [Tracked Sessions](/guide/testing#integration-testing-with-tracked-sessions) feature is purpose built
 for test automation support when you want to write tests that might span the activity of more than one message being handled.
 Consider the case of testing the handling of a `PlaceOrder` command that in turn publishes an `OrderPlaced` event message
 that is handled by one or more other handlers within your modular monolith system. If you want to write a **reliable**
@@ -368,7 +368,7 @@ public async Task every_module_handles_the_event()
         ]);
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Modules/modular_monolith_tutorial.cs#L17-L32' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_modules_end_to_end_test' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Modules/modular_monolith_tutorial.cs#L21-L36' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_modules_end_to_end_test' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 In the code sample above, the `InvokeMessageAndWaitAsync()` method puts the Wolverine runtime into a "tracked" mode
@@ -380,37 +380,35 @@ are Wolverine's answer to that problem.
 Just to note that there are more options you'll maybe need to use with modular monoliths, this version of 
 tracking activity also includes any outstanding work from messages that are sent to external brokers:
 
-<!-- snippet: sample_using_external_brokers_with_tracked_sessions -->
-<a id='snippet-sample_using_external_brokers_with_tracked_sessions'></a>
+<!-- snippet: sample_modules_tracking_external_brokers -->
+<a id='snippet-sample_modules_tracking_external_brokers'></a>
 ```cs
 public static async Task run_end_to_end_with_external_transports(IHost host)
 {
-    var placeOrder = new PlaceOrder("111", "222", 1000);
-    
     // This would be the "act" part of your arrange/act/assert
     // test structure
     var tracked = await host
         .TrackActivity()
-        
+
         // Direct Wolverine to also track activity coming and going from
         // external brokers
         .IncludeExternalTransports()
-        
+
         // You'll sadly need to do this sometimes
         .Timeout(30.Seconds())
-        
+
         // You *might* have to do this as well to make
         // your tests more reliable in the face of async messaging
         .WaitForMessageToBeReceivedAt<OrderPlaced>(host)
-        
-        .InvokeMessageAndWaitAsync(placeOrder);
-    
+
+        .InvokeMessageAndWaitAsync(new PlaceOrder("111"));
+
     // proceed to test the outcome of handling the original command *and*
     // any subsequent domain events that are published from the original
     // command handler
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/CoreTests/Configuration/DocumentationSamples.cs#L40-L68' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_external_brokers_with_tracked_sessions' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Modules/modular_monolith_tutorial.cs#L94-L119' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_modules_tracking_external_brokers' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 And to test only one module's handler for an event, send the event to that handler's local queue:
@@ -429,7 +427,7 @@ public async Task only_the_billing_module()
     tracked.Executed.SingleEnvelope<OrderPlaced>().Destination.ShouldBe(billing);
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Modules/modular_monolith_tutorial.cs#L34-L45' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_modules_test_one_handler' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Modules/modular_monolith_tutorial.cs#L38-L49' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_modules_test_one_handler' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 A tracked session can do a lot more, including running against [more than one application](/guide/testing#integration-testing-with-tracked-sessions) and
@@ -438,14 +436,16 @@ A tracked session can do a lot more, including running against [more than one ap
 ## With EF Core
 
 ::: tip
-There is no way to utilize more than one `DbContext` type in a single handler while using the Wolverine transactional middleware.
-You can certainly do that, just with explicit code. 
+Only one `DbContext` can own the transaction and the outbox in any one handler with the Wolverine transactional middleware.
+A handler can still take in a second `DbContext`, say to read another module's data, as long as you tell Wolverine which one is
+transactional. See [Selecting the Transactional DbContext](/guide/durability/efcore/transactional-middleware#selecting-the-transactional-dbcontext).
 :::
 
 For EF Core usage, we would recommend using separate `DbContext` types for different modules that all target a separate
 database schema, but still land in the same physical database. If a module's `DbContext` really does need its own database,
 enroll it with an ancillary message store -- `PersistMessagesWithSqlServer(connectionString, role: MessageStoreRole.Ancillary).Enroll<MyDbContext>()` --
-to give it its own transactional inbox/outbox. See [Ancillary Message Stores](/guide/durability/marten/ancillary-stores).
+to give it its own transactional inbox/outbox. The [Ancillary Message Stores](/guide/durability/marten/ancillary-stores) documentation
+is written for Marten, but the idea is the same, and `Enroll<T>()` is the EF Core equivalent.
 
 Only one module should use any one `DbContext`.
 
@@ -462,7 +462,7 @@ Wolverine has [direct support for Marten's separate or "ancillary" stores](/guid
 integrations. The same support exists for [Polecat](/guide/durability/polecat/ancillary-stores) and
 [Fisher](/guide/durability/fisher/), so the choice of store does not change the shape of your modules.
 
-### Pointing a module at its own store <Badge type="tip" text="6.39" />
+### Pointing a module at its own store
 
 Once a module has its own store, every handler in it has to commit through that store rather than the main one.
 Wolverine has always had the `[Storage(typeof(IOrdersStore))]` attribute for that, but in a modular monolith the
@@ -471,10 +471,14 @@ one and it quietly commits to the wrong database.
 
 So say it once, where you configure the module:
 
+<!-- snippet: sample_modules_ancillary_storage_by_assembly -->
+<a id='snippet-sample_modules_ancillary_storage_by_assembly'></a>
 ```cs
 // In the module's IWolverineExtension, or wherever you bootstrap it
 opts.Policies.UseAncillaryStorageFromAssemblyContaining<OrdersModule>(typeof(IOrdersStore));
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Modules/Modules.cs#L69-L72' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_modules_ancillary_storage_by_assembly' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 Every message handler, HTTP endpoint and gRPC service in that assembly now commits through `IOrdersStore`. This
 lines up nicely with the rest of the modular monolith story: the module is already an assembly, and this makes the
@@ -483,9 +487,13 @@ assembly boundary carry the storage decision too, rather than leaving it scatter
 If your modules start out in one project, with a namespace per module so they can be split into separate
 assemblies later, scope by namespace instead. Child namespaces are included:
 
+<!-- snippet: sample_modules_ancillary_storage_by_namespace -->
+<a id='snippet-sample_modules_ancillary_storage_by_namespace'></a>
 ```cs
 opts.Policies.UseAncillaryStorageFromNamespaceContaining<OrdersModule>(typeof(IOrdersStore));
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Modules/Modules.cs#L77-L79' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_modules_ancillary_storage_by_namespace' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 Moving the module into its own assembly later changes nothing here.
 
@@ -501,7 +509,7 @@ Also note that the Wolverine + Marten "Critter Stack" combination is a great fit
 where you depend on reliably publishing event messages to interested listeners in your application -- which is essentially 
 how a lot of folks want to build their modular monoliths. 
 
-See the introduction to [event subscriptions from Marten](/tutorials/cqrs-with-marten.html#publishing-or-handling-events). 
+See the introduction to [event subscriptions from Marten](/tutorials/cqrs-with-marten#publishing-or-handling-events). 
 
 Do note that if you are using multiple document stores with Marten for different modules, but all the stores target the 
 exact same physical PostgreSQL database as shown in this diagram below:
@@ -544,7 +552,7 @@ sort of [OpenTelemetry](https://opentelemetry.io/) (Otel) compatible monitoring 
 Wolverine emits Otel activity spans for all message processing as well as just about any kind of relevant event within a
 Wolverine application.
 
-See [the Wolverine Otel support](/guide/logging.html#open-telemetry) for more information.
+See [the Wolverine Otel support](/guide/logging#open-telemetry) for more information.
 
 To see which handlers and queues a message really goes to, use `dotnet run -- describe` and the other
 [command line diagnostics](/tutorials/command-line-diagnostics). [CritterWatch](https://jasperfx.net/our-products/critterwatch/) shows the same for the running system.

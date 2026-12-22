@@ -1477,9 +1477,10 @@ partial class Build
         {
             var tests = RootDirectory / "src" / "Samples" / "TutorialSamples" / "TutorialSamples.csproj";
 
-            LaunchDockerServices("postgresql", "sqlserver");
+            // RabbitMQ for the dead letter queue and concurrency tutorials, which show a broker's own behavior
+            LaunchDockerServices("postgresql", "sqlserver", "rabbitmq");
             BuildTestProjectsWithFramework("net10.0", tests);
-            AwaitDockerServices("postgresql", "sqlserver");
+            AwaitDockerServices("postgresql", "sqlserver", "rabbitmq");
 
             RunTestProject(tests, frameworkOverride: "net10.0");
         });

@@ -7,11 +7,9 @@ their Wolverine.HTTP equivalents. If you've been building APIs with `ControllerB
 ::: tip
 Have a lot of endpoints to convert? The [JasperFx AI Skills](https://ai-skills.jasperfx.net) include one for exactly this, `wolverine-converting-from-mvc-core`, so
 that your AI assistant does the conversion the way this guide describes.
-:::
 
-::: tip
 For filter and middleware migration specifically, see
-[Migrating from MVC/Minimal API Filters](/tutorials/middleware-migration).
+[Migrating from MVC Filters and Minimal API Endpoint Filters](/tutorials/middleware-migration).
 :::
 
 ## Basic CRUD Controller
@@ -67,7 +65,7 @@ public class OrdersController : ControllerBase
 ### Wolverine Endpoints
 
 In Wolverine, there is no controller base class. Each endpoint is a plain method on a plain class.
-You can organize endpoints however you like -- one class per endpoint, or group related endpoints
+You can organize endpoints however you like: one class per endpoint, or group related endpoints
 in a single class:
 
 <!-- snippet: sample_mvc_order_endpoints -->
@@ -111,7 +109,7 @@ public static class UpdateOrderEndpoint
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Mvc/Orders.cs#L49-L87' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_mvc_order_endpoints' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Mvc/Orders.cs#L55-L93' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_mvc_order_endpoints' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 If you can do without the custom repository wrappers too, an update is even shorter. Wolverine loads the order with `[Entity]`, and saves it because of the
@@ -130,15 +128,15 @@ public static class RenameOrderEndpoint
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Mvc/Orders.cs#L89-L99' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_mvc_order_endpoints_without_repository' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Mvc/Orders.cs#L95-L105' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_mvc_order_endpoints_without_repository' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 **Key differences:**
-- No `ControllerBase` inheritance, no constructor injection -- services are method parameters
+- No `ControllerBase` inheritance and no constructor injection. Services are method parameters
 - `[Entity]` handles loading + 404 in one shot (replaces the manual load-and-check pattern)
 - `Load`/`LoadAsync` methods on the class replace the "fetch then check null" boilerplate
 - `[Required]` on a nullable parameter returns 404 automatically if the loaded value is null
-- `CreationResponse<T>` replaces `CreatedAtAction()` -- sets 201 + Location header. The body is the `url` and a `value`, the new id in this case, instead of the whole order
+- `CreationResponse<T>` replaces `CreatedAtAction()`. It sets 201 + Location header. The body is the `url` and a `value`, the new id in this case, instead of the whole order
 - An endpoint with nothing to return is a 204
 
 ## Dependency Injection
@@ -196,11 +194,11 @@ public static class CreateProductEndpoint
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Mvc/Orders.cs#L101-L115' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_mvc_method_injection' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Mvc/Orders.cs#L107-L121' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_mvc_method_injection' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 **Key differences:**
-- No constructor -- each method declares exactly the dependencies it needs
+- No constructor. Each method declares exactly the dependencies it needs
 - No field assignments, no `_` prefix convention
 - Validation is handled via FluentValidation middleware or `Validate` methods, not manually
 - Services are resolved per-method, not per-controller-instance
@@ -238,7 +236,7 @@ public static ProductSearch Search(
     return new ProductSearch(category, name, correlationId, page, pageSize);
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Mvc/Orders.cs#L135-L146' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_mvc_model_binding' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Mvc/Orders.cs#L141-L152' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_mvc_model_binding' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 **Binding rules comparison:**
@@ -274,27 +272,37 @@ public class OrdersController : ControllerBase
 
 ### Wolverine
 
-```csharp
-public static class CreateOrderEndpoint
+<!-- snippet: sample_mvc_request_body -->
+<a id='snippet-sample_mvc_request_body'></a>
+```cs
+public record CreateCustomer(string Name);
+
+public record Customer(Guid Id, string Name);
+
+public static class CreateCustomerEndpoint
 {
-    [WolverinePost("/api/orders")]
-    public static Order Post(CreateOrder command)
-    {
-        // Wolverine automatically deserializes 'command' from JSON body
-        // (first complex type parameter is always the body)
-    }
+    // Wolverine deserializes "command" from the JSON body, because
+    // the first complex type parameter is always the body
+    [WolverinePost("/api/customers")]
+    public static Customer Post(CreateCustomer command) => new(Guid.CreateVersion7(), command.Name);
 }
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Mvc/Orders.cs#L244-L256' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_mvc_request_body' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
-Wolverine does not validate the command unless you ask for it. If your models already have Data Annotations, turn on that middleware once, and
+A request with no body at all is a `422` <Badge type="tip" text="7.2" />, and the endpoint never runs. See [JSON](/guide/http/json) for the details.
+
+Other than that, Wolverine does not validate the command unless you ask for it. If your models already have Data Annotations, turn on that middleware once, and
 all of your endpoints answer an invalid request with a 400:
 
-```csharp
-app.MapWolverineEndpoints(opts =>
-{
-    opts.UseDataAnnotationsValidationProblemDetailMiddleware();
-});
+<!-- snippet: sample_mvc_data_annotations_http -->
+<a id='snippet-sample_mvc_data_annotations_http'></a>
+```cs
+// Inside of MapWolverineEndpoints()
+opts.UseDataAnnotationsValidationProblemDetailMiddleware();
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Mvc/Orders.cs#L284-L287' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_mvc_data_annotations_http' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 <!-- snippet: sample_mvc_data_annotations -->
 <a id='snippet-sample_mvc_data_annotations'></a>
@@ -307,7 +315,7 @@ public static class CreateShipmentEndpoint
     public static CreateShipment Post(CreateShipment command) => command;
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Mvc/Orders.cs#L206-L214' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_mvc_data_annotations' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Mvc/Orders.cs#L216-L224' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_mvc_data_annotations' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ## `ActionResult<T>` → Return Types
@@ -366,6 +374,10 @@ public static class ReturnTypeEndpoints
         // delete it
     }
 
+    // A 202 with a Location header, for work that finishes later
+    [WolverinePost("/api/returns/{id}/refund")]
+    public static AcceptResponse Refund(Guid id) => new($"/api/returns/{id}/refund");
+
     // An int is the status code
     [WolverinePost("/api/returns/{id}/archive")]
     public static int Archive(Guid id) => 202;
@@ -379,7 +391,7 @@ public static class ReturnTypeEndpoints
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Mvc/Orders.cs#L149-L183' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_mvc_return_types' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Mvc/Orders.cs#L155-L193' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_mvc_return_types' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 **Return type mapping:**
@@ -389,7 +401,7 @@ public static class ReturnTypeEndpoints
 | `Ok(value)` | Return the value directly |
 | `NotFound()` | Use `[Entity]` (auto 404) or return `Results.NotFound()` |
 | `CreatedAtAction(...)` | Return `CreationResponse<T>(url, value)` |
-| `Accepted(...)` | Return `AcceptResponse(url)` |
+| `Accepted(...)` | Return `AcceptResponse(url)`, a 202 with a `Location` header |
 | `NoContent()` | Return nothing (`void` or `Task`) |
 | `BadRequest(...)` | Return `ProblemDetails` from a `Validate` method |
 | `StatusCode(n)` | Return `n` (int) |
@@ -412,35 +424,47 @@ public ActionResult<Order> Create(CreateOrder command)
 
 ### Wolverine
 
-```csharp
-public static class CreateOrderEndpoint
-{
-    public static ProblemDetails Validate(CreateOrder command)
-    {
-        if (string.IsNullOrWhiteSpace(command.ProductName))
-            return new ProblemDetails
-            {
-                Detail = "Product name is required",
-                Status = 400
-            };
+<!-- snippet: sample_minimal_api_validate -->
+<a id='snippet-sample_minimal_api_validate'></a>
+```cs
+public record PlaceOrder(string ProductName);
 
-        return WolverineContinue.NoProblems;
+public static class PlaceOrderEndpoint
+{
+    // "Validate" is a recognized name, so this runs before Post()
+    public static ProblemDetails Validate(PlaceOrder command)
+    {
+        return string.IsNullOrWhiteSpace(command.ProductName)
+            ? new ProblemDetails { Detail = "Product name is required", Status = 400 }
+            : WolverineContinue.NoProblems;
     }
 
-    [WolverinePost("/api/orders")]
-    public static Order Post(CreateOrder command) { ... }
+    [WolverinePost("/api/orders/place")]
+    public static OrderConfirmation Post(PlaceOrder command) => new(command.ProductName);
 }
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/MinimalApi/Endpoints.cs#L191-L207' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_minimal_api_validate' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
-Or use [Fluent Validation](/guide/http/fluentvalidation) with the `WolverineFx.Http.FluentValidation` package:
+Or use [Fluent Validation](/guide/http/fluentvalidation) with the `WolverineFx.Http.FluentValidation` package. That takes one line for Wolverine itself and one for Wolverine.HTTP:
 
-```csharp
-// Register once at startup
-app.MapWolverineEndpoints(opts =>
-{
-    opts.UseFluentValidationProblemDetailMiddleware();
-});
+<!-- snippet: sample_mvc_fluent_validation_wolverine -->
+<a id='snippet-sample_mvc_fluent_validation_wolverine'></a>
+```cs
+// Inside of UseWolverine(), to find and register the validators
+opts.UseFluentValidation();
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Mvc/Orders.cs#L271-L274' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_mvc_fluent_validation_wolverine' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+<!-- snippet: sample_mvc_fluent_validation_http -->
+<a id='snippet-sample_mvc_fluent_validation_http'></a>
+```cs
+// Inside of MapWolverineEndpoints()
+opts.UseFluentValidationProblemDetailMiddleware();
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Mvc/Orders.cs#L279-L282' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_mvc_fluent_validation_http' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 <!-- snippet: sample_mvc_fluent_validation -->
 <a id='snippet-sample_mvc_fluent_validation'></a>
@@ -464,7 +488,7 @@ public static class CreateInvoiceEndpoint
     public static CreateInvoice Post(CreateInvoice command) => command;
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Mvc/Orders.cs#L185-L204' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_mvc_fluent_validation' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Mvc/Orders.cs#L195-L214' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_mvc_fluent_validation' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ## Controller Filters → Wolverine Middleware
@@ -491,6 +515,7 @@ public class AdminController : ControllerBase
 <!-- snippet: sample_mvc_class_middleware -->
 <a id='snippet-sample_mvc_class_middleware'></a>
 ```cs
+[Authorize]
 [Middleware(typeof(AuditMiddleware))]
 public static class AdminEndpoints
 {
@@ -501,13 +526,13 @@ public static class AdminEndpoints
     public static void Purge() { }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Mvc/Orders.cs#L221-L231' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_mvc_class_middleware' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Mvc/Orders.cs#L231-L242' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_mvc_class_middleware' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 `[Authorize]` works on these classes and methods just like it does on a controller.
 
 For comprehensive filter migration examples, see
-[Migrating from MVC/Minimal API Filters](/tutorials/middleware-migration).
+[Migrating from MVC Filters and Minimal API Endpoint Filters](/tutorials/middleware-migration).
 
 ## Cascading Messages (No MVC Equivalent)
 
@@ -534,7 +559,7 @@ public static class CreateOrderEndpoint
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/MinimalApi/Endpoints.cs#L139-L157' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_minimal_api_cascading_message' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/MinimalApi/Endpoints.cs#L209-L227' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_minimal_api_cascading_message' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 With [transactional middleware](/guide/durability/) the message is stored in the same database transaction as the order, and goes out after the commit. It isn't lost if
@@ -559,22 +584,36 @@ app.MapControllers();  // discovers controllers by convention
 
 ### Wolverine
 
-```csharp
+<!-- snippet: sample_mvc_registration -->
+<a id='snippet-sample_mvc_registration'></a>
+```cs
 var builder = WebApplication.CreateBuilder(args);
+
+// Your controllers keep working while you convert them
+builder.Services.AddControllers();
+
 builder.Host.UseWolverine();
 
 // Required for Wolverine.HTTP
 builder.Services.AddWolverineHttp();
 
 var app = builder.Build();
-app.MapWolverineEndpoints();  // discovers endpoints by attribute scanning
+
+app.MapControllers();
+
+// Discovers endpoints by attribute scanning
+app.MapWolverineEndpoints();
+
+return await app.RunJasperFxCommands(args);
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Mvc/Orders.cs#L295-L314' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_mvc_registration' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 Both frameworks use automatic discovery. MVC finds classes inheriting `ControllerBase`;
-Wolverine finds methods decorated with `[WolverineGet]`, `[WolverinePost]`, etc. You can use both in one application, so convert one controller at a time.
+Wolverine finds methods decorated with `[WolverineGet]`, `[WolverinePost]`, etc. As the sample shows, you can use both in one application, so convert one controller at a time.
 
 ::: warning
-In the `Production` environment, Wolverine expects [pre-generated code](/guide/codegen). Replace `app.Run()` with `return await app.RunJasperFxCommands(args);`, and run
+In the `Production` environment, Wolverine expects [pre-generated code](/guide/codegen). That's why the sample ends with `return await app.RunJasperFxCommands(args);` instead of `app.Run()`. Run
 `dotnet run -- codegen write` as part of your build. Otherwise the application stops at startup with a `MissingPreBuiltTypesException`.
 :::
 
@@ -582,7 +621,7 @@ In the `Production` environment, Wolverine expects [pre-generated code](/guide/c
 
 | Concept | MVC Controller | Wolverine.HTTP |
 |---------|---------------|----------------|
-| **Base class** | `ControllerBase` required | No base class -- plain static classes |
+| **Base class** | `ControllerBase` required | No base class, plain static classes |
 | **DI pattern** | Constructor injection | Method parameter injection |
 | **Route prefix** | `[Route("api/[controller]")]` | Full route in attribute, or `[RoutePrefix]` / `opts.RoutePrefix()` |
 | **Body binding** | `[FromBody]` or `[ApiController]` inferred | First complex param (always inferred) |
@@ -595,11 +634,10 @@ In the `Production` environment, Wolverine expects [pre-generated code](/guide/c
 
 ## Further Reading
 
-- [Wolverine.HTTP Endpoints](/guide/http/endpoints) -- full endpoint reference
-- [Wolverine for MediatR Users](/introduction/from-mediatr) -- if you're using MediatR with MVC
-- [Migrating from MVC/Minimal API Filters](/tutorials/middleware-migration) -- filter migration
-- [Railway Programming](/tutorials/railway-programming) -- validation and loading patterns
-- [Publishing Messages from HTTP](/guide/http/messaging) -- cascading messages guide
-
-- [One Handler for HTTP and Messages](/tutorials/http-and-messaging) -- one implementation for both
-- [Exception Handling](/guide/http/exception-handling) -- what replaces your exception filters
+- [Wolverine.HTTP Endpoints](/guide/http/endpoints): full endpoint reference
+- [Wolverine for MediatR Users](/introduction/from-mediatr): if you're using MediatR with MVC
+- [Migrating from MVC Filters and Minimal API Endpoint Filters](/tutorials/middleware-migration): filter migration
+- [Railway Programming](/tutorials/railway-programming): validation and loading patterns
+- [Publishing Messages from HTTP](/guide/http/messaging): cascading messages guide
+- [One Handler for HTTP and Messaging](/tutorials/http-and-messaging): one implementation for both
+- [Exception Handling](/guide/http/exception-handling): what replaces your exception filters

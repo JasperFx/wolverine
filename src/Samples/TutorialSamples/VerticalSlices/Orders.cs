@@ -1,5 +1,7 @@
 using FluentValidation;
 using Marten;
+using Microsoft.Extensions.DependencyInjection;
+using Wolverine.Marten;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine;
 using Wolverine.Http;
@@ -99,7 +101,7 @@ namespace TutorialSamples.VerticalSlices
     #region sample_vsa_place_order_endpoint
     public static class PlaceOrderEndpoint
     {
-        [WolverinePost("/api/orders/place")]
+        [WolverinePost("/api/orders")]
         public static Insert<Order> Post(PlaceOrder command)
         {
             var order = new Order
@@ -132,7 +134,7 @@ namespace TutorialSamples.VerticalSlices
                 : WolverineContinue.NoProblems;
         }
 
-        [WolverinePost("/api/orders/cancel/{id}"), EmptyResponse]
+        [WolverinePost("/api/orders/{id}/cancel"), EmptyResponse]
         public static (Delete<Order>, OrderCancelled) Post([Entity] Order order)
         {
             return (Storage.Delete(order), new OrderCancelled(order.Id));
@@ -143,5 +145,36 @@ namespace TutorialSamples.VerticalSlices
     public static class OrderCancelledHandler
     {
         public static void Handle(OrderCancelled message) { }
+    }
+
+    public static class VerticalSlicesConfiguration
+    {
+        public static void Wolverine(WolverineOptions opts)
+        {
+            #region sample_vsa_wolverine_configuration
+            // Inside of UseWolverine(opts => { ... })
+
+            // Every handler or endpoint that touches the database runs in a
+            // transaction with Wolverine's outbox, with no attributes needed
+            opts.Policies.AutoApplyTransactions();
+
+            // Messages in local queues are stored in the database until they're handled
+            opts.Policies.UseDurableLocalQueues();
+            #endregion
+        }
+
+        public static void Marten(IServiceCollection services, string connectionString)
+        {
+            #region sample_vsa_marten_configuration
+            services.AddMarten(opts =>
+                {
+                    opts.Connection(connectionString);
+                })
+                // This adds Marten integration
+                // and PostgreSQL backed message persistence
+                // to Wolverine in this application
+                .IntegrateWithWolverine();
+            #endregion
+        }
     }
 }

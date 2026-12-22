@@ -15,6 +15,13 @@ of development, see [Understanding Event Sourcing with Marten](https://martendb.
 
 @[youtube](U9zTGdo0Ps8)
 
+::: tip Not every rule fits in one stream
+This tutorial is all about the classic style of event sourcing, where every command works against one event stream and its aggregate.
+When a business rule needs the state of more than one stream at once, like a capacity limit or uniqueness across streams, look at the
+Dynamic Consistency Boundary (DCB) instead. See the [Event Sourcing with Dynamic Consistency Boundaries](https://jasperfx.net/news/event-sourcing-with-dynamic-consistency-boundaries)
+tutorial, which uses the same Wolverine programming model you're about to see here.
+:::
+
 Let's get the entire "Critter Stack" (Wolverine + [Marten](https://martendb.io)) assembled and build a system using CQRS with Event Sourcing!
 
 We'll be using the [IncidentService](https://github.com/JasperFx/CritterStackSamples/tree/main/IncidentService) example service to show an example of using Wolverine with Marten in a headless
@@ -31,24 +38,48 @@ dotnet new webapi
 ```
 
 Next, add the `WolverineFx.Http.Marten` Nuget to get Marten, Wolverine itself, and the full Wolverine + Marten integration
-including the HTTP integration. Inside the bootstrapping in the `Program` file, we'll start with this to bootstrap just Marten:
+including the HTTP integration. Inside the bootstrapping in the `Program` file, we'll start with this to bootstrap Marten. There's a little more here than you need on day one, and we'll come back to the `Snapshot` line [later](#appending-events-to-an-existing-stream):
 
-```csharp
+<!-- snippet: sample_incident_service_marten -->
+<a id='snippet-sample_incident_service_marten'></a>
+```cs
+var connectionString = builder.Configuration.GetConnectionString("postgres")
+                       ?? throw new InvalidOperationException("No ConnectionStrings:postgres configured");
+
 builder.Services.AddMarten(opts =>
-{
-    var connectionString = builder.Configuration.GetConnectionString("Marten");
-    opts.Connection(connectionString);
-    opts.DatabaseSchemaName = "incidents";
-})
+    {
+        opts.Connection(connectionString);
+        opts.DatabaseSchemaName = "incidents";
 
-// This adds configuration with Wolverine's transactional outbox and
-// Marten middleware support to Wolverine
-.IntegrateWithWolverine();
+        // Create the incident_service database itself if it isn't there yet
+        opts.CreateDatabasesForTenants(c =>
+            c.MaintenanceDatabase(new NpgsqlConnectionStringBuilder(connectionString) { Database = "postgres" }.ConnectionString)
+                .ForTenant()
+                .CheckAgainstPgDatabase());
+
+        // Keep the Incident document up to date in the same transaction that appends its events,
+        // so a read straight out of the database is always consistent with the stream
+        opts.Projections.Snapshot<Incident>(SnapshotLifecycle.Inline);
+
+        // An archived incident stream moves to its own PostgreSQL partition
+        opts.Events.UseArchivedStreamPartitioning = true;
+    })
+
+    // This adds configuration with Wolverine's transactional outbox and
+    // Marten middleware support to Wolverine
+    .IntegrateWithWolverine()
+
+    // Build Marten's and Wolverine's tables when the application starts
+    .ApplyAllDatabaseChangesOnStartup();
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/IncidentService/Program.cs#L27-L56' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_incident_service_marten' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 For Wolverine itself, we'll start simply:
 
-```csharp
+<!-- snippet: sample_incident_service_wolverine -->
+<a id='snippet-sample_incident_service_wolverine'></a>
+```cs
 builder.Host.UseWolverine(opts =>
 {
     // This is almost an automatic default to have
@@ -59,7 +90,13 @@ builder.Host.UseWolverine(opts =>
 
 // To add Wolverine.HTTP services to the IoC container
 builder.Services.AddWolverineHttp();
+
+// Wolverine.HTTP uses ASP.NET Core's JSON options. Enums as names, so a client
+// can send "Email" and "Database"
+builder.Services.ConfigureHttpJsonOptions(x => x.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/IncidentService/Program.cs#L58-L73' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_incident_service_wolverine' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 ::: info
 The IoC service registrations are separate from the addition of the Wolverine
@@ -68,17 +105,26 @@ endpoints because Wolverine uses the built in .NET `ServiceProvider`.
 
 Next, let's add support for [Wolverine.HTTP](/guide/http/) endpoints:
 
-```csharp
+<!-- snippet: sample_incident_service_endpoints -->
+<a id='snippet-sample_incident_service_endpoints'></a>
+```cs
 app.MapWolverineEndpoints();
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/IncidentService/Program.cs#L77-L79' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_incident_service_endpoints' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
 And *lastly*, let's add the extended command line support through [JasperFx](https://github.com/JasperFx/jasperfx) (don't worry, that's a 
 transitive dependency of Wolverine and you're good to go):
 
-```csharp
+<!-- snippet: sample_incident_service_run -->
+<a id='snippet-sample_incident_service_run'></a>
+```cs
 // Using the expanded command line options for the Critter Stack
 // that are helpful for code generation, database migrations, and diagnostics
 return await app.RunJasperFxCommands(args);
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/IncidentService/Program.cs#L81-L85' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_incident_service_run' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 ::: warning
 In the `Production` environment, Wolverine and Marten expect [pre-generated code](/guide/codegen). Run `dotnet run -- codegen write` as part of your build, or the
@@ -240,31 +286,47 @@ public sealed class POST_api_incidents : HttpHandler
         // Building the Marten session
         await using var documentSession = _outboxedSessionFactory.OpenSession(messageContext);
         // (Open Telemetry tagging omitted)
-        // Reading the request body via JSON deserialization
-        var (command, jsonContinue) = await ReadJsonAsync<LogIncident>(httpContext);
-        if (jsonContinue == HandlerContinuation.Stop) return;
-        
-        // The actual HTTP request handler execution
-        (var creationResponseOfGuid_response, var startStream) = LogIncidentEndpoint.Post(command);
-
-        if (startStream != null)
+        try
         {
+            // Reading the request body via JSON deserialization
+            var (command, jsonContinue) = await ReadNonNullJsonAsync<LogIncident>(httpContext);
+            if (jsonContinue == HandlerContinuation.Stop) return;
             
-            // Placed by Wolverine's ISideEffect policy
-            startStream.Execute(documentSession);
+            // The actual HTTP request handler execution
+            (var creationResponseOfGuid_response, var startStream) = LogIncidentEndpoint.Post(command);
+
+            if (startStream != null)
+            {
+                
+                // Placed by Wolverine's ISideEffect policy
+                startStream.Execute(documentSession);
+            }
+
+            // This response type customizes the HTTP response
+            ApplyHttpAware(creationResponseOfGuid_response, httpContext);
+            
+            // Save all pending changes to this Marten session
+            await documentSession.SaveChangesAsync(httpContext.RequestAborted).ConfigureAwait(false);
+
+            // Writing the response body to JSON because this was the first 'return variable' in the method signature
+            await WriteJsonAsync(httpContext, creationResponseOfGuid_response, 404);
+            
+            // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
+            await FlushOutgoingMessages.FlushOutgoingMessagesAsync(messageContext).ConfigureAwait(false);
+        }
+        catch (StreamLockedException streamLockedException)
+        {
+            var onExceptionProblemDetails = ConcurrencyExceptionMiddleware.OnException(streamLockedException, _wolverineHttpOptions);
+            // Evaluate whether the processing should stop if there are any problems
+            if (!(ReferenceEquals(onExceptionProblemDetails, WolverineContinue.NoProblems)))
+            {
+                await WriteProblems(onExceptionProblemDetails, httpContext).ConfigureAwait(false);
+                return;
+            }
         }
 
-        // This response type customizes the HTTP response
-        ApplyHttpAware(creationResponseOfGuid_response, httpContext);
-        
-        // Save all pending changes to this Marten session
-        await documentSession.SaveChangesAsync(httpContext.RequestAborted).ConfigureAwait(false);
-
-        // Writing the response body to JSON because this was the first 'return variable' in the method signature
-        await WriteJsonAsync(httpContext, creationResponseOfGuid_response, 404);
-        
-        // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
-        await FlushOutgoingMessages.FlushOutgoingMessagesAsync(messageContext).ConfigureAwait(false);
+        // (The same catch block is repeated for AggregateException, ConcurrencyException, ExistingStreamIdCollisionException
+        // and DuplicateNaturalKeyException)
     }
 }
 ```
@@ -288,7 +350,7 @@ That directive tells Wolverine to use a Marten `IDocumentSession`, enroll it in 
 outbox just in case, and finally to call `SaveChangesAsync()` after the main handler. The `IStartStream` interface
 is a [Marten specific "side effect"](/guide/durability/marten/operations) type that tells Wolverine that this endpoint is applying changes to Marten.
 
-`MartenOps.StartStream()` is assigning a new sequential `Guid` value for the new incident. The [`CreationResponse`](/guide/http/metadata.html#ihttpaware-or-iendpointmetadataprovider-models)
+`MartenOps.StartStream()` is assigning a new sequential `Guid` value for the new incident. The [`CreationResponse`](/guide/http/metadata#ihttpaware-or-iendpointmetadataprovider-models)
 type is a special type in Wolverine used to:
 
 1. Embed the new incident id as the `Value` property in the JSON sent back to the client
@@ -321,7 +383,7 @@ public void unit_test()
     response.Value.ShouldBe(startStream.StreamId);
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/IncidentService/Tests/when_logging_an_incident.cs#L39-L58' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_unit_test_log_incident' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/IncidentService/Tests/when_logging_an_incident.cs#L42-L61' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_unit_test_log_incident' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ::: tip
@@ -338,10 +400,11 @@ as Wolverine and Marten. In case you're curious, the company [JasperFx Software]
 GitHub organization which in turn is named after one of our core team's ancestral hometown. 
 :::
 
-While we're definitely watching the [TUnit project](https://github.com/thomhurst/TUnit) and some of our customers happily use [NUnit](https://nunit.org/),
+The Critter Stack supports [TUnit](https://github.com/thomhurst/TUnit) now, and some of our customers happily use [NUnit](https://nunit.org/), but
 I'm going to use a combination of [xUnit.Net](https://xunit.net/) and the [JasperFx Alba project](https://jasperfx.github.io/alba/) to author
 integration tests against our application. What I'm showing here is **a way** to do this, and certainly
-not the only possible way to write integration tests.
+not the only possible way to write integration tests. The [Testing a Critter Stack Application](https://jasperfx.net/tutorials/testing/)
+tutorial goes much deeper, including host pooling with Alba and testing asynchronous projections.
 
 My preference is to mostly use the application's `Program` bootstrapping with maybe just a few
 overrides so that you are mostly using the application **as it is actually configured in production**.
@@ -354,7 +417,7 @@ As a little tip, I've added this bit of marker code to the very bottom of our `P
 // application in a test harness project. Only a convenience
 public partial class Program;
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/IncidentService/Program.cs#L87-L92' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_program_marker' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/IncidentService/Program.cs#L89-L94' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_program_marker' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Having that above, I'll switch to the test harness project and create a shared fixture to bootstrap
@@ -487,7 +550,7 @@ public async Task happy_path_end_to_end()
     incident!.Status.ShouldBe(IncidentStatus.Pending);
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/IncidentService/Tests/when_logging_an_incident.cs#L60-L87' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_end_to_end_on_log_incident' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/IncidentService/Tests/when_logging_an_incident.cs#L63-L90' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_end_to_end_on_log_incident' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ## Appending Events to an Existing Stream
@@ -540,7 +603,7 @@ public static class CategoriseIncidentEndpoint
 
         // Wolverine is generating code to look up the Incident aggregate
         // data for the event stream with this id
-        [Aggregate("incidentId")] Incident incident)
+        [WriteAggregate("incidentId")] Incident incident)
     {
         // This is a simple case where we're just appending a single event to
         // the stream.
@@ -548,13 +611,18 @@ public static class CategoriseIncidentEndpoint
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/IncidentService/CategoriseIncident.cs#L14-L54' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_categoriseincident' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/IncidentService/CategoriseIncident.cs#L15-L55' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_categoriseincident' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-In this case, I'm sourcing the `Incident` value using the `incidentId` route argument as 
-the identity with the [[Aggregate] attribute usage](/guide/http/marten.html#marten-aggregate-workflow) that's 
-specific to the `WolverineFx.Http.Marten` usage. Behind the scenes, Wolverine is using
+In this case, I'm sourcing the `Incident` value using the `incidentId` route argument as
+the identity with the [`[WriteAggregate]` attribute](/guide/durability/marten/event-sourcing). Behind the scenes, Wolverine is using
 Marten's [`FetchForWriting` API](https://martendb.io/scenarios/command_handler_workflow.html#fetchforwriting).
+
+::: tip
+`[WriteAggregate]` works the same way in message handlers, HTTP endpoints and gRPC services, so we recommend it everywhere. You
+may also see `[Aggregate]` in older Wolverine.HTTP code. That's an HTTP only attribute from the `WolverineFx.Http.Marten` package that does
+the same thing.
+:::
 
 It's ugly, but here's the generated code from Wolverine, lightly trimmed:
 
@@ -595,11 +663,19 @@ public sealed class POST_api_incidents_incidentId_category : HttpHandler
         try
         {
             // Reading the request body via JSON deserialization
-            var (command, jsonContinue) = await ReadJsonAsync<CategoriseIncident>(httpContext);
+            var (command, jsonContinue) = await ReadNonNullJsonAsync<CategoriseIncident>(httpContext);
             if (jsonContinue == HandlerContinuation.Stop) return;
-            // Loading Marten aggregate as part of the aggregate handler workflow
-            var stream_incident = await documentSession.Events.FetchForWriting<Incident>(incidentId, command.Version, httpContext.RequestAborted);
+            // GH-5947: a write with no identity to load by is refused before the load
+            var incident_IdentityIsMissing = incidentId == Guid.Empty;
+            // GH-5947: 400 for a write with no aggregate identity
+            if (incident_IdentityIsMissing)
+            {
+                await WriteProblems(400, "The identity of the Incident to write to is missing from the request", httpContext, null);
+                return;
+            }
 
+            // Loading Marten aggregate as part of the aggregate handler workflow
+            var stream_incident = await documentSession.Events.FetchForWriting<Incident>(incidentId, httpContext.RequestAborted);
             // (Open Telemetry tagging omitted)
             // 404 if this required object is null
             if (stream_incident.Aggregate == null)
@@ -608,6 +684,7 @@ public sealed class POST_api_incidents_incidentId_category : HttpHandler
                 return;
             }
 
+            ExpectedStreamVersion.AssertStartingVersion(stream_incident, command.Version);
             var problemDetails1 = CategoriseIncidentEndpoint.Validate(stream_incident.Aggregate);
             // Evaluate whether the processing should stop if there are any problems
             if (!(ReferenceEquals(problemDetails1, WolverineContinue.NoProblems)))
@@ -645,36 +722,9 @@ public sealed class POST_api_incidents_incidentId_category : HttpHandler
                 return;
             }
         }
-        catch (AggregateException aggregateException) when (ConcurrencyExceptionMiddleware.OnExceptionFilter(aggregateException))
-        {
-            var onExceptionProblemDetails = ConcurrencyExceptionMiddleware.OnException(aggregateException, _wolverineHttpOptions);
-            // Evaluate whether the processing should stop if there are any problems
-            if (!(ReferenceEquals(onExceptionProblemDetails, WolverineContinue.NoProblems)))
-            {
-                await WriteProblems(onExceptionProblemDetails, httpContext).ConfigureAwait(false);
-                return;
-            }
-        }
-        catch (ConcurrencyException concurrencyException)
-        {
-            var onExceptionProblemDetails = ConcurrencyExceptionMiddleware.OnException(concurrencyException, _wolverineHttpOptions);
-            // Evaluate whether the processing should stop if there are any problems
-            if (!(ReferenceEquals(onExceptionProblemDetails, WolverineContinue.NoProblems)))
-            {
-                await WriteProblems(onExceptionProblemDetails, httpContext).ConfigureAwait(false);
-                return;
-            }
-        }
-        catch (ExistingStreamIdCollisionException existingStreamIdCollisionException)
-        {
-            var onExceptionProblemDetails = ConcurrencyExceptionMiddleware.OnException(existingStreamIdCollisionException, _wolverineHttpOptions);
-            // Evaluate whether the processing should stop if there are any problems
-            if (!(ReferenceEquals(onExceptionProblemDetails, WolverineContinue.NoProblems)))
-            {
-                await WriteProblems(onExceptionProblemDetails, httpContext).ConfigureAwait(false);
-                return;
-            }
-        }
+
+        // (The same catch block is repeated for AggregateException, ConcurrencyException, ExistingStreamIdCollisionException
+        // and DuplicateNaturalKeyException)
     }
 }
 ```
@@ -684,8 +734,8 @@ returned by our main command endpoint method to the right stream identified by t
 also opting into [optimistic concurrency checks](https://en.wikipedia.org/wiki/Optimistic_concurrency_control) both at the time the current `Incident` state is fetched
 and when the `IDocumentSession.SaveChangesAsync()` call is made. If you'll refer back to the `CategoriseIncident`
 command type, you'll see that it has a `Version` property on it. By convention, Wolverine is going
-to pipe that value in the command to the `FetchForWriting` API to facilitate the optimistic concurrency
-checks.
+to check that value from the command against the version of the stream that was just fetched (the `AssertStartingVersion()` call above), so a client that was
+looking at stale data gets a `409` instead of quietly writing over somebody else's change.
 
 ::: info
 There is also an option to use pessimistic locking through native PostgreSQL row locking, but please
@@ -718,26 +768,17 @@ that is then passed into your endpoint method as just an argument.
 
 Now though, unlike many other Event Sourcing tools, Marten can reliably support "snapshotting" of
 the aggregate data and you can use that to improve performance in your CQRS command handlers. To 
-make that concrete, let's go back to our `Program` file where we're bootstrapping Marten
-and we're going to add this code to update the `Incident` aggregates `Inline` with event capture:
+make that concrete, let's go back to our `Program` file where we're bootstrapping Marten. This is the line
+that updates the `Incident` aggregates `Inline` with event capture:
 
 ```csharp
-builder.Services.AddMarten(opts =>
-{
-    var connectionString = builder.Configuration.GetConnectionString("Marten");
-    opts.Connection(connectionString);
-    opts.DatabaseSchemaName = "incidents";
-    
-    opts.Projections.Snapshot<Incident>(SnapshotLifecycle.Inline);
-})
-
-// This adds configuration with Wolverine's transactional outbox and
-// Marten middleware support to Wolverine
-.IntegrateWithWolverine();
+// Keep the Incident document up to date in the same transaction that appends its events,
+// so a read straight out of the database is always consistent with the stream
+opts.Projections.Snapshot<Incident>(SnapshotLifecycle.Inline);
 ```
 
 ::: info
-Older versions of this guide also set `UseIdentityMapForAggregates` and `UseLightweightSessions()` here. Both are the default now.
+Older versions of this guide also set `UseIdentityMapForAggregates` and `UseLightweightSessions()` here. Both are the default in Marten 10.
 :::
 
 In this usage, the `Incident` projection gets updated every single time you append events,
@@ -745,6 +786,8 @@ so that you can load the current data straight out of the database and know it's
 with the event state.
 
 ## Reading the Current State
+
+### Streaming JSON Straight from Marten
 
 Switching to the "read side", here's the `GET` endpoint whose Url the `LogIncident` endpoint returned in its `Location` header:
 
@@ -774,6 +817,8 @@ That's the JSON that *Marten* writes. Unless you tell it otherwise, Marten uses 
 Wolverine.HTTP serializes itself is camel cased, like `status`. Set the casing in `AddMarten()` if your clients care.
 See [JSON casing of streamed responses](/guide/http/marten#json-casing-of-streamed-responses).
 :::
+
+### Reading the Aggregate as an Object
 
 If you need the actual `Incident` object, for example to return something else made from it, use `[ReadAggregate]`:
 
@@ -809,7 +854,7 @@ public static class CloseIncidentEndpoint
     [WolverinePost("/api/incidents/{incidentId:guid}/close")]
     public static (UpdatedAggregate, Events, OutgoingMessages) Post(
         CloseIncident command,
-        [Aggregate("incidentId")] Incident incident)
+        [WriteAggregate("incidentId")] Incident incident)
     {
         // Closing a closed incident is not an error, it just doesn't do anything
         if (incident.Status == IncidentStatus.Closed)
@@ -837,7 +882,41 @@ public static class CloseIncidentEndpoint
 * Everything in `Events` is appended to the stream
 * Everything in `OutgoingMessages` is sent through the transactional outbox, so nothing is sent or scheduled if the transaction fails
 
-It's still a pure function, so you can unit test all of those decisions without a database.
+It's still a pure function, so you can unit test all of those decisions without a database:
+
+<!-- snippet: sample_unit_test_close_incident -->
+<a id='snippet-sample_unit_test_close_incident'></a>
+```cs
+[Fact]
+public void closing_an_incident()
+{
+    var incident = new Incident { Id = Guid.NewGuid() };
+    var command = new CloseIncident(Guid.NewGuid(), 1);
+
+    var (_, events, messages) = CloseIncidentEndpoint.Post(command, incident);
+
+    // One event for the stream
+    events.Single().ShouldBe(new IncidentClosed(command.ClosedBy));
+
+    // And one message, scheduled for three days from now
+    var archive = messages.Single().ShouldBeOfType<DeliveryMessage<ArchiveIncident>>();
+    archive.Message.IncidentId.ShouldBe(incident.Id);
+    archive.Options.ScheduleDelay.ShouldBe(3.Days());
+}
+
+[Fact]
+public void closing_an_incident_that_is_already_closed()
+{
+    var incident = new Incident { Id = Guid.NewGuid(), Status = IncidentStatus.Closed };
+
+    var (_, events, messages) = CloseIncidentEndpoint.Post(new CloseIncident(Guid.NewGuid(), 1), incident);
+
+    events.ShouldBeEmpty();
+    messages.ShouldBeEmpty();
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/IncidentService/Tests/when_logging_an_incident.cs#L159-L187' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_unit_test_close_incident' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 ## Publishing or Handling Events
 
@@ -857,8 +936,8 @@ note that event forwarding comes with **no ordering guarantees**.
 Wolverine supports three modes of event subscriptions from Marten:
 
 1. Executing each event with a known Wolverine message handler (either the event type itself or wrapped in the Marten `IEvent<T>` envelope)
-   in strict order. This is essentially just calling [`IMessageBus.InvokeAsync()`](/guide/messaging/message-bus.html#invoking-message-execution) event by event in strict order from the Marten event store. 
-2. Publishing the events as messages through Wolverine. Essentially calling [`IMessageBus.PublishAsync()`](/guide/messaging/message-bus.html#sending-or-publishing-messages) on each event in strict order.
+   in strict order. This is essentially just calling [`IMessageBus.InvokeAsync()`](/guide/messaging/message-bus#invoking-message-execution) event by event in strict order from the Marten event store. 
+2. Publishing the events as messages through Wolverine. Essentially calling [`IMessageBus.PublishAsync()`](/guide/messaging/message-bus#sending-or-publishing-messages) on each event in strict order.
 3. User defined operations on a batch of events at a time, again in strict order that the events are appended to the Marten event store.
 
 In all cases, the Event Subscriptions are running in a background process managed either by Marten itself with its [Async Daemon](https://martendb.io/events/projections/async-daemon.html)
@@ -880,12 +959,13 @@ Both Marten and Wolverine have strong support for [OpenTelemetry](https://opente
 metrics that can be used in conjunction with tools like Prometheus or Grafana to monitor and troubleshoot systems in 
 production. 
 
-See [Wolverine's Otel and Metrics](/guide/logging.html#open-telemetry) support and [Marten's Otel and Metrics](https://martendb.io/otel.html#open-telemetry-and-metrics) support for more information.
+See [Wolverine's Otel and Metrics](/guide/logging#open-telemetry) support and [Marten's Otel and Metrics](https://martendb.io/otel.html#open-telemetry-and-metrics) support for more information.
 
 To look inside of the event store and the running system, try [CritterWatch](https://jasperfx.net/our-products/critterwatch/).
 
 ## Next Steps
 
+* [The Critter Stack on .NET Aspire](https://jasperfx.net/tutorials/aspire/) runs this same IncidentService, with PostgreSQL and Rabbit MQ, from an Aspire AppHost
 * [Event Modeling](/tutorials/event-modeling) goes from a workshop board to specifications and code
 * [Dealing with Concurrency](/tutorials/concurrency) has more about versions, retries, and locks
 * [Aggregate Handlers and Event Sourcing](/guide/durability/marten/event-sourcing) is the full reference, including

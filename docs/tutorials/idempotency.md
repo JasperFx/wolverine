@@ -15,12 +15,38 @@ As usual, we're going to reach for the EIP book and what they described as an [I
 In practical terms, this means that Wolverine is able to use its incoming message storage to "know" whether it has
 already processed an incoming message and discard any duplicate message with the same Wolverine message id that *somehow, some way*
 manages to arrive twice from an external transport. The mechanism is a little bit different depending on the [Wolverine listening endpoint
-mode](/guide/runtime.html#endpoint-types), but it's always keying off the message id assigned by Wolverine.
+mode](/guide/runtime#endpoint-types), but it's always keying off the message id assigned by Wolverine.
 
 ::: warning
 That protects you from the *same message* being delivered twice. It does nothing about two *different* messages that mean the same thing, like when a user clicks a button twice.
 See [The Same Request, Sent Twice](#the-same-request-sent-twice) for that.
 :::
+
+Here's a handler to use as the example for the rest of this page:
+
+<!-- snippet: sample_idempotency_transactional_handler -->
+<a id='snippet-sample_idempotency_transactional_handler'></a>
+```cs
+public record RecordPayment(Guid PaymentId, decimal Amount);
+
+public static class RecordPaymentHandler
+{
+    public static int Calls;
+
+    // This handler uses Marten, so Wolverine's transactional middleware is applied.
+    // The idempotency check is part of that same transaction
+    public static void Handle(RecordPayment command, IDocumentSession session)
+    {
+        Calls++;
+        session.Store(new Payment { Id = command.PaymentId, Amount = command.Amount });
+    }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Idempotency/Payments.cs#L14-L29' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_idempotency_transactional_handler' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+When the same `RecordPayment` message is delivered a second time, Wolverine discards it and the handler runs only once. That's automatic at a `Durable` endpoint,
+and something you opt into at the other kinds, as explained below.
 
 ## Receiving One Message at Several Endpoints
 
@@ -55,7 +81,7 @@ first copy is being marked handled. See [PostgreSQL](/guide/durability/postgresq
 :::
 
 ::: info
-There are built in error policies in Wolverine to automatically [discard](/guide/handlers/error-handling.html#discarding-messages) any message that is determined to be a duplicate.
+There are built in error policies in Wolverine to automatically [discard](/guide/handlers/error-handling#discarding-messages) any message that is determined to be a duplicate.
 This is done through exception filters and matching based on exceptions thrown by the underlying message storage database, and there's
 certainly a chance you *might* have to occasionally help Wolverine out with more exception filter rules to discard these messages
 that can never be successfully processed.
@@ -78,7 +104,7 @@ this is the sequence of steps:
 6. If the envelope was not previously marked as `Handled`, the Wolverine listener will try to mark the stored message as `Handled` after the message
    completely succeeds
 
-Also see the later section on message retention.
+Also see [Handled Message Retention](#handled-message-retention).
 
 ## Buffered or Inline Endpoints
 
@@ -94,8 +120,8 @@ or `Envelope`. It's just enough information to feed the idempotency checks and t
 Idempotency checking within message handlers executing within `Buffered` or more likely `Inline` listeners will require
 you to "opt in." First though, the idempotency check in this case can be done in one of two modes:
 
-1. `Eager` -- just means that Wolverine will apply some middleware around the handler such that it checks for, and claims, a skeleton placeholder in the transactional inbox storage *before* your handler runs
-2. `Optimistic` -- Wolverine would try to insert the skeleton message information as part of the message handling transaction to try to avoid extra database round trips
+1. `Eager`: just means that Wolverine will apply some middleware around the handler such that it checks for, and claims, a skeleton placeholder in the transactional inbox storage *before* your handler runs
+2. `Optimistic`: Wolverine would try to insert the skeleton message information as part of the message handling transaction to try to avoid extra database round trips
 
 ::: info
 The `Eager` placeholder is written into the **same** transaction as your handler's own work, so it commits or rolls back right
@@ -104,34 +130,11 @@ committed makes the next copy a duplicate.
 
 Marten goes one step further and takes the placeholder row as soon as the check runs, so a second copy of the same message arriving
 at the same moment waits on the first one rather than running alongside it. Polecat, Fisher, and EF Core in `Lightweight` mode can't
-open their transaction that early, so two copies landing at exactly the same moment can both run the handler -- but only one of them
+open their transaction that early, so two copies landing at exactly the same moment can both run the handler, but only one of them
 can commit.
 :::
 
-`Optimistic` was the more optimal of the two on paper, but it is **not currently reachable**. Every
-provider -- EF Core, Marten, Polecat, and Fisher alike -- emits the `Eager` check for any handler configured with either style,
-so `IdempotencyStyle.Optimistic` behaves exactly like `IdempotencyStyle.Eager` at runtime. Treat the two as one option until
-that changes; nothing in your code has to change if it does.
-
-::: warning
-On RavenDB and CosmosDB, this check only runs for handlers using the transactional middleware on Wolverine 7.3 or later.
-:::
-
-### On RavenDB and CosmosDB <Badge type="tip" text="7.3" />
-
-RavenDB saves the `Eager` placeholder in the same `SaveChangesAsync()` as your handler's session, along with the
-outgoing messages and, from 7.3 on, the mark of a durable endpoint's message as `Handled`. Like Polecat and Fisher, it
-can't hold a lock on the placeholder while your handler runs, so two copies landing at exactly the same moment can both
-run the handler, but only one of them can commit.
-
-CosmosDB has no transaction that spans your handler at all, so its `Eager` check is a claim on a lease
-(`DurabilitySettings.IdempotencyLease`, five minutes by default) that becomes the `Handled` record when your handler
-commits. A second copy that shows up while the claim is held is retried once the lease runs out instead of being run or
-thrown away, so a process that dies in the middle of your handler delays that message rather than losing it. Outgoing
-messages are written at the commit, after your handler's own writes, but they and the mark as `Handled` still aren't in
-one transaction with those writes. See
-[what commits together on RavenDB](/guide/durability/ravendb#what-commits-together) and
-[on CosmosDB](/guide/durability/cosmosdb#what-commits-together) for the details.
+`IdempotencyStyle.Optimistic` currently behaves exactly like `IdempotencyStyle.Eager` with every persistence tool, so treat the two as one option.
 
 `Eager` is also the mode you actually want in most cases: if your message handler involves a web service call to an external
 system or really any kind of action that potentially makes state changes outside of the current transaction, the check has to
@@ -172,16 +175,29 @@ The idempotency check and the process of marking an incoming envelope are themse
 to keep Wolverine from making unnecessary database calls.
 :::
 
+### On RavenDB and CosmosDB <Badge type="tip" text="7.3" />
+
+RavenDB saves the `Eager` placeholder in the same `SaveChangesAsync()` as your handler's session, along with the
+outgoing messages and, from 7.3 on, the mark of a durable endpoint's message as `Handled`. Like Polecat and Fisher, it
+can't hold a lock on the placeholder while your handler runs, so two copies landing at exactly the same moment can both
+run the handler, but only one of them can commit.
+
+CosmosDB has no transaction that spans your handler at all, so its `Eager` check is a claim on a lease
+(`DurabilitySettings.IdempotencyLease`, five minutes by default) that becomes the `Handled` record when your handler
+commits. A second copy that shows up while the claim is held is retried once the lease runs out instead of being run or
+thrown away, so a process that dies in the middle of your handler delays that message rather than losing it. Outgoing
+messages are written at the commit, after your handler's own writes, but they and the mark as `Handled` still aren't in
+one transaction with those writes. See
+[what commits together on RavenDB](/guide/durability/ravendb#what-commits-together) and
+[on CosmosDB](/guide/durability/cosmosdb#what-commits-together) for the details.
+
+On both of them, this check only runs for handlers using the transactional middleware on Wolverine 7.3 or later.
+
 ## Idempotency on Non Transactional Handlers
 
 ::: tip
 Idempotency checks are automatic for any message handler that uses any kind of
 transactional middleware.
-:::
-
-::: warning
-This functionality does require some kind of message persistence to be configured for your application as it utilizes
-Wolverine's inbox functionality
 :::
 
 Every usage you've seen so far has featured utilizing Wolverine's transactional middleware support on handlers that
@@ -234,7 +250,28 @@ least making that your default practice.
 :::
 
 You can also opt into this behavior on a message type by message type basis by decorating the
-message handler type or handler method with the Wolverine `[Idempotent]` attribute. 
+message handler type or handler method with the Wolverine `[Idempotent]` attribute:
+
+<!-- snippet: sample_idempotency_idempotent_attribute -->
+<a id='snippet-sample_idempotency_idempotent_attribute'></a>
+```cs
+public record SendReceipt(Guid PaymentId, string Email);
+
+public static class SendReceiptHandler
+{
+    public static int Calls;
+
+    // No database work here at all, so ask for the idempotency check
+    [Idempotent]
+    public static void Handle(SendReceipt command)
+    {
+        Calls++;
+        // call the email service...
+    }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Idempotency/Payments.cs#L31-L46' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_idempotency_idempotent_attribute' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 ## The Same Request, Sent Twice
 
@@ -263,6 +300,37 @@ public static class RebuildProjectionHandler
 
 The id comes from the message, an HTTP header or route argument, or `DeliveryOptions.DeduplicationId`. When the handler fails, the id is released so that a retry can still work. See
 [Logical Message Deduplication](/guide/durability/idempotency#logical-message-deduplication) for the details.
+
+### In HTTP Endpoints
+
+On an HTTP endpoint, the id is the `Idempotency-Key` request header unless you say otherwise:
+
+<!-- snippet: sample_idempotency_deduplicated_endpoint -->
+<a id='snippet-sample_idempotency_deduplicated_endpoint'></a>
+```cs
+public record StartPayment(decimal Amount);
+
+public static class StartPaymentEndpoint
+{
+    // Runs once for each value of the Idempotency-Key request header
+    [Deduplicated]
+    [WolverinePost("/payments")]
+    public static Payment Post(StartPayment command, IDocumentSession session)
+    {
+        var payment = new Payment { Id = Guid.CreateVersion7(), Amount = command.Amount };
+        session.Store(payment);
+        return payment;
+    }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Idempotency/Payments.cs#L48-L63' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_idempotency_deduplicated_endpoint' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+* The first request with a given key runs normally
+* A second request with the same key is a 409 with a `ProblemDetails` body, and no second payment
+* A request with no key at all is a 400
+
+See [Idempotency Keys](/guide/http/deduplication) for the other options, like answering the repeat with the first response.
 
 ## Handled Message Retention
 

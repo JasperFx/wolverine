@@ -834,6 +834,12 @@ store instead of resolving one, so they still work in a host that called `AddMar
 every stream whose events match a tag query, with the store asserting at commit that no matching
 event has landed in the meantime.
 
+::: info Tutorial
+For a complete application built this way, see the jasperfx.net tutorial
+[Event Sourcing with Dynamic Consistency Boundaries](https://jasperfx.net/news/event-sourcing-with-dynamic-consistency-boundaries). It walks through the HotelManagement sample with
+Wolverine, Marten and Bobcat.
+:::
+
 Because the boundary is a query rather than a stream id, the handler declares it in a `Load()` (or
 `LoadAsync()` / `Before()` / `BeforeAsync()`) method returning an `EventTagQuery`:
 

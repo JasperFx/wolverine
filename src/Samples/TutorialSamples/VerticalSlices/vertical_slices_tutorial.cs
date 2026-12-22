@@ -13,7 +13,11 @@ public class vertical_slices_tutorial : IAsyncLifetime
     public async ValueTask InitializeAsync()
     {
         _host = await TutorialHost.StartWithMartenAsync("tutorial_slices", ["TutorialSamples.VerticalSlices"],
-            wolverine: opts => opts.UseFluentValidation(),
+            wolverine: opts =>
+            {
+                opts.UseFluentValidation();
+                VerticalSlicesConfiguration.Wolverine(opts);
+            },
             http: opts => opts.UseFluentValidationProblemDetailMiddleware());
     }
 
@@ -41,36 +45,44 @@ public class vertical_slices_tutorial : IAsyncLifetime
 
         await _host.Scenario(x =>
         {
-            x.Post.Json(new PlaceOrder("2", "222", 100)).ToUrl("/api/orders/place");
+            x.Post.Json(new PlaceOrder("2", "222", 100)).ToUrl("/api/orders");
             x.StatusCodeShouldBe(204);
         });
         (await _host.LoadAsync<Order>("2"))!.Amount.ShouldBe(100);
 
         await _host.Scenario(x =>
         {
-            x.Post.Json(new PlaceOrder("3", "222", 0)).ToUrl("/api/orders/place");
+            x.Post.Json(new PlaceOrder("3", "222", 0)).ToUrl("/api/orders");
             x.StatusCodeShouldBe(400);
         });
     }
 
+    #region sample_vsa_integration_test
     [Fact]
     public async Task cancel_an_order_over_http()
     {
         await _host.StoreAsync(new Order { Id = "open", CustomerId = "222" });
         await _host.StoreAsync(new Order { Id = "shipped", CustomerId = "222", HasShipped = true });
 
+        // Alba makes the HTTP request, and Wolverine's tracked session waits
+        // for every message that the request causes to be handled
         var tracked = await _host.ExecuteAndWaitAsync(() => _host.Scenario(x =>
         {
-            x.Post.Url("/api/orders/cancel/open");
+            x.Post.Url("/api/orders/open/cancel");
             x.StatusCodeShouldBe(204);
         }));
 
-        tracked.Executed.SingleMessage<OrderCancelled>().OrderId.ShouldBe("open");
+        // The order is gone, and the event went out
         (await _host.LoadAsync<Order>("open")).ShouldBeNull();
+        tracked.Executed.SingleMessage<OrderCancelled>().OrderId.ShouldBe("open");
 
-        await _host.Scenario(x => { x.Post.Url("/api/orders/cancel/shipped"); x.StatusCodeShouldBe(400); });
-        await _host.Scenario(x => { x.Post.Url("/api/orders/cancel/nope"); x.StatusCodeShouldBe(404); });
+        // Validate() said no
+        await _host.Scenario(x => { x.Post.Url("/api/orders/shipped/cancel"); x.StatusCodeShouldBe(400); });
+
+        // [Entity] found no such order
+        await _host.Scenario(x => { x.Post.Url("/api/orders/nope/cancel"); x.StatusCodeShouldBe(404); });
     }
+    #endregion
 
     [Fact]
     public async Task transaction_scripts()

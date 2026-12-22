@@ -50,3 +50,33 @@ namespace TutorialSamples.Modules.Billing
     }
     #endregion
 }
+
+namespace TutorialSamples.Modules.Orders
+{
+    using Marten;
+    using Wolverine;
+
+    // A Marten store of the Orders module's own
+    public interface IOrdersStore : IDocumentStore;
+
+    // Any type in the module will do to point at its assembly or namespace
+    public class OrdersModule;
+
+    public static class OrdersModuleStorage
+    {
+        public static void ByAssembly(WolverineOptions opts)
+        {
+            #region sample_modules_ancillary_storage_by_assembly
+            // In the module's IWolverineExtension, or wherever you bootstrap it
+            opts.Policies.UseAncillaryStorageFromAssemblyContaining<OrdersModule>(typeof(IOrdersStore));
+            #endregion
+        }
+
+        public static void ByNamespace(WolverineOptions opts)
+        {
+            #region sample_modules_ancillary_storage_by_namespace
+            opts.Policies.UseAncillaryStorageFromNamespaceContaining<OrdersModule>(typeof(IOrdersStore));
+            #endregion
+        }
+    }
+}

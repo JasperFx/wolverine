@@ -17,23 +17,33 @@ public class minimal_api_tutorial : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
-        _host = await start("TutorialSamples.MinimalApi");
+        _host = await start("TutorialSamples.MinimalApi", "TutorialSamples.MinimalApi.Shipping");
         _firstVersion = await start("TutorialSamples.MinimalApi.FirstVersion");
     }
 
-    private static Task<IAlbaHost> start(string ns) => TutorialHost.StartWithMartenAsync("tutorial_minimal", [ns],
+    private static Task<IAlbaHost> start(params string[] namespaces) => TutorialHost.StartWithMartenAsync("tutorial_minimal", namespaces,
         builder =>
         {
             builder.Services.AddScoped<IOrderRepository, OrderRepository>();
             builder.Services.AddAuthentication("none").AddScheme<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions, NobodyHandler>("none", null);
             builder.Services.AddAuthorization(x => x.AddPolicy("AdminPolicy", p => p.RequireRole("Admin")));
         },
-        http: Configuration.PolicyForNamespace,
+        http: opts =>
+        {
+            Configuration.PolicyForNamespace(opts);
+            Configuration.RoutePrefixForNamespace(opts);
+        },
         routes: app =>
         {
             app.UseAuthentication();
             app.UseAuthorization();
-            if (ns == "TutorialSamples.MinimalApi") Configuration.MapToHandlers(app);
+            if (namespaces.Length > 1)
+            {
+                Configuration.MapToHandlers(app);
+
+                // A Minimal API route beside the Wolverine endpoints
+                app.MapGet("/legacy/ping", () => "pong");
+            }
         });
 
     public async ValueTask DisposeAsync()
@@ -105,6 +115,64 @@ public class minimal_api_tutorial : IAsyncLifetime
         (await _host.GetAsJson<Order[]>("/api/orders?page=1&pageSize=5"))!.Length.ShouldBe(1);
         (await _host.GetAsJson<Order[]>("/api/orders/search?page=2&pageSize=5"))!.ShouldBeEmpty();
         (await _host.GetAsJson<Order[]>("/api/orders/search"))!.Length.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task as_parameters()
+    {
+        await storeOrder();
+        (await _host.GetAsJson<Order[]>("/api/orders/paged?page=1&pageSize=5"))!.Length.ShouldBe(1);
+        (await _host.GetAsJson<Order[]>("/api/orders/paged?page=2&pageSize=5"))!.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task a_query_string_value_that_cannot_be_parsed_is_a_400()
+    {
+        await _host.Scenario(x => { x.Get.Url("/api/orders?page=abc&pageSize=5"); x.StatusCodeShouldBe(400); });
+    }
+
+    [Fact]
+    public async Task accept_response()
+    {
+        var id = Guid.NewGuid();
+        await _host.Scenario(x =>
+        {
+            x.Post.Url($"/api/orders/{id}/ship");
+            x.StatusCodeShouldBe(202);
+            x.Header("Location").SingleValueShouldEqual($"/api/orders/{id}/shipment");
+        });
+    }
+
+    [Fact]
+    public async Task validate_returning_messages()
+    {
+        var result = await _host.Scenario(x =>
+        {
+            x.Post.Json(new CancelOrder(Guid.NewGuid(), "")).ToUrl("/api/orders/cancel");
+            x.StatusCodeShouldBe(400);
+        });
+        (await result.ReadAsTextAsync()).ShouldContain("A reason is required");
+
+        await _host.Scenario(x =>
+        {
+            x.Post.Json(new CancelOrder(Guid.NewGuid(), "Changed my mind")).ToUrl("/api/orders/cancel");
+            x.ContentShouldBe("cancelled");
+        });
+    }
+
+    [Fact]
+    public async Task route_prefixes()
+    {
+        (await _host.GetAsJson<string[]>("/api/carriers"))!.ShouldBe(["UPS", "FedEx"]);
+        await _host.Scenario(x => { x.Get.Url("/api/carriers/UPS"); x.ContentShouldBe("UPS"); });
+        (await _host.GetAsJson<string[]>("/api/shipping/shipments"))!.ShouldBe(["One", "Two"]);
+    }
+
+    [Fact]
+    public async Task minimal_api_routes_beside_wolverine_endpoints()
+    {
+        await _host.Scenario(x => { x.Get.Url("/legacy/ping"); x.ContentShouldBe("pong"); });
+        await _host.Scenario(x => { x.Get.Url("/api/public/health"); x.ContentShouldBe("ok"); });
     }
 
     [Fact]

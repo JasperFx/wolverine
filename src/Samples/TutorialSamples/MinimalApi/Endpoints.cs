@@ -2,7 +2,10 @@ using System.Security.Claims;
 using Marten;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
+using JasperFx;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
 using JasperFx.Core.Reflection;
@@ -83,6 +86,73 @@ namespace TutorialSamples.MinimalApi
             // Page and PageSize are bound from the query string
             return repo.GetPageAsync(query.Page, query.PageSize, ct);
         }
+    }
+    #endregion
+
+    #region sample_minimal_api_as_parameters
+    public class PagedOrderQuery
+    {
+        // Wolverine only binds the properties that say where their value comes from
+        [FromQuery]
+        public int Page { get; set; } = 1;
+
+        [FromQuery]
+        public int PageSize { get; set; } = 20;
+
+        [FromHeader(Name = "X-Tenant")]
+        public string? Tenant { get; set; }
+    }
+
+    public static class PagedOrdersEndpoint
+    {
+        [WolverineGet("/api/orders/paged")]
+        public static Task<IReadOnlyList<Order>> Get(
+            [AsParameters] PagedOrderQuery query, IOrderRepository repo, CancellationToken ct)
+        {
+            return repo.GetPageAsync(query.Page, query.PageSize, ct);
+        }
+    }
+    #endregion
+
+    #region sample_minimal_api_accept_response
+    public static class ShipOrderEndpoint
+    {
+        // A 202 with the Location header
+        [WolverinePost("/api/orders/{id}/ship")]
+        public static AcceptResponse Post(Guid id) => new($"/api/orders/{id}/shipment");
+    }
+    #endregion
+
+    #region sample_minimal_api_validate_messages
+    public record CancelOrder(Guid OrderId, string Reason);
+
+    public static class CancelOrderEndpoint
+    {
+        // Any message at all stops the request with a 400
+        public static IEnumerable<string> Validate(CancelOrder command)
+        {
+            if (string.IsNullOrWhiteSpace(command.Reason))
+            {
+                yield return "A reason is required";
+            }
+        }
+
+        [WolverinePost("/api/orders/cancel")]
+        public static string Post(CancelOrder command) => "cancelled";
+    }
+    #endregion
+
+    #region sample_minimal_api_route_prefix_attribute
+    [RoutePrefix("api/carriers")]
+    public static class CarrierEndpoints
+    {
+        // GET /api/carriers
+        [WolverineGet("/")]
+        public static string[] Get() => ["UPS", "FedEx"];
+
+        // GET /api/carriers/{name}
+        [WolverineGet("/{name}")]
+        public static string GetOne(string name) => name;
     }
     #endregion
 
@@ -206,6 +276,14 @@ namespace TutorialSamples.MinimalApi
             #endregion
         }
 
+        public static void RoutePrefixForNamespace(WolverineHttpOptions opts)
+        {
+            #region sample_minimal_api_route_prefix_namespace
+            // Every endpoint in this namespace, and its child namespaces
+            opts.RoutePrefix("api/shipping", forEndpointsInNamespace: "TutorialSamples.MinimalApi.Shipping");
+            #endregion
+        }
+
         public static void RequireAuthorization(WebApplication app)
         {
             #region sample_minimal_api_require_authorization
@@ -228,6 +306,43 @@ namespace TutorialSamples.MinimalApi
             // For PUT and DELETE too. The message always comes from the request body
             app.MapPutToWolverine<UpdateOrder>("/orders");
             app.MapDeleteToWolverine<DeleteOrder>("/orders");
+            #endregion
+        }
+    }
+}
+
+namespace TutorialSamples.MinimalApi.Shipping
+{
+    public static class ShipmentEndpoints
+    {
+        // GET /api/shipping/shipments, from the prefix for this namespace
+        [WolverineGet("/shipments")]
+        public static string[] Get() => ["One", "Two"];
+    }
+}
+
+namespace TutorialSamples.MinimalApi
+{
+    public static class MinimalApiProgram
+    {
+        public static async Task<int> RunAsync(string[] args)
+        {
+            #region sample_minimal_api_registration
+            var builder = WebApplication.CreateBuilder(args);
+            builder.Host.UseWolverine();
+
+            // Required for Wolverine.HTTP
+            builder.Services.AddWolverineHttp();
+
+            var app = builder.Build();
+
+            // A Minimal API route that hasn't been converted yet
+            app.MapGet("/legacy/ping", () => "pong");
+
+            // All endpoints discovered automatically from [WolverineGet], [WolverinePost], etc.
+            app.MapWolverineEndpoints();
+
+            return await app.RunJasperFxCommands(args);
             #endregion
         }
     }

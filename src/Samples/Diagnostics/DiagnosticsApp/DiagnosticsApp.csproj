@@ -14,6 +14,8 @@
         <ProjectReference Include="..\..\..\Persistence\Wolverine.Marten\Wolverine.Marten.csproj"/>
         <ProjectReference Include="..\..\..\Transports\RabbitMQ\Wolverine.RabbitMQ\Wolverine.RabbitMQ.csproj"/>
         <ProjectReference Include="..\DiagnosticsModule\DiagnosticsModule.csproj"/>
+        <!-- The runtime compiler, so "dotnet run" and the describe command work without pre-generated code -->
+        <ProjectReference Include="..\..\..\Wolverine.RuntimeCompilation\Wolverine.RuntimeCompilation.csproj"/>
     </ItemGroup>
 
     <ItemGroup>

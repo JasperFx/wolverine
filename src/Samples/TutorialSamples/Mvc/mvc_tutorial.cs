@@ -1,4 +1,9 @@
+using System.Security.Claims;
+using System.Text.Encodings.Web;
 using Alba;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
@@ -19,12 +24,17 @@ public class MvcHost : IAsyncLifetime
             {
                 builder.Services.AddScoped<IOrderRepository, OrderRepository>();
                 builder.Services.AddSingleton<IProductService, ProductService>();
+                builder.Services.AddControllers().AddApplicationPart(typeof(MvcHost).Assembly);
+                builder.Services.AddAuthentication("header").AddScheme<AuthenticationSchemeOptions, HeaderUserHandler>("header", null);
+                builder.Services.AddAuthorization();
             },
-            opts => opts.UseFluentValidation(),
-            opts =>
+            MvcConfiguration.Wolverine,
+            MvcConfiguration.Http,
+            app =>
             {
-                opts.UseFluentValidationProblemDetailMiddleware();
-                opts.UseDataAnnotationsValidationProblemDetailMiddleware();
+                app.UseAuthentication();
+                app.UseAuthorization();
+                app.MapControllers();
             });
     }
 
@@ -100,6 +110,12 @@ public class mvc_tutorial(MvcHost fixture) : IClassFixture<MvcHost>
         await _host.Scenario(x => { x.Get.Url(url + "/details"); x.StatusCodeShouldBe(200); });
         await _host.Scenario(x => { x.Post.Json(new CreateOrderRequest("Hat")).ToUrl("/api/returns"); x.StatusCodeShouldBe(201); });
         await _host.Scenario(x => { x.Post.Url(url + "/archive"); x.StatusCodeShouldBe(202); });
+        await _host.Scenario(x =>
+        {
+            x.Post.Url(url + "/refund");
+            x.StatusCodeShouldBe(202);
+            x.Header("Location").SingleValueShouldEqual(url + "/refund");
+        });
         await _host.Scenario(x => { x.Delete.Url(url); x.StatusCodeShouldBe(204); });
         await _host.Scenario(x => { x.Post.Json(new CreateProduct("Hat")).ToUrl("/api/products"); x.StatusCodeShouldBe(201); });
     }
@@ -118,12 +134,47 @@ public class mvc_tutorial(MvcHost fixture) : IClassFixture<MvcHost>
     {
         foreach (var url in new[] { "/api/admin/reset", "/api/admin/purge" })
         {
+            // [Authorize] on the endpoint class
+            await _host.Scenario(x => { x.Post.Url(url); x.StatusCodeShouldBe(401); });
+
             await _host.Scenario(x =>
             {
                 x.Post.Url(url);
+                x.WithRequestHeader("X-Test-User", "admin");
                 x.StatusCodeShouldBe(204);
                 x.Header("X-Audited").SingleValueShouldEqual("true");
             });
         }
+    }
+
+    [Fact]
+    public async Task request_body()
+    {
+        var result = await _host.Scenario(x => x.Post.Json(new CreateCustomer("Acme")).ToUrl("/api/customers"));
+        (await result.ReadAsJsonAsync<Customer>())!.Name.ShouldBe("Acme");
+
+        // No body at all
+        await _host.Scenario(x => { x.Post.Url("/api/customers"); x.StatusCodeShouldBe(422); });
+    }
+
+    [Fact]
+    public async Task controllers_and_wolverine_endpoints_in_one_application()
+    {
+        var id = Guid.NewGuid();
+        await _host.Scenario(x => { x.Get.Url($"/api/legacy-orders/{id}"); x.ContentShouldBe($"Order {id} from a controller"); });
+        await _host.Scenario(x => { x.Get.Url("/api/products/shoes"); x.StatusCodeShouldBe(200); });
+    }
+}
+
+// A request with an X-Test-User header is that user. Any other request is anonymous
+public class HeaderUserHandler(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
+    : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+{
+    protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+    {
+        if (!Request.Headers.TryGetValue("X-Test-User", out var name)) return Task.FromResult(AuthenticateResult.NoResult());
+
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, name.ToString())], Scheme.Name));
+        return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, Scheme.Name)));
     }
 }

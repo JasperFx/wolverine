@@ -2,7 +2,7 @@
 
 ![Lions and tigers and bears, oh my!](/wolverines-wizard-of-oz.png)
 
-With a little bit of research today -- and unfortunately my own experience -- here's a list of *some* of the problems that
+With a little bit of research today, and unfortunately my own experience, here's a list of *some* of the problems that
 can be caused by concurrent message processing in your system trying to access or modify the same resources or data:
 
 * Race conditions
@@ -28,17 +28,13 @@ any failure](/guide/handlers/error-handling) due to this exception a few times:
 <!-- snippet: sample_simple_retries_on_concurrency_exception -->
 <a id='snippet-sample_simple_retries_on_concurrency_exception'></a>
 ```cs
-var builder = Host.CreateApplicationBuilder();
-builder.UseWolverine(opts =>
-{
-    opts
-        // On optimistic concurrency failures from Marten
-        .OnException<ConcurrencyException>()
-        .RetryWithCooldown(100.Milliseconds(), 250.Milliseconds(), 500.Milliseconds())
-        .Then.MoveToErrorQueue();
-});
+opts
+    // On optimistic concurrency failures from Marten
+    .OnException<ConcurrencyException>()
+    .RetryWithCooldown(100.Milliseconds(), 250.Milliseconds(), 500.Milliseconds())
+    .Then.MoveToErrorQueue();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ExceptionHandling.cs#L15-L26' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_simple_retries_on_concurrency_exception' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Concurrency/Configuration.cs#L14-L20' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_simple_retries_on_concurrency_exception' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Of course though, sometimes you are opting into a more stringent form of optimistic concurrency where the handler should
@@ -77,8 +73,12 @@ public static class MarkItemReadyHandler
 
 The same exception in an HTTP endpoint is a `409 Conflict` with a `ProblemDetails` body, with no code from you. See [Concurrency Conflicts as 409](/guide/http/exception-handling#concurrency-conflicts-as-409).
 
-As of Wolverine 7.2, [error policies also apply to HTTP endpoints](/guide/http/exception-handling#error-policies-on-http-endpoints). With a retry policy, the endpoint
-runs again on fresh data, and only answers with a 409 when the retries run out.
+::: tip Retries in HTTP Endpoints <Badge type="tip" text="7.2" />
+From Wolverine 7.2 on, an HTTP endpoint can retry on a `ConcurrencyException` just like a message handler can. The retry policy above
+applies to your HTTP endpoints too, so the endpoint runs again on fresh data and only answers with a 409 when the retries run out.
+See [Error Policies on HTTP Endpoints](/guide/http/exception-handling#error-policies-on-http-endpoints) for the options, including
+policies for a single endpoint.
+:::
 
 ### Other Persistence Tools
 
@@ -95,14 +95,26 @@ The other integrations work the same way, but the exceptions have different name
 You can also use the locks or serializable transactions of your database. With Marten, Polecat, or Fisher the aggregate handler workflow has
 [an option for that](/guide/durability/marten/event-sourcing#exclusive-loads):
 
-```csharp
-public static ItemReady Handle(
-    MarkItemReady command,
-    [WriteAggregate(LoadStyle = ConcurrencyStyle.Exclusive)] Order order)
-```
+<!-- snippet: sample_concurrency_exclusive_lock -->
+<a id='snippet-sample_concurrency_exclusive_lock'></a>
+```cs
+public record PackItem(Guid OrderId, string ItemName);
 
-The stream is locked from the time it's loaded until the transaction is finished, so a second command for the same order waits instead of failing. With EF Core, you can start
-your own serializable transaction.
+public static class PackItemHandler
+{
+    public static ItemReady Handle(
+        PackItem command,
+
+        // Lock the stream until the transaction is finished
+        [WriteAggregate(LoadStyle = ConcurrencyStyle.Exclusive)] Order order)
+        => new(command.ItemName);
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Concurrency/Configuration.cs#L67-L79' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_concurrency_exclusive_lock' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+The stream is locked from the time it's loaded until the transaction is finished, so a second command for the same order waits instead of failing. With EF Core, you can ask for a
+serializable transaction with [`[Transactional(IsolationLevel = ...)]`](/guide/durability/efcore/transactional-middleware#transaction-isolation-level).
 
 The price is that waiting commands hold on to a database connection, and that the wrong order of locks is a deadlock. The Wolverine team would
 probably recommend in most cases that you protect your system from concurrent access through selective queueing as much as
@@ -117,25 +129,21 @@ order on one single node within your application like so:
 <!-- snippet: sample_using_strict_ordering_for_control_queue -->
 <a id='snippet-sample_using_strict_ordering_for_control_queue'></a>
 ```cs
-var builder = Host.CreateApplicationBuilder()
-    .UseWolverine(opts =>
-    {
-        opts.UseRabbitMq();
+opts.UseRabbitMq().AutoProvision();
 
-        // Wolverine will *only* listen to this queue
-        // on one single node and process messages in strict
-        // order
-        opts.ListenToRabbitQueue("control").ListenWithStrictOrdering();
+// Wolverine will *only* listen to this queue
+// on one single node and process messages in strict
+// order
+opts.ListenToRabbitQueue("control").ListenWithStrictOrdering();
 
-        opts.Publish(x =>
-        {
-            // Just keying off a made up marker interface
-            x.MessagesImplementing<IControlMessage>();
-            x.ToRabbitQueue("control");
-        });
-    });
+opts.Publish(x =>
+{
+    // Just keying off a made up marker interface
+    x.MessagesImplementing<IControlMessage>();
+    x.ToRabbitQueue("control");
+});
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ConcurrencyExamples.cs#L13-L32' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_strict_ordering_for_control_queue' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Concurrency/Configuration.cs#L38-L52' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_strict_ordering_for_control_queue' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 The strict ordering usage definitely limits the throughput in your system while largely eliminating issues due to concurrency.
@@ -150,9 +158,27 @@ More likely though, to both protect against concurrent access against resources 
 * Wolverine's [Partitioned Sequential Messaging](/guide/messaging/partitioning) feature that was designed specifically to alleviate problems with concurrency within
   Wolverine systems. Messages with the same group id, such as an order number, are handled one at a time and in order, while different groups run in parallel
 
+Here's partitioning with local queues, so that only one `ShipItem` command for any one order is ever being handled at a time:
+
+<!-- snippet: sample_concurrency_partition_by_order -->
+<a id='snippet-sample_concurrency_partition_by_order'></a>
+```cs
+// Four local queues. Every message for one order goes to the same queue,
+// and each queue handles one message at a time
+opts.MessagePartitioning.PublishToPartitionedLocalMessaging("orders", 4, topology =>
+{
+    topology.Message<ShipItem>();
+    topology.GroupBy<ShipItem>(x => x.OrderId.ToString());
+});
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Concurrency/Configuration.cs#L25-L33' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_concurrency_partition_by_order' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+The `ShipItem` handler then needs no version, no lock, and no retries.
+
 If you are on **Kafka**, the idiomatic way to scale out concurrency is to run more nodes in the same
 consumer group and let Kafka assign partitions across them (one consumer per partition at a time), rather
-than reaching for in-process parallelism. See [Kafka -- Scaling Out / Concurrency](/guide/messaging/transports/kafka#scaling-out-concurrency)
+than reaching for in-process parallelism. See [Kafka: Scaling Out / Concurrency](/guide/messaging/transports/kafka#scaling-out-concurrency)
 for the recommended cooperative-sticky + static-membership configuration.
 
 ## Sagas and Actors
@@ -171,6 +197,7 @@ its messages one by one, so there's nothing to retry. Consider that for things w
 | Conflicts are rare | Optimistic concurrency with a few retries |
 | The user decided based on a certain version | Optimistic concurrency with that version, and no retries |
 | Conflicts are common, for the same id | [Partitioned Sequential Messaging](/guide/messaging/partitioning) |
+| A rule spans several event streams | A [Dynamic Consistency Boundary](https://jasperfx.net/news/event-sourcing-with-dynamic-consistency-boundaries) |
 | One long-lived thing with a lot of messages | [Actors](/guide/durability/actors) |
 | Everything has to be in strict order | A strictly ordered queue on a single node |
 | A conflict is expensive, and you can't use a queue | An exclusive lock |

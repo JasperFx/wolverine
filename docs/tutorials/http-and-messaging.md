@@ -73,7 +73,9 @@ A class with the `Endpoint` suffix isn't discovered as a message handler. That's
 that suffix for anything that should *only* be an HTTP endpoint.
 :::
 
-The application needs both [Wolverine.HTTP](/guide/http/) and a message listener. This one uses Marten to store the orders:
+The application needs both [Wolverine.HTTP](/guide/http/) and a message listener. This one uses Marten to store the orders.
+`UseRabbitMqUsingNamedConnection("rabbitmq")` reads the broker's address from the connection string named `rabbitmq`, which is
+also how a service finds its broker under [.NET Aspire](https://jasperfx.net/tutorials/aspire/):
 
 <!-- snippet: sample_hybrid_program -->
 <a id='snippet-sample_hybrid_program'></a>
@@ -87,7 +89,7 @@ builder.Host.UseWolverine(opts =>
     // The warehouse system sends its commands to this queue
     opts.ListenToRabbitQueue("order-commands");
 
-    // And listens for the answers on this one
+    // And this application tells the warehouse about a refused cancellation on this one
     opts.PublishMessage<CancellationRejected>().ToRabbitQueue("order-rejections");
 
     opts.Policies.AutoApplyTransactions();
@@ -320,21 +322,22 @@ applied to both sides, whatever its `MiddlewareScoping`.
 `[Middleware]` also has a `Scoping` property of its own, which restricts the whole middleware class to one side. It had no effect
 before 7.3:
 
-<!-- snippet: sample_middleware_attribute_with_scoping -->
-<a id='snippet-sample_middleware_attribute_with_scoping'></a>
+<!-- snippet: sample_hybrid_middleware_attribute_scoping -->
+<a id='snippet-sample_hybrid_middleware_attribute_scoping'></a>
 ```cs
-public static class AttributeScoped6749Endpoint
+public static class RefundOrderHandler
 {
-    [WolverinePost("/gh-6749/http-only")]
-    [Middleware(typeof(HttpOnlyMiddleware6749), Scoping = MiddlewareScoping.HttpEndpoints)]
-    public static void Handle(AttributeScoped6749Command command) => ScopedMiddleware6750.Record("handled:6749");
-
-    [WolverinePost("/gh-6749/message-only")]
-    [Middleware(typeof(MessageOnlyMiddleware6749), Scoping = MiddlewareScoping.MessageHandlers)]
-    public static void Handle(AttributeScoped6749OtherCommand command) => ScopedMiddleware6750.Record("handled:6749-other");
+    // RemoteAddressMiddleware needs an HttpContext, so it's only
+    // applied to the HTTP endpoint and left out of the message handler
+    [Middleware(typeof(RemoteAddressMiddleware), Scoping = MiddlewareScoping.HttpEndpoints)]
+    [WolverinePost("/orders/refund")]
+    public static void Handle(RefundOrder command)
+    {
+        // refund the order
+    }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Tests/middleware_scoping_6749_6750.cs#L229-L242' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_middleware_attribute_with_scoping' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/HybridHandlers/Program.cs#L98-L110' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_hybrid_middleware_attribute_scoping' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ## Errors and Retries
@@ -409,11 +412,12 @@ public void cancelling_an_order()
     update.Entity.CancelledBy.ShouldBe("jane");
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/HybridHandlers/CancelOrderTests.cs#L107-L120' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_hybrid_unit_test' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/HybridHandlers/CancelOrderTests.cs#L137-L150' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_hybrid_unit_test' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Then use integration tests for the parts that differ. Here, [Alba](https://jasperfx.github.io/alba) sends the HTTP request, and Wolverine's
-[test support](/guide/testing) runs the message handler:
+[test support](/guide/testing) runs the message handler. Both are covered in depth in the
+[Testing a Critter Stack Application](https://jasperfx.net/tutorials/testing/) tutorial:
 
 <!-- snippet: sample_hybrid_tests -->
 <a id='snippet-sample_hybrid_tests'></a>

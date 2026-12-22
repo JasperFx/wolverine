@@ -14,9 +14,9 @@ using Wolverine;
 namespace Pinger;
 
 // Converted from the top-level Program.cs of the sample in https://github.com/JasperFx/CritterStackSamples
-public class Program
+public static class PingerProgram
 {
-    public static async Task<int> Main(string[] args)
+    public static async Task<int> RunAsync(string[] args)
     {
         #region sample_bootstrappingpinger
         var builder = Host.CreateApplicationBuilder(args);

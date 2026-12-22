@@ -39,16 +39,22 @@ public static class Samples
         // do the real processing
     }
     #endregion
+}
 
-    // Wolverine's own [Entity] does most of what the middleware below does
-    #region sample_account_with_entity_attribute
-    public static Update<Account> Handle(CreditAccount command, [Entity] Account account)
+// Wolverine's own [Entity] does most of what the middleware below does. DepositFunds is
+// not an IAccountCommand, so the middleware doesn't apply to it
+#region sample_account_with_entity_attribute
+public record DepositFunds(Guid AccountId, decimal Amount);
+
+public static class DepositFundsHandler
+{
+    public static Update<Account> Handle(DepositFunds command, [Entity] Account account)
     {
         account.Balance += command.Amount;
         return Storage.Update(account);
     }
-    #endregion
 }
+#endregion
 
 #region sample_iaccountcommand
 public interface IAccountCommand

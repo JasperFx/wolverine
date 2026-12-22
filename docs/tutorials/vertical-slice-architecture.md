@@ -11,19 +11,48 @@ for a very robust and productive development experience using [CQRS with Event S
 
 Wolverine is well suited for a "Vertical Slice Architecture" approach where, to over simplify things a bit, you
 generally try to organize code by feature or use case rather than by horizontal technical layering. Most of the content
-about "Vertical Slice Architecture" practices in the .NET ecosystem involve the MediatR framework. It's important
+about "Vertical Slice Architecture" practices in the .NET ecosystem involve the MediatR framework (or one of its many, many copies), but we feel like 
+Wolverine results in even simpler code and its integration with asynchronous messaging and focus on constructing business logic
+as pure functions makes Wolverine the single best choice for "Vertical Slices" in the .NET ecosystem. 
+
+
+::: tip
+It's important
 to note that while you can use [Wolverine as "just" a mediator tool](/tutorials/mediator) and a drop in replacement for MediatR,
 we feel that you'll achieve better results, more testable code, and far simpler code overall by instead leaning into Wolverine capabilities.
 
-::: tip
 See [Wolverine for MediatR Users](/introduction/from-mediatr) for more information about moving from MediatR to Wolverine. 
 :::
+
+## Vertical Slices and AI Coding Agents
+
+There's a newer reason to organize code by feature: it's also how AI coding agents work best. An agent can only reason about
+the code that it has found and read into its context, so the fewer files a change touches and the easier those files are to find,
+the better the agent does. That's the same *locality* that helps a human developer, and the published research on coding agents points the same way:
+
+* In [SWE-bench Goes Live!](https://arxiv.org/abs/2505.23419) (Zhang et al., 2025), an agent fixed a small, single file change
+  almost half the time. Once the fix had to edit three or more files, or more than one hundred lines, the success rate fell below 10%, and
+  no fix that touched seven or more files was ever solved.
+* [On the Role of Fault Localization Context for LLM-Based Program Repair](https://arxiv.org/abs/2604.05481) (Sepidband et al., 2026)
+  found that pointing the model at the right files was the dominant factor in whether it could make a repair, and that
+  adding more context beyond that did not consistently help.
+* [LongCodeBench](https://arxiv.org/abs/2505.07897) (Rando et al., 2025) measured models on coding tasks as the amount of code in
+  their context grew. On its bug fixing tasks, one model's accuracy dropped from 29% to 3% as the context went from 32K to 256K tokens.
+
+To be clear, none of these papers studied vertical slice architecture itself, and we don't know of a controlled study that has. What they do show is that
+an agent does much better when a change is small, lives in few files, and those files are easy to find. That's exactly what
+a vertical slice is. A layered architecture does the opposite by spreading one use case across a controller, a service, a
+repository, a few interfaces and their registrations.
+
+The Wolverine style on this page takes that a step further, because a whole use case is frequently one file with a message, a
+handler and no layers underneath it. See [The Codebase Is the Prompt](https://jasperfx.net/news/codebase-is-the-prompt-ai-assisted-development)
+for more of our thinking on this.
 
 ## Wolverine's Philosophy toward Vertical Slice Architecture
 
 Alright, before we potentially make you angry by trashing the current Clean/Onion Architecture approach that's rampant
 in the .NET ecosystem, let's talk about what the Wolverine community thinks is important for achieving good results
-in a long lived, complex software system.
+in a long-lived, complex software system.
 
 **Effective test coverage is paramount for sustainable development.** More than layering schemes or the right abstractions
 or code structure, we believe that effective automated test coverage does much more to enable sustainable development of a
@@ -45,7 +74,7 @@ tools that might be much more effective as a "write once" approach. For example,
 to easier evolutionary changes of persisted types than an ORM would. And an ORM would lead to easier evolution than writing
 SQL by hand.
 
-*Modularity between features.* Technologies change over time, and there's always going to be a reason to want to upgrade
+**Modularity between features.** Technologies change over time, and there's always going to be a reason to want to upgrade
 your current dependencies or even replace dependencies. Our experience in large enterprise systems is that the only things
 that really make it easier to upgrade technologies are effective test coverage to reduce risk and the ability to upgrade
 part of the system at a time instead of having to upgrade an entire technical layer of an entire system. This might very well
@@ -126,7 +155,7 @@ public class Order
     public bool HasShipped { get; set; }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/VerticalSlices/Orders.cs#L59-L80' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_vsa_place_order_types' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/VerticalSlices/Orders.cs#L61-L82' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_vsa_place_order_types' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 <!-- snippet: sample_vsa_place_order_transaction_script -->
@@ -150,7 +179,7 @@ public static class PlaceOrderHandler
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/VerticalSlices/Orders.cs#L10-L28' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_vsa_place_order_transaction_script' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/VerticalSlices/Orders.cs#L12-L30' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_vsa_place_order_transaction_script' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 For the first pass, I'm using a very simple [transaction script](https://martinfowler.com/eaaCatalog/transactionScript.html) approach that
@@ -195,10 +224,10 @@ public static class PlaceOrderHandler
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/VerticalSlices/Orders.cs#L82-L97' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_vsa_place_order_pure_function' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/VerticalSlices/Orders.cs#L84-L99' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_vsa_place_order_pure_function' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-The `Insert<T>` is one of Wolverine's [Storage Side Effect types](/guide/handlers/side-effects.html#storage-side-effects) that can help you specify persistence actions as side
+The `Insert<T>` is one of Wolverine's [Storage Side Effect types](/guide/handlers/side-effects#storage-side-effects) that can help you specify persistence actions as side
 effects from message or HTTP endpoint handlers without actually having to couple the handler or HTTP endpoint methods to
 persistence tooling or even their abstractions. With this being a "pure function", we can walk right up to it and test its
 functionality with a simple little unit test like so (using [xUnit.Net](https://xunit.net/)):
@@ -218,7 +247,7 @@ public void handling_place_order_creates_new_order()
     action.Entity.Amount.ShouldBe(command.Amount);
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/VerticalSlices/vertical_slices_tutorial.cs#L22-L34' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_vsa_unit_test' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/VerticalSlices/vertical_slices_tutorial.cs#L26-L38' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_vsa_unit_test' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 If you'll notice, we didn't use any further database abstractions, we didn't create umpteen separate Clean/Onion Architecture
@@ -238,7 +267,7 @@ public record CancelOrder(string OrderId);
 
 public record OrderCancelled(string OrderId);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/VerticalSlices/Orders.cs#L117-L121' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_vsa_cancel_order_messages' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/VerticalSlices/Orders.cs#L119-L123' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_vsa_cancel_order_messages' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 <!-- snippet: sample_vsa_cancel_order_transaction_script -->
@@ -268,7 +297,7 @@ public static class CancelOrderHandler
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/VerticalSlices/Orders.cs#L30-L54' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_vsa_cancel_order_transaction_script' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/VerticalSlices/Orders.cs#L32-L56' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_vsa_cancel_order_transaction_script' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Now, to hook this up to HTTP, we *could* delegate to Wolverine as a mediator tool as
@@ -344,14 +373,14 @@ public static class CancelOrderEndpoint
             : WolverineContinue.NoProblems;
     }
 
-    [WolverinePost("/api/orders/cancel/{id}"), EmptyResponse]
+    [WolverinePost("/api/orders/{id}/cancel"), EmptyResponse]
     public static (Delete<Order>, OrderCancelled) Post([Entity] Order order)
     {
         return (Storage.Delete(order), new OrderCancelled(order.Id));
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/VerticalSlices/Orders.cs#L123-L141' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_vsa_cancel_order_endpoint' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/VerticalSlices/Orders.cs#L125-L143' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_vsa_cancel_order_endpoint' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 And there's admittedly a bit to unpack here:
@@ -374,42 +403,88 @@ And there's admittedly a bit to unpack here:
   using the cascading message signature instead of directly invoking `IMessageBus.PublishAsync()` as a way to simplify your code,
   keep your handler/endpoint methods "pure functions" whenever possible, and also to make the code more declarative about the side
   effects that happen as a result of system inputs
-* The `[Entity]` attribute is a [persistence helper](/guide/handlers/persistence.html#automatically-loading-entities-to-method-parameters) in Wolverine. Wolverine
+* The `[Entity]` attribute is a [persistence helper](/guide/handlers/persistence#automatically-loading-entities-to-method-parameters) in Wolverine. Wolverine
   is actually generating code using your persistence tooling (Marten in this case, but all of the other integrations work the same way) to load
   the order using the "id" route argument from Marten's `IDocumentSession` service and passing it into both the main method and
   the `Validate()` method. By default, the `[Entity]` value is considered to be "Required", so if the entity is not found, it will
   stop all other processing and return a 404 status code. No other code is necessary.
 
+The business rule is in `Validate()` and the main method is a pure function, so both can be unit tested by just calling them. For
+everything Wolverine does around them, here's an integration test of the whole endpoint, using [Alba](https://jasperfx.github.io/alba)
+for the HTTP request and Wolverine's [tracked sessions](/guide/testing#integration-testing-with-tracked-sessions) for the message:
+
+<!-- snippet: sample_vsa_integration_test -->
+<a id='snippet-sample_vsa_integration_test'></a>
+```cs
+[Fact]
+public async Task cancel_an_order_over_http()
+{
+    await _host.StoreAsync(new Order { Id = "open", CustomerId = "222" });
+    await _host.StoreAsync(new Order { Id = "shipped", CustomerId = "222", HasShipped = true });
+
+    // Alba makes the HTTP request, and Wolverine's tracked session waits
+    // for every message that the request causes to be handled
+    var tracked = await _host.ExecuteAndWaitAsync(() => _host.Scenario(x =>
+    {
+        x.Post.Url("/api/orders/open/cancel");
+        x.StatusCodeShouldBe(204);
+    }));
+
+    // The order is gone, and the event went out
+    (await _host.LoadAsync<Order>("open")).ShouldBeNull();
+    tracked.Executed.SingleMessage<OrderCancelled>().OrderId.ShouldBe("open");
+
+    // Validate() said no
+    await _host.Scenario(x => { x.Post.Url("/api/orders/shipped/cancel"); x.StatusCodeShouldBe(400); });
+
+    // [Entity] found no such order
+    await _host.Scenario(x => { x.Post.Url("/api/orders/nope/cancel"); x.StatusCodeShouldBe(404); });
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/VerticalSlices/vertical_slices_tutorial.cs#L60-L85' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_vsa_integration_test' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+The [Testing a Critter Stack Application](https://jasperfx.net/tutorials/testing/) tutorial covers this style of testing in depth.
+
 ::: tip
 Does the same use case have to work for an HTTP request *and* a message from a queue? One class can do both. See
-[One Handler for HTTP and Messages](/tutorials/http-and-messaging).
+[One Handler for HTTP and Messaging](/tutorials/http-and-messaging).
 :::
 
 Whew, but wait, there's more! Let's say that you've opted to use Wolverine's transactional outbox integration, and for now,
 let's assume that you're just using local queues with this configuration in your `Program` file:
 
-```csharp
-builder.Host.UseWolverine(opts =>
-{
-    // Other Wolverine configuration...
-    
-    opts.Policies.AutoApplyTransactions();
-    opts.Policies.UseDurableLocalQueues();
-});
+<!-- snippet: sample_vsa_wolverine_configuration -->
+<a id='snippet-sample_vsa_wolverine_configuration'></a>
+```cs
+// Inside of UseWolverine(opts => { ... })
+
+// Every handler or endpoint that touches the database runs in a
+// transaction with Wolverine's outbox, with no attributes needed
+opts.Policies.AutoApplyTransactions();
+
+// Messages in local queues are stored in the database until they're handled
+opts.Policies.UseDurableLocalQueues();
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/VerticalSlices/Orders.cs#L154-L163' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_vsa_wolverine_configuration' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 and for Marten:
 
-```csharp
-builder.Services.AddMarten(opts =>
-{
-    // Marten configuration...
-})
-    // This adds Marten integration 
+<!-- snippet: sample_vsa_marten_configuration -->
+<a id='snippet-sample_vsa_marten_configuration'></a>
+```cs
+services.AddMarten(opts =>
+    {
+        opts.Connection(connectionString);
+    })
+    // This adds Marten integration
     // and PostgreSQL backed message persistence
     // to Wolverine in this application
     .IntegrateWithWolverine();
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/VerticalSlices/Orders.cs#L168-L177' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_vsa_marten_configuration' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 ::: tip
 Whether a local queue should be durable is a decision, not a default. A durable queue survives a crash, and costs a database
@@ -441,11 +516,6 @@ there's a couple other benefits that are worth calling out:
 
 ## Recommended Layout
 
-::: tip
-You might want to keep message contract types that are shared across modules or applications in separate libraries
-for sharing. In that case we've used the message handler or endpoint class name as the file name.
-:::
-
 You'll of course have your own preferences, but [JasperFx Software](https://jasperfx.net) clients have had success by
 generally naming a file after the command or query message, even for HTTP endpoints. So a `PlaceOrder.cs` file might
 contain:
@@ -454,6 +524,11 @@ contain:
 * If using one of the [Fluent Validation](/guide/handlers/fluent-validation) integrations, maybe a `Validator` class that's just
   an inner type of `PlaceOrder`, but the point is to just keep it in the same file
 * The actual `PlaceOrderHandler` or `PlaceOrderEndpoint` for HTTP endpoints
+
+::: tip
+You might want to keep message contract types that are shared across modules or applications in separate libraries
+for sharing. In that case we've used the message handler or endpoint class name as the file name.
+:::
 
 And honestly, that's it for many cases. I would of course place closely related command/event/http messages or handlers 
 in the same namespace. That's the easy part, so let's move on to what might be controversial. Let's step into a quick, simplistic example
@@ -485,7 +560,7 @@ Or for an HTTP endpoint, just swap out `PlaceOrderHandler` for this:
 ```cs
 public static class PlaceOrderEndpoint
 {
-    [WolverinePost("/api/orders/place")]
+    [WolverinePost("/api/orders")]
     public static Insert<Order> Post(PlaceOrder command)
     {
         var order = new Order
@@ -499,7 +574,7 @@ public static class PlaceOrderEndpoint
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/VerticalSlices/Orders.cs#L99-L115' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_vsa_place_order_endpoint' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/VerticalSlices/Orders.cs#L101-L117' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_vsa_place_order_endpoint' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 We feel like it's much more important and common to need to reason about a single system input at one time than it ever is to 

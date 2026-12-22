@@ -1,14 +1,20 @@
 # Wolverine as Mediator
 
 ::: tip
-The EF Core half of this page is also a runnable application with tests, the
-[InMemoryMediator sample project](https://github.com/JasperFx/CritterStackSamples/tree/main/InMemoryMediator).
+The Items application built on this page, with EF Core and SQL Server, is also available as a complete project with tests that
+you can clone and run: the [InMemoryMediator sample](https://github.com/JasperFx/CritterStackSamples/tree/main/InMemoryMediator).
 :::
 
 The [Mediator pattern](https://en.wikipedia.org/wiki/Mediator_pattern) keeps the mechanics of HTTP request handling away from
 your application's business logic. In .NET that usually means an MVC controller or Minimal API route that hands a message to
 a mediator tool, and a separate handler that does the work. It wasn't the original motivation of the project, but Wolverine
 can be used as a full-featured mediator tool.
+
+:::tip
+For ASP.Net Core work, we highly recommend using Wolverine.HTTP to be able to write simpler code than consuming Wolverine
+as a "mediator" if you can, but we fully realize that it might be much easier to use "Wolverine as MediatR" as an intermediate
+step or within other outward facing frameworks like Hot Chocolate (GraphQL) where the Wolverine execution pipeline would be valuable.
+:::
 
 ## Should You Use a Mediator at All?
 
@@ -24,6 +30,7 @@ A mediator is still a good fit when:
   [one method as both the HTTP endpoint and the message handler](/tutorials/http-and-messaging).
 * **Your team just prefers** to keep handlers underneath Minimal API or MVC Core. Wolverine.HTTP has
   [optimized Minimal API helpers](/guide/http/mediator#optimized-minimal-api-integration) for exactly that.
+* **Within GraphQL mutations**
 
 ::: tip Converting an existing application
 The [JasperFx AI Skills](https://ai-skills.jasperfx.net) are a commercial product that teaches your AI coding agent how to do
@@ -109,6 +116,13 @@ Ask for the type that the handler really returns. If the handler never returns t
 you get back `null` (or the default value) instead of an exception.
 :::
 
+::: warning Deploying to production
+Since Wolverine 7.0, an application running outside the `Development` environment expects its handler code to be generated ahead of
+time, and fails at startup with a [`MissingPreBuiltTypesException`](/errors/missing-pre-built-types-exception) if it wasn't.
+Run `dotnet run -- codegen write` as part of your build. See [Working with Code Generation](/guide/codegen) for the details and
+the other options.
+:::
+
 ### What MediatorOnly Turns Off
 
 Out of the box, Wolverine is ready for asynchronous messaging, and that needs stateful background processing.
@@ -120,13 +134,6 @@ to a local queue:
   asked for
 
 Use this mode when every handler just does its work and returns a response. As soon as you want to publish an event, remove that line.
-
-::: warning Deploying to production
-Since Wolverine 7.0, an application running outside the `Development` environment expects its handler code to be generated ahead of
-time, and fails at startup with a [`MissingPreBuiltTypesException`](/errors/missing-pre-built-types-exception) if it wasn't.
-Run `dotnet run -- codegen write` as part of your build. See [Working with Code Generation](/guide/codegen) for the details and
-the other options.
-:::
 
 ## Adding a Database and Events
 
@@ -236,7 +243,7 @@ Lastly, the Minimal API route only has to pass the command along:
 ```cs
 app.MapPost("/items/create", (CreateItemCommand cmd, IMessageBus bus) => bus.InvokeAsync(cmd));
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/InMemoryMediator/Program.cs#L114-L116' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_inmemorymediator_usewolverineasmediatorcontroller' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/InMemoryMediator/Program.cs#L120-L122' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_inmemorymediator_usewolverineasmediatorcontroller' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 The new `Item` is saved before `InvokeAsync()` returns. The `ItemCreated` event is only released after that transaction commits,
@@ -268,9 +275,9 @@ The route above returns an empty `200 OK`. To send the `ItemCreated` back to the
 <!-- snippet: sample_inmemorymediator_withresponsecontroller -->
 <a id='snippet-sample_inmemorymediator_withresponsecontroller'></a>
 ```cs
-app.MapPost("/items/create2", (CreateItemCommand cmd, IMessageBus bus) => bus.InvokeAsync<ItemCreated>(cmd));
+app.MapPost("/items/create-with-response", (CreateItemCommand cmd, IMessageBus bus) => bus.InvokeAsync<ItemCreated>(cmd));
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/InMemoryMediator/Program.cs#L118-L120' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_inmemorymediator_withresponsecontroller' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/InMemoryMediator/Program.cs#L124-L126' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_inmemorymediator_withresponsecontroller' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ::: warning
@@ -289,7 +296,7 @@ You've seen the mediator version. Here's the same work written out by hand in an
 // logic all by itself
 public class DoItAllMyselfItemController : ControllerBase
 {
-    [HttpPost("/items/create3")]
+    [HttpPost("/items/by-hand")]
     public async Task Create(
         [FromBody] CreateItemCommand command,
         [FromServices] IDbContextOutbox<ItemsDbContext> outbox)
@@ -358,7 +365,6 @@ public static class ItemEndpoints
 
 | | Controller | Mediator | Wolverine.HTTP |
 |---|---|---|---|
-| Code to write | One long method | A route and a handler | One short method |
 | Transaction and outbox | By hand | Wolverine | Wolverine |
 | Business logic is a pure function | No | Yes | Yes |
 | [Error handling policies](#retries) | No | Yes | Yes, since 7.2 |
@@ -383,8 +389,9 @@ public void creates_the_item_and_announces_it()
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/InMemoryMediator/ItemHandlerTests.cs#L9-L18' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_inmemorymediator_unit_test' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-To test the whole request, including the database and the published event, see
-[Integration Testing](/guide/http/integration-testing).
+To test the whole request, including the database and the published event, see the
+[Testing a Critter Stack Application](https://jasperfx.net/tutorials/testing/) tutorial. It covers Alba for the HTTP request and Wolverine's
+tracked sessions for the messages that the request publishes.
 
 ## Retries
 
@@ -446,17 +453,20 @@ app.MapWolverineEndpoints(opts =>
 It can also use a claim, a header, a query string value, the sub domain name, or your own strategy. See the
 [Multi-Tenancy tutorial](/tutorials/multi-tenancy) for the whole picture.
 
-## Full Tracing for InvokeAsync <Badge type="tip" text="5.25" />
+## Full Tracing for InvokeAsync
 
 By default, `InvokeAsync()` doesn't write the detailed log messages that you get for messages from a queue or a broker.
 To get the same structured logging for both:
 
-```csharp
-builder.Host.UseWolverine(opts =>
-{
-    opts.InvokeTracing = InvokeTracingMode.Full;
-});
+<!-- snippet: sample_inmemorymediator_full_tracing -->
+<a id='snippet-sample_inmemorymediator_full_tracing'></a>
+```cs
+// Write the same structured log messages for InvokeAsync()
+// as for a message from a queue or a broker
+opts.InvokeTracing = InvokeTracingMode.Full;
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/InMemoryMediator/Program.cs#L100-L104' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_inmemorymediator_full_tracing' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 See [Instrumentation and Metrics](/guide/logging#full-tracing-for-invokeasync) for exactly what gets logged.
 

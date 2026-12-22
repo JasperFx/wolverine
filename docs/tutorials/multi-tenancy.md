@@ -1,11 +1,13 @@
 # Multi-Tenancy with Wolverine
 
-Multi-tenancy -- serving multiple customers (tenants) from a single deployed application -- is a first class concern
+Multi-tenancy, serving multiple customers (tenants) from a single deployed application, is a first class concern
 in Wolverine. Whether you need tenant-specific databases, isolated message brokers, or simply need to propagate
 a tenant identifier through your messaging pipeline, Wolverine has you covered across every layer of the stack.
 
 This tutorial provides a holistic overview of how multi-tenancy works in Wolverine and ties together the detailed
-reference documentation for each subsystem.
+reference documentation for each subsystem. Along the way it uses one small running example, a Todo service where every tenant has
+its own PostgreSQL database. All of its code is in the [MultiTenantedTodoService sample](https://github.com/JasperFx/wolverine/tree/main/src/Samples/TutorialSamples/MultiTenantedTodoService)
+with its tests.
 
 ::: tip
 For additional context and real-world examples, see Jeremy Miller's blog post
@@ -16,7 +18,7 @@ For additional context and real-world examples, see Jeremy Miller's blog post
 
 At its core, Wolverine treats the **tenant id** as message-level metadata. When a message is published or sent,
 Wolverine attaches the active tenant id to the message envelope. When that message is received by a handler,
-the tenant id is extracted and made available to the entire processing pipeline -- including persistence middleware,
+the tenant id is extracted and made available to the entire processing pipeline, including persistence middleware,
 EF Core `DbContext` resolution, Marten session scoping, and cascading messages.
 
 This means that once a tenant id is established at any entry point (HTTP request, incoming message, or explicit code),
@@ -37,12 +39,52 @@ Wolverine.HTTP provides several built-in strategies to detect the tenant id from
 
 These strategies are composable, and you can implement custom detection via the `ITenantDetection` interface.
 
+The Todo service puts the tenant in the route, and refuses any request without one:
+
+<!-- snippet: sample_configuring_tenant_id_detection_for_todo_service -->
+<a id='snippet-sample_configuring_tenant_id_detection_for_todo_service'></a>
+```cs
+// Let's add in Wolverine HTTP endpoints to the routing tree
+app.MapWolverineEndpoints(opts =>
+{
+    // Letting Wolverine HTTP automatically detect the tenant id!
+    opts.TenantId.IsRouteArgumentNamed("tenant");
+
+    // Assert that the tenant id was successfully detected,
+    // or pull the rip cord on the request and return a
+    // 400 w/ ProblemDetails
+    opts.TenantId.AssertExists();
+
+    opts.WarmUpRoutes = RouteWarmup.Eager;
+
+    configure?.Invoke(opts);
+});
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/MultiTenantedTodoService/Program.cs#L110-L127' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_configuring_tenant_id_detection_for_todo_service' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+After that, an endpoint doesn't have to do anything about tenancy. The Marten session it's given is already
+for the tenant's database:
+
+<!-- snippet: sample_get_all_todos -->
+<a id='snippet-sample_get_all_todos'></a>
+```cs
+// The "tenant" route argument would be the route
+[WolverineGet("/todoitems/{tenant}")]
+public static Task<IReadOnlyList<Todo>> Get(string tenant, IQuerySession session)
+{
+    return session.Query<Todo>().ToListAsync();
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/MultiTenantedTodoService/TodoEndpoints.cs#L19-L27' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_get_all_todos' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
 See [Multi-Tenancy and ASP.Net Core](/guide/http/multi-tenancy) for full configuration details.
 
 ### From Incoming Messages
 
 When Wolverine receives a message from any transport (RabbitMQ, Azure Service Bus, SQS, etc.), the tenant id
-is automatically extracted from the message envelope metadata. No additional configuration is needed -- the
+is automatically extracted from the message envelope metadata. No additional configuration is needed. The
 tenant id is propagated automatically when messages are sent.
 
 ### Programmatically
@@ -62,7 +104,7 @@ private static async Task invoking_by_tenant(IMessageBus bus)
         await bus.InvokeForTenantAsync<TodoCreated>("tenant2", new CreateTodo("Update the Documentation"));
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/MultiTenantedTodoService/Tests/messaging_by_tenant.cs#L13-L24' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_invoking_by_tenant' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/MultiTenantedTodoService/Tests/messaging_by_tenant.cs#L12-L23' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_invoking_by_tenant' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 <!-- snippet: sample_publish_by_tenant -->
@@ -74,7 +116,7 @@ private static async Task publish_by_tenant(IMessageBus bus)
         new DeliveryOptions { TenantId = "tenant3" });
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/MultiTenantedTodoService/Tests/messaging_by_tenant.cs#L26-L33' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_publish_by_tenant' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/MultiTenantedTodoService/Tests/messaging_by_tenant.cs#L25-L32' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_publish_by_tenant' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 See [Multi-Tenancy in Message Handlers](/guide/handlers/multi-tenancy) for more details.
@@ -220,20 +262,54 @@ takes care of the tenant id column.
 
 See [Multi-Tenancy with EF Core](/guide/durability/efcore/multi-tenancy) for the full reference.
 
-::: tip
-For additional context on the EF Core multi-tenancy story, see the blog post
-[Wolverine 4 is Bringing Multi-Tenancy to EF Core](https://jeremydmiller.com/2025/05/15/wolverine-4-is-bringing-multi-tenancy-to-ef-core/).
-:::
-
 ### With Marten
 
 Marten supports two multi-tenancy strategies:
 
-- **Conjoined tenancy** -- all tenants share a single database, with automatic tenant discrimination in queries
-- **Database-per-tenant** -- each tenant gets its own PostgreSQL database
+- **Conjoined tenancy**: all tenants share a single database, with automatic tenant discrimination in queries
+- **Database-per-tenant**: each tenant gets its own PostgreSQL database
 
 When using database-per-tenant with Marten, Wolverine automatically manages inbox/outbox tables in each tenant
-database alongside a master database for node coordination.
+database alongside a master database for node coordination. This is the Todo service's setup, with a database for each of three tenants:
+
+<!-- snippet: sample_configuring_wolverine_for_marten_multi_tenancy -->
+<a id='snippet-sample_configuring_wolverine_for_marten_multi_tenancy'></a>
+```cs
+// Adding Marten for persistence
+builder.Services.AddMarten(m =>
+    {
+        // Not necessary to do this for the runtime, but does help the codegen
+        // and diagnostics
+        m.Schema.For<Todo>();
+
+        // With multi-tenancy through a database per tenant
+        m.MultiTenantedDatabases(tenancy =>
+        {
+            foreach (var tenantId in tenantIds)
+            {
+                tenancy.AddSingleTenantDatabase(builder.Configuration.GetConnectionString(tenantId)!, tenantId);
+            }
+        });
+
+        // Create any tenant database that isn't there yet
+        m.CreateDatabasesForTenants(c =>
+        {
+            c.MaintenanceDatabase(new NpgsqlConnectionStringBuilder(connectionString) { Database = "postgres" }.ConnectionString);
+            foreach (var tenantId in tenantIds)
+            {
+                c.ForTenant(tenantId).CheckAgainstPgDatabase();
+            }
+        });
+
+        m.DatabaseSchemaName = "mttodo";
+    })
+    .IntegrateWithWolverine(x => x.MainDatabaseConnectionString = connectionString)
+
+    // Build the tenant databases' schema at startup
+    .ApplyAllDatabaseChangesOnStartup();
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/MultiTenantedTodoService/Program.cs#L43-L77' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_configuring_wolverine_for_marten_multi_tenancy' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 See [Multi-Tenancy and Marten](/guide/durability/marten/multi-tenancy) for details.
 
@@ -251,8 +327,8 @@ See [what is not supported yet](/guide/durability/fisher/#what-is-not-supported-
 
 ## Message Broker Isolation Per Tenant
 
-For scenarios requiring complete message isolation between tenants -- such as IoT systems where each tenant's
-devices connect to separate broker infrastructure -- Wolverine supports **broker-per-tenant** routing.
+For scenarios requiring complete message isolation between tenants, such as IoT systems where each tenant's
+devices connect to separate broker infrastructure, Wolverine supports **broker-per-tenant** routing.
 
 ### RabbitMQ
 
@@ -423,6 +499,14 @@ For more on this feature, see the blog post
 [Message Broker per Tenant with Wolverine](https://jeremydmiller.com/2024/12/02/message-broker-per-tenant-with-wolverine/).
 :::
 
+## Sagas, Actors and Partitioning
+
+The tenant id reaches the stateful parts of Wolverine too:
+
+* A [saga](/guide/durability/sagas) for a tenant is kept where that tenant's data is kept, through the tenant's session or `DbContext`
+* The tenant is part of an actor's identity. See [Actors and Tenants](/tutorials/actors#actors-and-tenants)
+* [Partitioned messaging](/guide/messaging/partitioning) can use the tenant id as the message group with `ByTenantId()`, so one tenant's work stays in order without holding up the others
+
 ## Combining Multiple Tenancy Layers
 
 In a real-world system, you'll typically combine several of these features together. For example:
@@ -434,13 +518,71 @@ In a real-world system, you'll typically combine several of these features toget
 5. **Downstream handlers** receive the tenant id and connect to the correct database
 
 Wolverine handles all of this plumbing automatically once configured. The key insight is that
-**tenant id flows as message metadata** -- once established, it propagates through the entire
+**tenant id flows as message metadata**. Once established, it propagates through the entire
 processing pipeline without manual intervention.
 
 ## Testing
 
-In a [tracked session](/guide/testing#integration-testing-with-tracked-sessions), pass `new DeliveryOptions { TenantId = "tenant1" }` to `SendMessageAndWaitAsync()`. The most
-valuable test is to do the same thing for two tenants, then check that each one only sees its own data.
+The most valuable test is to do the same thing for two tenants, then check that each one only sees its own data. Here's that test for
+the Todo service, with [Alba](https://jasperfx.github.io/alba) against a real database for each tenant:
+
+<!-- snippet: sample_testing_two_tenants -->
+<a id='snippet-sample_testing_two_tenants'></a>
+```cs
+[Fact]
+public async Task each_tenant_only_sees_its_own_data()
+{
+    // The same request for two tenants
+    await Host.Scenario(x =>
+    {
+        x.Post.Json(new CreateTodo("Mow the lawn")).ToUrl("/todoitems/tenant1");
+        x.StatusCodeShouldBe(201);
+    });
+
+    await Host.Scenario(x =>
+    {
+        x.Post.Json(new CreateTodo("Wash the car")).ToUrl("/todoitems/tenant2");
+        x.StatusCodeShouldBe(201);
+    });
+
+    // Each one reads back only its own Todo
+    var first = await Host.GetAsJson<Todo[]>("/todoitems/tenant1");
+    first!.Single().Name.ShouldBe("Mow the lawn");
+
+    var second = await Host.GetAsJson<Todo[]>("/todoitems/tenant2");
+    second!.Single().Name.ShouldBe("Wash the car");
+
+    // And a tenant that did nothing has nothing
+    (await Host.GetAsJson<Todo[]>("/todoitems/tenant3"))!.ShouldBeEmpty();
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/MultiTenantedTodoService/Tests/tenants_over_http.cs#L11-L38' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_testing_two_tenants' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+For a message, pass `new DeliveryOptions { TenantId = "tenant2" }` to `SendMessageAndWaitAsync()` in a
+[tracked session](/guide/testing#integration-testing-with-tracked-sessions):
+
+<!-- snippet: sample_testing_a_message_for_a_tenant -->
+<a id='snippet-sample_testing_a_message_for_a_tenant'></a>
+```cs
+[Fact]
+public async Task a_message_for_a_tenant()
+{
+    var tracked = await Host.SendMessageAndWaitAsync(
+        new CreateTodo("Paint the fence"),
+        new DeliveryOptions { TenantId = "tenant2" });
+
+    (await TodosFor("tenant2")).Single().Name.ShouldBe("Paint the fence");
+    (await TodosFor("tenant1")).ShouldBeEmpty();
+
+    // The cascaded TodoCreated message is for the same tenant
+    tracked.Executed.SingleEnvelope<TodoCreated>().TenantId.ShouldBe("tenant2");
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/MultiTenantedTodoService/Tests/tenants_over_http.cs#L40-L54' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_testing_a_message_for_a_tenant' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+See [Testing a Critter Stack Application](https://jasperfx.net/tutorials/testing/) for much more about this style of testing.
 
 ## Further Reading
 

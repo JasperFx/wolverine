@@ -39,4 +39,9 @@
         <PackageReference Include="Microsoft.Extensions.AI" />
     </ItemGroup>
 
+    <ItemGroup>
+        <!-- The Ping and Pong messages of the ping-pong tutorial, whose code lives in TutorialSamples where a test runs it -->
+        <Compile Include="..\TutorialSamples\PingPong\Messages.cs" Link="PingPong\Messages.cs" />
+    </ItemGroup>
+
 </Project>

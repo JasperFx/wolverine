@@ -104,6 +104,36 @@ public class CancelOrderTests(HybridHost fixture) : IClassFixture<HybridHost>
         (await host.GetAsJson<Order>($"/orders/{order.Id}"))!.Id.ShouldBe(order.Id);
     }
 
+    [Fact]
+    public async Task query_handler_as_a_message()
+    {
+        var order = await storeOrder(OrderStatus.Placed);
+
+        var found = await host.MessageBus().InvokeAsync<Order>(new GetOrder(order.Id),
+            TestContext.Current.CancellationToken);
+
+        found.Id.ShouldBe(order.Id);
+    }
+
+    [Fact]
+    public async Task middleware_attribute_scoped_to_http()
+    {
+        RemoteAddressMiddleware.Calls = 0;
+
+        await host.Scenario(x =>
+        {
+            x.Post.Json(new RefundOrder(Guid.NewGuid())).ToUrl("/orders/refund");
+            x.StatusCodeShouldBe(204);
+        });
+
+        RemoteAddressMiddleware.Calls.ShouldBe(1);
+
+        // The message handler has no HttpContext to give the middleware, and doesn't try
+        await host.InvokeMessageAndWaitAsync(new RefundOrder(Guid.NewGuid()));
+
+        RemoteAddressMiddleware.Calls.ShouldBe(1);
+    }
+
     #region sample_hybrid_unit_test
     [Fact]
     public void cancelling_an_order()

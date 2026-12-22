@@ -415,10 +415,13 @@ partial class Build
             Frameworks = ["net10.0"]
         },
 
-        // The documentation tutorials' samples: a Marten schema per tutorial, and one SQL Server database of its own
+        // The documentation tutorials' samples: a Marten schema per tutorial, and one SQL Server database of its own.
+        // The dead letter queue and concurrency tutorials use RabbitMQ, on plain queue names ("control") and the
+        // broker's default dead letter queue, so it holds the broker's track rather than sharing it
         new("src/Samples/TutorialSamples/TutorialSamples.csproj", "CITutorialSamples")
         {
-            Postgres = ServerUse.OwnDatabase, SqlServer = ServerUse.OwnDatabase, Frameworks = ["net10.0"]
+            Postgres = ServerUse.OwnDatabase, SqlServer = ServerUse.OwnDatabase, Services = ["rabbitmq"],
+            Frameworks = ["net10.0"]
         },
 
         // ─── CIBobcat ───

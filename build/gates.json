@@ -581,9 +581,12 @@
       "sqlServer": "OwnDatabase",
       "services": [
         "postgresql",
-        "sqlserver"
+        "sqlserver",
+        "rabbitmq"
       ],
-      "tracks": []
+      "tracks": [
+        "rabbitmq"
+      ]
     },
     {
       "name": "Wolverine.Bobcat.Tests",

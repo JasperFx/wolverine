@@ -6,6 +6,11 @@ Aspire hands your service those resources as connection strings in configuration
 `ConnectionStrings:<resource name>`. All you need to tell Wolverine is the *name* of each connection string, and
 every Wolverine transport and every Wolverine message store has an overload to do exactly that.
 
+::: tip Tutorial
+For a whole system built this way, see [The Critter Stack on .NET Aspire](https://jasperfx.net/tutorials/aspire/) on jasperfx.net. It walks through the AppHost,
+service defaults, startup and schema, the dashboard, CritterWatch, and testing.
+:::
+
 There's a second half to the Aspire story, and that's surfacing Wolverine's command line verbs on the Aspire
 dashboard. That's covered further down in [Dashboard Integration](#dashboard-integration).
 

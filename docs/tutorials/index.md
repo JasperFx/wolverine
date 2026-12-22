@@ -4,7 +4,7 @@
 |--------------------------------------------------------------|------------------------------------------------------------------------------------------------------------|
 | [Wolverine as Mediator](/tutorials/mediator)                 | Learn how to use Wolverine as a mediator tool within an ASP.Net Core or other application                  |
 | [One Handler for HTTP and Messaging](./http-and-messaging) | Use one method as both an HTTP endpoint and a message handler, with middleware that only applies to one or the other |
-| [Ping/Pong Messaging with TCP](/tutorials/ping-pong)         | Basic tutorial on asynchronous messaging with the lightweight TCP transport                                |
+| [Ping/Pong Messaging](/tutorials/ping-pong)                  | Basic tutorial on asynchronous messaging with the lightweight TCP transport                                |
 | [Custom Middleware](./middleware) | Build your own conventional middleware to load data and stop processing early |
 | [Vertical Slice Architecture](./vertical-slice-architecture) | How Wolverine can be used for more effective vertical slice architecture style development                 |
 | [Modular Monolith Architecture](./modular-monolith)          | Learn how best to use Wolverine inside of "Modular Monolith" architectures                                 |
@@ -20,6 +20,7 @@
 | [Actors: One Thing at a Time](./actors) | Build an auction as an actor: many bids at once, handled one at a time, with a reminder that closes it and tests for both |
 | [Event Sourcing with Dynamic Consistency Boundaries](https://jasperfx.net/news/event-sourcing-with-dynamic-consistency-boundaries) | On jasperfx.net, because it crosses projects: the HotelManagement sample's rules as DCBs with Wolverine and Marten, the races you lose, projections keyed by tag, automations and timers, and Bobcat specifications |
 | [Testing a Critter Stack Application](https://jasperfx.net/tutorials/testing/) | On jasperfx.net, because it crosses projects: pure function tests, Alba and its host pool, Marten's helpers for async projections, tracked sessions, and Bobcat specifications |
+| [The Critter Stack on .NET Aspire](https://jasperfx.net/tutorials/aspire/) | On jasperfx.net, because it crosses projects: an AppHost for Wolverine, Marten and RabbitMQ, service defaults, startup and schema, the dashboard, CritterWatch, and testing |
 | [Wolverine with EF Core, Start to Finish](./efcore) | Build a help desk on EF Core and SQL Server: transactions, the outbox, handlers with no persistence code, HTTP endpoints and tests |
 | [Building a Resilient System](./resiliency) | Sort failures into four kinds, give each a policy and a test, then cover outages, lost messages and dead letters |
 | [Dead Letter Queues](./dead-letter-queues)| Understand how dead letter queueing works in Wolverine and how to manage message failures                  |

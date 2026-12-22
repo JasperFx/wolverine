@@ -29,7 +29,7 @@ public static class HybridHandlersProgram
             // The warehouse system sends its commands to this queue
             opts.ListenToRabbitQueue("order-commands");
 
-            // And listens for the answers on this one
+            // And this application tells the warehouse about a refused cancellation on this one
             opts.PublishMessage<CancellationRejected>().ToRabbitQueue("order-rejections");
 
             opts.Policies.AutoApplyTransactions();
@@ -94,6 +94,28 @@ public static class ArchiveOrderHandler
 #endregion
 
 public record ArchiveOrder(Guid OrderId);
+
+#region sample_hybrid_middleware_attribute_scoping
+public static class RefundOrderHandler
+{
+    // RemoteAddressMiddleware needs an HttpContext, so it's only
+    // applied to the HTTP endpoint and left out of the message handler
+    [Middleware(typeof(RemoteAddressMiddleware), Scoping = MiddlewareScoping.HttpEndpoints)]
+    [WolverinePost("/orders/refund")]
+    public static void Handle(RefundOrder command)
+    {
+        // refund the order
+    }
+}
+#endregion
+
+public record RefundOrder(Guid OrderId);
+
+public static class RemoteAddressMiddleware
+{
+    public static int Calls;
+    public static void Before(Microsoft.AspNetCore.Http.HttpContext context) => Calls++;
+}
 
 public class MessageAuditMiddleware
 {

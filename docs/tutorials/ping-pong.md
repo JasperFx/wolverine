@@ -1,4 +1,4 @@
-# Ping/Pong Messaging with TCP
+# Ping/Pong Messaging
 
 To show off some of the messaging, let's build [a very simple "Ping/Pong" example](https://github.com/JasperFx/CritterStackSamples/tree/main/PingPong)
 that exchanges messages between two small .NET processes. It uses Wolverine's built in [TCP transport](/guide/messaging/transports/tcp), so
@@ -24,7 +24,8 @@ dotnet add Ponger package WolverineFx
 dotnet add Ponger package WolverineFx.RuntimeCompilation
 ```
 
-Delete the `Worker` class from *Ponger*, because it only responds to messages.
+Delete the `Worker` class from *Ponger*, because it only responds to messages. The `Program.cs` file from the template still
+mentions that class, but you'll replace the contents of that file [below](#building-ponger).
 
 ::: tip Why not a console application?
 The `worker` template adds a `launchSettings.json` file that runs the application in the `Development` environment, where Wolverine
@@ -42,7 +43,7 @@ public record Ping(int Number);
 
 public record Pong(int Number);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/PingPong/Messages.cs#L10-L14' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_pingpongmessages' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/PingPong/Messages.cs#L10-L14' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_pingpongmessages' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ## Building Pinger
@@ -70,7 +71,7 @@ builder.Services.AddHostedService<Worker>();
 // Wolverine's routing, handlers and listeners
 return await builder.Build().RunJasperFxCommands(args);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/PingPong/PingerProgram.cs#L21-L39' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_bootstrappingpinger' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/PingPong/PingerProgram.cs#L21-L39' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_bootstrappingpinger' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Next is the `Worker` class that publishes a new `Ping` message once a second:
@@ -106,7 +107,7 @@ public class Worker(IServiceScopeFactory scopes, ILogger<Worker> logger) : Backg
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/PingPong/Worker.cs#L8-L36' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_pingpong_worker' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/PingPong/Worker.cs#L8-L36' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_pingpong_worker' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 And lastly, a message handler for the `Pong` messages coming back from *Ponger*:
@@ -127,7 +128,7 @@ public static class PongHandler
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/PingPong/PongHandler.cs#L8-L21' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_ponghandler' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/PingPong/PongHandler.cs#L8-L21' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_ponghandler' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ## Building Ponger
@@ -147,7 +148,7 @@ builder.UseWolverine(opts =>
 
 return await builder.Build().RunJasperFxCommands(args);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/PingPong/PongerProgram.cs#L19-L29' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_pongerbootstrapping' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/PingPong/PongerProgram.cs#L19-L29' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_pongerbootstrapping' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Its message handler turns right around and shoots a `Pong` back to the original sender:
@@ -172,7 +173,7 @@ public static class PingHandler
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/PingPong/PingHandler.cs#L8-L25' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_pinghandler' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/PingPong/PingHandler.cs#L8-L25' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_pinghandler' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Notice that *Ponger* has no configuration for where to send a `Pong`. Every Wolverine message carries its sender's reply address, and
@@ -231,7 +232,7 @@ opts.UseRabbitMq().AutoProvision();
 
 opts.PublishMessage<Ping>().ToRabbitQueue("pings");
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/PingPong/RabbitMqVersion.cs#L11-L17' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_pinger_with_rabbitmq' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/PingPong/RabbitMqVersion.cs#L11-L17' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_pinger_with_rabbitmq' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 and in *Ponger* with this:
@@ -243,11 +244,16 @@ opts.UseRabbitMq().AutoProvision();
 
 opts.ListenToRabbitQueue("pings");
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/PingPong/RabbitMqVersion.cs#L22-L26' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_ponger_with_rabbitmq' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/PingPong/RabbitMqVersion.cs#L22-L26' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_ponger_with_rabbitmq' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 The messages, the handlers and the `Worker` class don't change at all. The `Pong` messages still find their way back too, because Wolverine
 sets up a reply queue for each running application.
+
+::: tip
+You don't have to install Rabbit MQ by hand to try this. [The Critter Stack on .NET Aspire](https://jasperfx.net/tutorials/aspire/)
+tutorial runs two Wolverine services and a Rabbit MQ container together from one Aspire AppHost.
+:::
 
 ## Where to Go Next
 

@@ -10,6 +10,8 @@
     <ItemGroup>
         <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
         <PackageReference Include="JasperFx" />
+        <!-- StreamAggregate<T>, for streaming the stored JSON straight to the HTTP response -->
+        <PackageReference Include="Polecat.AspNetCore" />
         <!-- The JasperFx.Events source generator must run on THIS assembly so the
              AggregateEvolver / projection dispatchers are emitted (there is no runtime
              fallback). Reference it explicitly so it always runs; the target below drops

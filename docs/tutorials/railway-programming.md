@@ -1,14 +1,11 @@
 # Railway Programming with Wolverine (Kind Of)
 
 ::: tip
-For more examples and context, see the blog post
-[Low Ceremony Railway Programming with Wolverine](https://jeremydmiller.com/2025/06/05/low-ceremony-railway-programming-with-wolverine/).
-:::
-
-::: tip
 I'm sure a grizzled, experienced developer in your life has already told you this
 many times, but throwing and catching `Exceptions` in .NET code is pretty expensive in
-terms of performance.
+terms of performance. For more examples and context, see the blog posts
+[Low Ceremony Railway Programming with Wolverine](https://jeremydmiller.com/2025/06/05/low-ceremony-railway-programming-with-wolverine/)
+and [Result Pattern or Exceptions for Errors? Wolverine Lets You Say "Neither"](https://jasperfx.net/news/result-pattern-or-exceptions-wolverine-neither).
 :::
 
 [Railway Programming](https://fsharpforfunandprofit.com/rop/) is an idea that came out of the F#
@@ -36,7 +33,7 @@ databases and generally making it hard for teams to even see the relationship be
 
 Wolverine has some direct support for a quasi-Railway Programming approach by moving validation
 or data loading steps prior to the main message handler or HTTP endpoint logic. Let's jump into
-a quick sample that works with either message handlers or HTTP endpoints using the built in [HandlerContinuation](/guide/handlers/middleware.html#conditionally-stopping-the-message-handling) enum:
+a quick sample that works with either message handlers or HTTP endpoints using the built in [HandlerContinuation](/guide/handlers/middleware#conditionally-stopping-the-message-handling) enum:
 
 <!-- snippet: sample_railway_ship_order -->
 <a id='snippet-sample_railway_ship_order'></a>
@@ -67,7 +64,7 @@ public static class ShipOrderHandler
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Railway/Orders.cs#L28-L54' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_railway_ship_order' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Railway/Orders.cs#L30-L56' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_railway_ship_order' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 By naming convention (but you can override the method naming with attributes as you see fit), Wolverine will try to generate
@@ -104,7 +101,7 @@ public static class ExpediteOrderHandler
         => new(order.Id);
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Railway/Orders.cs#L56-L72' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_railway_expedite_order' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Railway/Orders.cs#L58-L74' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_railway_expedite_order' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 * [`[Entity]`](/guide/handlers/persistence#automatically-loading-entities-to-method-parameters) loads both entities with whatever persistence tooling the
@@ -117,63 +114,62 @@ That makes it a good choice for [a handler that is also an HTTP endpoint](/tutor
 
 ## In HTTP Endpoints
 
-You have more specialized ways of doing that in HTTP endpoints by using the `ProblemDetails` specification to stop
-processing like this example that uses a `Validate()` method to potentially stop processing with a descriptive 400 and error message:
+The same methods work in an HTTP endpoint, where stopping also means answering the request. Here a `LoadAsync()` method finds the
+`Order`, and a `Validate()` method looks for problems with it:
 
-<!-- snippet: sample_categoriseincident -->
-<a id='snippet-sample_categoriseincident'></a>
+<!-- snippet: sample_railway_cancel_order -->
+<a id='snippet-sample_railway_cancel_order'></a>
 ```cs
-public record CategoriseIncident(
-    IncidentCategory Category,
-    Guid CategorisedBy,
-    int Version
-);
+public record CancelOrder(Guid OrderId);
 
-public static class CategoriseIncidentEndpoint
+public static class CancelOrderEndpoint
 {
-    // This is Wolverine's form of "Railway Programming"
-    // Wolverine will execute this before the main endpoint,
-    // and stop all processing if the ProblemDetails is *not*
-    // "NoProblems"
-    public static ProblemDetails Validate(Incident incident)
-    {
-        return incident.Status == IncidentStatus.Closed
-            ? new ProblemDetails { Detail = "Incident is already closed", Status = 400 }
+    // Called first. The Order it returns is passed to the methods below
+    public static Task<Order?> LoadAsync(CancelOrder command, IDocumentSession session, CancellationToken token)
+        => session.LoadAsync<Order>(command.OrderId, token);
 
-            // All good, keep going!
-            : WolverineContinue.NoProblems;
+    // Called second. Any message from here is a 400
+    public static IEnumerable<string> Validate(Order order)
+    {
+        if (order.HasShipped) yield return "The order has already shipped";
     }
 
-    // This tells Wolverine that the first "return value" is NOT the response
-    // body
-    [EmptyResponse]
-    [WolverinePost("/api/incidents/{incidentId:guid}/category")]
-    public static IncidentCategorised Post(
-        // the actual command
-        CategoriseIncident command,
-
-        // Wolverine is generating code to look up the Incident aggregate
-        // data for the event stream with this id
-        [Aggregate("incidentId")] Incident incident)
-    {
-        // This is a simple case where we're just appending a single event to
-        // the stream.
-        return new IncidentCategorised(incident.Id, command.Category, command.CategorisedBy);
-    }
+    // The happy path. [Required] makes a missing Order a 404,
+    // before Validate() is ever called
+    [WolverinePost("/orders/cancel")]
+    public static OrderCancelled Post(CancelOrder command, [Required] Order order) => new(order.Id);
 }
+
+public record OrderCancelled(Guid OrderId);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/IncidentService/CategoriseIncident.cs#L14-L54' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_categoriseincident' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Railway/Orders.cs#L93-L115' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_railway_cancel_order' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-The full sample is [IncidentService](https://github.com/JasperFx/CritterStackSamples/tree/main/IncidentService) in the CritterStackSamples repository.
+* A missing `Order` is a 404, because of the `[Required]` attribute on the main method's parameter
+* Any message from `Validate()` is a 400 with a `ProblemDetails` body that carries the messages
+* Otherwise the `Post()` method runs, and it only has the happy path in it
 
-The value `WolverineContinue.NoProblems` tells Wolverine that everything is good, full speed ahead. Anything else will write the `ProblemDetails`
-value out to the response, use its `Status` as the status code, and stop processing. Returning a `ProblemDetails`
-object hopefully makes these filter methods easy to unit test themselves.
+The `Validate()` method is a pure function, so a unit test for it needs no host, no database and no mock objects:
 
-::: warning
-Always set the `Status`. Without one, ASP.NET Core answers with a 500.
-:::
+<!-- snippet: sample_railway_unit_test -->
+<a id='snippet-sample_railway_unit_test'></a>
+```cs
+[Fact]
+public void an_order_that_has_shipped_cannot_be_cancelled()
+{
+    CancelOrderEndpoint.Validate(new Order { HasShipped = true })
+        .ShouldBe(["The order has already shipped"]);
+
+    CancelOrderEndpoint.Validate(new Order()).ShouldBeEmpty();
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Railway/railway_tutorial.cs#L77-L86' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_railway_unit_test' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+When you need more control over the response than a list of messages gives you, a `Validate` or `Before` method can return a
+[`ProblemDetails`](/guide/http/problemdetails) instead. The value `WolverineContinue.NoProblems` tells Wolverine that everything is good, full speed ahead.
+Anything else is written to the response with its `Status` as the status code, or a 400 if you didn't set one, and processing stops.
+The [Marten CQRS tutorial](/tutorials/cqrs-with-marten) has an endpoint that does this.
 
 You can also use the AspNetCore `IResult` as another formally supported "result" type in these filter methods like this
 shown below:
@@ -196,7 +192,7 @@ public static class ReturnOrderEndpoint
 
 public record MailReturnLabel(Guid OrderId);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Railway/Orders.cs#L74-L89' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_railway_iresult' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Railway/Orders.cs#L76-L91' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_railway_iresult' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 In this case, the "special" value `WolverineContinue.Result()` tells Wolverine to keep going, otherwise, Wolverine will 

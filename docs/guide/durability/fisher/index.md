@@ -198,6 +198,9 @@ model through Fisher's `AggregateByTagsAsync<T>()` (and the matching events thro
 `Load()` method returning an `EventTagQuery`, with no transaction and a 404 when nothing matches. See
 [Reading a boundary without writing](/guide/handlers/persistence#read-dcb-model).
 
+For a complete application built on a Dynamic Consistency Boundary, see the jasperfx.net tutorial
+[Event Sourcing with Dynamic Consistency Boundaries](https://jasperfx.net/news/event-sourcing-with-dynamic-consistency-boundaries). It uses Marten, and the Wolverine side of it is the same with Fisher.
+
 ### Implied DCB Tags <Badge type="tip" text="7.0" />
 
 A `[DcbModel]` handler works against Fisher as it does against Marten and Polecat, and so do implied tags. With Fisher 2,

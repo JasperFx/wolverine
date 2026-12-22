@@ -162,8 +162,9 @@ public class StopwatchMiddleware
 #region sample_filters_inline_before
 public static class CancelOrderEndpoint
 {
-    // Only applies to this endpoint
-    public static IResult Before(ClaimsPrincipal user)
+    // Only applies to this endpoint. "Authorize" is just another name
+    // for a "Before" method that says what this one is for
+    public static IResult Authorize(ClaimsPrincipal user)
     {
         return user.IsInRole("OrderAdmin")
             ? WolverineContinue.Result()
@@ -209,16 +210,89 @@ public static class SeveralMiddlewareEndpoint
     #endregion
 }
 
+public class NotFoundException(string message) : Exception(message);
+
+#region sample_filters_not_found_middleware
+public static class NotFoundMiddleware
+{
+    public static IResult OnException(NotFoundException ex)
+    {
+        return Results.NotFound();
+    }
+}
+#endregion
+
+public static class FindOrderEndpoint
+{
+    [WolverineGet("/orders/named/{name}")]
+    public static async Task<Order> Get(string name, IQuerySession session)
+    {
+        return await session.Query<Order>().FirstOrDefaultAsync(x => x.Name == name)
+               ?? throw new NotFoundException($"No order named {name}");
+    }
+}
+
+// Records the order of things for the test, when the endpoint throws
+public static class RecordingMiddleware
+{
+    public static readonly List<string> Calls = [];
+
+    public static void Before() => Calls.Add("Before");
+
+    public static IResult OnException(InvalidOperationException ex)
+    {
+        Calls.Add("OnException");
+        return Results.StatusCode(422);
+    }
+
+    public static void Finally() => Calls.Add("Finally");
+}
+
+public static class ThrowingEndpoint
+{
+    [Middleware(typeof(RecordingMiddleware))]
+    [WolverineGet("/throws")]
+    public static string Get()
+    {
+        RecordingMiddleware.Calls.Add("Endpoint");
+        throw new InvalidOperationException("Nope");
+    }
+}
+
+// The same, with the methods on the endpoint class itself
+public static class InlineThrowingEndpoint
+{
+    public static readonly List<string> Calls = [];
+
+    public static IResult OnException(InvalidOperationException ex)
+    {
+        Calls.Add("OnException");
+        return Results.StatusCode(422);
+    }
+
+    public static void Finally() => Calls.Add("Finally");
+
+    [WolverineGet("/throws/inline")]
+    public static string Get()
+    {
+        Calls.Add("Endpoint");
+        throw new InvalidOperationException("Nope");
+    }
+}
+
 #region sample_filters_configure_chain
 public class TimedEndpoint
 {
     public static void Configure(HttpChain chain)
     {
         // Runs before the endpoint
-        chain.AddMiddleware<StopwatchMiddleware>(x => x.Before());
+        chain.AddMiddleware(typeof(AuditMiddleware), nameof(AuditMiddleware.Before));
 
-        // Runs after the endpoint, but not when the endpoint throws
-        chain.AddPostprocessor<StopwatchMiddleware>(x => x.Finally(null!, null!));
+        // Runs after the endpoint
+        chain.AddPostprocessor(typeof(CustomHeaderMiddleware), nameof(CustomHeaderMiddleware.After));
+
+        // For a middleware class that isn't static, point at the method with a lambda
+        chain.AddMiddleware<StopwatchMiddleware>(x => x.Before());
 
         // You can also change the OpenAPI metadata here
         chain.Metadata.Produces(503);
@@ -311,6 +385,10 @@ public static class FilterConfiguration
 
         // Or a policy, for more complicated rules
         opts.AddPolicy<AuditReportsPolicy>();
+        #endregion
+
+        #region sample_filters_not_found_registration
+        opts.AddMiddleware(typeof(NotFoundMiddleware));
         #endregion
     }
 }
