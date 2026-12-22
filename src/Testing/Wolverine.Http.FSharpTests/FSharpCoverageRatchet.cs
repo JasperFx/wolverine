@@ -32,10 +32,9 @@ public class FSharpCoverageRatchet
     /// </summary>
     private static readonly string[] _remainingBaseline =
     [
-        // GH-6893: form and file binding, content negotiation, RequestServicesFrame, WriteContentLength and
-        // WriteContentType render F#, run by the F# HTTP app in Wolverine.Behavioural.FSharpTests
-        "Wolverine.Runtime.Batching.BatchContextResolutionFrame",
-        "Wolverine.Shims.MassTransit.ConsumeContextFrame",
+        // GH-6893: form and file binding, content negotiation, RequestServicesFrame, WriteContentLength,
+        // WriteContentType, BatchContextResolutionFrame and the MassTransit ConsumeContextFrame render F#, run by the
+        // F# HTTP app in Wolverine.Behavioural.FSharpTests
 
         // GH-6887: the code-first gRPC frames and the service registry render F#. These are proto-first (whose stubs
         // Grpc.Tools writes as C# only), the hand-written service wrapper, tenant detection and deduplication

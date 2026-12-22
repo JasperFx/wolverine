@@ -1,5 +1,6 @@
 module WolverineBehaviouralFSharpHttpApp.Program
 
+open System
 open System.Reflection
 open JasperFx
 open Microsoft.AspNetCore.Builder
@@ -24,6 +25,15 @@ let configure (opts: WolverineOptions) =
     opts.Discovery.IncludeType<GreetHandler>() |> ignore
     opts.Discovery.IncludeType<GreetManyHandler>() |> ignore
     opts.Discovery.IncludeType<CollectGreetingsHandler>() |> ignore
+
+    // GH-6893: a batched handler taking IBatchContext, and a MassTransit-style consumer
+    opts.BatchMessagesOf<Tally>(fun batching ->
+        batching.BatchSize <- 10
+        batching.TriggerTime <- TimeSpan.FromMilliseconds 250.0)
+    |> ignore
+    opts.Discovery.IncludeType<TallyBatchHandler>() |> ignore
+    opts.Discovery.IncludeType<PlaceOrderConsumer>() |> ignore
+    opts.Discovery.IncludeType<OrderPlacedHandler>() |> ignore
 
 /// The services the app's HTTP endpoints and gRPC service need
 let addServices (services: IServiceCollection) =

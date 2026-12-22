@@ -550,6 +550,32 @@ public class HttpBehaviouralRunStep
         (await headers.ReadAsTextAsync()).ShouldBe("hello");
     }
 
+    // GH-6893: an F# batched handler taking IBatchContext, and an F# MassTransit-style IConsumer<T> whose
+    // ConsumeContext<T> publishes a cascading message
+    [Theory]
+    [InlineData(TypeLoadMode.Static)]
+    [InlineData(TypeLoadMode.Dynamic)]
+    public async Task batched_handler_and_masstransit_consumer_in_fsharp(TypeLoadMode mode)
+    {
+        await using var host = await hostFor(mode);
+
+        HttpSink.reset();
+        await host.TrackActivity()
+            .WaitForMessageToBeReceivedAt<Tally[]>(host)
+            .ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async context =>
+            {
+                await context.PublishAsync(new Tally("a"));
+                await context.PublishAsync(new Tally("b"));
+                await context.PublishAsync(new Tally("c"));
+            }));
+
+        HttpSink.all().ShouldBe(["batch a,b,c of 3 (True)"]);
+
+        HttpSink.reset();
+        await host.InvokeMessageAndWaitAsync(new PlaceOrder("ORD-1"));
+        HttpSink.all().Order().ShouldBe(["consumed ORD-1", "placed ORD-1"]);
+    }
+
     /// <summary>
     ///     Generation gate: regenerate the app's Internal/Generated F# exactly as <c>codegen write --language fsharp</c>
     ///     does, then <c>dotnet build</c> the app, so the committed code cannot drift from what the frames emit.

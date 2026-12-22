@@ -47,4 +47,12 @@ internal class BatchContextResolutionFrame : SyncFrame
             $"var {BatchContext.Usage} = {typeof(BatchContext).FullNameInCode()}.For({_envelope.Usage});");
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>GH-6893. An F# batch handler taking <see cref="IBatchContext" /></summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteLine(
+            $"let {BatchContext.Usage} = {typeof(BatchContext).FSharpName()}.For({_envelope.FSharpUsage})");
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }

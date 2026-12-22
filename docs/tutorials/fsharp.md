@@ -873,6 +873,40 @@ type ShipmentEndpoint =
 * **A service sourced from `HttpContext.RequestServices`** with `SourceServiceFromHttpContext<T>()`, and Wolverine's
   `WriteContentType` and `WriteContentLength` frames added by a `ModifyHttpChainAttribute` written in F#
 
+* **Message batching**: a batch handler taking the array of messages and `IBatchContext`, configured with
+  `opts.BatchMessagesOf<T>()`:
+
+<!-- snippet: sample_fsharp_batch_handler -->
+<a id='snippet-sample_fsharp_batch_handler'></a>
+```fs
+/// Handles Tally messages in batches, configured with opts.BatchMessagesOf<Tally>()
+type TallyBatchHandler =
+    static member Handle(tallies: Tally[], batch: IBatchContext) =
+        let names = tallies |> Array.map (fun t -> t.Name) |> Array.sort
+        HttpSink.record $"""batch {String.Join(",", names)} of {batch.Members.Count} ({batch.BatchId <> Guid.Empty})"""
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.Behavioural.FSharpHttpApp/Messaging.fs#L13-L19' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_batch_handler' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+* **The MassTransit shim**: an `IConsumer<T>` taking `ConsumeContext<T>`. F# implements an interface explicitly, so
+  give the class a public `Consume` method for Wolverine to find and have the interface call it:
+
+<!-- snippet: sample_fsharp_masstransit_consumer -->
+<a id='snippet-sample_fsharp_masstransit_consumer'></a>
+```fs
+/// Wolverine finds the public Consume method. F# implements interfaces explicitly, so the class exposes one and the
+/// interface implementation calls it
+type PlaceOrderConsumer() =
+    member this.Consume(context: ConsumeContext<PlaceOrder>) : Task =
+        HttpSink.record $"consumed {context.Message.OrderId}"
+        context.Publish({ OrderPlaced.OrderId = context.Message.OrderId })
+
+    interface IConsumer<PlaceOrder> with
+        member this.Consume(context) = this.Consume(context)
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.Behavioural.FSharpHttpApp/Messaging.fs#L24-L34' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_masstransit_consumer' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
 ## What F# Can't Write, and What to Write Instead <Badge type="tip" text="7.3" />
 
 Some of what the C# samples show depends on C# language features or a C# source generator. Wolverine supports every one
@@ -932,7 +966,6 @@ These still have no F# code generation, so an F# application can't use them on p
 
 * **C# `union` response types**: an F# discriminated union is not a C# union, so there is nothing for an F# handler to
   return. Not tried in F#
-* **Message batching** and the **MassTransit shim** <Badge type="tip" text="7.4" />
 * **Proto-first and hand-written gRPC services** <Badge type="tip" text="7.4" />. `Grpc.Tools` writes the service
   base class and messages from a `.proto` file as C# only, so a proto-first service needs a C# project for its stubs,
   and the wrapper Wolverine generates around a stub or a hand-written service class has no F# rendering yet. Write the
