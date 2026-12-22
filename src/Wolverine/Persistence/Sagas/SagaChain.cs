@@ -9,6 +9,7 @@ using JasperFx.Core.Reflection;
 using System.Reflection;
 using Wolverine.Configuration;
 using Wolverine.Logging;
+using Wolverine.Middleware;
 using Wolverine.Runtime.Handlers;
 using Wolverine.Transports.Local;
 
@@ -280,6 +281,7 @@ public partial class SagaChain : HandlerChain
         MessageVariable messageVariable)
     {
         applyCustomizations(rules, container);
+        _generationRules = rules;
 
         if (AuditedMembers.Count != 0)
         {
@@ -355,7 +357,9 @@ public partial class SagaChain : HandlerChain
 
         // .Concat(handlerReturnValueFrames)
 
-        var frames = Middleware.Concat(container.TryCreateConstructorFrames(Handlers)).Concat(list).Concat(Postprocessors)
+        var frames = Middleware.Concat(container.TryCreateConstructorFrames(Handlers)).Concat(list)
+            // GH-6898. A commit among the postprocessors gets the saga's OnCommitFailed methods too
+            .Concat(CommitFailureFrame.Wrap(this, Postprocessors, rules, CommitFailureStyle.MessageHandler))
             .Concat(PostCommitPostprocessors) // GH-3975
             .ToList();
 
@@ -674,7 +678,7 @@ public partial class SagaChain : HandlerChain
             if (recordHistory(saga, sagaId, NotFoundCalls, SagaHistoryStep.NotFound) is { } record)
             {
                 yield return record;
-                yield return frameProvider.CommitUnitOfWorkFrame(saga, container);
+                foreach (var frame in wrapCommit(frameProvider.CommitUnitOfWorkFrame(saga, container))) yield return frame;
             }
         }
         else if (StartingCalls.Length != 0)
@@ -750,13 +754,26 @@ public partial class SagaChain : HandlerChain
         }
     }
 
-    private static Frame buildFrameForConditionalInsert(Variable saga, IPersistenceFrameProvider frameProvider,
+    private Frame buildFrameForConditionalInsert(Variable saga, IPersistenceFrameProvider frameProvider,
         IServiceContainer container, bool retain)
     {
         var insert = frameProvider.DetermineInsertFrame(saga, container);
         var commit = frameProvider.CommitUnitOfWorkFrame(saga, container);
-        return new ConditionalSagaInsertFrame(saga, insert, commit, retain);
+
+        // GH-6898. The new saga's insert and its commit, under the saga's OnCommitFailed methods
+        return wrapCommit(new ConditionalSagaInsertFrame(saga, insert, commit, retain)).Single();
     }
+
+    // GH-6898. The rules this chain's frames are generated with, for the OnCommitFailed frames around its commits
+    private GenerationRules? _generationRules;
+
+    /// <summary>
+    /// GH-6898. The frames that save the saga and commit, in a <see cref="CommitFailureFrame" /> when the saga (or a
+    /// middleware applied to its chain) has OnCommitFailed methods. A saga chain commits inside its own branches rather
+    /// than from the postprocessors <see cref="CommitFailureFrame.Wrap" /> looks at, which is why they never ran
+    /// </summary>
+    private Frame[] wrapCommit(params Frame[] commit)
+        => _generationRules == null ? commit : CommitFailureFrame.WrapSagaCommit(this, _generationRules, commit);
 
     internal IEnumerable<Frame> DetermineSagaExistsSteps(Variable sagaId, Variable saga,
         IPersistenceFrameProvider frameProvider, IServiceContainer container, MessageVariable? messageVariable = null)
@@ -819,9 +836,10 @@ public partial class SagaChain : HandlerChain
         // GH-5669
         body.AddRange(childSagaFramesBeforeSave(saga, false));
 
-        body.Add(new SagaStoreOrDeleteFrame(saga, update, delete, retainsCompletedSagas));
-
-        body.Add(frameProvider.CommitUnitOfWorkFrame(saga, container));
+        // GH-6898. Saving the saga and committing, under its OnCommitFailed methods. The lightweight database storage
+        // writes the saga in the save itself, so a failed version check there is the failed commit
+        body.AddRange(wrapCommit(new SagaStoreOrDeleteFrame(saga, update, delete, retainsCompletedSagas),
+            frameProvider.CommitUnitOfWorkFrame(saga, container)));
 
         // GH-5669: a parent hears from each child once
         if (IsChildReportChain)

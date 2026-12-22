@@ -2640,7 +2640,26 @@ public class CritterStackScenario
     {
         var text = catchUpText(read);
         if (await nothingToCatchUpAsync(text, read)) return;
+
+        // A view only inline projections build is current as soon as its events were saved, whatever async projections
+        // the store runs for other views, and on a host that runs no daemon those would never catch up
+        if (await builtOnlyInlineAsync(text, read)) return;
+
         await inStep(ScenarioRecorder.Step("Then", text), () => waitBeforeReading(text, read, identity));
+    }
+
+    // True only when the store being read positively says that every projection building the view is inline (or live)
+    private async Task<bool> builtOnlyInlineAsync(string wait, Type read)
+    {
+        try
+        {
+            var store = await storeForAsync(wait, read);
+            return await EventStores.IsBuiltOnlyInlineAsync(store, read);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     // AfterAsyncDaemonsCatchUpAsync's step, before a read of the scenario's own stream; skipped as above

@@ -356,6 +356,8 @@ internal class Executor : IExecutor
             var retry = _rules.TryFindInlineContinuation(e, context.Envelope);
             if (retry == null)
             {
+                // GH-6899. The handler's error policies, the application-wide ones included, are done with it
+                InlineFailures.MarkPoliciesApplied(e);
                 throw;
             }
 

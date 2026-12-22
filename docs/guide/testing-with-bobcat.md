@@ -107,8 +107,10 @@ works; Alba is only there because the sample also drives HTTP endpoints. A `Crit
 ::: tip Resetting between specifications
 Mint new ids in every specification and most suites never need a reset between tests. When one does, call
 `ResetAsync()` on the spec (it clears every event store and forgets the last act; on a `WolverineSpec` it also clears
-Wolverine's persisted envelopes, so a message one specification scheduled cannot fire in a later one, and resumes every
-sending agent a simulated send failure paused, see [Send attempts and the outbox](#send-attempts-and-the-outbox)), or
+Wolverine's persisted envelopes, so a message one specification scheduled cannot fire in a later one, resumes every
+sending agent a simulated send failure paused, see [Send attempts and the outbox](#send-attempts-and-the-outbox), and
+<Badge type="tip" text="7.4.1" /> makes the host's actors forget the actors and reminders they hold in memory, so an
+actor's reminder from one specification cannot fire in the next), or
 `host.ResetEventStoresAsync()` from your own fixture. Both pause the async daemons while the stores are emptied and resume them afterwards, so a
 host running async projections needs no store-specific reset. A broker is a different matter: see
 [Cold hosts and brokers](#cold-hosts-and-brokers).
@@ -300,7 +302,10 @@ runs in the spec's own async flow, so the queue's ordering and parallelism setti
 `playInline: true` to keep the old inline behaviour.
 
 The clock that moves is the ambient `BobcatClock`, the one `GivenTheTimeIs` freezes. An application that reads it
-through `services.ShareClock()` sees each message's due time while handling it. In `CritterStackSpec` the same
+through `services.ShareClock()` sees each message's due time while handling it. An actor's reminders that come due
+are played in due order with the scheduled messages, on a host that calls `services.ShareClock()` as well as on one
+that registers the controllable clock itself <Badge type="tip" text="7.4.1" />, so `ThenHandled<T>()` after the step
+sees the reminder handled. In `CritterStackSpec` the same
 step only moves the clock, since there is no bus. With no act before it, the step fails and stops the scenario.
 
 #### The only-scheduled guard {#the-only-scheduled-guard}
@@ -411,6 +416,11 @@ Then WalletCredited is emitted on it
 
 Every step that reads a projection first waits for the async daemons to catch up, up to `ProjectionTimeout` (20
 seconds by default). An async projection read straight after the act would read a stale document.
+
+A read model that only inline (or live) projections build is current as soon as its events are saved, so
+`ThenReadModel` reads it without waiting <Badge type="tip" text="7.4.1" />, however many async projections the store runs
+for other views. Before 7.4.1 the read waited on every async projection in the store, so on a host that runs no async
+daemon, such as one in `MediatorOnly` mode, reading an inline view beside an unrelated async one timed out.
 
 **A wait that times out is an error, not a failed spec.** A daemon that is behind, stopped or not running says
 nothing about the document, so the step errors with a `ProjectionCatchUpTimeoutException` (a `TimeoutException`). Its

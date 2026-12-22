@@ -109,6 +109,20 @@ public class CommitFailureFrame : Frame
         for (var i = last + 1; i < postprocessors.Count; i++) yield return postprocessors[i];
     }
 
+    /// <summary>
+    ///     GH-6898. A saga or an actor commits inside the branches its chain generates (the saga is new, it exists, it
+    ///     was retained), not from the postprocessors, so each place that saves and commits it is wrapped on its own.
+    ///     <paramref name="commit" /> is the frames that save the saga and commit the unit of work, in order, whatever
+    ///     the storage: where the save itself is the write (the lightweight database saga storage), a failed save is the
+    ///     failed commit. The frames are returned as they are when the chain has no OnCommitFailed methods
+    /// </summary>
+    internal static Frame[] WrapSagaCommit(IChain chain, GenerationRules rules, params Frame[] commit)
+    {
+        if (chain.CommitFailureHandlers.Count == 0 || commit.Length == 0) return commit;
+
+        return [new CommitFailureFrame(chain, commit, rules, CommitFailureStyle.MessageHandler)];
+    }
+
     /// <summary>Is there anything for OnCommitFailed methods to wrap?</summary>
     public static bool Commits(IEnumerable<Frame> postprocessors) => postprocessors.OfType<ICommitFrame>().Any();
 

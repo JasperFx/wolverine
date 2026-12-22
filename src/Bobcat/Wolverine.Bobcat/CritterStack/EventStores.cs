@@ -3,6 +3,7 @@ using System.Reflection;
 using JasperFx.Events;
 using JasperFx.Events.Daemon;
 using JasperFx.Events.Descriptors;
+using JasperFx.Events.EventModeling;
 using JasperFx.Events.Projections;
 using JasperFx.Events.Tags;
 using JasperFx.Descriptors;
@@ -572,6 +573,37 @@ public static class EventStores
         catch (Exception)
         {
             return null;
+        }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="projected"/> is built only by projections that are current as soon as their events are
+    /// saved: at least one projection builds it, by the rules <see cref="IsProjectedAsync"/> applies, and every one that
+    /// does is <see cref="ProjectionLifecycle.Inline"/> or <see cref="ProjectionLifecycle.Live"/>. A read of it then has
+    /// no async daemon to wait for, however many async projections the store runs for other views. False when the store
+    /// cannot describe its projections, so a caller waits as before.
+    /// </summary>
+    internal static async Task<bool> IsBuiltOnlyInlineAsync(IEventStore store, Type projected, CancellationToken token = default)
+    {
+        try
+        {
+            var usage = await store.TryCreateUsage(token).ConfigureAwait(false);
+            if (usage is null) return false;
+
+            var projections = EventModelProjections.ProjectionsOf(TypeDescriptor.For(projected), usage.Subscriptions);
+            if (projections.Count == 0) return false;
+
+            var builders = usage.Subscriptions
+                .Where(x => x.SubscriptionType != SubscriptionType.Subscription && x.ImplementationType is { } implementation &&
+                            projections.Any(p => EventModelSliceDescriptor.SameType(p, implementation)))
+                .ToList();
+
+            return builders.Count > 0 &&
+                   builders.All(x => x.Lifecycle is ProjectionLifecycle.Inline or ProjectionLifecycle.Live);
+        }
+        catch (Exception)
+        {
+            return false;
         }
     }
 

@@ -690,6 +690,47 @@ public static class ReserveSeatHandler
 The same convention works on HTTP endpoints. See
 [OnCommitFailed](/guide/http/exception-handling#oncommitfailed) for the details shared by both.
 
+### On Sagas and Actors <Badge type="tip" text="7.4.1" />
+
+`OnCommitFailed` works the same way on a saga, an event-sourced saga and an actor, document or event-sourced. It runs
+when saving the saga and committing fail, such as a lost revision check on a saga stored as a document, or a stream
+version check on an event-sourced saga or actor. Where the storage writes the saga in the save itself, as the
+lightweight database saga storage does, a failed save counts as the failed commit. Before 7.4.1, the method was never
+called on a saga or an actor, and the message went on to the error policies.
+
+<!-- snippet: sample_on_commit_failed_on_a_saga -->
+<a id='snippet-sample_on_commit_failed_on_a_saga'></a>
+```cs
+
+public class RaceParcel : Saga, IRevisioned
+{
+    public Guid Id { get; set; }
+    public int Attempts { get; set; }
+
+    public static RaceParcel Start(StartRaceParcel command) => new() { Id = command.Id };
+
+    public async Task Handle(DeliverRaceParcel command, IDocumentStore store)
+    {
+        Attempts++;
+
+        // Another session saves the parcel first, so this message's save fails its revision check
+        await using var other = store.LightweightSession();
+        var copy = await other.LoadAsync<RaceParcel>(command.Id);
+        copy!.Attempts += 100;
+        other.UpdateRevision(copy, copy.Version + 1);
+        await other.SaveChangesAsync();
+    }
+
+    // Runs when saving the saga fails, as it does on an ordinary handler
+    public static void OnCommitFailed(ConcurrencyException e) => CommitRace.Compensated.Enqueue("document saga");
+}
+
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Marten/on_commit_failed_on_sagas_and_actors_6898.cs#L148-L173' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_on_commit_failed_on_a_saga' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+An actor whose commit failed is not kept in memory by its slot: its next message loads it again from storage.
+
 ## Custom Actions for InvokeAsync() <Badge type="tip" text="3.13" />
 
 ::: info
