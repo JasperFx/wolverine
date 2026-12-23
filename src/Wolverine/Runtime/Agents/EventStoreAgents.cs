@@ -289,7 +289,19 @@ public class EventStoreAgents : IAsyncDisposable
     {
         if (_store.ProjectionRollouts is { } rollouts)
         {
+            await decidePriorVersionsAsync(cancellation);
             await rollouts.RefreshAsync(cancellation);
+        }
+    }
+
+    // marten#6420: a store that keeps the prior version of a projection finds out once, at its start, whether that
+    // version is still needed here. Until it has, it lists a version that its daemon refuses to start. Asking again
+    // after that is free, and a store without a prior version is never asked
+    private async ValueTask decidePriorVersionsAsync(CancellationToken cancellation)
+    {
+        if (_store.ProjectionRollouts is { } rollouts && _store.ShardsBesidePriorVersion().Count > 0)
+        {
+            await rollouts.StartAsync(cancellation);
         }
     }
 
@@ -305,6 +317,8 @@ public class EventStoreAgents : IAsyncDisposable
     // with no database work. A store that does not implement RegisteredShardNames still answers through the usage
     private async ValueTask<IReadOnlyList<ShardName>> asyncShardNamesAsync(CancellationToken cancellation)
     {
+        await decidePriorVersionsAsync(cancellation);
+
         if (ProjectionsOnly)
         {
             _projectionShardNames ??= await asyncProjectionShardNamesAsync(cancellation);

@@ -9,6 +9,10 @@ public partial class NodeAgentController
     {
         var current = WolverineNode.For(options);
 
+        // marten#6420: which versions this node has is known before it says so, or the leader hands out a version that
+        // this node refuses to start
+        await refreshProjectionReleasesAsync();
+
         // marten#6420: counted before the capabilities are read, so a release in between is picked up again on the
         // first heartbeat rather than missed
         _advertisedProjections = describeProjections();

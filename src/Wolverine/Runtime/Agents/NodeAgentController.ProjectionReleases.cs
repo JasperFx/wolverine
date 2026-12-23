@@ -18,10 +18,7 @@ public partial class NodeAgentController
     {
         if (!HasStartedLocalAgentWorkflowForBalancedMode) return;
 
-        foreach (var family in _agentFamilies.Values.OfType<EventSubscriptionAgentFamily>())
-        {
-            await family.RefreshReleasesAsync(_cancellation.Token);
-        }
+        await refreshProjectionReleasesAsync();
 
         var projections = describeProjections();
         if (projections == _advertisedProjections) return;
@@ -35,6 +32,14 @@ public partial class NodeAgentController
         _logger.LogInformation(
             "Node {NodeNumber} is advertising its capabilities again because the rollout of a projection version moved on",
             _runtime.Options.Durability.AssignedNodeNumber);
+    }
+
+    private async Task refreshProjectionReleasesAsync()
+    {
+        foreach (var family in _agentFamilies.Values.OfType<EventSubscriptionAgentFamily>())
+        {
+            await family.RefreshReleasesAsync(_cancellation.Token);
+        }
     }
 
     // How many shards can be started, which a release only ever adds to, and which versions build next to the one that
