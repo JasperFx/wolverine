@@ -737,7 +737,8 @@ Wolverine has direct support for partitioned routing to all ten of the transport
 
 For RabbitMQ and GCP Pub/Sub, `PublishToShardedRabbitQueuesOnNamedBroker()` and
 `PublishToShardedPubsubTopicsOnNamedBroker()` take a `BrokerName` first and shard across a
-[named broker](/guide/messaging/transports/rabbitmq/multiple-brokers) instead of the default one.
+named broker ([RabbitMQ](/guide/messaging/transports/rabbitmq/multiple-brokers),
+[Pub/Sub](/guide/messaging/transports/gcp-pubsub/#multiple-named-brokers)) instead of the default one.
 
 Note that in both of the following examples, Wolverine is both setting up publishing rules out to these queues, and also configuring
 listeners for the queues. Beyond that, Wolverine is making each queue be "exclusive," meaning that only one node
@@ -873,7 +874,7 @@ Each supported transport has its own extension method for configuring the extern
 
 All ten extension methods share the same signature, `(string baseName, int numberOfEndpoints)`, and create endpoints named `baseName1`, `baseName2`, and so on, with matching companion local queues. Swap the RabbitMQ call in the example below for any of the others to use a different transport, for example `topology.UseShardedAzureServiceBusQueues("sequenced", 5)` or `topology.UseShardedNatsSubjects("sequenced", 5)`.
 
-To put the slots on a [named broker](/guide/messaging/transports/rabbitmq/multiple-brokers) instead of the default one, use `UseShardedRabbitQueuesOnNamedBroker()` or `UseShardedPubsubTopicsOnNamedBroker()`, which take the `BrokerName` first:
+To put the slots on a named broker ([RabbitMQ](/guide/messaging/transports/rabbitmq/multiple-brokers), [Pub/Sub](/guide/messaging/transports/gcp-pubsub/#multiple-named-brokers)) instead of the default one, use `UseShardedRabbitQueuesOnNamedBroker()` or `UseShardedPubsubTopicsOnNamedBroker()`, which take the `BrokerName` first:
 
 ```csharp
 topology.UseShardedRabbitQueuesOnNamedBroker(new BrokerName("internal"), "sequenced", 5);

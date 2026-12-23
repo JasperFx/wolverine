@@ -182,8 +182,15 @@ public class global_partitioning_on_named_broker : IAsyncLifetime
 
         foreach (var host in _hosts)
         {
-            await host.StopAsync();
-            host.Dispose();
+            try
+            {
+                await host.StopAsync();
+                host.Dispose();
+            }
+            catch (Exception)
+            {
+                // A host that will not shut down cleanly must not keep the virtual host from being deleted
+            }
         }
 
         NativeAckPartitionedProcessing.Ledger.Clear();
