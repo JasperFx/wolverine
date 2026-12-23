@@ -193,6 +193,17 @@ public partial class NodeAgentController
                 _runtime.Options.Durability.AssignedNodeNumber);
         }
 
+        // marten#6420: before the snapshot is read, so a leader places what it was just told about on this tick
+        try
+        {
+            await AdvertiseReleasedProjectionsAsync();
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e, "Error advertising released projection versions on node {NodeNumber}",
+                _runtime.Options.Durability.AssignedNodeNumber);
+        }
+
         // GH-4407: taken BEFORE the snapshot is read, so a stop stamped after it -- one this snapshot cannot
         // know about -- revokes whatever the reconciliation sweep decides from it
         var snapshotSequence = CurrentCommandSequence;

@@ -257,6 +257,22 @@ public class EventSubscriptionAgentFamily : IStaticAgentFamily, IEventSubscripti
         return list;
     }
 
+    /// <summary>
+    ///     marten#6420: look for projection versions that were released since the last look.
+    /// </summary>
+    internal async ValueTask RefreshReleasesAsync(CancellationToken cancellation)
+    {
+        foreach (var entry in _stores.Enumerate())
+        {
+            await entry.Value.RefreshReleasesAsync(cancellation);
+        }
+    }
+
+    /// <summary>
+    ///     marten#6420: the shards that can be started, over the stores where a version can wait for its release.
+    /// </summary>
+    internal int CountStartableShards() => _stores.Enumerate().Sum(x => x.Value.CountStartableShards());
+
     public async ValueTask EvaluateAssignmentsAsync(AssignmentGrid assignments)
     {
         // Retire superseded agents FIRST — see RetireSupersededAgents below. The grid is seeded from every
