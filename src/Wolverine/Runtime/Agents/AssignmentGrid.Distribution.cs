@@ -103,6 +103,7 @@ public partial class AssignmentGrid
         {
             foreach (var agent in node.Agents
                          .Where(x => agentSet.Contains(x) && !x.IsPinned)
+                         .OrderByDescending(x => x.IsBuilding) // marten#6420: a build goes before anything served
                          .Take(OverloadShedBatchSize).ToArray())
             {
                 agent.Detach();
@@ -267,6 +268,8 @@ public partial class AssignmentGrid
             return;
         }
 
+        markBuilds(agents);
+
         if (!HasWarmupNodes)
         {
             groupAffinityPass(agents, pool, sameCapabilities, groupKey);
@@ -311,6 +314,15 @@ public partial class AssignmentGrid
             }
 
             return;
+        }
+
+        // marten#6420: a version that is being rolled out is placed after, and apart from, everything that is served
+        var rollout = sameCapabilities ? null : findRollout(agents, nodes);
+        var buildingOn = Enumerable.Empty<Agent>().ToLookup(_ => "", x => x.AssignedNode!);
+        if (rollout != null)
+        {
+            agents = agents.Except(rollout.Builds).ToList();
+            buildingOn = nodesByGroup(rollout.Builds, groupKey);
         }
 
         var load = nodes.ToDictionary(n => n, _ => 0);
@@ -444,7 +456,9 @@ public partial class AssignmentGrid
                 // running the most members (an operator's pin outranks that), and only the stragglers move.
                 var incumbent = hostFor(members, candidates);
 
-                if (incumbent != null && load[incumbent] + members.Count <= maximum)
+                // marten#6420: during a rollout everything that is served stays until its node goes, whatever the
+                // ceiling. Every node of the old release is about to go, so evening out would only move it twice.
+                if (incumbent != null && (rollout != null || load[incumbent] + members.Count <= maximum))
                 {
                     // GH-4592: an OVERLOADED incumbent gives its partition up instead of keeping it --
                     // but only when somewhere else can actually take the whole thing, and only for a
@@ -461,6 +475,7 @@ public partial class AssignmentGrid
                     var shedding = incumbent.IsOverloaded
                                    && shedsRemaining > 0
                                    && !members.Any(m => m.IsPinned)
+                                   && rollout?.CanMoveABuildFrom(incumbent) != true
                                    && candidates.Any(n => !ReferenceEquals(n, incumbent)
                                                           && n.IsAcceptingAgents
                                                           && load[n] + members.Count <= maximum);
@@ -495,7 +510,8 @@ public partial class AssignmentGrid
                 // load band outranks this pass's count, so every partition with no sibling to follow -- each
                 // version-bumped partition during a blue/green warm-up -- went to whichever capable node sat in
                 // the lowest band, however many it had already taken in this pass.
-                var node = InCapacityOrder(
+                var node = rollout?.HostFor(placeable, buildingOn[group.Key].ToList(), n => load[n], maximum)
+                    ?? InCapacityOrder(
                         placeable.Where(n => siblingHosts.Contains(n) && load[n] + members.Count <= maximum),
                         n => load[n])
                     .FirstOrDefault()
@@ -506,6 +522,11 @@ public partial class AssignmentGrid
 
                 place(node, members, siblingHosts);
             }
+        }
+
+        if (rollout != null)
+        {
+            placeBuilds(rollout, nodes, groupKey, nodesByGroup(agents, groupKey));
         }
 
         // Put a partition on its host: every member that is not already there is moved, except a pinned
@@ -533,34 +554,6 @@ public partial class AssignmentGrid
 
             load[host] += placed;
             remember(siblingHosts, host);
-        }
-
-        // The node a partition should stay on, if any: the node an operator pinned one of its members to,
-        // else the node already running the most of them. Only a candidate counts -- a node running part of
-        // a partition it cannot run the rest of is not a home for it (GH-4562). Deterministic tie-breaks so
-        // two evaluations of the same split agree.
-        static Node? hostFor(List<Agent> members, List<Node> candidates)
-        {
-            var pinnedTo = members
-                .Where(m => m.IsPinned && m.AssignedNode != null && candidates.Contains(m.AssignedNode))
-                .Select(m => m.AssignedNode!)
-                .OrderBy(n => n.IsLeader)
-                .ThenBy(n => n.AssignedId)
-                .FirstOrDefault();
-
-            if (pinnedTo != null)
-            {
-                return pinnedTo;
-            }
-
-            return members
-                .Where(m => m.AssignedNode != null && candidates.Contains(m.AssignedNode))
-                .GroupBy(m => m.AssignedNode!)
-                .OrderByDescending(g => g.Count())
-                .ThenBy(g => g.Key.IsLeader)
-                .ThenBy(g => g.Key.AssignedId)
-                .Select(g => g.Key)
-                .FirstOrDefault();
         }
 
         // GH-4999: when no candidate has room under the ceiling, the incumbent keeps its partition unless an
@@ -595,6 +588,43 @@ public partial class AssignmentGrid
             }
         }
     }
+
+    // The node a partition should stay on, if any: the node an operator pinned one of its members to,
+    // else the node already running the most of them. Only a candidate counts -- a node running part of
+    // a partition it cannot run the rest of is not a home for it (GH-4562). Deterministic tie-breaks so
+    // two evaluations of the same split agree.
+    private static Node? hostFor(List<Agent> members, List<Node> candidates)
+    {
+        var pinnedTo = members
+            .Where(m => m.IsPinned && m.AssignedNode != null && candidates.Contains(m.AssignedNode))
+            .Select(m => m.AssignedNode!)
+            .OrderBy(n => n.IsLeader)
+            .ThenBy(n => n.AssignedId)
+            .FirstOrDefault();
+
+        if (pinnedTo != null)
+        {
+            return pinnedTo;
+        }
+
+        return members
+            .Where(m => m.AssignedNode != null && candidates.Contains(m.AssignedNode))
+            .GroupBy(m => m.AssignedNode!)
+            // marten#6420: a build joins the version that is served, not the other way around
+            .OrderByDescending(g => g.Count(m => !m.IsBuilding))
+            .ThenByDescending(g => g.Count())
+            .ThenBy(g => g.Key.IsLeader)
+            .ThenBy(g => g.Key.AssignedId)
+            .Select(g => g.Key)
+            .FirstOrDefault();
+    }
+
+    // marten#6420: the nodes running any agent of a group (a database)
+    private static ILookup<string, Node> nodesByGroup(IEnumerable<Agent> agents, Func<Uri, string> groupKey) => agents
+        .Where(x => x.AssignedNode != null)
+        .Select(x => (Group: groupKey(x.Uri), Node: x.AssignedNode!))
+        .Distinct()
+        .ToLookup(x => x.Group, x => x.Node);
 
     /// <summary>
     ///     GH-5163 follow-up. A pool with no nodes leaves its agents unassigned with no node of the pool to run
@@ -891,9 +921,13 @@ public partial class AssignmentGrid
     {
         var nodes = pool;
 
+        markBuilds(AvailableAgentsForScheme(scheme, filter));
+
         if (AllNodesHaveSameCapabilities(scheme, filter))
         {
-            DistributeEvenly(scheme, filter);
+            // marten#6420: what builds is spread on its own, or one node could end up with most of it
+            DistributeEvenly(scheme, uri => filter(uri) && !_agents[uri].IsBuilding);
+            DistributeEvenly(scheme, uri => filter(uri) && _agents[uri].IsBuilding);
             return;
         }
 
@@ -939,6 +973,10 @@ public partial class AssignmentGrid
             return;
         }
 
+        // marten#6420: a version that is being rolled out is placed after, and apart from, everything that is served
+        var rollout = findRollout(agents, nodes);
+        if (rollout != null) agents = agents.Except(rollout.Builds).ToList();
+
         // Per-node counts must only consider the agents in this pass; see DistributeEvenly above.
         var agentSet = agents.ToHashSet();
         int countOn(Node node) => node.Agents.Count(agentSet.Contains);
@@ -949,7 +987,8 @@ public partial class AssignmentGrid
 
         // First, pair down number of running agents if necessary. Might have to steal some later.
         // GH-4591: pinned agents are never detached here; see Node.ExtrasAboveCeiling.
-        foreach (var node in nodes)
+        // marten#6420: nor is anything during a rollout, when it stays until its node goes.
+        foreach (var node in rollout == null ? nodes : [])
         {
             foreach (var agent in node.ExtrasAboveCeiling(agentSet.Contains, maximum))
             {
@@ -976,7 +1015,8 @@ public partial class AssignmentGrid
             //
             // With capacity-aware assignment off, every node is accepting and none advertises a load, so
             // this is the original "first under the minimum, else least loaded" behavior unchanged.
-            var candidate = InCapacityOrder(agent.CandidateNodes.Where(x => placed(x) < minimum), placed)
+            var candidate = rollout?.HostFor(agent.CandidateNodes, [], placed, maximum)
+                ?? InCapacityOrder(agent.CandidateNodes.Where(x => placed(x) < minimum), placed)
                     .FirstOrDefault()
                 ?? InCapacityOrder(agent.CandidateNodes, placed).FirstOrDefault();
 
@@ -985,6 +1025,12 @@ public partial class AssignmentGrid
                 candidate.Assign(agent);
                 counts[candidate]++;
             }
+        }
+
+        if (rollout != null)
+        {
+            // A single database, so there is nothing to keep together: every agent is placed on its own
+            placeBuilds(rollout, nodes, uri => uri.AbsoluteUri, nodesByGroup([], uri => uri.AbsoluteUri));
         }
     }
 

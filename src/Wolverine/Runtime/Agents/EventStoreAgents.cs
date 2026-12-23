@@ -297,6 +297,10 @@ public class EventStoreAgents : IAsyncDisposable
     internal int CountStartableShards()
         => _store.ProjectionRollouts == null ? 0 : _store.RegisteredShardNames().Count;
 
+    // marten#6420: a marker for every version this node builds next to the version that is served. From memory
+    internal IEnumerable<Uri> BuildingMarkers() => _store.ShardsBesidePriorVersion()
+        .Select(x => EventSubscriptionAgentFamily.BuildingMarkerFor(_store.Identity, x.Current));
+
     // GH-5002: the store's async shards -- async projections and every subscription -- from its in-memory registry,
     // with no database work. A store that does not implement RegisteredShardNames still answers through the usage
     private async ValueTask<IReadOnlyList<ShardName>> asyncShardNamesAsync(CancellationToken cancellation)

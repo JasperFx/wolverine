@@ -11,7 +11,7 @@ public partial class NodeAgentController
 
         // marten#6420: counted before the capabilities are read, so a release in between is picked up again on the
         // first heartbeat rather than missed
-        _advertisedShardCount = countStartableShards();
+        _advertisedProjections = describeProjections();
 
         // GH-3604 / D2: remember the capabilities so we can re-register with them if a peer ever deletes our
         // row out from under us. WolverineNode.For() alone carries none.

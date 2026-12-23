@@ -4,9 +4,8 @@ namespace Wolverine.Runtime.Agents;
 
 public partial class NodeAgentController
 {
-    // marten#6420: how many projection and subscription shards could be started when this node last advertised its
-    // capabilities. A release only ever adds to it.
-    private int _advertisedShardCount;
+    // marten#6420: what this node's projections looked like when it last advertised its capabilities
+    private string _advertisedProjections = string.Empty;
 
     /// <summary>
     ///     marten#6420. A projection version registered with <c>StartWhenReleased()</c> is not among a node's
@@ -24,22 +23,29 @@ public partial class NodeAgentController
             await family.RefreshReleasesAsync(_cancellation.Token);
         }
 
-        var count = countStartableShards();
-        if (count == _advertisedShardCount) return;
+        var projections = describeProjections();
+        if (projections == _advertisedProjections) return;
 
         _capabilities = await readCapabilitiesAsync(_runtime.Options);
         await _persistence.ReregisterNodeAsync(buildLocalNode(), _cancellation.Token);
 
         // Last, so that a failure above is tried again on the next heartbeat
-        _advertisedShardCount = count;
+        _advertisedProjections = projections;
 
         _logger.LogInformation(
-            "Node {NodeNumber} is advertising its capabilities again because a projection version was released",
+            "Node {NodeNumber} is advertising its capabilities again because the rollout of a projection version moved on",
             _runtime.Options.Durability.AssignedNodeNumber);
     }
 
-    private int countStartableShards() => _agentFamilies.Values.OfType<EventSubscriptionAgentFamily>()
-        .Sum(x => x.CountStartableShards());
+    // How many shards can be started, which a release only ever adds to, and which versions build next to the one that
+    // is served, until they take over from it
+    private string describeProjections()
+    {
+        var families = _agentFamilies.Values.OfType<EventSubscriptionAgentFamily>().ToArray();
+        var building = families.SelectMany(x => x.BuildingMarkers()).Select(x => x.AbsoluteUri).Order(StringComparer.Ordinal);
+
+        return $"{families.Sum(x => x.CountStartableShards())} {string.Join(" ", building)}";
+    }
 
     // GH-3954 / GH-4569 / GH-5601: the agents this node can run, plus the node-level markers. See BuildCapabilities.
     private async Task<IReadOnlyList<Uri>> readCapabilitiesAsync(WolverineOptions options)
@@ -50,6 +56,13 @@ public partial class NodeAgentController
             staticFamilies.Add((family, await family.SupportedAgentsAsync()));
         }
 
-        return BuildCapabilities(options.Durability, staticFamilies);
+        var capabilities = BuildCapabilities(options.Durability, staticFamilies);
+
+        // marten#6420: a node that advertises no projections has nothing to say about their versions either
+        capabilities.AddRange(staticFamilies.Select(x => x.Item1).OfType<EventSubscriptionAgentFamily>()
+            .Where(x => options.Durability.NodeRole == NodeRole.Warmup || options.Durability.Runs(x.RequiredWorkload))
+            .SelectMany(x => x.BuildingMarkers()));
+
+        return capabilities;
     }
 }

@@ -30,6 +30,13 @@ public partial class AssignmentGrid
         /// </summary>
         public bool IsPaused { get; set; }
 
+        /// <summary>
+        ///     marten#6420. Whether this agent builds a new version of a projection next to the version that is served
+        ///     (<c>KeepPriorVersion()</c>). Nobody reads what it builds yet, so it gives way to everything else. Known once
+        ///     the event subscriptions were distributed.
+        /// </summary>
+        public bool IsBuilding { get; internal set; }
+
         private UnplacedReason? _unplacedReason;
 
         /// <summary>
