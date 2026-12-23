@@ -1,6 +1,7 @@
 using JasperFx.CodeGeneration;
 using JasperFx.CodeGeneration.Frames;
 using JasperFx.CodeGeneration.Model;
+using Wolverine.Runtime.Handlers;
 
 namespace Wolverine.Middleware;
 
@@ -65,12 +66,14 @@ internal class MiddlewareStopOrdering : IMethodPreCompilationPolicy
                 {
                     usedAheadOfTheStop.UnionWith(inputsOf(frames[i]));
 
-                    // GH-6907. The frames between the call and its stop, such as the enqueueing of the cascading
-                    // messages the call returned beside the stop, have to run before the stop. Their place in the
-                    // frame list is not enough: a frame earlier in the list that waits for the stop -- a FromMethod
-                    // reading another of the call's results -- pulls the call and the stop check up with it, and the
-                    // cascading messages would be emitted after the stop's return and lost on the stop path
-                    if (frames[i] is IMiddlewareStopFrame) continue;
+                    // GH-6907. The enqueueing of the cascading messages the call returned beside the stop has to run
+                    // before the stop. Its place in the frame list is not enough: a frame earlier in the list that
+                    // waits for the stop -- a FromMethod reading another of the call's results -- pulls the call and
+                    // the stop check up with it, and the messages would be emitted after the stop's return and lost on
+                    // the stop path. Only the cascading frames: their one input is known here and never waits for the
+                    // stop. Another frame between the two, such as HTTP's [Required] null check, may take a result
+                    // that does wait for the stop, and making the stop wait for that frame would be a cycle
+                    if (frames[i] is not CaptureCascadingMessages) continue;
                     var ranAhead = ranAheadOfTheStopVariableOf(frames[i], index, i);
                     if (!site.Stop.StopVariable.Dependencies.Any(x => ReferenceEquals(x, ranAhead)))
                     {
