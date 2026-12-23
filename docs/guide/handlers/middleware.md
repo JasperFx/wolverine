@@ -372,6 +372,11 @@ public static class AccountLookupMiddleware
 Notice that the middleware above uses a tuple as the return value so that it can both pass an `Account` entity to the inner handler and also
 to return the continuation directing Wolverine to continue or stop the message processing. 
 
+Any cascading messages returned in the same tuple as the `HandlerContinuation`, like the `OutgoingMessages` above, are
+always enqueued before the stop is checked, so they still go out when the middleware stops the handler. That holds even
+when another value from the same tuple is read later by something else, such as a `FromMethod` identity resolution on
+`[WriteAggregate]` (fixed in 7.4.2; 7.3.0 through 7.4.1 dropped the messages in that case).
+
 The full sample is [Middleware](https://github.com/JasperFx/CritterStackSamples/tree/main/Middleware) in the CritterStackSamples repository.
 
 ## Sending Messages From Middleware

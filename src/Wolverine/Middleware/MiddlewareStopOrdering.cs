@@ -64,6 +64,18 @@ internal class MiddlewareStopOrdering : IMethodPreCompilationPolicy
                 for (var i = callIndex + 1; i < stopIndex; i++)
                 {
                     usedAheadOfTheStop.UnionWith(inputsOf(frames[i]));
+
+                    // GH-6907. The frames between the call and its stop, such as the enqueueing of the cascading
+                    // messages the call returned beside the stop, have to run before the stop. Their place in the
+                    // frame list is not enough: a frame earlier in the list that waits for the stop -- a FromMethod
+                    // reading another of the call's results -- pulls the call and the stop check up with it, and the
+                    // cascading messages would be emitted after the stop's return and lost on the stop path
+                    if (frames[i] is IMiddlewareStopFrame) continue;
+                    var ranAhead = ranAheadOfTheStopVariableOf(frames[i], index, i);
+                    if (!site.Stop.StopVariable.Dependencies.Any(x => ReferenceEquals(x, ranAhead)))
+                    {
+                        site.Stop.StopVariable.Dependencies.Add(ranAhead);
+                    }
                 }
             }
 
@@ -150,7 +162,21 @@ internal class MiddlewareStopOrdering : IMethodPreCompilationPolicy
         return frame.Creates.FirstOrDefault(x => x.VariableType == typeof(MiddlewareStopChecked))
                ?? new Variable(typeof(MiddlewareStopChecked), "middlewareStopChecked" + index, frame);
     }
+
+    // GH-6907. A placeholder the frame "creates", only so that the stop value can depend on that frame having run.
+    // Never declared or read by any generated code
+    private static Variable ranAheadOfTheStopVariableOf(Frame frame, int siteIndex, int frameIndex)
+    {
+        return frame.Creates.FirstOrDefault(x => x.VariableType == typeof(RanAheadOfMiddlewareStop))
+               ?? new Variable(typeof(RanAheadOfMiddlewareStop), $"ranAheadOfMiddlewareStop{siteIndex}_{frameIndex}", frame);
+    }
 }
+
+/// <summary>
+///     GH-6907. The type of the placeholder variable <see cref="MiddlewareStopOrdering" /> uses to keep a frame between a
+///     call and its stop ahead of the stop check
+/// </summary>
+internal sealed class RanAheadOfMiddlewareStop;
 
 /// <summary>
 ///     GH-6865. The type of the placeholder variable <see cref="MiddlewareStopOrdering" /> hangs a stop check on
