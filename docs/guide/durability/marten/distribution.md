@@ -552,6 +552,8 @@ stays out of the way:
   stays, instead of to one that is about to be replaced as well.
 * **When a node has too much**, by count or by [load](/guide/durability/leadership-and-troubleshooting#capacity-aware-agent-assignment),
   it gives up agents that build before agents that are served.
+* **What is served starts first.** A node starts its agents in batches, and whatever it has to build waits until everything
+  that is served has started.
 * **With [database affinity](#database-affine-distribution-for-multi-database-stores)**, a build goes to the node that has
   the database open already, as long as that node has room for it.
 

@@ -35,6 +35,12 @@ public partial class AssignmentGrid
         }
     }
 
+    /// <summary>
+    ///     marten#6420: whether an agent builds a version next to the one that is served, so that it can wait for
+    ///     everything else.
+    /// </summary>
+    internal bool IsBuilding(Uri agentUri) => _agents.TryGetValue(agentUri, out var agent) && agent.IsBuilding;
+
     // marten#6420: which of these agents build a version next to the one that is served. The nodes say so with a marker
     private void markBuilds(IReadOnlyList<Agent> agents)
     {

@@ -547,7 +547,11 @@ public partial class WolverineRuntime : IAgentRuntime
         // for a full agent-batch reply window per queued command.
         _dispatcher = new AgentCommandDispatcher(
             async (command, token) => await new MessageBus(this).InvokeAsync<AgentCommands>(command, token),
-            Logger, _agentCancellation.Token);
+            Logger, _agentCancellation.Token)
+        {
+            // marten#6420: a new projection version is built after everything that is served has started
+            IsBuilding = uri => NodeController?.IsBuilding(uri) ?? false
+        };
 
         if (NodeController != null)
         {
