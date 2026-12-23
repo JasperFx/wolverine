@@ -20,6 +20,11 @@ public static class Topology
     public static int History { get; } = Number("ROLLOUT_HISTORY", 3000);
     public static int BatchSize { get; } = Number("ROLLOUT_BATCH", 100);
 
+    /// <summary>
+    ///     The most connections a node opens to one database of tenants: for its daemon, its message store and its readers together
+    /// </summary>
+    public static int PoolSize { get; } = Number("ROLLOUT_POOL", 40);
+
     /// <summary>Of the names of the databases, so that several runs can share a server</summary>
     public static string Prefix { get; } = Environment.GetEnvironmentVariable("ROLLOUT_PREFIX") ?? "rollout";
 
@@ -38,14 +43,16 @@ public static class Topology
 
     public static int DatabaseOf(string tenant) => int.Parse(tenant[1..tenant.IndexOf('-')]);
 
-    public static string ConnectionTo(string database) => new NpgsqlConnectionStringBuilder(Server)
+    public static string ConnectionTo(string database) => ConnectionTo(database, 40);
+
+    private static string ConnectionTo(string database, int poolSize) => new NpgsqlConnectionStringBuilder(Server)
     {
         Database = database,
-        MaxPoolSize = 40,
+        MaxPoolSize = poolSize,
         ApplicationName = Environment.GetEnvironmentVariable("ROLLOUT_NODE") ?? "rig"
     }.ConnectionString;
 
-    public static string ConnectionTo(int database) => ConnectionTo(DatabaseName(database));
+    public static string ConnectionTo(int database) => ConnectionTo(DatabaseName(database), PoolSize);
 
     public static Guid StreamOf(string tenant, int stream)
     {
@@ -59,18 +66,19 @@ public static class Topology
 
 /// <summary>
 ///     What a deployment registers: the version of the projection, and the version it keeps. "52", "53+52" or
-///     "53+52,held".
+///     "53+52,held". "54+53,serves52" is the next version while 53 is still being built, so readers are at 52.
 /// </summary>
-public record Release(uint Version, uint? Prior, bool Held)
+public record Release(uint Version, uint? Prior, bool Held, uint Served)
 {
     public static Release Parse(string text)
     {
         var parts = text.Split(',');
         var versions = parts[0].Split('+').Select(uint.Parse).ToArray();
-        return new Release(versions[0], versions.Length > 1 ? versions[1] : null, parts.Contains("held"));
+        var serves = parts.FirstOrDefault(x => x.StartsWith("serves"));
+        return new Release(versions[0], versions.Length > 1 ? versions[1] : null, parts.Contains("held"),
+            serves != null ? uint.Parse(serves["serves".Length..]) : versions[^1]);
     }
 
-    public uint Served => Prior ?? Version;
-
-    public override string ToString() => Version + (Prior is { } prior ? $"+{prior}" : "") + (Held ? ",held" : "");
+    public override string ToString() => Version + (Prior is { } prior ? $"+{prior}" : "") + (Held ? ",held" : "") +
+                                         (Served != (Prior ?? Version) ? $",serves{Served}" : "");
 }

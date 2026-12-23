@@ -127,6 +127,7 @@ public class Reader(IDocumentStore store, IHostApplicationLifetime lifetime) : B
         file.AutoFlush = true;
         var reads = 0;
         var oldest = 0.0;
+        var slowest = TimeSpan.Zero;
         var heap = 0L;
         var seconds = 0;
         var clock = Stopwatch.StartNew();
@@ -136,6 +137,7 @@ public class Reader(IDocumentStore store, IHostApplicationLifetime lifetime) : B
             var tenant = Topology.AllTenants[Random.Shared.Next(Topology.AllTenants.Length)];
             var stream = Topology.StreamOf(tenant, Random.Shared.Next(Topology.StreamsPerTenant));
 
+            var reading = Stopwatch.StartNew();
             try
             {
                 // The events first, so that the document can only be ahead of them
@@ -144,6 +146,7 @@ public class Reader(IDocumentStore store, IHostApplicationLifetime lifetime) : B
                 await using var session = store.QuerySession(tenant);
                 var document = await session.LoadAsync<WorkLog>(stream, stoppingToken);
                 reads++;
+                if (reading.Elapsed > slowest) slowest = reading.Elapsed;
 
                 // How long ago the first event happened that this read did not see
                 var found = document?.Count ?? 0;
@@ -170,10 +173,11 @@ public class Reader(IDocumentStore store, IHostApplicationLifetime lifetime) : B
             {
                 // What is still in use, which takes a full collection to know
                 if (MeasuresHeap && ++seconds % 5 == 0) heap = GC.GetTotalMemory(true) / 1024 / 1024;
-                await writeAsync(new { at = DateTimeOffset.UtcNow, kind = "reads", count = reads, age = oldest,
+                await writeAsync(new { at = DateTimeOffset.UtcNow, kind = "reads", count = reads, age = oldest, slowest = slowest.TotalMilliseconds,
                     memory = Environment.WorkingSet / 1024 / 1024, heap });
                 reads = 0;
                 oldest = 0;
+                slowest = TimeSpan.Zero;
                 clock.Restart();
             }
 

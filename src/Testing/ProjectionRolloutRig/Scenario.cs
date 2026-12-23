@@ -14,6 +14,7 @@ public static class Scenario
     private static readonly Release Building = Release.Parse("53+52");
     private static readonly Release BuildingHeld = Release.Parse("53+52,held");
     private static readonly Release After = Release.Parse("53");
+    private static readonly Release Next = Release.Parse("54+53,serves52");
 
     private static readonly List<(string Name, DateTimeOffset At)> Phases = [];
     private static readonly StreamWriter Schedule;
@@ -71,6 +72,7 @@ public static class Scenario
             "limits" => LimitsAsync,
             "footprint" => FootprintAsync,
             "build" => BuildAsync,
+            "long" => LongAsync,
             "held" => async () =>
             {
                 await HoldAsync();
@@ -94,7 +96,7 @@ public static class Scenario
                 await SwitchAsync();
                 await BackAsync();
             },
-            _ => throw new ArgumentOutOfRangeException(nameof(args), scenario, "steady, release, scale, limits, footprint, build, held, switch, back or all")
+            _ => throw new ArgumentOutOfRangeException(nameof(args), scenario, "steady, release, scale, limits, footprint, build, long, held, switch, back or all")
         };
 
         using var store = await SeedAsync();
@@ -146,7 +148,7 @@ public static class Scenario
 
         var file = new StringWriter();
         await file.WriteLineAsync(
-            $"Scenario {scenario}: {_cluster.Size} nodes, {Topology.Databases} databases with {Topology.TenantsPerDatabase} tenants, {Topology.History} events of history per tenant, {(Kills ? $"{_cluster.Killed} times kill -9" : "no kills")}. Marten {VersionOf(typeof(DocumentStore))}, JasperFx.Events {VersionOf(typeof(IEvent))}.");
+            $"Scenario {scenario}: {_cluster.Size} nodes, {Topology.Databases} databases with {Topology.TenantsPerDatabase} tenants, {Topology.History} events of history per tenant, {Topology.PoolSize} connections per database and node, {(Kills ? $"{_cluster.Killed} times kill -9" : "no kills")}. Marten {VersionOf(typeof(DocumentStore))}, JasperFx.Events {VersionOf(typeof(IEvent))}.");
         await file.WriteLineAsync();
         uint[] complete = _current.Prior is { } prior ? [prior, _current.Version] : [_current.Version];
         var problems = await Report.WriteAsync(Phases, _monitor, complete, file);
@@ -288,6 +290,40 @@ public static class Scenario
 
         Phase("caught up");
         await Task.Delay(Pause);
+    }
+
+    // A build that takes days sees more than one release: a fix for something else, and the next change to the projection
+    private static async Task LongAsync()
+    {
+        await DeployAsync("deploy 53 next to 52", Building);
+        Phase("53 is being built");
+        await Task.Delay(Pause);
+
+        Phase("unrelated release during the build");
+        await _cluster.DeployAsync(_cluster.Release);
+        Phase("53 is being built, continued");
+        await Task.Delay(Pause);
+
+        Phase("54 while 53 is being built");
+        if (await _cluster.IsRefusedAsync(Next)) Log("PROBLEM: 54 is refused while 53 is being built");
+        else
+        {
+            await DeployAsync("deploy 54 while 53 is being built", Next);
+            var before = await _monitor.PositionsAsync(53);
+            Phase("54 waits, 53 is paused");
+            await Task.Delay(Pause);
+            var after = await _monitor.PositionsAsync(53);
+            if (after.Zip(before).Any(x => x.First.Progress < x.Second.Progress)) Log("PROBLEM: 53 lost some of what it had built");
+            Log($"53 went from {before.Sum(x => x.Progress)} to {after.Sum(x => x.Progress)} while it was paused");
+            await DeployAsync("back to 53 next to 52", Building);
+        }
+
+        if (await HasCaughtUpAsync()) Log("PROBLEM: 53 had caught up already, so this was not during the build");
+        Phase("53 is being built to the end");
+        await CatchUpAsync();
+        Phase("caught up");
+        await Task.Delay(Pause);
+        await SwitchAsync();
     }
 
     private static async Task SwitchAsync()

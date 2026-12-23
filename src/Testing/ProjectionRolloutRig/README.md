@@ -34,7 +34,8 @@ database affinity. One projection counts events and has two side effects for eve
 publishes a message. The event it belongs to has a number that is unique in its tenant.
 
 Version 52 is what production runs, and 53 is the new one. A release is written as `52`, `53+52` (53 with
-`KeepPriorVersion(52)`), `53+52,held` (and `StartWhenReleased()`) or `53`.
+`KeepPriorVersion(52)`), `53+52,held` (and `StartWhenReleased()`) or `53`. `54+53,serves52` is the next change to the
+projection while 53 is still being built.
 
 ## Scenarios
 
@@ -46,7 +47,8 @@ Version 52 is what production runs, and 53 is the new one. A release is written 
 | `limits` | `53+52`, and then another limit per database server while it is being built. |
 | `footprint` | Measures heap, connections, transactions and CPU with one version, with two, and with one again. |
 | `build` | `53+52`, an attempt to remove 52 too early, and an unrelated release during the build. |
-| `held` | The same, with 53 deployed first and released later. |
+| `long` | `53+52`, and during the build an unrelated release, a release with 54, and back to `53+52`. |
+| `held` | `build`, with 53 deployed first and released later. |
 | `switch` | `53+52`, and `53` once it has caught up. |
 | `back` | `switch`, then back to `53+52`, and `53` again. |
 | `all` | `held`, `switch` and `back` in one run. |
@@ -66,6 +68,7 @@ Version 52 is what production runs, and 53 is the new one. A release is written 
 | `ROLLOUT_GRACE_SECONDS` | 5 | How old an event has to be before a read without it counts as incomplete |
 | `ROLLOUT_PHASE_SECONDS` | 10 | How long the quiet phases take |
 | `ROLLOUT_WARMUPS`, `ROLLOUT_BUILDS_PER_SERVER` | 0 | The limits on building, per database and per server |
+| `ROLLOUT_POOL` | 40 | The connection pool of a node for each database of tenants |
 | `ROLLOUT_BATCH_DELAY_MS` | 0 | Slows down every full page, for a build that takes a while without millions of events |
 | `ROLLOUT_HEAP` | 0 | 1 measures the heap after a full collection, for `footprint` |
 | `COST_NODES`, `COST_DATABASES`, `COST_TENANTS`, `COST_PROJECTIONS` | 8, 200, 3000, 20 | The size of the store for `cost` |

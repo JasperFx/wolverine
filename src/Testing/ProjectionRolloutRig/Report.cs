@@ -73,8 +73,8 @@ public static class Report
 
         var reads = readReads().ToArray();
         await to.WriteLineAsync(
-            "| phase | seconds | reads | incomplete | oldest event a reader missed (max s) | read errors | oldest event the served version still had to do (max s) | shard stood still (max s) | agents without a node (max, seconds > 0) | connections (max) | moves of served agents | moves of building agents | most agents one node builds | most shards built at once |");
-        await to.WriteLineAsync("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
+            "| phase | seconds | reads | incomplete | oldest event a reader missed (max s) | slowest read (ms) | read errors | oldest event the served version still had to do (max s) | shard stood still (max s) | agents without a node (max, seconds > 0) | connections (max) | moves of served agents | moves of building agents | most agents one node builds | most shards built at once |");
+        await to.WriteLineAsync("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
         for (var i = 0; i < phases.Count; i++)
         {
             var from = phases[i].At;
@@ -84,7 +84,7 @@ public static class Report
             if (samples.Length == 0) continue;
             var still = samples.MaxBy(x => x.WorstStandstill)!;
             await to.WriteLineAsync(
-                $"| {phases[i].Name} | {samples.Length} | {here.Where(x => x.Kind == "reads").Sum(x => x.Count)} | {here.Count(x => x.Kind == "incomplete")} | {here.Select(x => x.Age).DefaultIfEmpty().Max():F0} | {here.Count(x => x.Kind == "error")} | {samples.Max(x => x.OldestUnprocessedServed):F0} | {still.WorstStandstill:F0} {still.WorstShard} | {samples.Max(x => x.NotAssigned)}, {samples.Count(x => x.NotAssigned > 0)} s | {samples.Max(x => x.Connections)} | {samples.Sum(x => x.MovedServed)} | {samples.Sum(x => x.MovedNew)} | {samples.Max(x => x.MostBuiltByOneNode)} | {samples.Max(x => x.BuiltAtOnce)} |");
+                $"| {phases[i].Name} | {samples.Length} | {here.Where(x => x.Kind == "reads").Sum(x => x.Count)} | {here.Count(x => x.Kind == "incomplete")} | {here.Select(x => x.Age).DefaultIfEmpty().Max():F0} | {here.Select(x => x.Slowest).DefaultIfEmpty().Max():F0} | {here.Count(x => x.Kind == "error")} | {samples.Max(x => x.OldestUnprocessedServed):F0} | {still.WorstStandstill:F0} {still.WorstShard} | {samples.Max(x => x.NotAssigned)}, {samples.Count(x => x.NotAssigned > 0)} s | {samples.Max(x => x.Connections)} | {samples.Sum(x => x.MovedServed)} | {samples.Sum(x => x.MovedNew)} | {samples.Max(x => x.MostBuiltByOneNode)} | {samples.Max(x => x.BuiltAtOnce)} |");
         }
 
         await to.WriteLineAsync();
@@ -109,7 +109,7 @@ public static class Report
         }
     }
 
-    private sealed record Read(DateTimeOffset At, string Kind, int Count, double Age);
+    private sealed record Read(DateTimeOffset At, string Kind, int Count, double Age, double Slowest);
 
     private static IEnumerable<Read> readReads()
     {
@@ -130,7 +130,8 @@ public static class Report
                 var root = json.RootElement;
                 yield return new Read(root.GetProperty("at").GetDateTimeOffset(), root.GetProperty("kind").GetString()!,
                     root.TryGetProperty("count", out var count) ? count.GetInt32() : 0,
-                    root.TryGetProperty("age", out var age) ? age.GetDouble() : 0);
+                    root.TryGetProperty("age", out var age) ? age.GetDouble() : 0,
+                    root.TryGetProperty("slowest", out var slowest) ? slowest.GetDouble() : 0);
             }
         }
     }
