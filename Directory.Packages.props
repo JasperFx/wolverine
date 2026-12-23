@@ -147,19 +147,19 @@
          of the rc.4 stores; 3.20.1 (jasperfx#1325) holds a per-identity rebuild requested before the shard's first
          commit is recorded instead of refusing it. JasperFx 3.19 (jasperfx#1307, #1308): Example Mapping (rules and questions) and .Inferred() hints on the
          event-model descriptor, GH-6047. 3.18 (jasperfx#1300) brought specification bodies, GH-6019 -->
-    <PackageVersion Include="JasperFx" Version="3.37.0" />
-    <PackageVersion Include="JasperFx.Events" Version="3.37.0" />
-    <PackageVersion Include="JasperFx.Events.SourceGenerator" Version="3.37.0" />
-    <PackageVersion Include="JasperFx.Events.InMemory" Version="3.37.0" />
+    <PackageVersion Include="JasperFx" Version="3.38.1" />
+    <PackageVersion Include="JasperFx.Events" Version="3.38.1" />
+    <PackageVersion Include="JasperFx.Events.SourceGenerator" Version="3.38.1" />
+    <PackageVersion Include="JasperFx.Events.InMemory" Version="3.38.1" />
     <!-- Opt-in (GH-6596): no WolverineFx package references it. Only the test projects that exercise saga or document
          Where / OrderBy text do, as an application that wants those filters would. -->
-    <PackageVersion Include="JasperFx.DynamicLinq" Version="3.37.0" />
+    <PackageVersion Include="JasperFx.DynamicLinq" Version="3.38.1" />
     <!-- RuntimeCompiler is on its own line (the Roslyn compiler package), not the JasperFx one:
          6.0.0 goes with JasperFx 3.0 (net10.0;net11.0, Roslyn 5.9). 5.0.1 was jasperfx#1086,
          AssemblyGenerator sharing one Roslyn MetadataReference per assembly path across
          compilations instead of re-reading every referenced PE image into native memory each time. -->
     <PackageVersion Include="JasperFx.RuntimeCompiler" Version="6.0.0" />
-    <PackageVersion Include="JasperFx.SourceGenerator" Version="3.37.0" />
+    <PackageVersion Include="JasperFx.SourceGenerator" Version="3.38.1" />
     <PackageVersion Include="Lamar.Microsoft.DependencyInjection" Version="17.0.0" />
     <!-- Marten 10.5.0 (marten#6341, with JasperFx 3.33.0 and Weasel 10.3.0): DateOnly document identities, so an
          [Entity] keyed by a {day} route value loads a document stored under a DateOnly id (GH-6747).
@@ -167,7 +167,7 @@
          aggregate type starts a missing stream, so Storage.AppendEvents<T>(id, events) starts the stream with T as its
          type instead of throwing NonExistentStreamException (GH-6668). Marten 10.3.0 brought soft-delete, DCB skipped
          event and tenant-partitioned inline projection fixes, and needs Weasel 10.2.0 (see the Weasel pins). -->
-    <PackageVersion Include="Marten" Version="10.6.0" />
+    <PackageVersion Include="Marten" Version="10.7.0" />
     <PackageVersion Include="Microsoft.Data.SqlClient" Version="7.1.2" />
     <!-- Polecat 6.3.0 (polecat#1239): DateOnly document identities, so an [Entity] keyed by a {day} route value loads a
          document stored under a DateOnly id (GH-6747).
@@ -176,19 +176,19 @@
          PolecatDatabase.ExistingTableForAsync() (polecat#1204), which the saga storage probe now asks instead of
          rebuilding Polecat's table naming rule. Since 6.0.0-rc.3 Polecat serves mapped natural keys and starts a new
          stream for an unknown natural key on FetchForWriting (polecat#1150), which Wolverine.Polecat reads (GH-5901). -->
-    <PackageVersion Include="Polecat" Version="6.4.0" />
+    <PackageVersion Include="Polecat" Version="6.5.0" />
     <!-- Fisher 2.2.0 (fisher#779): DateOnly document identities, the same GH-6747 [Entity] loads as Polecat 6.3.0.
          Fisher 2.0.0-rc.3 starts a new stream for an unknown natural key on FetchForWriting (fisher#695), as Marten
          and Polecat do, so Wolverine.Fisher no longer catches UnknownNaturalKeyException (GH-5948). -->
-    <PackageVersion Include="Fisher" Version="2.3.0" />
+    <PackageVersion Include="Fisher" Version="2.4.0" />
     <PackageVersion Include="Microsoft.Azure.Cosmos" Version="3.63.2" />
-    <PackageVersion Include="Marten.AspNetCore" Version="10.6.0" />
+    <PackageVersion Include="Marten.AspNetCore" Version="10.7.0" />
     <!-- GH-6581: the Polecat and Fisher JSON streaming results (StreamOne<T>, StreamMany<T>, StreamAggregate<T>) as
          Wolverine.HTTP return values. Referenced by PolecatTests and FisherTests only: unlike Wolverine.Http.Marten,
          neither WolverineFx.Http.Polecat nor WolverineFx.Http.Fisher needs anything from them. -->
-    <PackageVersion Include="Polecat.AspNetCore" Version="6.4.0" />
-    <PackageVersion Include="Fisher.AspNetCore" Version="2.3.0" />
-    <PackageVersion Include="Marten.Newtonsoft" Version="10.6.0" />
+    <PackageVersion Include="Polecat.AspNetCore" Version="6.5.0" />
+    <PackageVersion Include="Fisher.AspNetCore" Version="2.4.0" />
+    <PackageVersion Include="Marten.Newtonsoft" Version="10.7.0" />
     <PackageVersion Include="MemoryPack" Version="1.21.3" />
     <PackageVersion Include="MessagePack" Version="3.1.12" />
     <PackageVersion Include="Meziantou.Extensions.Logging.Xunit" Version="1.0.15" />
@@ -396,14 +396,15 @@
          retired Wolverine.Sqlite's own RebuildingTableDelta workaround (GH-6210, GH-6262). -->
     <!-- Weasel 10.2.0 (weasel#948, #949): DocumentStorageDescriptor.BindsStreamVersionTenant. Raised from 10.1.0 because
          Marten 10.3.0+ declares Weasel.Postgresql and Weasel.Storage >= 10.2.0 (NU1605 otherwise); the other six move
-         with them to stay on one Weasel line (GH-6668). -->
-    <PackageVersion Include="Weasel.Core" Version="10.4.1" />
-    <PackageVersion Include="Weasel.EntityFrameworkCore" Version="10.4.1" />
-    <PackageVersion Include="Weasel.MySql" Version="10.4.1" />
-    <PackageVersion Include="Weasel.Oracle" Version="10.4.1" />
-    <PackageVersion Include="Weasel.Postgresql" Version="10.4.1" />
-    <PackageVersion Include="Weasel.SqlServer" Version="10.4.1" />
-    <PackageVersion Include="Weasel.Sqlite" Version="10.4.1" />
+         with them to stay on one Weasel line (GH-6668). Weasel 10.5.1 since Wolverine 7.4.2: Marten 10.7.0 declares
+         Weasel.Postgresql and Weasel.Storage >= 10.5.0 (Polecat 6.5.0 and Fisher 2.4.0 need >= 10.4.1). -->
+    <PackageVersion Include="Weasel.Core" Version="10.5.1" />
+    <PackageVersion Include="Weasel.EntityFrameworkCore" Version="10.5.1" />
+    <PackageVersion Include="Weasel.MySql" Version="10.5.1" />
+    <PackageVersion Include="Weasel.Oracle" Version="10.5.1" />
+    <PackageVersion Include="Weasel.Postgresql" Version="10.5.1" />
+    <PackageVersion Include="Weasel.SqlServer" Version="10.5.1" />
+    <PackageVersion Include="Weasel.Sqlite" Version="10.5.1" />
     <!-- The eighth Weasel package, and the only one nothing referenced directly. Marten, Polecat and
          Fisher each request the Weasel.Storage matching their own Weasel line, which trails the
          version pinned for the seven siblings — so before this pin the solution ran Weasel.Storage
@@ -411,7 +412,7 @@
          siblings whenever that line moves. Wolverine.Marten/.Polecat/.Fisher/.ClaimCheck.Marten
          reference it directly so the pin actually wins; without transitive pinning a PackageVersion
          on its own would be inert here, since nothing else references it. -->
-    <PackageVersion Include="Weasel.Storage" Version="10.4.1" />
+    <PackageVersion Include="Weasel.Storage" Version="10.5.1" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.1" />
     <!-- xUnit v3. Test projects use xunit.v3 and must set <OutputType>Exe</OutputType>.
          Shared/base-class libraries that are referenced by test projects (notably
