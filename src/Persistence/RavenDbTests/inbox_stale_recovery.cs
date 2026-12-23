@@ -220,12 +220,18 @@ public class inbox_stale_recovery(DatabaseFixture fixture)
             probe.Now = probe.Now.AddHours(2);
             var committed = probe.Now;
             await outbox.SaveChangesAsync(Token);
+            // Force OnBeforeStore to run again for the same document in the reused session.
+            var tracked = await session.LoadAsync<IncomingMessage>(inbox.IdentityFor(first), Token);
+            tracked.Attempts++;
+            var second = owned();
+            await outbox.Transaction!.PersistIncomingAsync(second);
             probe.Now = probe.Now.AddHours(1);
-            await session.StoreAsync(new ProducerEffect("second"), Token);
             await outbox.SaveChangesAsync(Token);
             using var read = store.OpenAsyncSession();
             var row = await read.LoadAsync<IncomingMessage>(inbox.IdentityFor(first), Token);
+            row.Attempts.ShouldBe(first.Attempts + 1);
             row.LastOwnershipAt.ShouldBe(committed);
+            (await read.LoadAsync<IncomingMessage>(inbox.IdentityFor(second), Token)).LastOwnershipAt.ShouldBe(probe.Now);
         }
         finally
         {

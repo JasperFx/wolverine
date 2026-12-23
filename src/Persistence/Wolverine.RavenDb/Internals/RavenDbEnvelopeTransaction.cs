@@ -32,13 +32,18 @@ public class RavenDbEnvelopeTransaction : IEnvelopeTransaction
 
         _context = context;
         Session = session;
-        Session.Advanced.OnBeforeStore += (_, args) =>
+        Session.Advanced.OnBeforeStore += startOwnershipClock;
+    }
+
+    private void startOwnershipClock(object? sender, BeforeStoreEventArgs args)
+    {
+        // A handler can stage a child long before it saves. Once saved, the document has a
+        // change vector and subsequent edits must leave the receiver's clock alone.
+        if (args.Entity is IncomingMessage { LastOwnershipAt: not null } child &&
+            Session.Advanced.GetChangeVectorFor(child) == null)
         {
-            // A handler can stage a child long before it commits. Only start this clock for new
-            // documents from this transaction, never for a child retained by a reused session.
-            if (args.Entity is IncomingMessage child && _staged.Remove(child))
-                child.Assign(child.OwnerId, _store.Clock.GetUtcNow());
-        };
+            child.LastOwnershipAt = _store.Clock.GetUtcNow();
+        }
     }
 
     /// <summary>
@@ -136,17 +141,14 @@ public class RavenDbEnvelopeTransaction : IEnvelopeTransaction
         return new OutgoingMessage(envelope) { OwnerId = _outgoingOwnerId };
     }
 
-    private readonly HashSet<IncomingMessage> _staged = new();
-
-    public async Task PersistIncomingAsync(Envelope envelope)
+    public Task PersistIncomingAsync(Envelope envelope)
     {
-        var child = await _store.StoreIncomingAsync(Session, envelope);
-        if (child.LastOwnershipAt.HasValue) _staged.Add(child);
+        return _store.StoreIncomingAsync(Session, envelope);
     }
 
     public ValueTask RollbackAsync()
     {
-        _staged.Clear();
+        Session.Advanced.OnBeforeStore -= startOwnershipClock;
         return ValueTask.CompletedTask;
     }
 }
