@@ -16,6 +16,8 @@ namespace ProjectionRolloutRig;
 /// <remarks>
 ///     Three members have side effects, in stage 1, 2 and 4. Each has them for every event, so an event whose side
 ///     effects come from one version for one member and from the other version for another member is found out.
+///     A composite that starts from nothing replays what is there already without side effects, as every composite does. So
+///     the ones of the history are not expected here.
 /// </remarks>
 public static class CompositeModel
 {

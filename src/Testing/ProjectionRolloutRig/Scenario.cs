@@ -313,7 +313,11 @@ public static class Scenario
             Phase("54 waits, 53 is paused");
             await Task.Delay(Pause);
             var after = await _monitor.PositionsAsync(53);
-            if (after.Zip(before).Any(x => x.First.Progress < x.Second.Progress)) Log("PROBLEM: 53 lost some of what it had built");
+            foreach (var (now, then) in after.Join(before, x => x.Tenant, x => x.Tenant, (now, then) => (now, then)).Where(x => x.now.Progress < x.then.Progress))
+            {
+                Log($"PROBLEM: 53 lost some of what it had built for {now.Tenant}, from {then.Progress} to {now.Progress}");
+            }
+
             Log($"53 went from {before.Sum(x => x.Progress)} to {after.Sum(x => x.Progress)} while it was paused");
             await DeployAsync("back to 53 next to 52", Building);
         }

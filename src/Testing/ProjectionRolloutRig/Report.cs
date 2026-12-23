@@ -74,6 +74,9 @@ public static class Report
             }
         }
 
+        // A composite replays the history it starts with, and that has no side effects
+        if (CompositeModel.IsUsed) foreach (var work in logged.Where(x => phaseAt(x.Value) == "seed").ToArray()) logged.Remove(work.Key);
+
         var appended = compare(announced);
         string[] announcing = CompositeModel.IsUsed ? CompositeModel.Announcing : CompositeModel.Announcing[..1];
         var published = announcing.Select(member =>
