@@ -64,7 +64,9 @@ public partial class WorkLogProjection : SingleStreamProjection<WorkLog, Guid>
         // Only a full page, which is what a shard that is catching up works through
         if (ReplayDelay > 0 && group.Slices.Sum(x => x.Events().Count) >= Topology.BatchSize / 2)
         {
-            await Task.Delay(ReplayDelay, cancellation);
+            // A slow query and not a delay, because a real build has its connections in use
+            await using var query = new NpgsqlCommand("select pg_sleep($1)") { Parameters = { new() { Value = ReplayDelay / 1000.0 } } };
+            await using var reader = await querySession.ExecuteReaderAsync(query, cancellation);
         }
     }
 
