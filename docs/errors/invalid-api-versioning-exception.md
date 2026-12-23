@@ -17,6 +17,7 @@ It derives from `InvalidOperationException`, which Wolverine.HTTP threw for the 
 - **A `UrlSegmentPrefix` without `{version}`.** Every versioned endpoint would map to the same prefix. Include `{version}`, as in `v{version}`, or set it to null.
 - **Asp.Versioning is not configured.** Call `AddApiVersioning()` on the services.
 - **Both versioning systems on.** Choose `UseApiVersioning()` or `UseAspVersioning()`.
+- **An endpoint that sets `HttpChain.ApiVersion`, `IsApiVersionNeutral`, `SunsetPolicy` or `DeprecationPolicy` under `UseAspVersioning()`**, for example with `HasApiVersion()` or `MarkDeprecated()` in `ConfigureEndpoints()`. Only native versioning reads them. Use the versioning attributes, and `AddApiVersioning(options => options.Policies...)` for sunset and deprecation policies.
 
 ## Related
 

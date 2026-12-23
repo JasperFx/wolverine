@@ -23,6 +23,11 @@ internal sealed class AspVersioningPolicy : IHttpPolicy
     {
         validateConfiguration(container);
 
+        // Checked as each endpoint is built, not here: ConfigureEndpoints() is itself a policy, and one
+        // registered after UseAspVersioning() has not run yet.
+        foreach (var chain in chains)
+            chain.Finally(_ => refuseNativeVersioningState(chain));
+
         var versionedChainGroups = chains
             .Select(VersionedChain.FromHttpChain)
             .Where(c => c.HasVersioningInfo)
@@ -143,6 +148,31 @@ internal sealed class AspVersioningPolicy : IHttpPolicy
                     + "Asp.Versioning integration (`UseAspVersioning()`) cannot be enabled simultaneously. "
                     + "Please choose one or the other."
             );
+    }
+
+    // HttpChain's versioning properties are only read by Wolverine's native versioning, so an endpoint
+    // that sets one would otherwise be served as though it had not.
+    private static void refuseNativeVersioningState(HttpChain chain)
+    {
+        var property = chain switch
+        {
+            { ApiVersion: not null } => nameof(HttpChain.ApiVersion),
+            { IsApiVersionNeutral: true } => nameof(HttpChain.IsApiVersionNeutral),
+            { SunsetPolicy: not null } => nameof(HttpChain.SunsetPolicy),
+            { DeprecationPolicy: not null } => nameof(HttpChain.DeprecationPolicy),
+            _ => null
+        };
+
+        if (property is null)
+            return;
+
+        throw new InvalidApiVersioningException(
+            $"Endpoint '{chain.DisplayName}' sets `HttpChain.{property}`, which only Wolverine's native API "
+                + "versioning (`UseApiVersioning()`) reads. With the Asp.Versioning integration "
+                + "(`UseAspVersioning()`), declare versions with attributes such as [ApiVersion] and "
+                + "[ApiVersionNeutral], and sunset or deprecation policies with "
+                + "`AddApiVersioning(options => options.Policies...)`."
+        );
     }
 
     // Route grouping key: OrdinalIgnoreCase after trimming leading/trailing slashes. A null, empty,

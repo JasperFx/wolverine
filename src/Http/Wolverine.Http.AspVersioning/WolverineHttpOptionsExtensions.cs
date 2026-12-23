@@ -8,8 +8,9 @@ public static class WolverineHttpOptionsExtensions
     /// Subsequent calls are no-ops.
     /// </summary>
     /// <remarks>
-    /// An exception will be thrown during startup if Asp.Versioning is not configured or if Wolverine's
-    /// native API versioning (<c>UseApiVersioning()</c>) is also enabled.
+    /// An exception will be thrown during startup if Asp.Versioning is not configured, if Wolverine's
+    /// native API versioning (<c>UseApiVersioning()</c>) is also enabled, or if an endpoint sets one of
+    /// the <see cref="HttpChain"/> versioning properties that only native versioning reads.
     /// </remarks>
     public static void UseAspVersioning(this WolverineHttpOptions httpOptions)
     {
