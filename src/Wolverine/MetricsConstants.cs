@@ -52,7 +52,8 @@ public class MetricsConstants
     // marten#6420. Agents without a node, reported by the leader and tagged with SourceKey, AgentSchemeKey and
     // UnplacedReasonKey (the name of a Runtime.Agents.UnplacedReason)
     public const string AgentsUnplaced = "wolverine.agents.unplaced";
-    public const string Agents = "Agents";
+    // In braces, as OpenTelemetry writes a count: any other unit becomes part of the name in Prometheus
+    public const string Agents = "{agent}";
     public const string AgentSchemeKey = "wolverine.agent.scheme";
     public const string UnplacedReasonKey = "wolverine.agent.unplaced_reason";
 

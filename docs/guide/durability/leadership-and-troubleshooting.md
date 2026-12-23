@@ -374,6 +374,12 @@ handed to `IWolverineObserver.AssignmentsChanged()` carries `UnplacedReason.Awai
 that can run it shows `NoCapableNode`, a paused one `Paused`, and one held back by a newly elected leader
 `TakeoverHold`.
 
+The leader also publishes these as the gauge `wolverine.agents.unplaced` <Badge type="tip" text="7.5" />, tagged by
+`wolverine.agent.unplaced_reason` and `wolverine.agent.scheme`, which is the easiest thing to put that alert on. A few
+seconds of `TakeoverHold`, or `AwaitingRollout` during a deployment that
+[brings a new projection version](/guide/durability/marten/distribution#building-a-new-projection-version-on-the-same-nodes),
+is normal.
+
 ### Which Databases Support This
 
 All of them. PostgreSQL, Sql Server, MySQL, Oracle, Sqlite, RavenDb, and Azure Cosmos Db all persist and read back a
