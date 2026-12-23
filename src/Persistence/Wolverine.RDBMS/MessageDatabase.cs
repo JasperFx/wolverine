@@ -537,12 +537,27 @@ public abstract partial class MessageDatabase<T> : DatabaseBase<T>,
         return string.IsNullOrEmpty(SchemaName) ? tableName : $"{QuotedSchemaName}.{tableName}";
     }
 
+    // GH-6906. 1 once the first dropped node record has been logged
+    private int _droppedNodeRecordsLogged;
+
     public Task EnqueueAsync(IDatabaseOperation operation)
     {
-        // Really probably only an issue w/ testing, but this lets us ignore 
+        // Really probably only an issue w/ testing, but this lets us ignore
         // log record saving
-        if (!Durability.DurabilityAgentEnabled) return Task.CompletedTask;
-        
+        if (!Durability.DurabilityAgentEnabled)
+        {
+            // GH-6906. Dropped on purpose, but say so once: a node record read back as nothing gives no clue why
+            if (operation is Wolverine.RDBMS.Durability.PersistNodeRecord &&
+                Interlocked.Exchange(ref _droppedNodeRecordsLogged, 1) == 0)
+            {
+                Logger.LogInformation(
+                    "Node records for message store {Identifier} are not being persisted because DurabilitySettings.DurabilityAgentEnabled is false. Turning the durability agent off turns off node record persistence too",
+                    Identifier);
+            }
+
+            return Task.CompletedTask;
+        }
+
         if (_batcher == null)
         {
             throw new InvalidOperationException($"Message database '{Identifier}' has not yet been initialized for node {Durability.AssignedNodeNumber}");

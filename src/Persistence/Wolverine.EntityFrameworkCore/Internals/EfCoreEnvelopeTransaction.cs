@@ -192,7 +192,24 @@ public class EfCoreEnvelopeTransaction : IEnvelopeTransaction, ISagaHistoryTrans
         // new id before anyone can begin a transaction on it
         if (DbContext.ContextId != _contextId) return ValueTask.CompletedTask;
 
-        return new ValueTask(current.RollbackAsync());
+        return safeRollbackAsync(current);
+    }
+
+    // GH-6910. The same guard GH-4239 put on the multi-tenanted path (EfCoreTransactionRollback.SafeRollbackAsync). This
+    // is called from the generated catch block, ahead of its `throw;`. After a failed COMMIT the server has already ended
+    // the transaction -- a deferred constraint, a serialization failure under Serializable -- and the rollback throws
+    // "This NpgsqlTransaction has completed", which replaced the exception that explains the failure, so neither the
+    // caller nor an error policy ever saw it. A rollback that fails says nothing the caller can act on
+    private static async ValueTask safeRollbackAsync(IDbContextTransaction current)
+    {
+        try
+        {
+            await current.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // Deliberately silent: the original exception propagates from the caller's `throw;`
+        }
     }
 
     // GH-5665: the saga's history row joins the DbContext's open transaction, when there is one. Without one, nothing

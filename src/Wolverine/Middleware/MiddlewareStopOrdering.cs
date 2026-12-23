@@ -1,6 +1,7 @@
 using JasperFx.CodeGeneration;
 using JasperFx.CodeGeneration.Frames;
 using JasperFx.CodeGeneration.Model;
+using Wolverine.Runtime.Handlers;
 
 namespace Wolverine.Middleware;
 
@@ -64,6 +65,20 @@ internal class MiddlewareStopOrdering : IMethodPreCompilationPolicy
                 for (var i = callIndex + 1; i < stopIndex; i++)
                 {
                     usedAheadOfTheStop.UnionWith(inputsOf(frames[i]));
+
+                    // GH-6907. The enqueueing of the cascading messages the call returned beside the stop has to run
+                    // before the stop. Its place in the frame list is not enough: a frame earlier in the list that
+                    // waits for the stop -- a FromMethod reading another of the call's results -- pulls the call and
+                    // the stop check up with it, and the messages would be emitted after the stop's return and lost on
+                    // the stop path. Only the cascading frames: their one input is known here and never waits for the
+                    // stop. Another frame between the two, such as HTTP's [Required] null check, may take a result
+                    // that does wait for the stop, and making the stop wait for that frame would be a cycle
+                    if (frames[i] is not CaptureCascadingMessages) continue;
+                    var ranAhead = ranAheadOfTheStopVariableOf(frames[i], index, i);
+                    if (!site.Stop.StopVariable.Dependencies.Any(x => ReferenceEquals(x, ranAhead)))
+                    {
+                        site.Stop.StopVariable.Dependencies.Add(ranAhead);
+                    }
                 }
             }
 
@@ -150,7 +165,21 @@ internal class MiddlewareStopOrdering : IMethodPreCompilationPolicy
         return frame.Creates.FirstOrDefault(x => x.VariableType == typeof(MiddlewareStopChecked))
                ?? new Variable(typeof(MiddlewareStopChecked), "middlewareStopChecked" + index, frame);
     }
+
+    // GH-6907. A placeholder the frame "creates", only so that the stop value can depend on that frame having run.
+    // Never declared or read by any generated code
+    private static Variable ranAheadOfTheStopVariableOf(Frame frame, int siteIndex, int frameIndex)
+    {
+        return frame.Creates.FirstOrDefault(x => x.VariableType == typeof(RanAheadOfMiddlewareStop))
+               ?? new Variable(typeof(RanAheadOfMiddlewareStop), $"ranAheadOfMiddlewareStop{siteIndex}_{frameIndex}", frame);
+    }
 }
+
+/// <summary>
+///     GH-6907. The type of the placeholder variable <see cref="MiddlewareStopOrdering" /> uses to keep a frame between a
+///     call and its stop ahead of the stop check
+/// </summary>
+internal sealed class RanAheadOfMiddlewareStop;
 
 /// <summary>
 ///     GH-6865. The type of the placeholder variable <see cref="MiddlewareStopOrdering" /> hangs a stop check on
