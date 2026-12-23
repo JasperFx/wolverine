@@ -104,6 +104,11 @@ public sealed partial class WolverineOptions
         // page limit for the relational stores and single node listeners, one page per pass for RavenDB and CosmosDB
         // (DocumentStoreInboxRecoveryMaxPagesPerPass).
 
+        // GH-6894: under ServerlessWithOutbox the relational stores create the inbox stale index in 7.4
+        // (Durability.ProvisionInboxStaleTimeIndex; false in every other mode), and 6.x had no such index. Nothing to
+        // assign: the getter reads Durability.V6DefaultsRestored, set above, so an explicit setting still wins. Turning
+        // it off never drops an index that already exists.
+
         // Add one line here for each core default 7.x flips, a row to the 7.0 defaults
         // table in docs/guide/migration.md and an entry to restore_v6_defaults_tests.
         // Defaults owned by extension packages read V6DefaultsRestored instead.

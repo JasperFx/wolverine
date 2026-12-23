@@ -183,6 +183,8 @@ public partial class WolverineScenario : CritterStackScenario
     /// <c>PauseSending</c> sending failure rule's pause above all -- is resumed first, so a specification of a failure
     /// cannot hold back what the next specification sends. What a destination was set to do
     /// (<c>SimulateSendFailures</c>, <c>FailSendsTo</c>) is left alone: that is the specification's, or the host's, to restore.
+    /// GH-6901: the actors and reminders the host's actor slots hold in memory are forgotten with their rows, so an actor's
+    /// reminder never fires in a later specification.
     /// </summary>
     public override async Task ResetAsync(CancellationToken token = default)
     {
@@ -195,6 +197,14 @@ public partial class WolverineScenario : CritterStackScenario
         foreach (var store in await runtime.Stores.FindAllAsync())
         {
             await store.Admin.ClearAllAsync();
+        }
+
+        // GH-6901. The actors and their reminders went with the rows, but the slots this node owns hold them in memory
+        // too, so an actor's reminder from one specification would still fire in the next. Forgotten as
+        // IHost.ResetResourceState() forgets them (GH-6875)
+        if (runtime is Wolverine.Runtime.WolverineRuntime { Actors: { } actors })
+        {
+            await actors.StorageWasClearedAsync(token);
         }
     }
 
@@ -529,7 +539,10 @@ public partial class WolverineScenario : CritterStackScenario
 
             // Everything the window commits is the act's own: there is no one message to tell its work from a cascade's
             _dispatched = null;
-            await executeAsync(_ => played.PlayScheduledMessagesAsync(duration, timeout, clock, playInline),
+            // GH-6900. services.ShareClock() registers a clock that reads this one rather than this one itself, and the
+            // actors' reminders come due on it all the same
+            var applicationReadsClock = applicationClock is AmbientClockTimeProvider;
+            await executeAsync(_ => played.PlayScheduledMessagesAsync(duration, timeout, clock, playInline, applicationReadsClock),
                 outcome => Task.FromResult(outcome with { CorrelationId = previous.CorrelationId ?? outcome.CorrelationId }));
         });
     }

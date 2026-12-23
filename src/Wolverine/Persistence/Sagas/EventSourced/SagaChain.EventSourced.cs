@@ -73,7 +73,10 @@ public partial class SagaChain
         // GH-6258 / C4: an event-sourced actor's fetch is served from its slot's memory through the store's write cache
         if (IsActor) list.Insert(1, actorsFeature.EnterEventSourcedFrame(SagaType, sagaId));
 
-        var frames = Middleware.Concat(container.TryCreateConstructorFrames(Handlers)).Concat(list).Concat(Postprocessors)
+        var frames = Middleware.Concat(container.TryCreateConstructorFrames(Handlers)).Concat(list)
+            // GH-6898
+            .Concat(Wolverine.Middleware.CommitFailureFrame.Wrap(this, Postprocessors, rules,
+                Wolverine.Middleware.CommitFailureStyle.MessageHandler))
             .Concat(PostCommitPostprocessors)
             .ToList();
 
@@ -122,8 +125,13 @@ public partial class SagaChain
             // GH-6258: a new event-sourced actor's declared reminders, and any it scheduled, are written with its events
             if (IsActor) yield return actorsFeature.FlushEventSourcedRemindersFrame(SagaType, stream, saga, sagaId, true);
 
-            yield return new TranslateStreamCollisionFrame(frameProvider.CommitUnitOfWorkFrame(saga, container), SagaType,
-                sagaId);
+            // GH-6898. Under the saga's OnCommitFailed methods. A stream that already exists is translated first, so
+            // an OnCommitFailed method for it sees what the saga's own Start would have thrown
+            foreach (var frame in wrapCommit(new TranslateStreamCollisionFrame(
+                         frameProvider.CommitUnitOfWorkFrame(saga, container), SagaType, sagaId)))
+            {
+                yield return frame;
+            }
         }
         else if (NotFoundCalls.Length != 0)
         {
@@ -249,7 +257,8 @@ public partial class SagaChain
         // GH-6258: the actor's reminder changes are written with its events
         if (IsActor) body.Add(actorsFeature.FlushEventSourcedRemindersFrame(SagaType, stream, saga, sagaId, false));
 
-        body.Add(frameProvider.CommitUnitOfWorkFrame(saga, container));
+        // GH-6898
+        body.AddRange(wrapCommit(frameProvider.CommitUnitOfWorkFrame(saga, container)));
 
         // GH-6731: a parent hears from each child once, and records it in its stream
         if (IsChildReportChain)

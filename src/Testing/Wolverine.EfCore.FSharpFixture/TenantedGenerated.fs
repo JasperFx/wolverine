@@ -21,7 +21,7 @@ type AddTenantItemHandler1672259943(domainEventScraperIEnumerable: System.Collec
             // The actual message body
             let addTenantItem = context.Envelope.Message :?> WolverineFSharpSample.AddTenantItem
 
-            let! itemsDbContext = _dbContextBuilderOfItemsDbContext.BuildAndEnrollAsync(context, cancellation)
+            use! itemsDbContext = _dbContextBuilderOfItemsDbContext.BuildAndEnrollAsync(context, cancellation)
             try
                 if isNull itemsDbContext.Database.CurrentTransaction then
                     let! _ = itemsDbContext.Database.BeginTransactionAsync(cancellation)

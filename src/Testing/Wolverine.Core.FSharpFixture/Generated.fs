@@ -363,7 +363,7 @@ type IncrementGenericCountHandler1330455382(timeProvider: System.TimeProvider, i
             context.SetSagaId(sagaId)
             if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
                 (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.id", sagaId.ToString()) |> ignore
-                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.type", "Wolverine.Core.FSharpContracts.GenericCountingSaga\u00601[[Wolverine.Core.FSharpContracts.StartGenericCount, Wolverine.Core.FSharpContracts, Version=7.3.0.0, Culture=neutral, PublicKeyToken=null]]") |> ignore
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.type", "Wolverine.Core.FSharpContracts.GenericCountingSaga\u00601[[Wolverine.Core.FSharpContracts.StartGenericCount, Wolverine.Core.FSharpContracts, Version=7.4.1.0, Culture=neutral, PublicKeyToken=null]]") |> ignore
             
             // The actual message execution
             genericCountingSagaOfStartGenericCount.Handle(incrementGenericCount)
@@ -470,7 +470,7 @@ type StartGenericCountHandler2015267369(timeProvider: System.TimeProvider, inMem
         context.SetSagaId(startGenericCount.Id)
         if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
             (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.id", startGenericCount.Id.ToString()) |> ignore
-            (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.type", "Wolverine.Core.FSharpContracts.GenericCountingSaga\u00601[[Wolverine.Core.FSharpContracts.StartGenericCount, Wolverine.Core.FSharpContracts, Version=7.3.0.0, Culture=neutral, PublicKeyToken=null]]") |> ignore
+            (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.type", "Wolverine.Core.FSharpContracts.GenericCountingSaga\u00601[[Wolverine.Core.FSharpContracts.StartGenericCount, Wolverine.Core.FSharpContracts, Version=7.4.1.0, Culture=neutral, PublicKeyToken=null]]") |> ignore
         if not (outgoing1.IsCompleted()) then
             (outgoing1 :> Wolverine.Saga).LastModified <- _timeProvider.GetUtcNow()
             _inMemorySagaPersistor.Store<Wolverine.Core.FSharpContracts.GenericCountingSaga<Wolverine.Core.FSharpContracts.StartGenericCount>>(outgoing1)

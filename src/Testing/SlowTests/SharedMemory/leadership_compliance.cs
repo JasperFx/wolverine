@@ -27,8 +27,9 @@ public class leadership_compliance: LeadershipElectionCompliance
 
     protected override void configureNode(WolverineOptions options)
     {
-        options.Durability.DurabilityAgentEnabled = false;
-
+        // GH-6904: leave the durability agent on. Turning it off also turns off the database batcher that
+        // writes node records (MessageDatabase.EnqueueAsync drops them, by design), so a node configured that
+        // way can never pass persist_and_load_node_records. Every other provider's battery runs with it on.
         options.PersistMessagesWithPostgresql(Servers.PostgresConnectionString, "registry");
         options.UseSharedMemoryQueueing();
     }

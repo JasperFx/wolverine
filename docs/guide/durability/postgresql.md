@@ -1230,7 +1230,7 @@ public record InsertWidget(Guid Id, string Name) : ISideEffect
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Tests/Persistence/sql_transactions_for_http_endpoints_6886.cs#L187-L217' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_http_endpoint_with_a_sql_transaction' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Tests/Persistence/sql_transactions_for_http_endpoints_6886.cs#L194-L224' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_http_endpoint_with_a_sql_transaction' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Wolverine commits the side effect's SQL and the published message together, before it writes the response. An HTTP

@@ -138,26 +138,110 @@ public class deliberate_stop_is_not_swept_up_as_a_wedged_shard
         agent.StartCount.ShouldBe(2);
     }
 
+    [Fact]
+    public async Task a_stop_that_completes_while_the_sweep_is_busy_with_another_agent_is_not_undone()
+    {
+        // GH-6892: the sweep walks a snapshot of Agents and awaits each restart, so an entry can be seconds old
+        // when its turn comes. A deliberate stop that COMPLETES in that time has removed the agent and cleared
+        // its _stoppingAgents marker, so the GH-4240 guard has nothing to see and the stale entry reads Stopped
+        // with no failure: a wedged shard. Restarting it re-upserts the row the stop just dropped, while the
+        // leader, holding a confirmed stop, starts the agent on its destination too.
+        var persistence = Substitute.For<INodeAgentPersistence>();
+        var first = new SlowStoppingAgent(new Uri("event-subscriptions://marten/trip/one"));
+        var second = new SlowStoppingAgent(new Uri("event-subscriptions://marten/trip/two"));
+
+        var family = new SlowStoppingAgentFamily("event-subscriptions", first, second);
+        var controller = new NodeAgentController(_runtime, persistence, [family],
+            NullLogger<NodeAgentController>.Instance, _cancellation.Token);
+
+        await controller.StartAgentAsync(first.Uri);
+        await controller.StartAgentAsync(second.Uri);
+        persistence.ClearReceivedCalls();
+
+        // Both shards wedge, so whichever the snapshot reaches first is restarted. While the sweep awaits that
+        // restart, the leader moves the other one off this node and its stop runs to completion.
+        first.SimulateWedged();
+        second.SimulateWedged();
+
+        SlowStoppingAgent? stopped = null;
+        first.DuringRestart = async () =>
+        {
+            if (stopped != null) return;
+            stopped = second;
+            await controller.StopAgentAsync(second.Uri);
+        };
+        second.DuringRestart = async () =>
+        {
+            if (stopped != null) return;
+            stopped = first;
+            await controller.StopAgentAsync(first.Uri);
+        };
+
+        await controller.ReportFailedLocalAgentsAsync();
+
+        stopped.ShouldNotBeNull();
+        var restarted = stopped == first ? second : first;
+
+        // The wedged shard the sweep reached first is restarted, as GH-4193 requires...
+        restarted.StartCount.ShouldBe(2);
+        controller.Agents.ContainsKey(restarted.Uri).ShouldBeTrue();
+
+        // ...and the one the leader moved away stays stopped, with its row left gone
+        stopped.StartCount.ShouldBe(1);
+        stopped.Status.ShouldBe(AgentStatus.Stopped);
+        controller.Agents.ContainsKey(stopped.Uri).ShouldBeFalse();
+        await persistence.DidNotReceive()
+            .AddAssignmentAsync(Arg.Any<Guid>(), stopped.Uri, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task a_stop_that_lands_while_the_wedge_restart_is_evicting_the_old_registration_wins()
+    {
+        // GH-6892: the wedge restart evicts the dead registration before it starts again, and the eviction awaits
+        // the shard's teardown. A deliberate stop landing in that gap finds nothing registered, drops the row and
+        // returns. StartAgentAsync's own revocation stamp is taken after the eviction, too late to see that stop,
+        // so the sweep's restart has to be checked against the stamp it took before its snapshot.
+        var agent = new SlowStoppingAgent(TheAgent);
+        var controller = controllerFor(agent);
+
+        await controller.StartAgentAsync(TheAgent);
+        agent.SimulateWedged();
+
+        // Hold the eviction's teardown open
+        agent.HoldNextStop();
+        var sweeping = controller.ReportFailedLocalAgentsAsync();
+        await agent.EnteredStop;
+
+        controller.Agents.ContainsKey(TheAgent).ShouldBeFalse();
+        await controller.StopAgentAsync(TheAgent);
+
+        agent.ReleaseStop();
+        await sweeping;
+
+        controller.Agents.ContainsKey(TheAgent).ShouldBeFalse();
+        agent.Status.ShouldBe(AgentStatus.Stopped);
+    }
+
     private class SlowStoppingAgentFamily : IAgentFamily
     {
-        private readonly SlowStoppingAgent _agent;
+        private readonly SlowStoppingAgent[] _agents;
 
-        public SlowStoppingAgentFamily(string scheme, SlowStoppingAgent agent)
+        public SlowStoppingAgentFamily(string scheme, params SlowStoppingAgent[] agents)
         {
             Scheme = scheme;
-            _agent = agent;
+            _agents = agents;
         }
 
         public string Scheme { get; }
 
         public ValueTask<IReadOnlyList<Uri>> AllKnownAgentsAsync()
-            => ValueTask.FromResult<IReadOnlyList<Uri>>([_agent.Uri]);
+            => ValueTask.FromResult<IReadOnlyList<Uri>>(_agents.Select(x => x.Uri).ToArray());
 
         public ValueTask<IAgent> BuildAgentAsync(Uri uri, IWolverineRuntime wolverineRuntime)
-            => ValueTask.FromResult<IAgent>(_agent);
+            => ValueTask.FromResult<IAgent>(_agents.Single(x => x.Uri == uri));
 
         public ValueTask<IReadOnlyList<Uri>> SupportedAgentsAsync()
-            => ValueTask.FromResult<IReadOnlyList<Uri>>([_agent.Uri]);
+            => ValueTask.FromResult<IReadOnlyList<Uri>>(_agents.Select(x => x.Uri).ToArray());
 
         public ValueTask EvaluateAssignmentsAsync(AssignmentGrid assignments) => ValueTask.CompletedTask;
     }
@@ -194,11 +278,21 @@ public class deliberate_stop_is_not_swept_up_as_a_wedged_shard
         /// <summary>The GH-4193 case: the shard died underneath us with no stop command in sight.</summary>
         public void SimulateWedged() => Status = AgentStatus.Stopped;
 
-        public Task StartAsync(CancellationToken cancellationToken)
+        /// <summary>
+        /// GH-6892: runs inside a restart (any start after the first), standing in for whatever else this node
+        /// does while the sweep is still awaiting that restart.
+        /// </summary>
+        public Func<Task>? DuringRestart { get; set; }
+
+        public async Task StartAsync(CancellationToken cancellationToken)
         {
             StartCount++;
             Status = AgentStatus.Running;
-            return Task.CompletedTask;
+
+            if (StartCount > 1 && DuringRestart != null)
+            {
+                await DuringRestart();
+            }
         }
 
         public async Task StopAsync(CancellationToken cancellationToken)

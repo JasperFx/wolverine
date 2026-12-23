@@ -826,6 +826,15 @@ public partial class NodeAgentController
                 agentUri, _runtime.Options.Durability.AssignedNodeNumber, failure,
                 restartAfter.Value, Environment.NewLine + failure.Detail);
         }
+        else if (failure is { Category: ShardFailureCategory.ProgressionOutOfOrder })
+        {
+            // GH-6892: not restarted while another node may be running the same shard, but no longer left alone for
+            // good. See restartOrphanedOutOfOrderShardsAsync().
+            _logger.LogError(
+                "Agent {AgentUri} on node {NodeNumber} is stopped on ProgressionOutOfOrder: {Failure}. It is not restarted while another node may be running it, and restarts once no other node runs it (up to {MaxAttempts} attempts).{Detail}",
+                agentUri, _runtime.Options.Durability.AssignedNodeNumber, failure,
+                MaxOrphanedOutOfOrderRestarts, Environment.NewLine + failure.Detail);
+        }
         else
         {
             _logger.LogError(
@@ -857,7 +866,14 @@ public partial class NodeAgentController
     /// blue/green side-effect gate -- and restarting it here would fight that owner, which is the thing
     /// the anti-thrash guards in this class exist to prevent.
     /// </remarks>
-    private async Task restartWedgedLocalAgentAsync(Uri agentUri, AgentStatus status)
+    /// <param name="sweepSequence">
+    ///     GH-6892: the command sequence taken before the sweep read its snapshot. The restart goes through
+    ///     <see cref="StartAgentGuardedAsync" /> with it, so a stop stamped after the snapshot -- one that completed
+    ///     while the sweep was busy with another agent, or that lands while this restart is evicting the old
+    ///     registration -- wins over the restart instead of being undone by it. <see cref="StartAgentAsync" />'s own
+    ///     stamp is taken after the eviction, too late to see either.
+    /// </param>
+    private async Task restartWedgedLocalAgentAsync(Uri agentUri, AgentStatus status, long sweepSequence)
     {
         if (status != AgentStatus.Stopped)
         {
@@ -876,7 +892,7 @@ public partial class NodeAgentController
 
         try
         {
-            await StartAgentAsync(agentUri);
+            await StartAgentGuardedAsync(agentUri, sweepSequence);
         }
         catch (Exception e)
         {
@@ -902,7 +918,8 @@ public partial class NodeAgentController
     /// agent through its family, so it comes back in Rebuild mode and resumes from its committed progress
     /// (JasperFx 2.88.0, StartAgentInRebuildModeAsync).
     /// </remarks>
-    private async Task restartAfterTransientFailureAsync(Uri agentUri, IAgent agent, ShardFailure failure)
+    private async Task restartAfterTransientFailureAsync(Uri agentUri, IAgent agent, ShardFailure failure,
+        long sweepSequence)
     {
         var attempts = _transientRestarts.TryGetValue(agentUri, out var state) ? state.Attempts : 0;
         var delay = transientRestartDelayFor(attempts);
@@ -920,11 +937,12 @@ public partial class NodeAgentController
 
         _transientRestarts[agentUri] = (attempts + 1, now);
 
-        await evictForRestartAsync(agentUri, agent);
-
         try
         {
-            await StartAgentAsync(agentUri);
+            if (!await evictAndRestartGuardedAsync(agentUri, agent, sweepSequence))
+            {
+                return;
+            }
         }
         catch (Exception e)
         {
@@ -941,6 +959,34 @@ public partial class NodeAgentController
             subscription.NotifyRestarted(
                 $"Restarted after a transient {failure.Category} failure (attempt {attempts + 1}): {failure.Message}");
         }
+    }
+
+    /// <summary>
+    ///     GH-6892: evict a dead registration and start the agent again through <see cref="StartAgentGuardedAsync" />,
+    ///     unless a stop stamped after <paramref name="sequence" /> says it no longer belongs on this node. Returns
+    ///     whether the agent is running here afterwards.
+    /// </summary>
+    private async Task<bool> evictAndRestartGuardedAsync(Uri agentUri, IAgent existing, long sequence)
+    {
+        if (isRevokedSince(agentUri, sequence))
+        {
+            return false;
+        }
+
+        await evictForRestartAsync(agentUri, existing);
+
+        // A stop that landed during the eviction found nothing registered, so it has already done everything it
+        // will do. Starting now would undo it; release the in-flight marker the eviction set instead.
+        if (isRevokedSince(agentUri, sequence))
+        {
+            _startingAgents.TryRemove(agentUri, out _);
+            _logger.LogInformation(
+                "Not restarting agent {AgentUri} on node {NodeNumber}: a stop command arrived while its old registration was being evicted",
+                agentUri, _runtime.Options.Durability.AssignedNodeNumber);
+            return false;
+        }
+
+        return await StartAgentGuardedAsync(agentUri, sequence);
     }
 
     /// <summary>
@@ -972,9 +1018,23 @@ public partial class NodeAgentController
     internal async Task ReportFailedLocalAgentsAsync()
     {
         List<ReleaseCandidate>? exhausted = null;
+        List<OutOfOrderCandidate>? outOfOrder = null;
+
+        // GH-6892: taken before the snapshot, so a stop that lands while this loop is still awaiting an earlier
+        // entry's restart revokes any restart the loop later makes from its stale copy of that entry
+        var sweepSequence = CurrentCommandSequence;
 
         foreach (var entry in Agents.ToArray())
         {
+            // GH-6892: the snapshot can be seconds old by the time an entry's turn comes, because the loop awaits
+            // restarts. A deliberate stop that has completed in that time has removed the agent and cleared its
+            // _stoppingAgents marker, so the stale entry reads exactly like a wedged shard. An entry that is no
+            // longer the registered agent is not this node's to restart.
+            if (!Agents.TryGetValue(entry.Key, out var registered) || !ReferenceEquals(registered, entry.Value))
+            {
+                continue;
+            }
+
             // GH-4240: an agent being deliberately stopped right now is not a wedged shard, is not paused,
             // and is not asking to be placed elsewhere -- it is on its way out. Skipping the whole
             // evaluation is deliberate: restarting it here resurrects an agent the cluster has already
@@ -1029,6 +1089,8 @@ public partial class NodeAgentController
                     _transientRestarts.Remove(entry.Key);
                 }
 
+                clearOutOfOrderRestartsOnceRunningCleanly(entry.Key);
+
                 continue;
             }
 
@@ -1049,7 +1111,7 @@ public partial class NodeAgentController
                 // agent still present in Agents: StopAgentAsync removes it from the dictionary and drops
                 // the assignment row, so Stopped-and-still-registered is BY CONSTRUCTION a wedged shard
                 // and never a deliberate stop.
-                await restartWedgedLocalAgentAsync(entry.Key, status);
+                await restartWedgedLocalAgentAsync(entry.Key, status, sweepSequence);
                 continue;
             }
 
@@ -1064,8 +1126,20 @@ public partial class NodeAgentController
 
             if (restartable)
             {
-                await restartAfterTransientFailureAsync(entry.Key, entry.Value, failure);
+                await restartAfterTransientFailureAsync(entry.Key, entry.Value, failure, sweepSequence);
             }
+
+            // GH-6892: still refused above, but only while another copy may be running. Checked after the loop, once
+            // for every such shard, against what the other nodes say they run.
+            if (status == AgentStatus.Stopped && failure.Category == ShardFailureCategory.ProgressionOutOfOrder)
+            {
+                (outOfOrder ??= new()).Add(new OutOfOrderCandidate(entry.Key, entry.Value, failure));
+            }
+        }
+
+        if (outOfOrder != null)
+        {
+            await restartOrphanedOutOfOrderShardsAsync(outOfOrder, sweepSequence);
         }
 
         // GH-3970: the other half of the sweep. These agents are NOT in Agents -- the start threw before
