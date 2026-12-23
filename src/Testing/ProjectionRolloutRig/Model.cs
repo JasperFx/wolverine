@@ -20,9 +20,10 @@ public record WorkImported(int Number);
 /// </summary>
 public record WorkAnnounced(int Number, Guid EffectId, string Node);
 
-public record AnnounceWork(string Tenant, int Number, Guid EffectId, string Node);
+/// <summary>Member is the projection that raised it, for a composite in which several of them do</summary>
+public record AnnounceWork(string Tenant, int Number, Guid EffectId, string Node, string Member);
 
-public class WorkLog
+public class WorkLog : ICountsWork
 {
     public Guid Id { get; set; }
     public int Count { get; set; }
@@ -32,16 +33,19 @@ public class WorkLog
 public partial class WorkLogProjection : SingleStreamProjection<WorkLog, Guid>
 {
     public const string ProjectionName = "WorkLog";
-    private readonly string _node = Environment.GetEnvironmentVariable("ROLLOUT_NODE") ?? "?";
 
     // A build that takes a while without needing millions of events
     private static readonly int ReplayDelay = Topology.Number("ROLLOUT_BATCH_DELAY_MS", 0);
+
+    /// <summary>As a member of <see cref="CompositeModel" />, which has the version</summary>
+    public WorkLogProjection() => Name = CompositeModel.Announcing[0];
 
     public WorkLogProjection(Release release)
     {
         Name = ProjectionName;
         Version = release.Version;
-        if (release.Prior is { } prior) KeepPriorVersion(prior);
+        if (Topology.KeepsWhicheverIsServed) KeepPriorVersion();
+        else if (release.Prior is { } prior) KeepPriorVersion(prior);
         if (release.Held) Options.StartWhenReleased();
         Options.BatchSize = Topology.BatchSize;
     }
@@ -50,7 +54,7 @@ public partial class WorkLogProjection : SingleStreamProjection<WorkLog, Guid>
     {
         snapshot ??= new WorkLog { Id = id };
         if (e.Data is WorkLogged or WorkImported) snapshot.Count++;
-        snapshot.WrittenBy = _node;
+        snapshot.WrittenBy = Node.Name;
         return snapshot;
     }
 
@@ -68,8 +72,8 @@ public partial class WorkLogProjection : SingleStreamProjection<WorkLog, Guid>
     {
         foreach (var e in slice.Events().OfType<IEvent<WorkLogged>>().ToArray())
         {
-            slice.AppendEvent(new WorkAnnounced(e.Data.Number, Guid.NewGuid(), _node));
-            slice.PublishMessage(new AnnounceWork(slice.TenantId, e.Data.Number, Guid.NewGuid(), _node));
+            slice.AppendEvent(new WorkAnnounced(e.Data.Number, Guid.NewGuid(), Node.Name));
+            slice.PublishMessage(new AnnounceWork(slice.TenantId, e.Data.Number, Guid.NewGuid(), Node.Name, CompositeModel.Announcing[0]));
         }
 
         return ValueTask.CompletedTask;
@@ -83,11 +87,12 @@ public static class AnnounceWorkHandler
     public static async Task Handle(AnnounceWork message)
     {
         await using var command = Main.CreateCommand(
-            "insert into messages (tenant, number, effect_id, node) values ($1, $2, $3, $4) on conflict do nothing");
+            "insert into messages (tenant, number, effect_id, node, member) values ($1, $2, $3, $4, $5) on conflict do nothing");
         command.Parameters.AddWithValue(message.Tenant);
         command.Parameters.AddWithValue(message.Number);
         command.Parameters.AddWithValue(message.EffectId);
         command.Parameters.AddWithValue(message.Node);
+        command.Parameters.AddWithValue(message.Member);
         await command.ExecuteNonQueryAsync();
     }
 }

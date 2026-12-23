@@ -431,7 +431,7 @@ public static class Scenario
         {
             await main.OpenAsync();
             await using var table = new NpgsqlCommand(
-                "create table messages (tenant text, number int, effect_id uuid primary key, node text, at timestamptz default now())", main);
+                "create table messages (tenant text, number int, effect_id uuid primary key, node text, member text, at timestamptz default now())", main);
             await table.ExecuteNonQueryAsync();
         }
 

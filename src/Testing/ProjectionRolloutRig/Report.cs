@@ -34,38 +34,59 @@ public static class Report
                 }
             }
 
-            foreach (var version in versions)
+            string[] counting = CompositeModel.IsUsed ? CompositeModel.CountingTables : ["worklog"];
+            foreach (var (version, table) in versions.SelectMany(_ => counting, (x, table) => (x, table)))
             {
                 await using var command = source.CreateCommand($"""
                     select e.tenant_id || '/' || e.stream_id || ': ' || e.expected || ' events, document has ' || coalesce(d.data ->> 'Count', 'nothing')
                     from (select tenant_id, stream_id, count(*) expected from {Topology.Schema}.mt_events
                           where type in ('work_logged', 'work_imported') group by 1, 2) e
-                    left join {Topology.Schema}.mt_doc_worklog_{version} d on d.tenant_id = e.tenant_id and d.id = e.stream_id
+                    left join {Topology.Schema}.mt_doc_{table}_{version} d on d.tenant_id = e.tenant_id and d.id = e.stream_id
                     where coalesce((d.data ->> 'Count')::int, 0) <> e.expected
                     """);
                 await using var reader = await command.ExecuteReaderAsync();
-                while (await reader.ReadAsync()) wrongDocuments.Add($"V{version} {reader.GetString(0)}");
+                while (await reader.ReadAsync()) wrongDocuments.Add($"V{version} {table} {reader.GetString(0)}");
+            }
+
+            string[] overviews = CompositeModel.IsUsed ? CompositeModel.OverviewTables : [];
+            foreach (var (version, table) in versions.SelectMany(_ => overviews, (x, table) => (x, table)))
+            {
+                await using var command = source.CreateCommand($"""
+                    select e.tenant_id || ': ' || e.expected || ' events, document has ' || coalesce(d.data ->> 'Count', 'nothing')
+                    from (select tenant_id, count(*) expected from {Topology.Schema}.mt_events
+                          where type in ('work_logged', 'work_imported') group by 1) e
+                    left join {Topology.Schema}.mt_doc_{table}_{version} d on d.tenant_id = e.tenant_id and d.id = 'all'
+                    where coalesce((d.data ->> 'Count')::int, 0) <> e.expected
+                    """);
+                await using var reader = await command.ExecuteReaderAsync();
+                while (await reader.ReadAsync()) wrongDocuments.Add($"V{version} {table} {reader.GetString(0)}");
             }
         }
 
-        var messages = new List<((string, int) Work, DateTimeOffset At)>();
+        var messages = new List<((string, int) Work, DateTimeOffset At, string Member)>();
         await using (var main = NpgsqlDataSource.Create(Topology.ConnectionTo(Topology.Main)))
-        await using (var command = main.CreateCommand("select tenant, number, at from messages"))
+        await using (var command = main.CreateCommand("select tenant, number, at, member from messages"))
         await using (var reader = await command.ExecuteReaderAsync())
         {
             while (await reader.ReadAsync())
             {
-                messages.Add(((reader.GetString(0), reader.GetInt32(1)), await reader.GetFieldValueAsync<DateTimeOffset>(2)));
+                messages.Add(((reader.GetString(0), reader.GetInt32(1)), await reader.GetFieldValueAsync<DateTimeOffset>(2), reader.GetString(3)));
             }
         }
 
         var appended = compare(announced);
-        var published = compare(messages);
+        string[] announcing = CompositeModel.IsUsed ? CompositeModel.Announcing : CompositeModel.Announcing[..1];
+        var published = announcing.Select(member =>
+            (Member: member, Effects: compare(messages.Where(x => x.Member == member).Select(x => (x.Work, x.At)).ToList()))).ToArray();
 
         await to.WriteLineAsync("| | expected | missing | twice or more | in which phase |");
         await to.WriteLineAsync("| --- | --- | --- | --- | --- |");
         await to.WriteLineAsync($"| appended events | {appended.Expected} | {appended.Missing} | {appended.Twice} | {appended.Where} |");
-        await to.WriteLineAsync($"| messages | {published.Expected} | {published.Missing} | {published.Twice} | {published.Where} |");
+        foreach (var (member, effects) in published)
+        {
+            await to.WriteLineAsync($"| messages of {member} | {effects.Expected} | {effects.Missing} | {effects.Twice} | {effects.Where} |");
+        }
+
         await to.WriteLineAsync();
         await to.WriteLineAsync($"Documents that don't match their events at the end: {wrongDocuments.Count}");
         foreach (var wrong in wrongDocuments.Take(5)) await to.WriteLineAsync("- " + wrong);
@@ -96,7 +117,7 @@ public static class Report
             .GroupBy(x => x).OrderByDescending(x => x.Count()).Take(20);
         foreach (var problem in problems) await to.WriteLineAsync($"- {problem.Count()}x {problem.Key}");
 
-        return appended.Missing + appended.Twice + published.Missing + published.Twice + wrongDocuments.Count +
+        return appended.Missing + appended.Twice + published.Sum(x => x.Effects.Missing + x.Effects.Twice) + wrongDocuments.Count +
                reads.Count(x => x.Kind == "incomplete" && x.At >= phases[Math.Min(1, phases.Count - 1)].At);
 
         Effects compare(List<((string, int) Work, DateTimeOffset At)> happened)

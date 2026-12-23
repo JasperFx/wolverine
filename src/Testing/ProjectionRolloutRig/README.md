@@ -70,6 +70,8 @@ projection while 53 is still being built.
 | `ROLLOUT_WARMUPS`, `ROLLOUT_BUILDS_PER_SERVER` | 0 | The limits on building, per database and per server |
 | `ROLLOUT_POOL` | 40 | The connection pool of a node for each database of tenants |
 | `ROLLOUT_BATCH_DELAY_MS` | 0 | Slows down every full page, for a build that takes a while without millions of events |
+| `ROLLOUT_COMPOSITE` | 0 | 1 has a composite projection of twelve members in four stages do the work. Three of them have side effects |
+| `ROLLOUT_WITHOUT_NUMBER` | 0 | 1 has `KeepPriorVersion()` without a number in every release. Not for `back`: 53 was complete, so it stays |
 | `ROLLOUT_HEAP` | 0 | 1 measures the heap after a full collection, for `footprint` |
 | `COST_NODES`, `COST_DATABASES`, `COST_TENANTS`, `COST_PROJECTIONS` | 8, 200, 3000, 20 | The size of the store for `cost` |
 

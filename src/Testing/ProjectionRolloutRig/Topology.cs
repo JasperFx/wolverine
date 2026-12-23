@@ -25,6 +25,9 @@ public static class Topology
     /// </summary>
     public static int PoolSize { get; } = Number("ROLLOUT_POOL", 40);
 
+    /// <summary>Every release has KeepPriorVersion() without a number, and the store finds out which one is served</summary>
+    public static bool KeepsWhicheverIsServed { get; } = Number("ROLLOUT_WITHOUT_NUMBER", 0) == 1;
+
     /// <summary>Of the names of the databases, so that several runs can share a server</summary>
     public static string Prefix { get; } = Environment.GetEnvironmentVariable("ROLLOUT_PREFIX") ?? "rollout";
 

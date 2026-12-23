@@ -21,6 +21,8 @@ namespace ProjectionRolloutRig;
 /// <summary>One node of the application, in a process of its own</summary>
 public static class Node
 {
+    public static string Name { get; } = Environment.GetEnvironmentVariable("ROLLOUT_NODE") ?? "?";
+
     public static void ConfigureStore(StoreOptions m, Release? release)
     {
         m.DisableNpgsqlLogging = true;
@@ -46,7 +48,11 @@ public static class Node
 
         m.Schema.For<WorkLog>().MultiTenanted();
 
-        if (release != null) m.Projections.Add(new WorkLogProjection(release), ProjectionLifecycle.Async);
+        // Every release here is the same build, and what is served changes with a release
+        if (release != null && Topology.KeepsWhicheverIsServed) m.Projections.ReleaseName = release.ToString();
+
+        if (release != null && CompositeModel.IsUsed) CompositeModel.Add(m, release);
+        else if (release != null) m.Projections.Add(new WorkLogProjection(release), ProjectionLifecycle.Async);
         m.Projections.MaxConcurrentSideEffectGateWarmupsPerDatabase = Topology.Number("ROLLOUT_WARMUPS", 0);
         m.Projections.MaxConcurrentBuildsPerDatabaseServer = Topology.Number("ROLLOUT_BUILDS_PER_SERVER", 0);
     }
@@ -144,12 +150,19 @@ public class Reader(IDocumentStore store, IHostApplicationLifetime lifetime) : B
                 var events = await eventsAsync(tenant, stream, stoppingToken);
 
                 await using var session = store.QuerySession(tenant);
-                var document = await session.LoadAsync<WorkLog>(stream, stoppingToken);
+                ICountsWork?[] documents = CompositeModel.IsUsed
+                    ?
+                    [
+                        await session.LoadAsync<WorkLog>(stream, stoppingToken),
+                        await session.LoadAsync<WorkDetail>(stream, stoppingToken),
+                        await session.LoadAsync<WorkSearch>(stream, stoppingToken)
+                    ]
+                    : [await session.LoadAsync<WorkLog>(stream, stoppingToken)];
                 reads++;
                 if (reading.Elapsed > slowest) slowest = reading.Elapsed;
 
                 // How long ago the first event happened that this read did not see
-                var found = document?.Count ?? 0;
+                var found = documents.Min(x => x?.Count ?? 0);
                 if (found < events.Count) oldest = Math.Max(oldest, events[found]);
                 if (found < events.Count && events[found] > GraceSeconds)
                 {
