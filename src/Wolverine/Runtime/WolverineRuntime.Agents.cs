@@ -44,6 +44,8 @@ public partial class WolverineRuntime : IAgentRuntime
 
     public NodeAgentController? NodeController { get; private set; }
 
+    private UnplacedAgentMetrics? _unplacedAgentMetrics;
+
     /// <summary>
     ///     GH-6255. The application's actor types and slots, or null when actors are not turned on
     /// </summary>
@@ -467,6 +469,9 @@ public partial class WolverineRuntime : IAgentRuntime
         if (Options.Durability.Mode == DurabilityMode.Balanced)
         {
             NodeController.DeferredWork = new DeferredAgentCommandRunner(this, NodeController, _agentCancellation.Token);
+
+            _unplacedAgentMetrics ??= new UnplacedAgentMetrics(Meter, Options.ServiceName,
+                () => NodeController is { IsLeader: true } leader ? leader.LastAssignments : null);
         }
     }
 
