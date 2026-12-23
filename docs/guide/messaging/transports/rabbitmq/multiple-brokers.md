@@ -46,6 +46,10 @@ The `Uri` values for endpoints to the additional broker follows the same rules a
 transport, but the `Uri.Scheme` is the name of the additional broker. For example, connecting to a queue named
 "incoming" at a broker named by `new BrokerName("external")` would be `external://queue/incoming`.
 
+The sharded queues of [partitioned messaging](/guide/messaging/partitioning) can live on a named broker too, through
+`PublishToShardedRabbitQueuesOnNamedBroker()` and, for [global partitioning](/guide/messaging/transports/rabbitmq/#global-partitioning),
+`UseShardedRabbitQueuesOnNamedBroker()`.
+
 ::: warning
 `UseRabbitMq()` always configures the default broker. An application that registers only a named broker with
 `AddNamedRabbitMqBroker()` and then calls `UseRabbitMq()` gets a second, default broker, not more configuration for

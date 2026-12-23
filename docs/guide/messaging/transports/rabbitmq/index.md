@@ -519,6 +519,15 @@ using var host = await Host.CreateDefaultBuilder()
 
 This creates RabbitMQ queues named `sequenced1` through `sequenced5` with companion local queues `global-sequenced1` through `global-sequenced5`. Messages are routed to the correct shard based on their group id, and Wolverine handles the coordination between nodes automatically.
 
+Both `PublishToShardedRabbitQueues()` and `UseShardedRabbitQueues()` have `...OnNamedBroker()` equivalents to shard across a [named broker](/guide/messaging/transports/rabbitmq/multiple-brokers) instead of the default one:
+
+```csharp
+topology.UseShardedRabbitQueuesOnNamedBroker(new BrokerName("internal"), "sequenced", 5);
+```
+
+The companion local queues are named after the base name only, not the broker, so give global partitioned topologies on
+different brokers different base names.
+
 ## Broker health monitoring
 
 The RabbitMQ transport implements [`IBrokerHealthProbe`](../broker-health-probes.md),

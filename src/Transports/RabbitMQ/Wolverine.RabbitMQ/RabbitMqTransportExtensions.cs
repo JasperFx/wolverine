@@ -542,4 +542,54 @@ public static class RabbitMqTransportExtensions
         }, baseName);
         return topology;
     }
+
+    /// <summary>
+    /// Create a sharded message topology with Rabbit MQ queues named
+    /// baseName1, baseName2, etc. on a named broker registered via <see cref="AddNamedRabbitMqBroker" />.
+    /// </summary>
+    /// <param name="rules"></param>
+    /// <param name="name">The name of the additional broker registered via <see cref="AddNamedRabbitMqBroker" />.</param>
+    /// <param name="baseName"></param>
+    /// <param name="numberOfEndpoints"></param>
+    /// <param name="configure"></param>
+    /// <returns></returns>
+    public static MessagePartitioningRules PublishToShardedRabbitQueuesOnNamedBroker(this MessagePartitioningRules rules,
+        BrokerName name, string baseName, int numberOfEndpoints, Action<PartitionedMessageTopologyWithQueues> configure)
+    {
+        rules.AddPublishingTopology((opts, _) =>
+        {
+            var topology = new PartitionedMessageTopologyWithQueues(opts, PartitionSlots.Five, baseName, numberOfEndpoints, name);
+            topology.ConfigureListening(x => {});
+            configure(topology);
+            topology.AssertValidity();
+
+            return topology;
+        });
+
+        return rules;
+    }
+
+    /// <summary>
+    /// Use sharded Rabbit MQ queues on a named broker registered via <see cref="AddNamedRabbitMqBroker" />
+    /// for global partitioned message processing. Queues will be named baseName1, baseName2, etc.
+    /// </summary>
+    /// <param name="topology"></param>
+    /// <param name="name">The name of the additional broker registered via <see cref="AddNamedRabbitMqBroker" />.</param>
+    /// <param name="baseName"></param>
+    /// <param name="numberOfEndpoints"></param>
+    /// <param name="configure"></param>
+    /// <returns></returns>
+    public static GlobalPartitionedMessageTopology UseShardedRabbitQueuesOnNamedBroker(
+        this GlobalPartitionedMessageTopology topology, BrokerName name, string baseName, int numberOfEndpoints,
+        Action<PartitionedMessageTopologyWithQueues>? configure = null)
+    {
+        topology.SetExternalTopology(opts =>
+        {
+            var t = new PartitionedMessageTopologyWithQueues(opts, PartitionSlots.Five, baseName, numberOfEndpoints, name);
+            t.ConfigureListening(x => {});
+            configure?.Invoke(t);
+            return t;
+        }, baseName);
+        return topology;
+    }
 }
