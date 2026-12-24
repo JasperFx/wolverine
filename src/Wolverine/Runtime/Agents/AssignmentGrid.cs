@@ -113,7 +113,7 @@ public partial class AssignmentGrid
     
     public IReadOnlyList<Agent> AvailableAgentsForScheme(string scheme)
     {
-        return _agents.Values.Where(x => x.Uri.Scheme.EqualsIgnoreCase(scheme) && !x.IsPaused).ToList();
+        return _agents.Values.Where(x => x.Uri.Scheme.EqualsIgnoreCase(scheme) && !x.IsPaused && !x.StaysOnLeavingNode).ToList();
     }
 
     /// <summary>
@@ -124,7 +124,7 @@ public partial class AssignmentGrid
     public IReadOnlyList<Agent> AvailableAgentsForScheme(string scheme, Func<Uri, bool> filter)
     {
         return _agents.Values
-            .Where(x => x.Uri.Scheme.EqualsIgnoreCase(scheme) && !x.IsPaused && filter(x.Uri)).ToList();
+            .Where(x => x.Uri.Scheme.EqualsIgnoreCase(scheme) && !x.IsPaused && !x.StaysOnLeavingNode && filter(x.Uri)).ToList();
     }
 
     /// <summary>

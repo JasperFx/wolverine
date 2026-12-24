@@ -100,7 +100,9 @@ public partial class NodeAgentController
     {
         var node = WolverineNode.For(_runtime.Options);
         node.AssignedNodeNumber = _runtime.Options.Durability.AssignedNodeNumber;
-        node.Capabilities.AddRange(_capabilities.Where(x => !_releasedAgents.ContainsKey(x)));
+        node.Capabilities.AddRange(_leaving
+            ? LeavingCapabilities()
+            : _capabilities.Where(x => !_releasedAgents.ContainsKey(x)));
         node.AssignAgents(Agents.Keys.ToArray());
         node.LoadFactor = loadFactor ?? sampleLoad();
         return node;
@@ -182,10 +184,15 @@ public partial class NodeAgentController
         // and the tick first lifts any release embargo whose cooldown has lapsed. All follower-capable
         // work, for the same reason. Wrapped so a fault here can never cost this node its heartbeat or
         // its leadership lease.
+        //
+        // GH-6925: a leaving node restarts nothing. Whatever is wrong with an agent, it is on its way to another node.
         try
         {
-            await RestoreExpiredReleaseEmbargoesAsync();
-            await ReportFailedLocalAgentsAsync();
+            if (!_leaving)
+            {
+                await RestoreExpiredReleaseEmbargoesAsync();
+                await ReportFailedLocalAgentsAsync();
+            }
         }
         catch (Exception e)
         {
@@ -212,9 +219,9 @@ public partial class NodeAgentController
         // fired, and the assignment row is written — leaving the cluster in a
         // half-elected state with no agent dispatch. See GH-2682.
         var selfNodeId = _runtime.Options.UniqueNodeId;
-        var staleTime = TimeProvider.GetUtcNow().Subtract(_runtime.Options.Durability.StaleNodeTimeout);
+        var now = TimeProvider.GetUtcNow();
         var staleNodes = nodes
-            .Where(x => x.LastHealthCheck < staleTime && x.NodeId != selfNodeId)
+            .Where(x => x.LastHealthCheck < StaleCutoffFor(x, now) && x.NodeId != selfNodeId)
             .ToArray();
         nodes = nodes.Where(x => !staleNodes.Contains(x)).ToList();
 
@@ -233,6 +240,8 @@ public partial class NodeAgentController
             nodes = nodes.Concat(new[] { syntheticSelf() }).ToList();
         }
 
+        _liveNodes = nodes;
+
         // The node list is final for this tick, so record the membership now -- on every node, whatever its
         // role. A follower that keeps this warm knows the cluster it inherits the moment it wins an
         // election, which is what lets a new leader tell "the old leader died" from "the cluster is still
@@ -244,7 +253,11 @@ public partial class NodeAgentController
 
         // GH-5601: only a Messaging node can lead, so with none alive there is no leader to notice that nothing
         // consumes the queues. Every node says it instead.
-        await WarnIfNoNodeRunsMessagingAsync(nodes);
+        // GH-6925: nor is there anything to report while the last nodes of a cluster are shutting down.
+        if (!nodes.Any(x => x.IsLeaving))
+        {
+            await WarnIfNoNodeRunsMessagingAsync(nodes);
+        }
 
         // GH-3987: node-side assigned-vs-running reconciliation, follower-capable by design — the
         // divergences it heals live on the node that has them, and the leader structurally cannot see
@@ -259,7 +272,7 @@ public partial class NodeAgentController
         // peer's newer write. The sweep only ever compares against durable truth it has actually seen.
         try
         {
-            if (selfRowIsPersisted)
+            if (selfRowIsPersisted && !_leaving)
             {
                 await ReconcileLocalAgentsAsync(nodes, restrictions, snapshotSequence);
             }
@@ -268,6 +281,19 @@ public partial class NodeAgentController
         {
             _logger.LogError(e, "Error reconciling local agents on node {NodeNumber}",
                 _runtime.Options.Durability.AssignedNodeNumber);
+        }
+
+        // GH-6925: a leaving node never leads. It gives the leadership up while it still runs, after letting the moves it
+        // has begun finish: the next leader knows nothing of them.
+        if (_leaving)
+        {
+            if (IsLeader)
+            {
+                if (QuiesceCommands is { } quiesce) await quiesce();
+                await stepDownAsync("this node is leaving the cluster", LogLevel.Information);
+            }
+
+            return AgentCommands.Empty;
         }
 
         // GH-4569: a node that may not lead -- a warm-up node of a blue/green rollout, say, whose store
@@ -299,6 +325,11 @@ public partial class NodeAgentController
         if (IsLeader && !await _persistence.HasLeadershipLockAsync(_cancellation.Token))
         {
             await stepDownAsync("the leadership advisory lock was released server-side");
+        }
+
+        if (leavesTheLeadershipToANewerNode(nodes))
+        {
+            return AgentCommands.Empty;
         }
 
         // Always call TryAttainLeadershipLockAsync. If we're already leader it
@@ -348,9 +379,9 @@ public partial class NodeAgentController
     /// path so a fresh leadership election happens on the same tick. See
     /// GH-2602.
     /// </summary>
-    internal async Task stepDownAsync(string reason)
+    internal async Task stepDownAsync(string reason, LogLevel level = LogLevel.Warning)
     {
-        _logger.LogWarning(
+        _logger.Log(level,
             "Node {NodeNumber} stepping down from leadership: {Reason}. Triggering a new leadership election.",
             _runtime.Options.Durability.AssignedNodeNumber, reason);
 
@@ -537,7 +568,8 @@ public partial class NodeAgentController
     /// </summary>
     private bool trackMembershipAndDecideWait(IReadOnlyList<WolverineNode> nodes)
     {
-        var current = nodes.Select(x => x.NodeId).ToHashSet();
+        // GH-6925: a node that says it is leaving has departed as far as this is concerned, its agents have to move now
+        var current = nodes.Where(x => !x.IsLeaving).Select(x => x.NodeId).ToHashSet();
         var joined = current.Count(x => !_knownNodes.Contains(x));
         var departed = _knownNodes.Count(x => !current.Contains(x));
         _knownNodes = current;

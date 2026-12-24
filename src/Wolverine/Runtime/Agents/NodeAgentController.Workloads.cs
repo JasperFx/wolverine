@@ -185,7 +185,11 @@ public partial class NodeAgentController
     private WolverineNode syntheticSelf()
     {
         var self = WolverineNode.For(_runtime.Options);
-        if (WorkloadsMarkerFor(_runtime.Options.Durability.Workloads) is { } marker)
+        if (_leaving)
+        {
+            self.Capabilities.AddRange(LeavingCapabilities());
+        }
+        else if (WorkloadsMarkerFor(_runtime.Options.Durability.Workloads) is { } marker)
         {
             self.Capabilities.Add(marker);
         }
