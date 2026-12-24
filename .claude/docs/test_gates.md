@@ -56,9 +56,13 @@ stoat gate run {plan}/{node}                        # from the worktree; the nod
   seeded from the committed `build/gate-durations.seed.json`; without a prediction Bobcat starts a unit first, in table
   order, which is how a fresh worktree used to start Wolverine.RabbitMQ.Tests (the longest unit) ~11 minutes in.
   `./build.sh LocalGatePlan` prints the order the gate will use (build/LocalGateDurations.cs).
-- **Extras**, which `LocalGate` runs after the suites, one after another, as the ordinary targets
-  they are: `CICommandLineSmoke` (describe-handlers and event-model), `CIAotSmoke`, `BobcatSamples`,
-  `CICodegenTest`, then `CICodegenDrift`. The codegen pair rewrites the generated tree; drift goes last
+- **Extras**, which `LocalGate` runs one after another, as the ordinary targets they are:
+  `CICommandLineSmoke` (describe-handlers and event-model), `CIAotSmoke`, `BobcatSamples`, `CICodegenTest`, then
+  `CICodegenDrift`. The first three start beside the suites' tail, as soon as every unit has started (their schemas
+  and databases are their own, so they share PostgreSQL and SQL Server with the suites safely); their targets then
+  wait for them and report them. They run after the suites instead when the gate may recreate SQL Server mid-run
+  (GH-5545), or with `--gate-extras-after-suites` (build/LocalGateExtras.cs). The codegen pair always runs after
+  every suite and those three. The codegen pair rewrites the generated tree; drift goes last
   and regenerates it, so a green run leaves the tree as it was. A red one leaves the regenerated files
   for you to read (`git checkout -- .` puts them back). Every extra runs even when an earlier one is red.
 - **Opt-in suites.** `Wolverine.AzureServiceBus.Tests` is left out of a default run (the log says it was

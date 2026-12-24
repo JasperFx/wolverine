@@ -1736,7 +1736,11 @@ partial class Build
     Target CIAotSmoke => _ => _
         .ProceedAfterFailure()
         .OnlyWhenDynamic(() => gateExtraSelected(nameof(CIAotSmoke)))
-        .Executes(() =>
+        .Executes(() => runOrJoinExtra(nameof(CIAotSmoke), ciAotSmoke));
+
+    /// <summary>The work of <see cref="CIAotSmoke"/>, apart from the target, so LocalGate can start it beside the
+    /// suites' tail and the target then only waits for it (build/LocalGateExtras.cs).</summary>
+    Action ciAotSmoke => () =>
         {
             var failures = new List<string>();
 
@@ -1889,7 +1893,7 @@ partial class Build
                     string.Join(Environment.NewLine, failures.Select(x => "  " + x)) +
                     $"{Environment.NewLine}{Environment.NewLine}Each lane's own output is above, in the order they ran.");
             }
-        });
+        };
 
     /// <summary>
     ///     Run one AOT smoke lane, recording a failure instead of aborting the target.
