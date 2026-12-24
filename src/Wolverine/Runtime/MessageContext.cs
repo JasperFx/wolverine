@@ -1,10 +1,12 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
+using System.Runtime.ExceptionServices;
 using ImTools;
 using JasperFx.Core;
 using JasperFx.Core.Reflection;
 using Microsoft.Extensions.Logging;
+using Wolverine.ErrorHandling;
 using Wolverine.Logging;
 using Wolverine.Runtime.WorkerQueues;
 using JasperFx;
@@ -55,6 +57,9 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
     // F13: this execution already settled its envelope by rescheduling it, so the success path must not then
     // complete it. See CompleteAsync
     private bool _rescheduled;
+
+    // GH-6932: the store refused the retry this execution tried to schedule, so nothing has settled the envelope yet
+    private bool _rescheduleFailed;
 
     // R2/E1: the eager idempotency check put a Handled row into the handler's own transaction and stamped the
     // envelope as if it were already persisted. Both stand only if that transaction commits, so a failed attempt
@@ -928,6 +933,7 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
         }
 
         Runtime.MessageTracking.Requeued(Envelope);
+        var (previousTime, previousStatus, previousOwner) = (Envelope.ScheduledTime, Envelope.Status, Envelope.OwnerId);
         Envelope.ScheduledTime = scheduledTime;
         if (tryGetRescheduler(_channel, Envelope) is ISupportNativeScheduling c)
         {
@@ -937,7 +943,16 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
         else
         {
             Runtime.Logger.LogDebug("Rescheduling envelope {EnvelopeId} ({MessageType}) via durable inbox to {ScheduledTime}", Envelope.Id, Envelope.MessageType, scheduledTime);
-            await Storage.Inbox.RescheduleExistingEnvelopeForRetryAsync(Envelope).ConfigureAwait(false);
+            var failure = await tryWriteSettlementAsync(() => Storage.Inbox.RescheduleExistingEnvelopeForRetryAsync(Envelope))
+                .ConfigureAwait(false);
+
+            _rescheduleFailed = failure != null;
+            if (failure != null)
+            {
+                // Not scheduled after all, and a transport that hands a delivery back as a copy would send it as scheduled
+                (Envelope.ScheduledTime, Envelope.Status, Envelope.OwnerId) = (previousTime, previousStatus, previousOwner);
+                ExceptionDispatchInfo.Throw(failure);
+            }
 
             // An inline receiver passes the live listener as its callback. Once the inbox owns the retry,
             // release the original broker delivery. A storage-backed receiver owns its own settlement.
@@ -952,6 +967,41 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
 
         // GH-6347. A tracked session sees a retry it would time out waiting for as the message being scheduled
         (Runtime as WolverineRuntime)?.RescheduledForRetry(Envelope, scheduledTime);
+    }
+
+    /// <summary>
+    ///     GH-6932. True when the store could not take the retry this execution tried to schedule and nothing else has
+    ///     settled the envelope since. Its broker delivery is the only copy, so it must not be completed
+    /// </summary>
+    internal bool HasUnstoredRetry => _rescheduleFailed && Envelope is { HasBeenAcked: false };
+
+    /// <summary>
+    ///     GH-6932. The store write that settles a failed message. The delivery stays unacknowledged while a store that is
+    ///     briefly away is retried, unless the listener or the host is stopping
+    /// </summary>
+    /// <returns>Null if the write was made, or the last failure if it could not be</returns>
+    private async Task<Exception?> tryWriteSettlementAsync(Func<Task> write)
+    {
+        var pauses = Runtime.DurabilitySettings.SettlementWritePauses;
+        for (var attempt = 0;; attempt++)
+        {
+            try
+            {
+                await write().ConfigureAwait(false);
+                return null;
+            }
+            catch (Exception e) when (e is not ObjectDisposedException)
+            {
+                if (attempt >= pauses.Length) return e;
+
+                Runtime.Logger.LogWarning(e,
+                    "The message store could not settle failed envelope {EnvelopeId} ({MessageType}) on attempt {Attempt}. Trying again in {Pause}",
+                    Envelope!.Id, Envelope.MessageType, attempt + 1, pauses[attempt]);
+
+                if (!await RetryInlineContinuation.WaitOutCooldownAsync(pauses[attempt], this, Runtime)
+                        .ConfigureAwait(false)) return e;
+            }
+        }
     }
 
     /// <summary>
@@ -1036,8 +1086,23 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
         }
 
         // If persistable, persist
+        var originalMessage = Envelope.Message;
+        var originalData = Envelope.SerializedDataIfAny;
         var intercepted = await interceptDeadLetterAsync(Envelope, exception).ConfigureAwait(false);
-        await Storage.Inbox.MoveToDeadLetterStorageAsync(Envelope, intercepted).ConfigureAwait(false);
+        var failure = await tryWriteSettlementAsync(() => Storage.Inbox.MoveToDeadLetterStorageAsync(Envelope, intercepted))
+            .ConfigureAwait(false);
+
+        if (failure != null)
+        {
+            // GH-6932. Nothing was dead lettered, so the delivery goes back rather than being acknowledged, as the
+            // message that failed and not as the redacted copy an interceptor made for dead letter storage
+            DurableReceiver.RestoreAfterInterception(Envelope, originalMessage, originalData);
+            await _channel.DeferAsync(Envelope).ConfigureAwait(false);
+
+            throw new DeadLetterMoveFailedException(
+                $"Envelope {Envelope.Id} could not be moved to dead letter storage; it was handed back to be executed again",
+                failure);
+        }
 
         // If this is Inline
         await _channel.CompleteAsync(Envelope).ConfigureAwait(false);
@@ -1671,6 +1736,7 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
         SupersededSagaTimeouts = null;
         _scheduledChangesAfterCommit = null;
         _rescheduled = false;
+        _rescheduleFailed = false;
         _eagerIdempotencyStamped = false;
         Tracker = null;
         PendingActorReminders = null;
@@ -1728,6 +1794,7 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
         _channel = channel;
         _sagaId = originalEnvelope.SagaId;
         _rescheduled = false;
+        _rescheduleFailed = false;
         _eagerIdempotencyStamped = false;
         TenantId = originalEnvelope.TenantId;
 

@@ -130,6 +130,10 @@ public class HandlerPipeline : IHandlerPipeline
             {
                 // It's shutting down, get out of here
             }
+            catch (Exception e) when (context.HasUnstoredRetry)
+            {
+                await handBackUnstoredRetryAsync(context, envelope, e, activity).ConfigureAwait(false);
+            }
             catch (Exception e)
             {
                 // The pipeline's last line of defense. Containment lives in a guarded helper so a
@@ -150,6 +154,27 @@ public class HandlerPipeline : IHandlerPipeline
             // GH-5547. An inline retry has already stopped this attempt's span before running the next attempt
             // (WolverineTracing.EndAttemptBeforeInlineRetry), and Stop() is a no-op on a stopped activity
             activity?.Stop();
+        }
+    }
+
+    /// <summary>
+    /// GH-6932. The error policy asked for a retry the message store could not take. The message itself can still be
+    /// handled, and acking it here lost the only copy: a database outage of a few seconds drained the whole queue.
+    /// </summary>
+    private async ValueTask handBackUnstoredRetryAsync(MessageContext context, Envelope envelope, Exception exception,
+        Activity? activity)
+    {
+        try
+        {
+            Logger.LogException(exception, envelope.Id);
+            activity?.SetStatus(ActivityStatusCode.Error, exception.GetType().Name);
+            activity.RecordException(exception, _runtime.Options.Tracking.RecordExceptionsOnSpans);
+
+            await context.DeferAsync().ConfigureAwait(false);
+        }
+        catch (Exception recoveryFailure)
+        {
+            TryLogContainedFailure(_runtime.Logger, envelope, exception, recoveryFailure, activity);
         }
     }
 

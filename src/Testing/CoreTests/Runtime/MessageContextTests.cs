@@ -315,6 +315,7 @@ public class MessageContextTests
         theContext.ReadEnvelope(theEnvelope, listener);
         theContext.Storage.Inbox.RescheduleExistingEnvelopeForRetryAsync(theEnvelope)
             .Returns(Task.FromException(new InvalidOperationException("Retry storage unavailable")));
+        theContext.Runtime.DurabilitySettings.SettlementWritePauses = [];
 
         await Should.ThrowAsync<InvalidOperationException>(() => theContext.ReScheduleAsync(DateTimeOffset.UtcNow));
         await listener.DidNotReceive().CompleteAsync(theEnvelope);

@@ -1874,7 +1874,7 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
         catch (Exception e)
         {
             // Never write the unscrubbed envelope instead: hand it back exactly as a failed write would
-            restoreAfterInterception(envelope, originalMessage, originalData);
+            RestoreAfterInterception(envelope, originalMessage, originalData);
             envelope.Failure = exception;
             await handBackAfterFailedDeadLetterAsync(envelope, e).ConfigureAwait(false);
             return;
@@ -1903,11 +1903,11 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
 
         // Rescheduling rewrites the inbox row's body from the envelope, which must be the message that failed, not
         // the redacted copy an interceptor made for dead-letter storage
-        restoreAfterInterception(envelope, originalMessage, originalData);
+        RestoreAfterInterception(envelope, originalMessage, originalData);
         await handBackAfterFailedDeadLetterAsync(envelope, failure).ConfigureAwait(false);
     }
 
-    private static void restoreAfterInterception(Envelope envelope, object? message, byte[]? data)
+    internal static void RestoreAfterInterception(Envelope envelope, object? message, byte[]? data)
     {
         if (data != null)
         {

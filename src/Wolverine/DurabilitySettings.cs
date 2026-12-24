@@ -447,6 +447,13 @@ public class DurabilitySettings : IDescribeMyself
     internal TimeProvider Clock { get; set; } = TimeProvider.System;
 
     /// <summary>
+    /// GH-6932. The pauses between attempts at the store write that settles a failed broker delivery (a scheduled retry
+    /// or a dead letter), while that delivery stays unacknowledged. After the last one it is handed back to the broker.
+    /// </summary>
+    internal TimeSpan[] SettlementWritePauses { get; set; } =
+        [50.Milliseconds(), 250.Milliseconds(), 1.Seconds(), 2.Seconds(), 5.Seconds(), 10.Seconds()];
+
+    /// <summary>
     /// Whether the relational stores create the incoming envelope table's <c>timestamp</c> column
     /// </summary>
     internal bool ProvisionsIncomingTimestamp => AlwaysProvisionOptionalSchemaObjects || InboxStaleTime.HasValue;
