@@ -20,7 +20,17 @@ internal interface IHasExplicitEndpoints
     IEnumerable<Endpoint> ExplicitEndpoints();
 }
 
-public abstract class BrokerTransport<TEndpoint> : TransportBase<TEndpoint>, IBrokerTransport, IHasExplicitEndpoints
+/// <summary>
+/// GH-6927. A transport that can create a node's control endpoint on its broker ahead of the node registration that
+/// advertises it
+/// </summary>
+internal interface IProvisionNodeControlEndpoint
+{
+    ValueTask ProvisionNodeControlEndpointAsync(IWolverineRuntime runtime, Endpoint controlEndpoint);
+}
+
+public abstract class BrokerTransport<TEndpoint> : TransportBase<TEndpoint>, IBrokerTransport, IHasExplicitEndpoints,
+    IProvisionNodeControlEndpoint
     where TEndpoint : Endpoint, IBrokerEndpoint
 {
     protected BrokerTransport(string protocol, string name, string[] tags) : base(protocol, name, tags)
@@ -116,6 +126,49 @@ public abstract class BrokerTransport<TEndpoint> : TransportBase<TEndpoint>, IBr
 
         await InitializeEndpointsAsync(runtime);
 
+        await withStartupRetriesAsync(runtime, () => startupAsync(runtime));
+    }
+
+    /// <summary>
+    /// GH-6927. Connect, and create this node's control endpoint on the broker, ahead of the node registration that
+    /// advertises it to the rest of the cluster. Until then the leader could see the node and send it a StartAgent
+    /// that the broker had nowhere to deliver. Under the same retry budget as <see cref="InitializeAsync" />, whose first
+    /// attempt afterwards reuses this connection instead of connecting again
+    /// </summary>
+    async ValueTask IProvisionNodeControlEndpoint.ProvisionNodeControlEndpointAsync(IWolverineRuntime runtime,
+        Endpoint controlEndpoint)
+    {
+        if (controlEndpoint is not TEndpoint endpoint)
+        {
+            return;
+        }
+
+        _v6DefaultsRestored = runtime.Options.V6DefaultsRestored;
+
+        await withStartupRetriesAsync(runtime, async () =>
+        {
+            await ConnectAsync(runtime);
+            _connectedForNodeControl = true;
+
+            endpoint.Compile(runtime);
+            await provisionNodeControlEndpointAsync(endpoint, runtime);
+        });
+    }
+
+    /// <summary>
+    /// GH-6927. Create the node control endpoint on the broker before the node is registered. By default this is the
+    /// endpoint's own initialization. A transport whose listener declares its own system queues regardless of
+    /// <see cref="AutoProvision" /> overrides this to declare the control queue the same way
+    /// </summary>
+    protected virtual ValueTask provisionNodeControlEndpointAsync(TEndpoint endpoint, IWolverineRuntime runtime)
+    {
+        return endpoint.InitializeAsync(runtime.Logger);
+    }
+
+    private bool _connectedForNodeControl;
+
+    private async ValueTask withStartupRetriesAsync(IWolverineRuntime runtime, Func<ValueTask> attempt)
+    {
         // Whatever actually went wrong, kept so the exception thrown after the last attempt can carry
         // it. Without this the only thing a caller ever sees is "Unable to initialize the Broker asb
         // in time", and the cause survives nowhere but a log line inside a two-minute retry loop.
@@ -137,7 +190,7 @@ public abstract class BrokerTransport<TEndpoint> : TransportBase<TEndpoint>, IBr
         {
             try
             {
-                await startupAsync(runtime);
+                await attempt();
                 return;
             }
             catch (Exception e)
@@ -200,7 +253,17 @@ public abstract class BrokerTransport<TEndpoint> : TransportBase<TEndpoint>, IBr
 
     private async ValueTask startupAsync(IWolverineRuntime runtime)
     {
-        await ConnectAsync(runtime);
+        // GH-6927. Connected a moment ago for the node control endpoint; ConnectAsync is not idempotent everywhere
+        // (Azure Service Bus deletes every object when DeleteAllExistingObjectsOnStartup is on, Amazon SQS sweeps
+        // orphaned system queues), so the first attempt does not connect twice. A retry connects as it always has
+        if (_connectedForNodeControl)
+        {
+            _connectedForNodeControl = false;
+        }
+        else
+        {
+            await ConnectAsync(runtime);
+        }
 
         foreach (var endpoint in endpoints())
         {

@@ -517,6 +517,12 @@ public partial class WolverineRuntime : IAgentRuntime
     /// line with it rather than inventing a new order. The dispatcher and the heartbeat / health-check loops
     /// stay AFTER the transports, because those do talk over the control endpoint.
     /// </para>
+    ///
+    /// <para>
+    /// GH-6927. The row this writes advertises the node's control endpoint, and the leader can send it a StartAgent the
+    /// moment it sees the row, so a broker control queue is created just before this, in
+    /// <c>provisionNodeControlEndpointAsync</c>.
+    /// </para>
     /// </summary>
     private async Task registerLocalNodeAsync()
     {

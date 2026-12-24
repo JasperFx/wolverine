@@ -38,6 +38,20 @@ To keep the durability agents, listeners or projections off some of your nodes -
 [Node Roles](/guide/durability/node-roles).
 :::
 
+## A Node Joining the Cluster <Badge type="tip" text="7.4.3" />
+
+A `Balanced` node registers itself in `wolverine_nodes` before its listeners start, so the node number it stamps on
+messages already exists. That row also names the node's control queue, and the leader can send the node a command to
+start an agent as soon as it sees the row. With a broker control queue (Rabbit MQ, Azure Service Bus or Amazon SQS
+through `EnableWolverineControlQueues()`), the queue did not exist yet at that point: Rabbit MQ dropped the command
+without an error, and the agent ran nowhere until the leader gave up waiting on it, five minutes later by default
+(`Durability.AgentProgressStallTimeout`). Most likely to happen when a node joins while its broker connection is slow.
+
+Since 7.4.3 a node connects to the broker that holds its control queue and creates that queue first, then registers,
+then starts its listeners. The Rabbit MQ control queue is declared then even without `AutoProvision()`, as its
+listener always declared it anyway. The database control queues need none of this, because their table exists before
+the node registers.
+
 ## Node Health Checks and Hosts That Pause
 
 Every Wolverine node writes its own health check to the message store every

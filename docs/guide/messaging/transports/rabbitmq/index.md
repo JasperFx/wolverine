@@ -381,6 +381,12 @@ using var host = await Host.CreateDefaultBuilder()
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/RabbitMQ/Wolverine.RabbitMQ.Tests/Samples.cs#L81-L93' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_rabbit_mq_control_queues' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+::: tip
+Since 7.4.3 a node declares its control queue as it starts, before it registers itself in the cluster, with or without
+`AutoProvision()`. Before that, the leader could send a newly started node a command before its control queue existed,
+and Rabbit MQ dropped it. See [A Node Joining the Cluster](/guide/durability/leadership-and-troubleshooting#a-node-joining-the-cluster).
+:::
+
 
 ## Disable Rabbit MQ Reply Queues
 
