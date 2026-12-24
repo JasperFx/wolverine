@@ -394,6 +394,10 @@ public partial class WolverineRuntime
                     // transports, a node starting on a queue backlog claimed that backlog under the
                     // per-process default node number -- a number in no node table -- and the orphaned
                     // message sweep then released it as belonging to a departed node and ran it again.
+                    // GH-6927. But the row advertises this node's control endpoint, so a broker control queue has to
+                    // exist first: a StartAgent sent to it before then was dropped, and the agent ran nowhere until
+                    // the leader's stall timeout. Declaring a queue starts no listener, so GH-4734 still holds
+                    await provisionNodeControlEndpointAsync();
                     await registerLocalNodeAsync();
 
                     await startMessagingTransportsAsync();
@@ -1004,6 +1008,39 @@ public partial class WolverineRuntime
         }
     }
 
+    private readonly List<ITransport> _transportsFailedBeforeRegistration = new();
+
+    /// <summary>
+    /// GH-6927. A Balanced node's row names its control endpoint, and the leader may send that endpoint a StartAgent as
+    /// soon as it sees the row. A broker control queue (Rabbit MQ, Azure Service Bus, Amazon SQS) used to be created
+    /// only when the transports started, after the row was written, and a broker drops or refuses a message for a
+    /// queue that does not exist yet. So connect that one transport and create its control endpoint first. Nothing
+    /// listens to it until the transports start, and a message sent to it meanwhile waits in the queue. The database
+    /// control queues need none of this: their table exists once storage is migrated, before registration
+    /// </summary>
+    private async Task provisionNodeControlEndpointAsync()
+    {
+        if (NodeController == null || Options.ExternalTransportsAreStubbed) return;
+
+        var controlEndpoint = Options.Transports.NodeControlEndpoint;
+        if (controlEndpoint == null) return;
+
+        if (Options.Transports.ForScheme(controlEndpoint.Uri.Scheme) is not IProvisionNodeControlEndpoint transport) return;
+
+        try
+        {
+            await transport.ProvisionNodeControlEndpointAsync(this, controlEndpoint).ConfigureAwait(false);
+        }
+        catch (Exception e) when (Options.ResourceMigrationFailureMode == ResourceMigrationFailureMode.ContinueOnFailures)
+        {
+            // The same as a transport that fails in startMessagingTransportsAsync: skipped, and startup goes on
+            _transportsFailedBeforeRegistration.Add((ITransport)transport);
+            Logger.LogError(e,
+                "Failed to create the node control endpoint {Uri} on startup. Continuing startup anyway because ResourceMigrationFailureMode is ContinueOnFailures.",
+                controlEndpoint.Uri);
+        }
+    }
+
     private async Task startMessagingTransportsAsync()
     {
         // Start up metrics collection
@@ -1070,6 +1107,13 @@ public partial class WolverineRuntime
         var failedTransports = new List<ITransport>();
         foreach (var transport in Options.Transports)
         {
+            // GH-6927. Already failed, and been logged, while creating the node control endpoint ahead of registration
+            if (_transportsFailedBeforeRegistration.Contains(transport))
+            {
+                failedTransports.Add(transport);
+                continue;
+            }
+
             if (!Options.ExternalTransportsAreStubbed)
             {
                 try

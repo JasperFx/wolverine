@@ -447,6 +447,26 @@ public partial class RabbitMqTransport : BrokerTransport<RabbitMqEndpoint>, IAsy
         }
     }
 
+    /// <summary>
+    /// GH-6927. The control queue of <see cref="RabbitMqTransportExpression.EnableWolverineControlQueues"/> is an
+    /// auto-delete queue of Wolverine's own, which its listener declares whether or not AutoProvision() is on. Declare it
+    /// the same way, on this broker, before the node row that names it is written: Rabbit MQ silently drops a message
+    /// published to a queue that does not exist yet
+    /// </summary>
+    protected override async ValueTask provisionNodeControlEndpointAsync(RabbitMqEndpoint endpoint,
+        IWolverineRuntime runtime)
+    {
+        if (endpoint is not RabbitMqQueue { IsExternallyOwned: false } queue)
+        {
+            await base.provisionNodeControlEndpointAsync(endpoint, runtime);
+            return;
+        }
+
+        await using var channel = await createAdminChannelAsync();
+        await queue.DeclareAsync(channel, runtime.Logger);
+        await channel.CloseAsync();
+    }
+
     protected override void tryBuildSystemEndpoints(IWolverineRuntime runtime)
     {
         // GH-5053. The serverless modes listen for no replies, so a system reply queue would be one more queue
