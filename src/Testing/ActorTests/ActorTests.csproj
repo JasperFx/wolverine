@@ -15,6 +15,10 @@
         <!-- GH-6410. Reminders on the application's clock -->
         <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
         <PackageReference Include="xunit.v3"/>
+        <!-- The Bobcat specifications in Specs/: the same behaviour as the backend tests, written as Given/When/Then
+             so the actor work can be reviewed, and rendered into the documentation -->
+        <PackageReference Include="Bobcat.Xunit" />
+        <PackageReference Include="Bobcat.Generators" />
         <!-- GH-6284. The generated HTTP status endpoint of an actor -->
         <PackageReference Include="Alba" />
         <!-- Alba brings an older Microsoft.Bcl.Cryptography with a known vulnerability (NU1903) -->
@@ -38,6 +42,7 @@
         <ProjectReference Include="..\..\Persistence\Wolverine.EntityFrameworkCore\Wolverine.EntityFrameworkCore.csproj"/>
         <ProjectReference Include="..\..\Transports\RabbitMQ\Wolverine.RabbitMQ\Wolverine.RabbitMQ.csproj" />
         <ProjectReference Include="..\..\Http\Wolverine.Http\Wolverine.Http.csproj" />
+        <ProjectReference Include="..\..\Bobcat\Wolverine.Bobcat\Wolverine.Bobcat.csproj" />
     </ItemGroup>
 
     <ItemGroup>

@@ -233,6 +233,67 @@ public record Visit(Guid Id);
 Use `Start` instead when an actor should only be created by one particular message, and `StartOrHandle` when any
 message of that type may be the first one.
 
+<!-- Jeremy to review -->
+The same rules as specifications:
+
+<!-- spec: Starting an actor -->
+**Rule: An actor with a Start method is created by its starting message, registered and kept in memory**
+
+*the starting message creates the actor*
+
+- **When** `ShipParcel(ParcelId: #theParcel, Destination: "Austin")` is received
+- **Then** the parcel `#theParcel` is stored, bound for `Austin`
+- **And** the `Parcel` `#theParcel` is registered as `Active`
+- **And** the `Parcel` `#theParcel` is held in memory
+
+**Rule: An actor with a Start method is only created by its starting message: any other message for an actor that doesn't exist fails**
+
+*another message does not create the actor*
+
+- **When** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` is received
+- **Then** refused with `UnknownSagaException`
+- **And** there is no `Device` saga `#theDevice`
+- **And** the `Device` `#theDevice` is not in the registry
+
+**Rule: A NotFound method handles a message for an actor that doesn't exist, and creates nothing**
+
+*a not found method handles a message for an actor that does not exist*
+
+- **When** `ScanParcel(ParcelId: #theParcel, Location: "Memphis")` is received
+- **Then** the act succeeds
+- **And** the trail of the parcel `#theParcel` shows a scan of an unknown parcel at `Memphis`
+- **And** there is no `Parcel` saga `#theParcel`
+- **And** the `Parcel` `#theParcel` is not in the registry
+
+**Rule: With StartOrHandle, the first message for an id creates the actor, which is registered and kept in memory like any other**
+
+*the first message activates the actor*
+
+- **When** `Visit(VisitorId: #theVisitor)` is received
+- **Then** the visitor `#theVisitor` has made `1` visit(s)
+- **And** the `Visitor` `#theVisitor` is registered as `Active`
+- **And** the `Visitor` `#theVisitor` is held in memory
+
+**Rule: With StartOrHandle, every later message for that id reaches the same actor**
+
+*a later message reaches the same actor*
+
+- **Given** `Visit(VisitorId: #theVisitor)` has already been received
+- **When** `Visit(VisitorId: #theVisitor)` is received
+- **Then** the visitor `#theVisitor` has made `2` visit(s)
+
+**Rule: IActorRegistry.StartAsync() starts an actor through its own slot, and hands its identity back**
+
+*the registry starts an actor and hands back its identity*
+
+- **When** IActorRegistry.StartAsync() is called with a ShipParcel for the parcel `#theParcel`, bound for `Austin`
+- **Then** the registry hands back the identity actor://`parcel`/`#theParcel`
+- **And** the parcel `#theParcel` is stored, bound for `Austin`
+- **And** the `Parcel` `#theParcel` is registered as `Active`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/starting_an_actor.cs' title='Specification source'>starting_an_actor.cs</a></sup>
+<!-- endSpec -->
+
 ## Identity and Placement
 
 Every actor has a Uri identity, `actor://{name}/{id}`, or `actor://{name}/{tenant}/{id}` for an actor that belongs to a
@@ -302,6 +363,44 @@ other. That's why Wolverine refuses an actor type at startup if its storage does
 If a message for an actor fails for any reason, Wolverine throws away the copy in memory, and the retry (or the next
 message) loads the actor from the database again. If something outside the actor's mailbox changed the actor, the
 version check fails, the stale copy is thrown away, and Wolverine retries the message once against a fresh load.
+
+<!-- Jeremy to review -->
+The same rules as specifications, where `Device` is an actor that keeps every reading it is sent:
+
+<!-- spec: An actor keeps its state -->
+**Rule: An actor handles its own messages one at a time, in the order they were sent**
+
+*readings are handled in the order they were sent*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** the readings 20.5, 21 and 21.5 are sent to the device, one after another
+- **Then** the device `#theDevice` has handled the readings `20.5, 21, 21.5`, in that order
+
+**Rule: An actor's state is saved on every message, and the actor stays in memory between messages**
+
+*the state is saved and the actor stays in memory*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` is received
+- **Then** the device `#theDevice` has handled the readings `20.5`, in that order
+- **And** the `Device` `#theDevice` is held in memory
+- **And** the `Device` `#theDevice` is registered as `Active`
+
+**Rule: An actor dropped from memory is loaded again by its next message**
+
+*an actor dropped from memory is loaded by its next message*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **When** an operator drops the `Device` `#theDevice` from memory
+- **Then** the `Device` `#theDevice` is not held in memory
+- **And** the `Device` `#theDevice` is registered as `Passivated`
+- **When** `DeviceReading(DeviceId: #theDevice, Value: 21)` is received
+- **Then** the device `#theDevice` has handled the readings `20.5, 21`, in that order
+- **And** the `Device` `#theDevice` is held in memory
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/an_actor_keeps_its_state.cs' title='Specification source'>an_actor_keeps_its_state.cs</a></sup>
+<!-- endSpec -->
 
 ::: tip
 `InvokeAsync()` on a message for an actor still works, but it runs right there and then, outside the actor's
@@ -507,6 +606,115 @@ start at the same time, and once it completes it never runs again:
 actors.Declare(new StartBackfill("orders"));
 ```
 
+<!-- Jeremy to review -->
+The same rules as specifications:
+
+<!-- spec: Pausing and resuming an actor -->
+**Rule: A paused actor's registry row has the Paused status and the reason it was paused for**
+
+*a paused actor is registered as paused with the reason*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** an operator pauses the `Device` `#theDevice` because `The billing API is down, INC-4211`
+- **Then** the `Device` `#theDevice` is registered as Paused because `The billing API is down, INC-4211`
+
+**Rule: While an actor is paused, messages for it keep arriving and wait in its mailbox**
+
+*a paused actor holds its messages*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** an operator has paused the `Device` `#theDevice` because `The billing API is down, INC-4211`
+- **When** the readings `20.5, 21, 21.5` are sent to the device `#theDevice` one after another
+- **Then** the `Device` `#theDevice` is holding `3` message(s) in its mailbox
+- **And** the device `#theDevice` has handled no readings
+
+**Rule: A resumed actor handles the messages it held, in the order they came**
+
+*a resumed actor handles what it held in order*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** an operator has paused the `Device` `#theDevice` because `The billing API is down, INC-4211`
+- **And** the readings `20.5, 21, 21.5` have been sent to the device `#theDevice` one after another, and wait in its mailbox
+- **When** an operator resumes the `Device` `#theDevice`
+- **Then** the device `#theDevice` has handled the readings `20.5, 21, 21.5`, in that order
+- **And** the `Device` `#theDevice` is holding `0` message(s) in its mailbox
+- **And** the `Device` `#theDevice` is registered as `Active`
+
+**Rule: While an actor is paused, reminders that come due wait**
+
+*a paused actors reminders wait*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** an operator has paused the `Device` `#theDevice` because `The billing API is down, INC-4211`
+- **When** `5 minutes` passes
+- **Then** the device `#theDevice` has run `0` health check(s)
+
+**Rule: A reminder that came due while its actor was paused fires once when the actor is resumed, not once for every occurrence it missed**
+
+*a reminder that came due while paused fires once on resume*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** an operator has paused the `Device` `#theDevice` because `The billing API is down, INC-4211`
+- **And** `5 minutes` has passed
+- **When** an operator resumes the `Device` `#theDevice`
+- **And** the slots next look for due reminders
+- **Then** the device `#theDevice` has run `1` health check(s)
+- **And** the `Device` `#theDevice` has a `health-check` reminder that is next due in `1 minute`
+
+**Rule: ResumeAsync() answers Refused for an actor that isn't paused**
+
+*resuming an actor that is not paused is refused*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** an operator asks to resume the `Device` `#theDevice`
+- **Then** the registry answers `Refused`
+
+**Rule: An actor type can opt out with Pausable = false, and PauseAsync() answers Refused for its actors**
+
+*an actor whose type opts out cannot be paused*
+
+- **Given** `OpenLedger(LedgerId: #theLedger)` has already been received
+- **When** an operator asks to pause the `Ledger` `#theLedger` because `The billing API is down, INC-4211`
+- **Then** the registry answers `Refused`
+- **And** the `Ledger` `#theLedger` is registered as `Active`
+
+**Rule: PauseAsync() answers NotFound for an actor that isn't registered**
+
+*pausing an actor that is not there answers not found*
+
+- **When** an operator asks to pause the `Device` `#aDeviceNobodyRegistered` because `The billing API is down, INC-4211`
+- **Then** the registry answers `NotFound`
+
+**Rule: The pause is recorded on the actor's registry row, so the slot's next owner holds the actor too**
+
+*the pause is held when the slot stops and starts again*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** an operator has paused the `Device` `#theDevice` because `The billing API is down, INC-4211`
+- **And** the slot of the `Device` `#theDevice` has stopped on this node
+- **And** the slot of the `Device` `#theDevice` has started again
+- **When** the readings `20.5` are sent to the device `#theDevice` one after another
+- **Then** the `Device` `#theDevice` is holding `1` message(s) in its mailbox
+- **And** the device `#theDevice` has handled no readings
+- **And** the `Device` `#theDevice` is registered as Paused because `The billing API is down, INC-4211`
+
+**Rule: When the slot moves, the messages a paused actor was holding go back to the inbox, and the actor handles them once it's resumed**
+
+*a message held when the slot stopped is handled after the resume*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** an operator has paused the `Device` `#theDevice` because `The billing API is down, INC-4211`
+- **And** the readings `20.5` have been sent to the device `#theDevice` one after another, and wait in its mailbox
+- **And** the slot of the `Device` `#theDevice` has stopped on this node
+- **And** the slot of the `Device` `#theDevice` has started again
+- **When** an operator resumes the `Device` `#theDevice`
+- **Then** the device `#theDevice` has handled the readings `20.5`, in that order
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/pausing_an_actor.cs' title='Specification source'>pausing_an_actor.cs</a></sup>
+<!-- endSpec -->
+
 ## Reminders
 
 A reminder wakes an actor up later by putting a message in its own mailbox. Reminders are durable, they always fire on
@@ -613,6 +821,282 @@ with `IHost.ResetResourceState()`, Wolverine also drops what the node holds in m
 left behind by an earlier test run can't show up in this one. Before Wolverine 7.4 the copies in memory survived
 the reset.
 
+<!-- Jeremy to review -->
+The rules for reminders as specifications:
+
+<!-- spec: Actor reminders -->
+**Rule: A reminder declared with [ActorReminder] is given to every actor of that type when it's created**
+
+*a new actor gets the reminders its type declares*
+
+- **Given** the application's clock reads `09:00`
+- **When** `RegisterDevice(DeviceId: #theDevice)` is received
+- **Then** the `Device` `#theDevice` has a `health-check` reminder that is next due in `1 minute`
+
+**Rule: A declared reminder recurs: each time it fires, its next occurrence is one interval later**
+
+*a declared reminder fires at every interval*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** `5 minutes` passes
+- **Then** the device `#theDevice` has run `5` health check(s)
+- **And** the `Device` `#theDevice` has a `health-check` reminder that is next due in `1 minute`
+
+**Rule: A slot decides from the application's clock whether a reminder has come due**
+
+*a reminder does not fire before it is due on the applications clock*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** `59 seconds` passes
+- **Then** the device `#theDevice` has run `0` health check(s)
+
+**Rule: A one-time reminder wakes its actor up once, with a message in its own mailbox, and is gone**
+
+*a one time reminder fires once and is gone*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **When** `15 minutes` passes
+- **Then** the device `#theDevice` is marked offline
+- **And** the `Device` `#theDevice` has no `went-quiet` reminder
+
+**Rule: Scheduling a reminder under a name that's already used replaces it**
+
+*scheduling under a name already used replaces the reminder*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **And** `10 minutes` has passed
+- **When** `DeviceReading(DeviceId: #theDevice, Value: 21)` is received
+- **Then** the `Device` `#theDevice` has a `went-quiet` reminder that is next due in `15 minutes`
+
+*a replaced reminder does not fire at its earlier time*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **And** `10 minutes` has passed
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21)` has already been received
+- **When** `10 minutes` passes
+- **Then** the device `#theDevice` is not marked offline
+- **And** the `Device` `#theDevice` has a `went-quiet` reminder that is next due in `5 minutes`
+
+**Rule: ScheduleReminder() schedules a one-time reminder at the time the handler gives it**
+
+*a handler schedules a one time reminder*
+
+- **Given** the application's clock reads `09:00`
+- **And** `StartSubscription(SubscriptionId: #theSubscription)` has already been received
+- **And** `StartTrial(SubscriptionId: #theSubscription, Minutes: 45)` has already been received
+- **When** `45 minutes` passes
+- **Then** the subscription `#theSubscription` is on trial: `false`
+- **And** the `Subscription` `#theSubscription` has no `trial-ends` reminder
+
+**Rule: ScheduleReminder() schedules a reminder that repeats at an interval, first due one interval from now**
+
+*a handler schedules a reminder that repeats at an interval*
+
+- **Given** the application's clock reads `09:00`
+- **And** `StartSubscription(SubscriptionId: #theSubscription)` has already been received
+- **And** `BillEvery(SubscriptionId: #theSubscription, Minutes: 30)` has already been received
+- **When** `90 minutes` passes
+- **Then** the subscription `#theSubscription` has been billed `3` time(s)
+- **And** the `Subscription` `#theSubscription` has a `billing` reminder that is next due in `30 minutes`
+
+**Rule: ScheduleReminder() schedules a reminder on a cron schedule, first due at the schedule's next occurrence**
+
+*a cron reminder is first due at the next occurrence of its schedule*
+
+- **Given** the application's clock reads `09:20`
+- **And** `StartSubscription(SubscriptionId: #theSubscription)` has already been received
+- **When** `SendStatementsOn(SubscriptionId: #theSubscription, Cron: "0 * * * *")` is received
+- **Then** the `Subscription` `#theSubscription` has a `statement` reminder that is next due in `40 minutes`
+
+**Rule: A cron reminder fires at every occurrence of its schedule**
+
+*a cron reminder fires at every occurrence of its schedule*
+
+- **Given** the application's clock reads `09:20`
+- **And** `StartSubscription(SubscriptionId: #theSubscription)` has already been received
+- **And** `SendStatementsOn(SubscriptionId: #theSubscription, Cron: "0 * * * *")` has already been received
+- **When** `2 hours` passes
+- **Then** the subscription `#theSubscription` has been sent `2` statement(s)
+- **And** the `Subscription` `#theSubscription` has a `statement` reminder that is next due in `40 minutes`
+
+**Rule: CancelReminder() cancels a reminder by name, and it never fires again**
+
+*a reminder its actor cancels never fires again*
+
+- **Given** the application's clock reads `09:00`
+- **And** `StartSubscription(SubscriptionId: #theSubscription)` has already been received
+- **And** `BillEvery(SubscriptionId: #theSubscription, Minutes: 30)` has already been received
+- **And** `30 minutes` has passed
+- **And** `StopBilling(SubscriptionId: #theSubscription)` has already been received
+- **When** `2 hours` passes
+- **Then** the subscription `#theSubscription` has been billed `1` time(s)
+- **And** the `Subscription` `#theSubscription` has no `billing` reminder
+
+**Rule: Completing an actor deletes its reminders**
+
+*completing an actor deletes its reminders*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **When** `DecommissionDevice(DeviceId: #theDevice)` is received
+- **Then** the `Device` `#theDevice` has no reminders
+
+**Rule: A passivated actor's reminders keep firing**
+
+*a reminder fires for an actor that was dropped from memory*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** an operator drops the `Device` `#theDevice` from memory
+- **And** `1 minute` passes
+- **Then** the device `#theDevice` has run `1` health check(s)
+
+**Rule: A reminder that came due while nothing was running fires once when its actor's slot starts again, not once for every occurrence it missed**
+
+*occurrences missed while the slot was down fire once*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** the slot of the `Device` `#theDevice` has stopped on this node
+- **And** the application's clock reads `09:10`
+- **And** the slot of the `Device` `#theDevice` has started again
+- **When** the slots next look for due reminders
+- **Then** the device `#theDevice` has run `1` health check(s)
+- **And** the `Device` `#theDevice` has a `health-check` reminder that is next due in `1 minute`
+
+**Rule: A reminder whose message fails is tried again after ReminderRetryDelay, 30 seconds by default**
+
+*a failed reminder is not tried again before the retry delay*
+
+- **Given** the application's clock reads `09:00`
+- **And** `StartSubscription(SubscriptionId: #theSubscription)` has already been received
+- **And** `BillEvery(SubscriptionId: #theSubscription, Minutes: 30)` has already been received
+- **And** `CardDeclined(SubscriptionId: #theSubscription)` has already been received
+- **And** `30 minutes` has passed
+- **And** `CardReplaced(SubscriptionId: #theSubscription)` has already been received
+- **When** `29 seconds` passes
+- **Then** the subscription `#theSubscription` has been billed `0` time(s)
+
+*a failed reminder is tried again after the retry delay*
+
+- **Given** the application's clock reads `09:00`
+- **And** `StartSubscription(SubscriptionId: #theSubscription)` has already been received
+- **And** `BillEvery(SubscriptionId: #theSubscription, Minutes: 30)` has already been received
+- **And** `CardDeclined(SubscriptionId: #theSubscription)` has already been received
+- **And** `30 minutes` has passed
+- **And** `CardReplaced(SubscriptionId: #theSubscription)` has already been received
+- **When** `30 seconds` passes
+- **Then** the subscription `#theSubscription` has been billed `1` time(s)
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actor_reminders.cs' title='Specification source'>actor_reminders.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Operator controls over an actor's reminders -->
+**Rule: CancelReminderAsync() cancels one of an actor's reminders without touching its other reminders**
+
+*an operator cancels one reminder and the others stay*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **When** an operator cancels the `went-quiet` reminder of the `Device` `#theDevice`
+- **Then** the registry answers `Accepted`
+- **And** the `Device` `#theDevice` has no `went-quiet` reminder
+- **And** the `Device` `#theDevice` has a `health-check` reminder that is next due in `1 minute`
+
+**Rule: Cancelling a reminder declared with [ActorReminder] turns it off for that one actor**
+
+*cancelling a declared reminder turns it off for that one actor*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `RegisterDevice(DeviceId: #theOtherDevice)` has already been received
+- **And** an operator has cancelled the `health-check` reminder of the `Device` `#theDevice`
+- **When** `5 minutes` passes
+- **Then** the device `#theDevice` has run `0` health check(s)
+- **And** the device `#theOtherDevice` has run `5` health check(s)
+
+**Rule: RescheduleReminderAsync() moves a reminder so it is next due at the time given**
+
+*an operator moves a reminder to another time*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **When** an operator moves the `went-quiet` reminder of the `Device` `#theDevice` to `1 hour` from now
+- **Then** the registry answers `Accepted`
+- **And** the `Device` `#theDevice` has a `went-quiet` reminder that is next due in `1 hour`
+
+**Rule: A rescheduled recurring reminder keeps its interval, and the schedule carries on from that occurrence**
+
+*a rescheduled recurring reminder keeps its interval*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** an operator has moved the `health-check` reminder of the `Device` `#theDevice` to `10 minutes` from now
+- **When** `12 minutes` passes
+- **Then** the device `#theDevice` has run `3` health check(s)
+- **And** the `Device` `#theDevice` has a `health-check` reminder that is next due in `1 minute`
+
+**Rule: FireReminderNowAsync() makes a reminder due now, so it fires the next time its slot looks for due reminders**
+
+*a reminder fired now does not wait for its time*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **And** an operator has asked for the `went-quiet` reminder of the `Device` `#theDevice` to fire now
+- **When** the slots next look for due reminders
+- **Then** the device `#theDevice` is marked offline
+- **And** the `Device` `#theDevice` has no `went-quiet` reminder
+
+**Rule: Firing a recurring reminder now keeps its interval, and the schedule carries on from that occurrence**
+
+*a recurring reminder fired now keeps its schedule*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `20 seconds` has passed
+- **And** an operator has asked for the `health-check` reminder of the `Device` `#theDevice` to fire now
+- **When** the slots next look for due reminders
+- **Then** the device `#theDevice` has run `1` health check(s)
+- **And** the `Device` `#theDevice` has a `health-check` reminder that is next due in `1 minute`
+
+**Rule: A reminder control answers NotFound for an actor that isn't there**
+
+*a reminder control answers not found for a missing actor*
+
+- **When** an operator cancels the `health-check` reminder of the `Device` `#aDeviceNobodyRegistered`
+- **Then** the registry answers `NotFound`
+
+**Rule: A reminder control answers NotFound for a reminder that isn't there**
+
+*a reminder control answers not found for a missing reminder*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** an operator asks for the `nightly-sync` reminder of the `Device` `#theDevice` to fire now
+- **Then** the registry answers `NotFound`
+
+*a cancelled reminder is no longer there to move*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** an operator has cancelled the `health-check` reminder of the `Device` `#theDevice`
+- **When** an operator moves the `health-check` reminder of the `Device` `#theDevice` to `10 minutes` from now
+- **Then** the registry answers `NotFound`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/reminder_controls.cs' title='Specification source'>reminder_controls.cs</a></sup>
+<!-- endSpec -->
+
 ## Event-Sourced Actors
 
 Derive from `EventSourcedActor` instead to keep the actor's state as its own event stream in Marten, Polecat or Fisher.
@@ -628,6 +1112,92 @@ After a successful commit the store hands the copy back, brought forward past th
 The first message after the actor's slot starts on a node loads it from the store, and so does the next message after
 any failure, because a copy is only handed back after a commit. The version check on every append is still there,
 so an event appended to the actor's stream from outside the actor is never missed: the next message sees it.
+
+<!-- Jeremy to review -->
+The same rules as specifications:
+
+<!-- spec: Event-sourced actors -->
+**Rule: An event-sourced actor's state is its own event stream: the message that starts it starts the stream**
+
+*the message that starts the actor starts its stream*
+
+- **When** `ScheduleFlight(FlightId: #theFlight, Destination: "Oslo")` is received
+- **Then** `FlightScheduled(FlightId: #theFlight, Destination: "Oslo")` are emitted
+- **And** the `Flight` `#theFlight` has the identity actor://`flight`/`#theFlight`
+- **And** the `Flight` `#theFlight` is registered as `Active`
+
+**Rule: Each message for an event-sourced actor appends the events its handler returns, and the state is built from them**
+
+*a message appends the events its handler returns*
+
+- **Given** `ScheduleFlight(FlightId: #theFlight, Destination: "Oslo")` has already been received
+- **And** `BoardPassenger(FlightId: #theFlight, Name: "Ann")` has already been received
+- **When** `BoardPassenger(FlightId: #theFlight, Name: "Cy")` is received
+- **Then** `PassengerBoarded(Number: 2, Name: "Cy")` are emitted
+- **And** the flight `#theFlight` is bound for `Oslo` with `Ann, Cy` on board
+
+**Rule: An event-sourced actor stays in memory between messages**
+
+*the actor stays in memory between messages*
+
+- **Given** `ScheduleFlight(FlightId: #theFlight, Destination: "Oslo")` has already been received
+- **When** `BoardPassenger(FlightId: #theFlight, Name: "Ann")` is received
+- **Then** the `Flight` `#theFlight` is held in memory
+- **And** `PassengerBoarded(Number: 1, Name: "Ann")` are emitted
+
+**Rule: An event-sourced actor that is not in memory is loaded from its event stream by its next message**
+
+*an actor that is not in memory is loaded from its stream*
+
+- **Given** `Flight` `#theFlight` has already recorded `FlightScheduled(FlightId: #theFlight, Destination: "Oslo"), PassengerBoarded(Number: 1, Name: "Ann")`
+- **When** `BoardPassenger(FlightId: #theFlight, Name: "Cy")` is received
+- **Then** `PassengerBoarded(Number: 2, Name: "Cy")` are emitted
+- **And** the flight `#theFlight` is bound for `Oslo` with `Ann, Cy` on board
+- **And** the `Flight` `#theFlight` is held in memory
+- **And** the `Flight` `#theFlight` is registered as `Active`
+
+**Rule: An event appended to the actor's stream from outside the actor is never missed: the next message sees it**
+
+*an event appended from outside is seen by the next message*
+
+- **Given** `ScheduleFlight(FlightId: #theFlight, Destination: "Oslo")` has already been received
+- **And** `BoardPassenger(FlightId: #theFlight, Name: "Ann")` has already been received
+- **And** `PassengerBoarded(Number: 2, Name: "Bob")` was appended to the stream of flight `#theFlight` from outside the actor
+- **When** `BoardPassenger(FlightId: #theFlight, Name: "Cy")` is received
+- **Then** `PassengerBoarded(Number: 3, Name: "Cy")` are emitted
+- **And** the flight `#theFlight` is bound for `Oslo` with `Ann, Bob, Cy` on board
+
+**Rule: An event-sourced actor gets the reminders its type declares, like any other actor**
+
+*a declared reminder is set when the actor starts*
+
+- **Given** the application's clock reads `09:00`
+- **When** `ScheduleFlight(FlightId: #theFlight, Destination: "Oslo")` is received
+- **Then** the `Flight` `#theFlight` has a `status-check` reminder due in `1 day`
+
+**Rule: A reminder is delivered to an event-sourced actor's own mailbox, and its handler appends events like any other**
+
+*a reminder that comes due appends its events*
+
+- **Given** the application's clock reads `09:00`
+- **When** `ScheduleFlight(FlightId: #theFlight, Destination: "Oslo")` is received
+- **And** `25.Hours()` passes
+- **Then** `CheckFlightStatus` is handled
+- **And** the flight `#theFlight` has had its status checked `1` time(s)
+- **And** the `Flight` `#theFlight` has a `status-check` reminder due in `23 hours`
+
+**Rule: An event-sourced actor that completes leaves the registry, and its reminders go with it**
+
+*a completed actor leaves the registry*
+
+- **Given** `ScheduleFlight(FlightId: #theFlight, Destination: "Oslo")` has already been received
+- **When** `LandFlight(FlightId: #theFlight)` is received
+- **Then** `FlightLanded, SagaCompleted` are emitted
+- **And** the `Flight` `#theFlight` is not in the registry
+- **And** the `Flight` `#theFlight` has no reminders
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/event_sourced_actors.cs' title='Specification source'>event_sourced_actors.cs</a></sup>
+<!-- endSpec -->
 
 ## Long-Running Work
 
@@ -900,6 +1470,37 @@ Before 7.1 a handler that returned quietly on an interruption completed its mess
 ([#6454](https://github.com/JasperFx/wolverine/issues/6454)). A handler that threw on the interruption went through the
 error handling like any other failure instead, which counted an attempt and could dead-letter the message.
 
+<!-- Jeremy to review -->
+The same rules as specifications:
+
+<!-- spec: Long-running work: interrupted steps resume on the next owner -->
+**Rule: A step still running when its node gives the actor's slot up is reported as Interrupted, and nothing its message did is committed**
+
+*a step cut short by its slot being given up is interrupted and commits nothing*
+
+- **Given** `StartReindex(ReindexId: #theReindex)` has already been received
+- **And** the reindex `#theReindex` is running a step over `5` pages, and has reported page `2`
+- **When** this node gives up the slot of the `Reindex` `#theReindex`
+- **Then** the application's progress observer is told the step of the `Reindex` `#theReindex` ended as `Interrupted`
+- **And** the stored state of the reindex `#theReindex` has `0` pages indexed, finished: `false`
+
+**Rule: The slot's next owner runs an interrupted step again from the step's own checkpoints, and the interrupted run doesn't count as an attempt**
+
+*an interrupted step runs again on the slots next owner*
+
+- **Given** `StartReindex(ReindexId: #theReindex)` has already been received
+- **And** the reindex `#theReindex` is running a step over `5` pages, and has reported page `2`
+- **And** this node has given up the slot of the `Reindex` `#theReindex`
+- **When** the slot of the `Reindex` `#theReindex` gets its next owner
+- **Then** the step of the reindex `#theReindex` has run `2` times, the last time from its own checkpoint at page `2`
+- **And** every run of the step of the reindex `#theReindex` was attempt `1` of its message
+- **And** the application's progress observer is told the step of the `Reindex` `#theReindex` ended as `Completed`
+- **And** the stored state of the reindex `#theReindex` has `5` pages indexed, finished: `true`
+- **And** the stored state of the reindex `#theReindex` was saved by `1` of the runs of its step
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/interrupted_steps.cs' title='Specification source'>interrupted_steps.cs</a></sup>
+<!-- endSpec -->
+
 ## Actors in EF Core <Badge type="tip" text="7.0" />
 
 <!-- Jeremy to review -->
@@ -1050,6 +1651,57 @@ slot purges its own expired rows. An actor type that keeps its completed saga st
 `opts.Policies.RetainCompletedSagas()` (see [Keeping Completed Sagas](/guide/durability/sagas#keeping-completed-sagas))
 keeps its registry rows for as long, unless `KeepCompletedFor` says otherwise. A declared actor's `Completed` row is never
 purged, whatever `KeepCompletedFor` says.
+
+<!-- Jeremy to review -->
+The same rules as specifications:
+
+<!-- spec: Keeping completed actors -->
+**Rule: A completed actor's registry row is deleted**
+
+*a completed actor leaves the registry*
+
+- **Given** `ShipParcel(ParcelId: #theParcel, Destination: "Austin")` has already been received
+- **When** `DeliverParcel(ParcelId: #theParcel)` is received
+- **Then** the `Parcel` `#theParcel` is not in the registry
+
+**Rule: KeepCompletedFor keeps the registry rows of completed actors of a type, as Completed, while their state is deleted**
+
+*a completed actor of a kept type stays in the registry as completed*
+
+- **Given** `RegisterTruck(Plate: "KEPT-100")` has already been received
+- **When** `RetireTruck(Plate: "KEPT-100")` is received
+- **Then** the truck `KEPT-100` is registered as `Completed`
+- **And** no state is stored for the truck `KEPT-100`
+
+**Rule: A completed actor's row is kept for as long as KeepCompletedFor says**
+
+*a completed row is kept until its time is up*
+
+- **Given** `RegisterTruck(Plate: "KEPT-200")` has already been received
+- **And** `RetireTruck(Plate: "KEPT-200")` has already been received
+- **When** `29` days pass, and each slot purges its expired rows
+- **Then** the truck `KEPT-200` is registered as `Completed`
+
+**Rule: Each slot purges its own expired rows of completed actors**
+
+*a completed row is purged when its time is up*
+
+- **Given** `RegisterTruck(Plate: "KEPT-300")` has already been received
+- **And** `RetireTruck(Plate: "KEPT-300")` has already been received
+- **When** `31` days pass, and each slot purges its expired rows
+- **Then** the truck `KEPT-300` is not in the registry
+
+**Rule: A control answers AlreadyCompleted for an actor that has already completed**
+
+*stopping a completed actor answers already completed*
+
+- **Given** `RegisterTruck(Plate: "KEPT-400")` has already been received
+- **And** `RetireTruck(Plate: "KEPT-400")` has already been received
+- **When** an operator stops the truck `KEPT-400`
+- **Then** the registry answers `AlreadyCompleted`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/keeping_completed_actors.cs' title='Specification source'>keeping_completed_actors.cs</a></sup>
+<!-- endSpec -->
 
 ## Actor Settings <Badge type="tip" text="7.0" />
 
