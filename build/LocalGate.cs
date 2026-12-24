@@ -450,19 +450,26 @@ partial class Build
         new("src/Extensions/Wolverine.MessagePack.Tests/Wolverine.MessagePack.Tests.csproj", "CIExtensions"),
         new("src/Extensions/Wolverine.Protobuf.Tests/Wolverine.Protobuf.Tests.csproj", "CIExtensions"),
 
-        // ─── fsharp.yml: `dotnet test` in that workflow, supervised here. No services in CI. ───
+        // ─── fsharp.yml: `dotnet test` in that workflow, supervised here. ───
         // Each shells `dotnet build` on its sibling fixture (or app), which no ProjectReference names, so it watches
-        // every project beside it with the same prefix: the paths fsharp.yml filters on.
+        // every project beside it with the same prefix: the paths fsharp.yml filters on. fsharp.yml starts postgresql,
+        // redis-server, localstack and azurite (GH-6887, GH-6895), and these get the same: the F# storage handlers run
+        // against Redis, LocalStack and Azurite on a bucket, container and keys of their own (fsharp-invoices,
+        // fsharp-reports, random ids), so the suite shares those services rather than holding their tracks; the
+        // Marten and EF Core samples run on PostgreSQL through Servers.PostgresConnectionString.
         new("src/Testing/Wolverine.Core.FSharpTests/Wolverine.Core.FSharpTests.csproj", "fsharp.yml")
-            { Watches = ["src/Testing/Wolverine.Core.FSharp"] },
+        {
+            Watches = ["src/Testing/Wolverine.Core.FSharp"],
+            Services = ["redis-server", "localstack", "azurite"], SharesServices = ["redis-server", "localstack", "azurite"]
+        },
         new("src/Testing/Wolverine.Http.FSharpTests/Wolverine.Http.FSharpTests.csproj", "fsharp.yml")
             { Watches = ["src/Testing/Wolverine.Http.FSharp"] },
         new("src/Testing/Wolverine.EfCore.FSharpTests/Wolverine.EfCore.FSharpTests.csproj", "fsharp.yml")
-            { Watches = ["src/Testing/Wolverine.EfCore.FSharp"] },
+            { Watches = ["src/Testing/Wolverine.EfCore.FSharp"], Postgres = ServerUse.OwnDatabase },
         new("src/Testing/Wolverine.Marten.FSharpTests/Wolverine.Marten.FSharpTests.csproj", "fsharp.yml")
-            { Watches = ["src/Testing/Wolverine.Marten.FSharp"] },
+            { Watches = ["src/Testing/Wolverine.Marten.FSharp"], Postgres = ServerUse.OwnDatabase },
         new("src/Testing/Wolverine.MartenAggregate.FSharpTests/Wolverine.MartenAggregate.FSharpTests.csproj", "fsharp.yml")
-            { Watches = ["src/Testing/Wolverine.MartenAggregate.FSharp"] },
+            { Watches = ["src/Testing/Wolverine.MartenAggregate.FSharp"], Postgres = ServerUse.OwnDatabase },
         new("src/Testing/Wolverine.Cosmos.FSharpTests/Wolverine.Cosmos.FSharpTests.csproj", "fsharp.yml")
             { Watches = ["src/Testing/Wolverine.Cosmos.FSharp"] },
         new("src/Testing/Wolverine.RavenDb.FSharpTests/Wolverine.RavenDb.FSharpTests.csproj", "fsharp.yml")

@@ -22,8 +22,24 @@ public class dropped_node_records_are_logged_once_6906
 
     private async Task<IHost> startAsync(bool durabilityAgentEnabled)
     {
-        return await Host.CreateDefaultBuilder()
+        // With the durability agent off, startup applies no schema, but Solo mode still clears the node tables. Run
+        // first on a fresh database (or alone), the host then failed to start with 42P01 on
+        // dropped_nodes_6906.wolverine_nodes; it only passed when the other test had created the schema. Build the
+        // schema first with the agent on, so the test no longer depends on the order its tests run in.
+        if (!durabilityAgentEnabled)
+        {
+            using var schemaHost = await buildHost(true).StartAsync(TestContext.Current.CancellationToken);
+            await schemaHost.StopAsync(TestContext.Current.CancellationToken);
+        }
+
+        return await buildHost(durabilityAgentEnabled)
             .ConfigureLogging(x => x.AddProvider(theLogs))
+            .StartAsync(TestContext.Current.CancellationToken);
+    }
+
+    private static IHostBuilder buildHost(bool durabilityAgentEnabled)
+    {
+        return Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
                 opts.ServiceName = "DroppedNodeRecords6906";
@@ -31,7 +47,7 @@ public class dropped_node_records_are_logged_once_6906
                 opts.PersistMessagesWithPostgresql(Servers.PostgresConnectionString, "dropped_nodes_6906");
                 opts.Durability.Mode = DurabilityMode.Solo;
                 opts.Durability.DurabilityAgentEnabled = durabilityAgentEnabled;
-            }).StartAsync(TestContext.Current.CancellationToken);
+            });
     }
 
     private static NodeRecord record(IHost host) => new()

@@ -696,7 +696,11 @@
       "watches": [
         "src/Testing/Wolverine.Core.FSharp"
       ],
-      "services": [],
+      "services": [
+        "redis-server",
+        "localstack",
+        "azurite"
+      ],
       "tracks": []
     },
     {
@@ -718,7 +722,10 @@
       "watches": [
         "src/Testing/Wolverine.EfCore.FSharp"
       ],
-      "services": [],
+      "postgres": "OwnDatabase",
+      "services": [
+        "postgresql"
+      ],
       "tracks": []
     },
     {
@@ -729,7 +736,10 @@
       "watches": [
         "src/Testing/Wolverine.Marten.FSharp"
       ],
-      "services": [],
+      "postgres": "OwnDatabase",
+      "services": [
+        "postgresql"
+      ],
       "tracks": []
     },
     {
@@ -740,7 +750,10 @@
       "watches": [
         "src/Testing/Wolverine.MartenAggregate.FSharp"
       ],
-      "services": [],
+      "postgres": "OwnDatabase",
+      "services": [
+        "postgresql"
+      ],
       "tracks": []
     },
     {
