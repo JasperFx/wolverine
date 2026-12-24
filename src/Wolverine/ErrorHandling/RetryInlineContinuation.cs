@@ -46,7 +46,7 @@ internal class RetryInlineContinuation : IContinuation, IContinuationSource, IIn
         if (_delay != null)
         {
             var effective = _jitter?.Apply(_delay.Value, lifecycle.Envelope?.Attempts ?? 1) ?? _delay.Value;
-            if (!await waitOutCooldownAsync(effective, lifecycle, runtime).ConfigureAwait(false))
+            if (!await WaitOutCooldownAsync(effective, lifecycle, runtime).ConfigureAwait(false))
             {
                 runtime.Logger?.LogInformation(
                     "Abandoned the retry cooldown for envelope {EnvelopeId} ({MessageType}) because its listener is stopping. The message is left unsettled, for the broker to redeliver or for inbox recovery",
@@ -71,7 +71,7 @@ internal class RetryInlineContinuation : IContinuation, IContinuationSource, IIn
     /// unacknowledged and is redelivered, and a durable inbox row stays owned until shutdown releases it
     /// for recovery -- the same as any other message still in flight when a listener stops.
     /// </summary>
-    private static async Task<bool> waitOutCooldownAsync(TimeSpan delay, IEnvelopeLifecycle lifecycle,
+    internal static async Task<bool> WaitOutCooldownAsync(TimeSpan delay, IEnvelopeLifecycle lifecycle,
         IWolverineRuntime runtime)
     {
         var runtimeStopping = runtime is WolverineRuntime r ? r.Stopping : CancellationToken.None;
