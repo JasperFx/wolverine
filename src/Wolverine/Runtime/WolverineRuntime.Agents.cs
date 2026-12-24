@@ -632,12 +632,18 @@ public partial class WolverineRuntime : IAgentRuntime
     // straight on to its next tick.
     private async Task executeHealthChecks()
     {
-        await Task.Delay(Options.Durability.FirstHealthCheckExecution, Cancellation);
+        // GH-6925: both waits end early when a node that is leaving asks for it. In a rolling deploy that is often just
+        // after this one has started
+        var requested = await _healthCheckRequested.WaitAsync(Options.Durability.FirstHealthCheckExecution, Cancellation);
 
         while (!Cancellation.IsCancellationRequested)
         {
-            // GH-6925: or earlier, when a node that is leaving asks for it
-            await _healthCheckRequested.WaitAsync(Options.Durability.HealthCheckPollingTime, Cancellation);
+            if (!requested)
+            {
+                await _healthCheckRequested.WaitAsync(Options.Durability.HealthCheckPollingTime, Cancellation);
+            }
+
+            requested = false;
 
             if (NodeController != null)
             {

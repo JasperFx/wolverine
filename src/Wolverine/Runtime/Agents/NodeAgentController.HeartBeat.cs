@@ -272,9 +272,11 @@ public partial class NodeAgentController
         // peer's newer write. The sweep only ever compares against durable truth it has actually seen.
         try
         {
-            if (selfRowIsPersisted && !_leaving)
+            if (selfRowIsPersisted)
             {
-                await ReconcileLocalAgentsAsync(nodes, restrictions, snapshotSequence);
+                await (_leaving
+                    ? settleAgentsOwnedByOthersAsync(nodes, snapshotSequence)
+                    : ReconcileLocalAgentsAsync(nodes, restrictions, snapshotSequence));
             }
         }
         catch (Exception e)
