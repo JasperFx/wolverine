@@ -813,8 +813,9 @@ public class WatchedDeviceActor : Actor
 A slot still looks for due reminders every `ReminderPollingTime` of real time, so when a test moves a `FakeTimeProvider`
 forward, a reminder that has come due fires at the slot's next poll. A tracked session can also walk an actor through
 its reminders with `PlayScheduledMessagesAsync(advanceBy:)`, see
-[letting time pass](/guide/testing#letting-time-pass). Actor housekeeping stays on the real clock: idle passivation,
-purging completed actors, and the registry's own timestamps.
+[letting time pass](/guide/testing#letting-time-pass). Actor housekeeping follows the application's clock too: idle
+passivation and purging completed actors judge time on it, and it stamps the registry's timestamps. Only the polls
+themselves run on real time. <!-- Jeremy to review -->
 
 A node reads its slots' actors and reminders into memory as it starts. When a test clears the storage after that
 with `IHost.ResetResourceState()`, Wolverine also drops what the node holds in memory, so an actor or a reminder
@@ -1807,10 +1808,82 @@ because one series per actor would be unbounded; the id is on spans only.
 
 ## What Actors Don't Do (Yet)
 
-* Request/reply between actors with `InvokeAsync()` can deadlock when the two actors share a slot or the calls form a
-  cycle. Send messages between actors instead
+* Request/reply between actors with `InvokeAsync()` doesn't go through a mailbox. It runs against its own copy
+  of the actor loaded from storage, so it can't deadlock. When the calls form a cycle, though, the first
+  actor's message fails its version check and ends up dead-lettered. Send messages between actors instead <!-- Jeremy to review -->
 * There are no read-only handlers that run beside an actor's mailbox
 * A message type handled by an actor can't also be handled by anything else
 * There are no streams and no supervision trees. Publish messages (or use a Marten <!-- Jeremy to review -->
   subscription, or SignalR) where you'd use a stream, and Wolverine's error handling policies per message where you'd
   use a supervisor. See [What's Not Here](/introduction/from-orleans-and-akka#what-s-not-here) for more
+
+<!-- Jeremy to review -->
+What `InvokeAsync()` does with an actor's message, as specifications:
+
+<!-- spec: Invoking a message for an actor -->
+**Rule: InvokeAsync() runs an actor's message against a copy of the actor it loads from storage, not the copy the actor's slot holds in memory**
+
+*an invoked message runs against its own copy from storage*
+
+- **Given** `InstallGauge(GaugeId: #theGauge)` has already been received
+- **And** `RecordPressure(GaugeId: #theGauge, Value: 20.5)` has already been received
+- **When** `NoteLastSeen(GaugeId: #theGauge)` is invoked
+- **Then** the invoke succeeds
+- **And** the gauge `#theGauge` wrote down `nothing` as the pressure it last saw
+
+**Rule: What an invoked message changes is saved with the actor's state**
+
+*what an invoked message changes is saved*
+
+- **Given** `InstallGauge(GaugeId: #theGauge)` has already been received
+- **And** `RecordPressure(GaugeId: #theGauge, Value: 20.5)` has already been received
+- **When** `RecordPressure(GaugeId: #theGauge, Value: 21)` is invoked
+- **Then** the invoke succeeds
+- **And** the gauge `#theGauge` has stored the pressures `20.5, 21.0`
+
+**Rule: An invoked message never waits in a mailbox: it runs at once, even while the actor is handling a message from its mailbox**
+
+*an invoke does not wait behind the actors mailbox*
+
+- **Given** `InstallGauge(GaugeId: #theGauge)` has already been received
+- **And** the gauge `#theGauge` is in the middle of a RecordPressureSlowly of `20.5` from its mailbox
+- **When** `RecordPressure(GaugeId: #theGauge, Value: 21)` is invoked
+- **Then** the invoke succeeds
+- **And** the gauge `#theGauge` has stored the pressures `21.0`
+- **And** the gauge `#theGauge` is still in the middle of its RecordPressureSlowly
+
+**Rule: An actor's handler can invoke a message for another actor in its own slot, and does not wait for that actor's mailbox**
+
+*an actor invokes another actor in its own slot*
+
+- **Given** `InstallGauge(GaugeId: #theGauge)` has already been received
+- **And** `InstallGauge(GaugeId: #theOtherGauge)` has already been received
+- **And** the gauges `#theGauge` and `#theOtherGauge` live in the same slot
+- **When** `RelayPressure(GaugeId: #theGauge, To: #theOtherGauge, Value: 21)` is received
+- **Then** the gauge `#theOtherGauge` has stored the pressures `21.0`
+- **And** the gauge `#theGauge` has relayed `1` pressure(s)
+
+**Rule: Two actors that invoke each other do not deadlock: the first actor's message fails the version check, is tried once more, and is dead-lettered**
+
+*two actors that invoke each other do not deadlock*
+
+- **Given** `InstallGauge(GaugeId: #theGauge)` has already been received
+- **And** `InstallGauge(GaugeId: #theOtherGauge)` has already been received
+- **When** `Ping(GaugeId: #theGauge, Other: #theOtherGauge)` is received
+- **Then** `Ping` is attempted `2` times
+- **And** `Ping` is dead-lettered for `SagaConcurrencyException`
+- **And** the gauge `#theGauge` has stored `0` ping(s), `0` pong(s) and `2` echo(es)
+- **And** the gauge `#theOtherGauge` has stored `0` ping(s), `2` pong(s) and `0` echo(es)
+
+**Rule: Two overlapping invokes for one actor both succeed: the one that loses the version check runs again against a fresh load**
+
+*two overlapping invokes both succeed*
+
+- **Given** `InstallGauge(GaugeId: #theGauge)` has already been received
+- **When** RecordPressureSlowly messages of `21` and `21.5` are invoked for the gauge `#theGauge` at the same time, and both have loaded the gauge before either records its pressure
+- **Then** both invokes succeed
+- **And** the RecordPressureSlowly handler of the gauge `#theGauge` ran `3` times
+- **And** the gauge `#theGauge` has stored the pressures `21.0, 21.5`, in either order
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/invoking_an_actors_message.cs' title='Specification source'>invoking_an_actors_message.cs</a></sup>
+<!-- endSpec -->

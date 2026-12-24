@@ -3,9 +3,32 @@ using Bobcat.Xunit;
 
 namespace ActorTests.Specs.Planned;
 
-// GH-6950. Planned, not built. Documentation corrections and additions: no product change. These specifications
-// describe SHIPPED behaviour, as the issue states it, so each corrected sentence in the docs can be reviewed against
-// one. They can be made real without product changes.
+// GH-6950. Documentation corrections and additions: no product change. The issue's statements describe SHIPPED
+// behaviour, so each corrected sentence in the docs can be reviewed against a specification.
+//
+// Made real, in the folder above. Where running one showed the issue's statement to be wrong, the real specification
+// says what the code does:
+//   - Idle passivation and the completed purge on the application's clock: already "Idle passivation" and "Keeping
+//     completed actors", whose time is the application's clock.
+//   - Last activity: "The actor registry". It is stamped from the application's clock when the actor is recorded,
+//     and CHANGED: a message an Active actor handles afterwards does not move it.
+//   - An invoke leaves the owner's copy a version behind: already "Actor mailboxes" (a change from outside the
+//     mailbox is caught by the version check).
+//   - Invokes: "Invoking a message for an actor" and "An invoked message for an actor, and timeouts". CHANGED: two
+//     overlapping invokes do not end with one failing. Both succeed; the loser runs again against a fresh load.
+//     Two actors that invoke each other: the first actor's message is tried twice and dead-lettered, and each
+//     attempt's pong and echo are saved.
+//   - Members that are not saved: "Members that are not saved with an actor's state".
+//   - What a slot loads when it starts: "A slot changes owner" and "Idle passivation". CHANGED: a type's idle timeout
+//     does not decide it. A starting slot loads every Active actor, and leaves a Passivated one for its next message.
+//
+// Still Pending below, and why:
+//   - Anything that needs two real nodes: an invoke from a node that does not own the slot, and how long a killed
+//     or a stopped node's slots have no owner.
+//   - The hung-owner fence, back pressure from one hot actor, and the storage refusals (RavenDB, CosmosDB, event
+//     sourcing through EF Core): not attempted yet.
+//   - The last spec (a message store with no actor tables) is from a comment on GH-6953 that says it was read from
+//     the code and not verified by running it. Confirm it before making it real.
 //
 // "Invoked" below means a message for an actor that the caller runs and waits on (InvokeAsync), as opposed to one
 // that is sent to the actor.
@@ -17,43 +40,9 @@ namespace ActorTests.Specs.Planned;
 //     changed node by node: the issue asks for it to be written down without saying what it is (GH-6946 adds the guard).
 //   - "A handler in a mailbox is not cancelled when its slot is released": the issue says this is from reading the
 //     code and must be confirmed first.
-//   - The last spec in this file (a message store with no actor tables) is from a comment on GH-6953 that says it
-//     was read from the code and not verified by running it. Confirm it before making it real.
 [BobcatFeature("Planned: the actor documentation matches what actors already do (GH-6950)")]
 public class actor_docs_corrections_6950
 {
-    [BobcatSpec(Pending = true, Rule = "Idle passivation and the purge of completed actors judge time on the application's clock")]
-    public void an_actor_idle_by_the_applications_clock_is_passivated()
-    {
-        // Given device actors are passivated after 10 minutes idle
-        // And device A handled its last reading at 12:00 by the application's clock
-
-        // When the application's clock is moved forward to 12:11, and the slot next looks for idle actors
-
-        // Then device A is not held in memory, and is registered as Passivated
-    }
-
-    [BobcatSpec(Pending = true, Rule = "Idle passivation and the purge of completed actors judge time on the application's clock")]
-    public void a_completed_actors_registry_row_is_purged_by_the_applications_clock()
-    {
-        // Given completed file imports are kept in the registry for 1 hour
-        // And import 7 completed at 12:00 by the application's clock
-
-        // When the application's clock is moved forward to 13:01, and the slot next purges completed actors
-
-        // Then import 7 is no longer in the registry
-    }
-
-    [BobcatSpec(Pending = true, Rule = "An actor's last activity is stamped from the application's clock")]
-    public void last_activity_is_the_applications_time()
-    {
-        // Given the application's clock reads 12:00 on 1 January 2030
-
-        // When device A handles a reading of 20.5
-
-        // Then the registry shows device A's last activity as 12:00 on 1 January 2030
-    }
-
     [BobcatSpec(Pending = true, Rule = "An invoked message for an actor runs on the calling node, against its own copy from storage")]
     public void an_invoked_message_runs_on_the_node_that_invoked_it()
     {
@@ -65,67 +54,6 @@ public class actor_docs_corrections_6950
         // Then the reading is handled on the second node, against a copy of device A it loaded from storage
         // And nothing was put in device A's mailbox
         // And device A's saved readings are 20.5 and 21.0
-    }
-
-    [BobcatSpec(Pending = true, Rule = "An invoke leaves the owner's copy one version behind, so the actor's next mailbox message fails the version check once and is retried")]
-    public void the_next_sent_message_is_retried_once_after_an_invoke()
-    {
-        // Given device A has handled a reading of 20.5 and is held in memory on the node that owns its slot
-        // And a reading of 21.0 has been invoked for device A
-
-        // When a reading of 21.5 is sent to device A
-
-        // Then its first attempt fails the version check, and the stale copy in memory is thrown away
-        // And it is retried once against a fresh load, and succeeds
-        // And device A's saved readings are 20.5, 21.0 and 21.5
-    }
-
-    [BobcatSpec(Pending = true, Rule = "Two overlapping invokes for one actor run side by side, and one of them fails with a concurrency error")]
-    public void one_of_two_overlapping_invokes_fails()
-    {
-        // Given device A has handled a reading of 20.5
-
-        // When readings of 21.0 and 21.5 are invoked for device A at the same time, and both load it before either saves
-
-        // Then one invoke succeeds
-        // And the other fails with a concurrency error, back to its caller
-        // And device A's saved readings are 20.5 and whichever reading succeeded
-    }
-
-    [BobcatSpec(Pending = true, Rule = "An invoke never waits on a mailbox, so invokes between actors cannot deadlock")]
-    public void an_actor_invoking_another_actor_in_its_own_slot_does_not_wait()
-    {
-        // Given devices A and B are in the same slot
-        // And device A's handler for a relay command invokes a reading of 21.0 for device B
-
-        // When a relay command is sent to device A
-
-        // Then device B's reading is handled inside device A's handler, without waiting behind any mailbox
-        // And device A's relay command completes
-    }
-
-    [BobcatSpec(Pending = true, Rule = "An invoke never waits on a mailbox, so invokes between actors cannot deadlock")]
-    public void two_actors_that_invoke_each_other_do_not_deadlock()
-    {
-        // Given device A's handler for a ping invokes a pong for device B
-        // And device B's handler for a pong invokes an echo for device A
-
-        // When a ping is sent to device A
-
-        // Then the pong and the echo both run inside device A's ping, the echo against its own copy of device A from storage
-        // And device A's ping ends in a failed version check, because the echo saved device A underneath it
-        // And nothing waits forever
-    }
-
-    [BobcatSpec(Pending = true, Rule = "No execution timeout applies to an invoked message for an actor, and the timeout the caller gives is ignored")]
-    public void an_invoke_that_outlasts_its_timeout_still_finishes()
-    {
-        // Given device A's handler for a slow reading takes 3 seconds
-
-        // When a slow reading is invoked for device A with a timeout of 1 second
-
-        // Then the invoke returns after about 3 seconds, without a timeout error
-        // And device A's state from the slow reading is saved
     }
 
     [BobcatSpec(Pending = true, Rule = "A killed node's slots start elsewhere once the node is noticed missing, about a minute later with the default settings")]
@@ -175,29 +103,6 @@ public class actor_docs_corrections_6950
         // And it keeps 4 database connections open to hold them
     }
 
-    [BobcatSpec(Pending = true, Rule = "A slot loads every registered actor into memory when it starts, unless the actor's type has an idle timeout")]
-    public void registered_actors_of_a_type_with_no_idle_timeout_are_loaded_at_slot_start()
-    {
-        // Given device actors have no idle timeout
-        // And devices A, B and C are registered in one slot
-
-        // When a node starts that slot and its background load has finished
-
-        // Then devices A, B and C are all held in memory, though none has received a message
-    }
-
-    [BobcatSpec(Pending = true, Rule = "A slot loads every registered actor into memory when it starts, unless the actor's type has an idle timeout")]
-    public void registered_actors_of_a_type_with_an_idle_timeout_wait_for_their_next_message()
-    {
-        // Given device actors are passivated after 10 minutes idle
-        // And devices A, B and C are registered in one slot
-
-        // When a node starts that slot and its background load has finished
-
-        // Then none of devices A, B and C is held in memory
-        // And device A is loaded by the next reading it receives
-    }
-
     [BobcatSpec(Pending = true, Rule = "An actor that receives faster than it handles fills its slot's buffers, and back pressure then holds up the whole slot")]
     public void one_hot_actor_applies_back_pressure_to_its_slot()
     {
@@ -208,40 +113,6 @@ public class actor_docs_corrections_6950
 
         // Then the slot stops taking in new messages until device A has worked some off
         // And a reading for device B waits with them, though device B itself is idle
-    }
-
-    [BobcatSpec(Pending = true, Rule = "A member that is not saved with an actor's state is lost whenever the actor leaves memory")]
-    public void an_unsaved_member_is_lost_after_a_failed_message()
-    {
-        // Given the device actor keeps its last reading in a member that is not saved with its state
-        // And device A has handled a reading of 20.5
-
-        // When a message for device A fails, and device A's copy in memory is thrown away
-
-        // Then device A is loaded from storage by its next message
-        // And device A has no last reading
-    }
-
-    [BobcatSpec(Pending = true, Rule = "A member that is not saved with an actor's state is lost whenever the actor leaves memory")]
-    public void an_unsaved_member_is_lost_on_passivation()
-    {
-        // Given the device actor keeps its last reading in a member that is not saved with its state
-        // And device A has handled a reading of 20.5
-
-        // When device A is passivated, and then receives its next message
-
-        // Then device A has no last reading
-    }
-
-    [BobcatSpec(Pending = true, Rule = "A member that is not saved with an actor's state is lost whenever the actor leaves memory")]
-    public void an_unsaved_member_is_lost_on_handover()
-    {
-        // Given the device actor keeps its last reading in a member that is not saved with its state
-        // And device A has handled a reading of 20.5 on the node that owns its slot
-
-        // When device A's slot moves to another node, and device A receives its next message there
-
-        // Then device A has no last reading
     }
 
     [BobcatSpec(Pending = true, Rule = "An actor type kept in storage that cannot hold actors is refused when the application starts")]

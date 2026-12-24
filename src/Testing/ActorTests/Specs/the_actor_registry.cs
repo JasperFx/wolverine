@@ -96,6 +96,29 @@ public class the_actor_registry(LifecycleSpecHost app) : ActorSpec(app), IClassF
         await ThenQueryMostRecentlyActiveFirst("truck", "TX-100", "TX-300", "TX-200");
     }
 
+    [BobcatSpec(Rule = "The registry stamps an actor's last activity from the application's clock when it records the actor")]
+    public async Task last_activity_is_the_applications_time()
+    {
+        GivenTheClockReads("12:00");
+
+        await WhenReceived(new ShipParcel(theParcel, "Austin"));
+
+        await ThenLastActivityAt(typeof(Parcel), theParcel, "12:00");
+    }
+
+    // The registry's row is written when the actor is registered and when its status changes, not on every message
+    [BobcatSpec(Rule = "A message an Active actor handles does not move its last activity in the registry")]
+    public async Task a_later_message_does_not_move_the_last_activity()
+    {
+        GivenTheClockReads("12:00");
+        await GivenReceived(new ShipParcel(theParcel, "Austin"));
+        GivenMinutesLater(5);
+
+        await WhenReceived(new ScanParcel(theParcel, "Memphis"));
+
+        await ThenLastActivityAt(typeof(Parcel), theParcel, "12:00");
+    }
+
     [BobcatSpec(Rule = "Each page comes back with the TotalCount of every actor that matches")]
     public async Task a_query_reads_a_page_at_a_time()
     {

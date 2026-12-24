@@ -307,6 +307,14 @@ public abstract partial class ActorSpec
         SpecAssert.Fact(snapshot == null, "the truck has no row in the registry");
     }
 
+    [Then("the registry shows the last activity of the {actorType} {id} at {time}")]
+    public async Task ThenLastActivityAt(Type actorType, Guid id, string time)
+    {
+        var snapshot = await theRegistry.FindAsync(UriOf(actorType, id));
+        SpecAssert.Fact(snapshot != null, "the actor has a row in the registry");
+        if (snapshot != null) SpecAssert.Check("last activity", snapshot.Record.LastActivity, Elapsed.At(time));
+    }
+
     private async Task checkPageAsync(ActorQuery query, string[] ids)
     {
         var page = await theRegistry.QueryAsync(query);
