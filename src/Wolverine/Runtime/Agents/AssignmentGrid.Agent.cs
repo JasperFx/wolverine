@@ -169,7 +169,12 @@ public partial class AssignmentGrid
                     // still only queued, the dispatcher re-targets it instead (GH-4901).
                     // Same for a move being re-decided to a third node: the stop belongs at the source it is
                     // leaving, not at the destination it never reached.
-                    var stopAt = PendingMove && PendingSource != null ? PendingSource : PendingNode;
+                    // Unless it goes back to that source. The copy to rule out is then the one that may still come up at
+                    // the destination, and stopping the agent on the node that is about to start it would only clear
+                    // that node's count of failed starts (GH-3970), so it would never be released from there.
+                    var stopAt = PendingMove && PendingSource != null && PendingSource != AssignedNode
+                        ? PendingSource
+                        : PendingNode;
                     command = new ReassignAgent(Uri, stopAt.ToDestination(), AssignedNode.ToDestination());
                     return true;
                 }
