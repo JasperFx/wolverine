@@ -546,7 +546,9 @@ partial class Build
                 Frameworks = FrameworkSelection.Parse(Framework),
                 Configuration = Configuration,
                 SkipBuild = true, // built below, overlapped with the containers' start
-                DurationsPath = GateOnly is { Length: > 0 } || Affected ? null : RootDirectory / ".bobcat" / "gate-durations.json",
+                // Shared by every worktree and read under --affected and --gate-only too, so units start longest first;
+                // units with no recorded run are seeded from build/gate-durations.seed.json below (build/LocalGateDurations.cs)
+                DurationsPath = gateDurationsPath(),
                 Log = message => Log.Information("{Message}", message)
             };
             gate.WorkerBudget = GateWorkers ?? defaultGateWorkers;
@@ -612,6 +614,7 @@ partial class Build
             }
 
             var units = gate.Units();
+            seedGateDurations(gate.DurationsPath, units);
             var services = suites.SelectMany(s => s.ComposeServices()).Distinct().OrderBy(x => x).ToArray();
 
             Log.Information("=== LocalGate: {Units} unit(s) from {Suites} suite(s), {Services} ===",
@@ -736,6 +739,21 @@ partial class Build
             foreach (var suite in suites) Console.WriteLine($"  {suite.Name,-50} {suite.CITargets}");
             Console.WriteLine($"and {extras.Length} of {GateExtras.Length} extra(s):");
             foreach (var extra in extras) Console.WriteLine($"  {extra.Target,-50} {extra.Workflow}");
+
+            if (suites.Length == 0) return;
+
+            // The order the gate offers its units to the worker budget, from the durations it would read (seed included)
+            var planned = new GateDeclaration { Frameworks = FrameworkSelection.Parse(Framework), Configuration = Configuration };
+            foreach (var suite in suites)
+                planned.Project(RootDirectory / suite.Path, suite.Workers).Targeting(suite.Frameworks ?? gateFrameworksOf(suite));
+
+            var budget = GateWorkers ?? defaultGateWorkers;
+            Console.WriteLine($"in this order, on {budget} worker(s) (predicted wall clock x workers, from {gateDurationsPath()}):");
+            foreach (var (unit, predicted) in predictedGateOrder(planned.Units(), budget))
+            {
+                var prediction = predicted is { } p ? humanize(p) : "unknown, so first";
+                Console.WriteLine($"  {unit.Name,-50} {prediction,-18} x{unit.Workers}");
+            }
         });
 
     Target VerifyLocalGateCoverage => _ => _

@@ -51,7 +51,11 @@ stoat gate run {plan}/{node}                        # from the worktree; the nod
 - **Framework.** `.nuke/parameters.json` pins `net10.0`, as in CI; a suite that does not target it runs
   on its newest. `--framework all` runs every framework a suite declares (net10.0 and net11.0).
 - **Most work first (predicted wall clock × workers, Bobcat 1.1.1+), under one worker budget** (`--gate-workers`, default two thirds of the cores: 12 on an 18-core box, GH-5958). Durations
-  are kept in `.bobcat/gate-durations.json` for the next run's order.
+  are kept in `bobcat/gate-durations.json` under the git common directory (`.git/` of the main checkout), which every
+  worktree shares, and `--affected` and `--gate-only` runs read and record them too. A unit with no recorded run is
+  seeded from the committed `build/gate-durations.seed.json`; without a prediction Bobcat starts a unit first, in table
+  order, which is how a fresh worktree used to start Wolverine.RabbitMQ.Tests (the longest unit) ~11 minutes in.
+  `./build.sh LocalGatePlan` prints the order the gate will use (build/LocalGateDurations.cs).
 - **Extras**, which `LocalGate` runs after the suites, one after another, as the ordinary targets
   they are: `CICommandLineSmoke` (describe-handlers and event-model), `CIAotSmoke`, `BobcatSamples`,
   `CICodegenTest`, then `CICodegenDrift`. The codegen pair rewrites the generated tree; drift goes last
