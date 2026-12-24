@@ -2156,6 +2156,7 @@ partial class Build
             var drift = status.Output
                 .Select(x => x.Text)
                 .Where(line => !string.IsNullOrWhiteSpace(line) && line.Contains("Internal/Generated"))
+                .Where(line => !differsOnlyInAssemblyVersions(line))
                 .OrderBy(x => x)
                 .ToArray();
 
@@ -2170,6 +2171,36 @@ partial class Build
             Log.Information("The committed code generation output for all {Count} projects matches `codegen write`",
                 projects.Length);
         });
+
+    /// <summary>
+    ///     A generated F# file that differs from the committed one only in the <c>Version=</c> of its assembly-qualified type
+    ///     names is not drift. The F# HTTP endpoint registry names endpoint types by <c>AssemblyQualifiedName</c> (F#'s
+    ///     <c>typeof&lt;&gt;</c> cannot name module types), which carries the assembly version, so every Wolverine version
+    ///     bump changed the file without changing what it does; the C# registry uses <c>typeof()</c> and has no stamp to
+    ///     drift. Such a file is put back as committed, so a green run still leaves the tree as it was.
+    /// </summary>
+    static bool differsOnlyInAssemblyVersions(string statusLine)
+    {
+        // Porcelain v1: "XY path". Only a modified F# file can be a version-stamp-only change
+        if (statusLine.Length < 4 || statusLine[1] != 'M' && statusLine[0] != 'M') return false;
+        var path = statusLine[3..].Trim();
+        if (!path.EndsWith(".fs", StringComparison.Ordinal)) return false;
+
+        var committed = ProcessTasks.StartProcess("git", $"show HEAD:{path}", workingDirectory: RootDirectory, logOutput: false);
+        committed.WaitForExit();
+        if (committed.ExitCode != 0) return false;
+
+        static string withoutVersions(string text) =>
+            System.Text.RegularExpressions.Regex.Replace(text.Replace("\r\n", "\n"), @"Version=\d+(\.\d+){1,3}", "Version=*");
+
+        var before = withoutVersions(string.Join("\n", committed.Output.Select(x => x.Text)));
+        var after = withoutVersions(string.Join("\n", File.ReadAllLines(RootDirectory / path)));
+        if (before != after) return false;
+
+        Log.Information("Ignoring a version-stamp-only change to {Path}; restoring the committed file", path);
+        ProcessTasks.StartProcess("git", $"checkout -- {path}", workingDirectory: RootDirectory).AssertZeroExitCode();
+        return true;
+    }
 
     // GH-4486. `codegen test` (JasperFx's TryBuildAndCompileAll) is what applications use as the PR gate
     // on their pre-generated code, and nothing in this repo ran it against a project with message
