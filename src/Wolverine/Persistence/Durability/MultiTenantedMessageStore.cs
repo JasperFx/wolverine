@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using ImTools;
 using JasperFx;
 using JasperFx.Blocks;
@@ -39,8 +40,11 @@ public partial class MultiTenantedMessageStore : IMessageStore, IMessageInbox, I
     // GH-6529. Called with the tenant id whenever a tenant is evicted, so caches outside this store (the EF Core
     // tenanted DbContext builders) can forget it too
     private ImmutableArray<Action<string>> _evictionListeners = ImmutableArray<Action<string>>.Empty;
-    private bool _initialized;
 
+    // The schema check of each tenant database that a lookup came by. It belongs to the database and not to the
+    // tenant or the caller: it takes a lock and many queries, and the callers can be a queue full of messages
+    private readonly ConditionalWeakTable<IMessageStore, Task> _schemaChecks = new();
+    private bool _initialized;
 
     // GH-4902. Tenant databases come from the same provider as the main one
     public EnvelopeIdGeneration? PreferredEnvelopeIdGeneration => Main.PreferredEnvelopeIdGeneration;
@@ -1172,18 +1176,22 @@ public partial class MultiTenantedMessageStore : IMessageStore, IMessageInbox, I
 
         var exceptions = new List<Exception>();
 
-        foreach (var assignment in Source.AllActiveByTenant())
+        // Tenants can share a database, and that needs one visit
+        foreach (var database in Source.AllActiveByTenant().GroupBy(x => x.Value).ToArray())
         {
             try
             {
-                await assignment.Value.Admin.MigrateAsync(overrideAutoCreate);
+                await database.Key.Admin.MigrateAsync(overrideAutoCreate);
 
                 lock (_cacheLock)
                 {
-                    // GH-6526: not for a tenant deregistered while its database migrated
-                    if (!_runtime.Options.RemovedTenants.Contains(assignment.TenantId))
+                    foreach (var assignment in database)
                     {
-                        _byTenant = _byTenant.AddOrUpdate(assignment.TenantId, assignment.Value);
+                        // GH-6526: not for a tenant deregistered while its database migrated
+                        if (!_runtime.Options.RemovedTenants.Contains(assignment.TenantId))
+                        {
+                            _byTenant = _byTenant.AddOrUpdate(assignment.TenantId, assignment.Value);
+                        }
                     }
                 }
             }
@@ -1479,7 +1487,7 @@ public partial class MultiTenantedMessageStore : IMessageStore, IMessageInbox, I
         store = await Source.FindAsync(tenantId!);
         if (store != null && _runtime.Options.AutoBuildMessageStorageOnStartup != AutoCreate.None)
         {
-            await store.Admin.MigrateAsync();
+            await checkSchemaOnceAsync(store);
         }
 
         lock (_cacheLock)
@@ -1491,6 +1499,38 @@ public partial class MultiTenantedMessageStore : IMessageStore, IMessageInbox, I
         }
 
         return store!;
+    }
+
+    private async Task checkSchemaOnceAsync(IMessageStore store)
+    {
+        Task? check;
+        lock (_cacheLock)
+        {
+            if (!_schemaChecks.TryGetValue(store, out check))
+            {
+                // Not started under the lock
+                check = Task.Run(() => store.Admin.MigrateAsync());
+                _schemaChecks.Add(store, check);
+            }
+        }
+
+        try
+        {
+            await check;
+        }
+        catch
+        {
+            // The next lookup tries again, and everyone who waited for this one hears why it failed
+            lock (_cacheLock)
+            {
+                if (_schemaChecks.TryGetValue(store, out var current) && ReferenceEquals(current, check))
+                {
+                    _schemaChecks.Remove(store);
+                }
+            }
+
+            throw;
+        }
     }
 
     private IEnumerable<IMessageStore> databases()
