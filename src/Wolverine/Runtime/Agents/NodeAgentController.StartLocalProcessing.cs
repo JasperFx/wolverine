@@ -22,6 +22,13 @@ public partial class NodeAgentController
         // row out from under us. WolverineNode.For() alone carries none.
         _capabilities = current.Capabilities.ToArray();
 
+        // GH-6925: the stop signal came while this node was still starting
+        if (_leaving)
+        {
+            current.Capabilities.Clear();
+            current.Capabilities.AddRange(LeavingCapabilities());
+        }
+
         current.AssignedNodeNumber = await _persistence.PersistAsync(current, _cancellation.Token);
 
         // GH-3698: adopt the assigned number BEFORE the observer writes the NodeStarted record. NodeRecord.For
@@ -37,6 +44,12 @@ public partial class NodeAgentController
             options.UniqueNodeId, current.AssignedNodeNumber,current.ControlUri);
 
         HasStartedLocalAgentWorkflowForBalancedMode = true;
+
+        // GH-6925: or while its row was being written
+        if (_leaving && !current.IsLeaving)
+        {
+            await _persistence.ReregisterNodeAsync(buildLocalNode(), _cancellation.Token);
+        }
 
         return AgentCommands.Empty;
     }

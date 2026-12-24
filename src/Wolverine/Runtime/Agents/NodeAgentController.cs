@@ -253,6 +253,15 @@ public partial class NodeAgentController
 
     private async Task<bool> startAgentGuardedAsync(Uri agentUri, long asOfSequence, Func<Uri, Task> start)
     {
+        // GH-6925: accepted before this node was leaving, or sent before the leader knew. Not confirmed to the leader,
+        // which places the agent elsewhere
+        if (_leaving)
+        {
+            _logger.LogInformation("Not starting agent {AgentUri} on node {NodeNumber}, which is leaving the cluster",
+                agentUri, _runtime.Options.Durability.AssignedNodeNumber);
+            return false;
+        }
+
         if (isRevokedSince(agentUri, asOfSequence))
         {
             _logger.LogInformation(
@@ -292,11 +301,14 @@ public partial class NodeAgentController
         handlers.RegisterMessageType(typeof(DeregisterTenantOnLeader));
         handlers.RegisterMessageType(typeof(QueryAgentPresence));
         handlers.RegisterMessageType(typeof(AgentPresenceReport));
+        handlers.RegisterMessageType(typeof(HandOverAgents));
+        handlers.RegisterMessageType(typeof(NodeIsLeaving));
     }
 
     public async Task StopAsync(IMessageBus messageBus)
     {
         await stopAllAgentsAsync();
+        await stopLeavingHeartbeatAsync();
 
         try
         {
@@ -426,6 +438,7 @@ public partial class NodeAgentController
 
         // GH-5601: before anything is marked as starting, so a refused agent leaves nothing behind
         assertRunsWorkloadFor(agentUri);
+        assertIsStaying(agentUri);
         assertListensToExternalTransportsFor(agentUri);
 
         _startingAgents[agentUri] = default;
@@ -1466,6 +1479,8 @@ public partial class NodeAgentController
         {
             await Task.Delay(TimeSpan.FromMilliseconds(10));
         }
+
+        await stopLeavingHeartbeatAsync();
 
         var agents = Agents.Select(x => x.Value).ToArray();
         foreach (var agent in agents)

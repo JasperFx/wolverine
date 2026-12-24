@@ -291,7 +291,9 @@ public partial class NodeAgentController
                 var allAgents = await agentFamily.AllKnownAgentsAsync();
                 grid.WithAgents(allAgents
                     .ToArray()); // Just in case something has gotten lost, and this is master anyway
-                
+
+                grid.KeepWhatOnlyLeavingNodesRun(agentFamily.Scheme, allAgents);
+
                 // Apply this every time to pick up any agents from above
                 grid.ApplyRestrictions(restrictions);
 
@@ -313,6 +315,8 @@ public partial class NodeAgentController
                     agentFamily.Scheme);
             }
         }
+
+        grid.ReturnUnplacedToLeavingNodes();
 
         var commands = new AgentCommands();
         var issued = new List<AssignmentGrid.Agent>();
@@ -372,7 +376,7 @@ public partial class NodeAgentController
 
         if (commands.Any())
         {
-            batchCommands(commands);
+            batchCommands(commands, grid);
         }
 
         return commands;
@@ -587,7 +591,12 @@ public partial class NodeAgentController
 
             // The dispatcher holds a command from the moment it is queued until its lane is done with it,
             // whatever the outcome -- that, not the clock, is when a dispatch stops being outstanding.
-            agent.PendingRetryDue = !isOutstanding(agent.Uri, pending.NodeId) && now - pending.SentAt >= ttl;
+            //
+            // GH-6925: two dispatches that are no longer outstanding need no time to turn up. A leaving destination
+            // refuses the start, and a move whose source has left the cluster has nothing left to stop.
+            var sourceIsGone = pending.IsMove && agent.PendingSource == null && agent.OriginalNode == null;
+            agent.PendingRetryDue = !isOutstanding(agent.Uri, pending.NodeId) &&
+                                    (node.IsLeaving || sourceIsGone || now - pending.SentAt >= ttl);
 
             // An operator's pause or explicit pin outranks a dispatch we have not managed to complete.
             // Re-placing a paused agent here would resurrect the GH-3663 class of bug where a pause is
@@ -597,7 +606,8 @@ public partial class NodeAgentController
 
             // Gone unconfirmed for long enough: let the distribution decide afresh. Moving it is safe now
             // only because PendingNode above turns the move into a stop-then-start.
-            if (agent.PendingRetryDue) continue;
+            // GH-6925: except to a node that may be starting it after all, for want of only an answer.
+            if (agent.PendingRetryDue && (!sourceIsGone || node.IsLeaving)) continue;
 
             if (agent.AssignedNode?.NodeId == pending.NodeId) continue;
 
@@ -695,8 +705,50 @@ public partial class NodeAgentController
         }
     }
 
-    private void batchCommands(List<IAgentCommand> commands)
+    // GH-6925: the most agents in one hand-over message, so it stays far below MaxIncomingEnvelopeDataSize. Whole groups,
+    // so one larger than this still goes as one.
+    private const int MaxAgentsPerHandOver = 500;
+
+    private static IEnumerable<HandOver> handOversFor(AssignmentGrid grid, NodeDestination original,
+        NodeDestination active, IEnumerable<Uri> agentUris)
     {
+        var groups = new List<Uri[]>();
+        var count = 0;
+
+        foreach (var group in grid.HandOverGroupsOf(agentUris))
+        {
+            if (count > 0 && count + group.Length > MaxAgentsPerHandOver)
+            {
+                yield return new HandOver(original, active, groups.ToArray());
+                groups.Clear();
+                count = 0;
+            }
+
+            groups.Add(group);
+            count += group.Length;
+        }
+
+        if (count > 0) yield return new HandOver(original, active, groups.ToArray());
+    }
+
+    private void batchCommands(List<IAgentCommand> commands, AssignmentGrid grid)
+    {
+        // GH-6925: what a leaving node has to give away, it hands over itself, group by group. See HandOver.
+        var leaving = grid.Nodes.Where(x => x.IsLeaving).Select(x => x.NodeId).ToHashSet();
+        if (leaving.Count > 0)
+        {
+            var moves = commands.OfType<ReassignAgent>().Where(x => leaving.Contains(x.OriginalNode.NodeId)).ToArray();
+            if (moves.Length > 0)
+            {
+                commands.RemoveAll(x => x is ReassignAgent move && leaving.Contains(move.OriginalNode.NodeId));
+                foreach (var pair in moves.GroupBy(x => (x.OriginalNode, x.ActiveNode)))
+                {
+                    commands.AddRange(handOversFor(grid, pair.Key.OriginalNode, pair.Key.ActiveNode,
+                        pair.Select(x => x.AgentUri)));
+                }
+            }
+        }
+
         // GH-3604 / D3: chunk a destination's assignments into batches of at most AgentStartBatchSize rather
         // than one mega-batch. A node cannot start thousands of daemon agents inside one reply window; with
         // WO-5's pending-assignment ledger, one chunk in flight per destination at a time is enough.

@@ -384,6 +384,88 @@ All three have to run on the node that runs the shard, so call them from a messa
 `IMessageContext.InvokeOnAgentOrForwardAsync<IEventSubscriptionAgent>(agentUri, ...)`, which runs the action when the
 agent is local and forwards the message to the owning node when it isn't.
 
+## A Node That Stops Hands Its Agents Over <Badge type="tip" text="7.5" /> {#a-node-that-stops-hands-its-agents-over}
+
+When a node gets its stop signal in a rolling deploy, a scale-in or a node drain, it leaves the cluster in an orderly way
+before it shuts down:
+
+1. It marks itself as leaving in its node row. The leader places nothing on it any more, and it refuses starts that were
+   already on their way.
+2. If it is the leader, it gives up the leadership, and asks the newest node that stays to take it. A leaving node never
+   becomes the leader.
+3. The leader has it hand its agents over, one group at a time. For a multi-database store a group is a shard database:
+   its agents stop on the leaving node and start on their new node, and then the next database goes. A few databases move
+   at the same time, and every other one keeps running where it is until its turn.
+4. Once there is nothing left to hand over, or the time for it is up, the node goes on with its normal shutdown. Agents it
+   still had by then are placed again when it is gone.
+
+There is nothing to turn on. A node doesn't wait when it has no agents, when it is the last node, or when nothing else can
+run what it has, like the previous version of a projection on the last node of the previous release. Durability agents
+move along, but the shutdown doesn't wait for them.
+
+Two copies of a shard can never run at the same time, so a database is still paused while it moves: for as long as its
+shards take to stop, one control message, and the start on the other node.
+
+This also shortens a crash halfway. A node that said it was leaving and then stops writing its heartbeat is given up on
+after two `HealthCheckPollingTime` periods (20 seconds by default) instead of a whole `StaleNodeTimeout`.
+
+### How long it may take
+
+```csharp
+// How long a stopping node may take to hand its agents over.
+// default: null, two thirds of HostOptions.ShutdownTimeout, so 20 seconds
+opts.Durability.NodeHandOverTimeout = TimeSpan.FromSeconds(60);
+```
+
+An application with a handful of agents is done in a few seconds. With hundreds of databases, give it more time, and have
+Kubernetes wait at least as long. The easiest way is to raise the shutdown timeout of the host, because the hand-over
+takes its share of it:
+
+```csharp
+builder.Services.Configure<HostOptions>(x => x.ShutdownTimeout = TimeSpan.FromSeconds(90));
+```
+
+```yaml
+spec:
+  template:
+    spec:
+      # Longer than HostOptions.ShutdownTimeout. After this the pod is killed, whatever it was doing.
+      terminationGracePeriodSeconds: 100
+```
+
+`NodeHandOverTimeout = TimeSpan.Zero` turns the hand-over off.
+
+### Starting it from a preStop hook
+
+The hand-over begins on the stop signal. To empty a node while it still takes HTTP requests, start it earlier:
+
+```csharp
+app.MapPost("/internal/leave", (IWolverineRuntime runtime, CancellationToken cancellation)
+    => runtime.Agents.LeaveClusterAsync(cancellation));
+```
+
+```yaml
+lifecycle:
+  preStop:
+    exec:
+      command: ["curl", "-s", "-X", "POST", "http://localhost:8080/internal/leave"]
+```
+
+`LeaveClusterAsync()` completes when the agents are gone or `NodeHandOverTimeout` has passed. The node keeps handling
+messages and requests until the host stops. There is no way back: it takes agents again after a restart, so don't expose
+the endpoint outside the pod. The time a `preStop` hook takes counts towards `terminationGracePeriodSeconds`.
+
+### In a rolling deploy
+
+By default a new pod is up before an old one stops, and the leader gives it its share of the agents right away. Then the
+old pod stops, and its agents move as well. Setting `AssignmentSettlePeriod` (below) to a little more than the time
+between those two makes the new pod wait and take over what the old one hands over, so the agents of the other nodes stay
+where they are.
+
+During the upgrade to 7.5 itself, nodes on an older version stop the way they always did. A 7.5 node that leaves a cluster
+with an older leader is recognized as a node without workloads: the leader moves its agents on its next evaluation, with
+the reassignments it already had.
+
 ## Waiting for the Node Set to Settle <Badge type="tip" text="6.x" />
 
 A rolling deploy brings pods up one at a time. The leader assigns agents against whatever nodes exist at
@@ -401,7 +483,8 @@ opts.Durability.AssignmentSettleNodeCount = 0;                      // default, 
 ```
 
 Only nodes *joining* are waited out. A node that leaves has taken its agents with it, so that work is
-running nowhere -- a departure is assigned immediately and cancels any wait in progress, which is what keeps
+running nowhere -- and from 7.5, a node that is leaving [hands its agents over](#a-node-that-stops-hands-its-agents-over)
+at that moment -- so a departure is assigned immediately and cancels any wait in progress, which is what keeps
 a real node loss (or a leader takeover) as responsive as it was before. `MaxAssignmentSettleTime` bounds the
 wait from the first join, so a cluster that keeps gaining nodes -- an autoscaler ramping up, or a node
 flapping -- is still served.

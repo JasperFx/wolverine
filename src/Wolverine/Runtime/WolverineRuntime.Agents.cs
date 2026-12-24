@@ -542,6 +542,9 @@ public partial class WolverineRuntime : IAgentRuntime
     {
         if (NodeController == null) return;
 
+        // GH-6925: stopped before it had joined, so it joins as a node that is leaving
+        if (_stopSignalReceived) _ = beginLeavingCluster();
+
         _startupAgentCommands = await NodeController.StartLocalAgentProcessingAsync(Options);
         Replies.AssignedNodeNumber = Options.Durability.AssignedNodeNumber;
     }
@@ -573,6 +576,10 @@ public partial class WolverineRuntime : IAgentRuntime
             // A node that has left the cluster takes its lane with it: nothing queued there can succeed, and
             // a command executing against it would otherwise wait out its whole reply window.
             NodeController.NodeDeparted = _dispatcher.AbandonLane;
+
+            // GH-6925
+            var dispatcher = _dispatcher;
+            NodeController.QuiesceCommands = () => dispatcher.QuiesceAsync(5.Seconds());
 
             // GH-4734: registration itself moved ahead of the transports (see registerLocalNodeAsync), but
             // anything it asks to be PUBLISHED has to wait until there is a transport to publish over.
@@ -643,7 +650,8 @@ public partial class WolverineRuntime : IAgentRuntime
 
         while (!Cancellation.IsCancellationRequested)
         {
-            await Task.Delay(Options.Durability.HealthCheckPollingTime, Cancellation);
+            // GH-6925: or earlier, when a node that is leaving asks for it
+            await _healthCheckRequested.WaitAsync(Options.Durability.HealthCheckPollingTime, Cancellation);
 
             if (NodeController != null)
             {
@@ -691,6 +699,7 @@ public partial class WolverineRuntime : IAgentRuntime
 
         controller.PendingDispatches = null;
         controller.NodeDeparted = null;
+        controller.QuiesceCommands = null;
 
         var deferredWork = controller.TakeDeferredWork();
         if (deferredWork != null)
