@@ -1,0 +1,59 @@
+flowchart TD
+    %% The flow of Trip, drawn by Wolverine from its saga metadata
+    msg_BookTrip(["BookTrip"])
+    msg_CarBooked(["CarBooked"])
+    msg_CarCancelled(["CarCancelled"])
+    msg_FlightBooked(["FlightBooked"])
+    msg_FlightCancelled(["FlightCancelled"])
+    msg_HotelBooked(["HotelBooked"])
+    msg_HotelCancelled(["HotelCancelled"])
+    msg_BookFlight(["BookFlight"])
+    msg_BookHotel(["BookHotel"])
+    msg_BookCar(["BookCar"])
+    msg_TripBooked(["TripBooked"])
+    subgraph saga_Trip["Trip"]
+        Start_BookTrip["Start(BookTrip)"]
+        Handle_CarBooked["Handle(CarBooked)"]
+        Handle_CarCancelled["Handle(CarCancelled)"]
+        Handle_FlightBooked["Handle(FlightBooked)"]
+        Handle_FlightCancelled["Handle(FlightCancelled)"]
+        Handle_HotelBooked["Handle(HotelBooked)"]
+        Handle_HotelCancelled["Handle(HotelCancelled)"]
+        Compensate_BookCar_1["Compensate(BookCar, BookingRefusedException)"]
+        Compensate_BookFlight_2["Compensate(BookFlight, BookingRefusedException)"]
+        Compensate_BookHotel_3["Compensate(BookHotel, BookingRefusedException)"]
+    end
+    runtime["more messages, decided at run time"]
+    msg_BookTrip --> Start_BookTrip
+    Start_BookTrip --> msg_BookFlight
+    msg_CarBooked --> Handle_CarBooked
+    Handle_CarBooked --> msg_BookHotel
+    msg_CarCancelled --> Handle_CarCancelled
+    Handle_CarCancelled -.-> runtime
+    msg_FlightBooked --> Handle_FlightBooked
+    Handle_FlightBooked --> msg_BookCar
+    msg_FlightCancelled --> Handle_FlightCancelled
+    Handle_FlightCancelled -.-> runtime
+    msg_HotelBooked --> Handle_HotelBooked
+    Handle_HotelBooked --> msg_TripBooked
+    msg_HotelCancelled --> Handle_HotelCancelled
+    Handle_HotelCancelled -.-> runtime
+    msg_BookCar -.->|"fails"| Compensate_BookCar_1
+    Compensate_BookCar_1 -.-> runtime
+    msg_BookFlight -.->|"fails"| Compensate_BookFlight_2
+    Compensate_BookFlight_2 -.-> runtime
+    msg_BookHotel -.->|"fails"| Compensate_BookHotel_3
+    Compensate_BookHotel_3 -.-> runtime
+    subgraph legend["Legend"]
+        legend_text["Rounded: a message<br/>Hexagon: a message scheduled for later, such as a timeout<br/>Rectangle: a method of the saga<br/>Dashed: scheduled, a failure, or a message that finds no saga or a completed one<br/>Messages a method sends through IMessageBus, rather than returns, are not shown"]
+    end
+    classDef message fill:#e8f1fb,stroke:#3b78c2,color:#10243e
+    classDef timeout fill:#fff4dd,stroke:#c98a00,color:#3d2a00
+    classDef event fill:#ffe2c6,stroke:#d9731a,color:#3d1f00
+    classDef method fill:#f4f4f4,stroke:#6b6b6b,color:#1c1c1c
+    classDef compensate fill:#fde8e8,stroke:#c53030,color:#3d0d0d
+    classDef legend fill:#ffffff,stroke:#b0b0b0,color:#333333
+    class msg_BookTrip,msg_CarBooked,msg_CarCancelled,msg_FlightBooked,msg_FlightCancelled,msg_HotelBooked,msg_HotelCancelled,msg_BookFlight,msg_BookHotel,msg_BookCar,msg_TripBooked message
+    class Start_BookTrip,Handle_CarBooked,Handle_CarCancelled,Handle_FlightBooked,Handle_FlightCancelled,Handle_HotelBooked,Handle_HotelCancelled method
+    class Compensate_BookCar_1,Compensate_BookFlight_2,Compensate_BookHotel_3 compensate
+    class legend_text legend

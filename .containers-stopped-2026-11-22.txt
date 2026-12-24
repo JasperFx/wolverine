@@ -1,0 +1,16 @@
+critterwatch-asb-emulator-1
+critterwatch-asb-sql-edge-1
+critterwatch-jaeger-1
+critterwatch-localstack-1
+critterwatch-postgresql-1
+critterwatch-prometheus-1
+critterwatch-rabbitmq-1
+critterwatch-redis-1
+critterwatch-sqlserver-1
+critterwatch-victoriametrics-1
+marten-postgresql-1
+weasel-firebird5-1
+weasel-mysql-1
+weasel-oracle-1
+weasel-postgresql-1
+weasel-sqlserver-1

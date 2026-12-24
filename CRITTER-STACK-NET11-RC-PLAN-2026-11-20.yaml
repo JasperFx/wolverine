@@ -1,0 +1,519 @@
+schema: 1
+plan: critter-stack-net11-rc
+title: 'Critter Stack on .NET 11: close-out to RC'
+color: '#7c3aed'
+resources:
+  gate-slots:
+    capacity: 3
+    scope: machine
+  marten-db:
+    capacity: 1
+    scope: machine
+  polecat-db:
+    capacity: 1
+    scope: machine
+  weasel-db:
+    capacity: 1
+    scope: machine
+  wolverine-infra:
+    capacity: 1
+    scope: machine
+model: claude-sonnet-5-5
+repos:
+  jasperfx:
+    repo: JasperFx/jasperfx
+    branch: main
+  weasel:
+    repo: JasperFx/weasel
+    branch: master
+  marten:
+    repo: JasperFx/marten
+    branch: master
+  polecat:
+    repo: JasperFx/polecat
+    branch: main
+  fisher:
+    repo: JasperFx/fisher
+    branch: main
+  wolverine:
+    repo: JasperFx/wolverine
+    branch: main
+  css: JasperFx/CritterStackScalability
+nodes:
+  - id: jfx-3-10-publish
+    kind: publish
+    title: JasperFx 3.10.0 (marten#6003 parking, phases 1 and 2)
+    package: JasperFx.Events
+    version: 3.10.0
+  - id: marten-park-adopt
+    kind: issue
+    title: 'Marten 10: adopt JasperFx 3.10 parking (single + multi-stream, slice index, stepper reads)'
+    repo: marten
+    issue: 6003
+    brief: |-
+      Implement the store side of JasperFx 3.10 parking: the parked table and batch operations, loaders that keep
+      stream/tenant on unreadable rows, tag hydration in the daemon loader when IncludeEventTags is set,
+      LoadEventsForIdentityAsync for Stream/Tag/SliceIndex/Scan, slice index storage (one table per projection
+      name+version, AppendSliceIndex in the batch transaction, PruneSliceIndexAsync, event-range marks, cleanup on
+      teardown/rewind/tenant removal/eject), stepper forwarding of RunMultiStreamProjectionForIdentityAsync, the
+      default flip per decision 10 with RestoreV9Defaults() restoring skip, startup logging of each projection's class,
+      and a migration-guide row. Enroll ParkedIdentityCompliance and MultiStreamParkedIdentityCompliance. Add the
+      natural-key facts and a conjoined-tenancy multi-stream fact. FetchForWriting, FetchLatest and FetchManyForWriting
+      are tested with Guid, string and natural key identities. Closes #6003 and the #6002 overview.
+      Design: ~/code/wolverine/PARK-FAILING-SLICE-DESIGN-2026-11-20.md; contract summary in jasperfx#1252's PR body.
+    depends_on: [jfx-3-10-publish]
+  - id: polecat-park-adopt
+    kind: issue
+    title: 'Polecat 6: adopt JasperFx 3.10 parking (port of marten#6003)'
+    repo: polecat
+    issue: 1053
+    brief: |-
+      Same store contract as marten-park-adopt, on SQL Server: parked table, batch ops, loaders, tag hydration,
+      LoadEventsForIdentityAsync, slice index storage and pruning, stepper forwarding, default flip with
+      RestoreV5Defaults(), both compliance suites enrolled, a conjoined-tenancy multi-stream fact, migration row.
+      Polecat 6.0 now covers multi-stream parking too (Jeremy 11/20: Polecat and Fisher in 6.0/2.0).
+    depends_on: [jfx-3-10-publish]
+  - id: fisher-park-adopt
+    kind: issue
+    title: 'Fisher 2: adopt JasperFx 3.10 parking (port of marten#6003)'
+    repo: fisher
+    issue: 652
+    brief: |-
+      Same store contract as marten-park-adopt for Fisher: parked table, batch ops, loaders, tag hydration,
+      LoadEventsForIdentityAsync, slice index storage and pruning, stepper forwarding, default flip with
+      RestoreV1Defaults(), both compliance suites enrolled, migration row.
+    depends_on: [jfx-3-10-publish]
+  - id: marten-docs-tag-projections
+    kind: issue
+    title: 'Docs: multi-stream projections grouped by DCB tags (IdentityFromTag), with compiled examples'
+    repo: marten
+    issue: 6117
+    depends_on: [marten-park-adopt]
+  - id: marten-docs-shrinking-events
+    kind: issue
+    title: 'Docs: a "shrinking mt_events" section comparing ArchiveStream and compaction (cold storage is 10.1)'
+    repo: marten
+    issue: 6048
+    brief: Cold storage moved to 10.1 (decision 2), so this section covers ArchiveStream and compaction only.
+  - id: wv-parked-health
+    kind: issue
+    title: 'Wolverine 7: health checks and describe output for parked projection identities'
+    repo: wolverine
+    brief: |-
+      Surface parked identities (count per projection, ParkedLimitReached pauses) in Wolverine's health checks and
+      describe, across Marten, Polecat and Fisher. Needs store alphas that carry the parking adoption: ask Jeremy
+      before publishing them.
+    depends_on: [marten-alpha7-publish, polecat-alpha9-publish, fisher-alpha7-publish]
+  - id: wv-ci-flakes
+    kind: issue
+    title: 'Wolverine: root-cause the CI flakes still open after #5692 (#5676)'
+    repo: wolverine
+    issue: 5676
+    brief: |-
+      #5692 (merged a6e0203c1) fixed SqlServerTests (assembly now serial), the Marten storage smoke tests and RabbitMQ
+      Bug_1594. Still open, fix each at its root (never retry or loosen):
+      - RavenDB saga_retention_5572.queries_leave_completed_sagas_out_unless_asked (open-saga count 2 not 1 despite the
+        non-stale wait)
+      - the Polecat Bobcat fixture's startup schema apply losing a deadlock under heavy DDL; root fix is in Weasel
+        (SqlServerMigrator.IsConcurrentIntrospectionFailure should treat SQL error 1205 as a catalog change)
+      - seen in the #5690/#5692 CI runs: CosmosDb custom_container_name (emulator 500s), Grpc code-first
+        IncompleteSendRpcException (2 tests), ravendb_durability_end_to_end.sending_recovered_messages_when_sender_starts_up,
+        MySql external_message_tables.end_to_end_default_message_type, Kafka BufferedSendingAndReceivingCompliance.can_send_and_wait,
+        NATS native_ack_mode.nothing_is_acked_until_the_handler_succeeds_so_a_draining_node_loses_nothing,
+        Marten soft_deleted_saga_experiment.saga_is_soft_deleted_when_completed
+      - RabbitMQ Bug_1594 (BufferedInMemory): #5692 added a 10s poll in the test. Root cause is a tracking gap: the tracked
+        session reports done before the buffered receiver's completion block marks the inbox row handled. Fix the tracking
+        (completion waits for that mark) and remove the poll.
+      - Marten_StorageCommand_Smoke_Tests: #5692's fix (provision storage first) cured a deterministic fresh-database failure,
+        but CI's ledger only showed exit code 1, so 42P01 as the CI cause is unconfirmed. Watch it; if it recurs, capture
+        the real error before changing anything.
+      - RavenDB ravendb_durability_end_to_end.sending_recovered_messages_when_sender_starts_up: passes only on retry in
+        most CIRavenDb runs (main too), two errors: "All messages were not received" and "not allowed with Wolverine is
+        bootstrapped in MediatorOnly mode"
+      - RavenDB durability_pass_steps_5036.the_pass_lock_is_renewed_while_it_is_held (flaked 11/17-18)
+      - (RavenDB saga_retention_5572 is the jobs session's: fix already on main in 3a337c733; it adds a regression test)
+      - wolverine#5707: PostgresqlTests.Transport.basic_functionality.move_to_incoming (orphaned-message sweep likely resets
+        rows popped by unregistered node 21 before the owner assertion; same on main and 6.0)
+      - SqlServerTests Transport.data_operations.move_to_incoming ("popped.Count should be 5 but was 4"; CI runs
+        44416356103, 44317002959); likely the same cause as #5707
+      - seen in #5697's CI: PostgresqlTests.Sagas.basic_mechanics_with_int.straight_up_update_with_the_saga_id_on_the_message
+        (TimeoutException on the first attempt, passed alone)
+  - id: wv-6x-own-databases
+    kind: issue
+    title: '6.x local gate gets its own databases (PR #5694 against 6.0)'
+    repo: wolverine
+    issue: 5635
+  - id: wv-supervisor-heal
+    kind: issue
+    title: 'Supervised test runs recreate SQL Server / the ASB emulator when a gate degrades (PR #5696, Bobcat 1.1)'
+    repo: wolverine
+    issue: 5545
+  - id: wv-dedup-telemetry
+    kind: issue
+    title: '[Deduplicated] telemetry when it claims a key or drops a duplicate (esond)'
+    repo: wolverine
+    issue: 5613
+    brief: esond (core committer) is building this; go-ahead given 11/20, main only.
+    assignee: person
+  - id: wv-revisioned-sagas
+    kind: issue
+    title: Polecat and Fisher saga storage update an IRevisioned saga
+    repo: wolverine
+    issue: 5658
+    brief: |-
+      Offered to sharmis-tp on 11/20. Cutoff Monday 2026-11-23 (decision 3): no PR by then and we fix it ourselves,
+      crediting them if they started. Fix = what Marten's saga persistence does (UpdateRevision with the next revision
+      or let the store assign it), with tests on Polecat and Fisher.
+  - id: jfx-ga-deps
+    kind: issue
+    title: 'JasperFx: move every .NET 11 rc dependency to 11.0.0 GA; fold in fixes from the store adoptions'
+    repo: jasperfx
+    depends_on: [marten-park-adopt, polecat-park-adopt, fisher-park-adopt]
+  - id: jfx-final-publish
+    kind: publish
+    title: JasperFx final 3.x for the wave (GA dependencies)
+    package: JasperFx
+    bump: minor
+    depends_on: [jfx-ga-deps]
+  - id: weasel-ga-deps
+    kind: issue
+    title: 'Weasel 10: GA .NET 11 dependencies (Npgsql, SqlClient, MySqlConnector, Oracle, EF Core) and the final JasperFx'
+    repo: weasel
+    depends_on: [jfx-final-publish]
+  - id: marten-ga-deps
+    kind: issue
+    title: 'Marten 10: GA .NET 11 dependencies, final JasperFx, Weasel 10 RC'
+    repo: marten
+    brief: "Once on a Weasel with weasel#901, drop any local EventLoaderBase workaround for unreadable-event parking. Also: once on a JasperFx with jasperfx#1259, pass the event graph's TagTypes to the new WithRecordMetadata(..., tagTypes) overload in the stepper's toEvent and drop the local EventRecord.Tags copy. Marten's AddRecordTags also accepts the full type name and skips bad values; align it with the JasperFx rule (CLR name or suffix, ArgumentException on a bad value)."
+    depends_on: [rc-weasel]
+  - id: polecat-ga-deps
+    kind: issue
+    title: 'Polecat 6: GA .NET 11 dependencies, final JasperFx, Weasel 10 RC'
+    repo: polecat
+    brief: "Once on a Weasel with weasel#901, drop Polecat's local EventLoaderBase workaround for unreadable-event parking. Also: once on a JasperFx with jasperfx#1259, pass the event graph's TagTypes to the new WithRecordMetadata(..., tagTypes) overload in the stepper's toEvent and drop the local EventRecord.Tags copy."
+    depends_on: [rc-weasel]
+  - id: fisher-ga-deps
+    kind: issue
+    title: 'Fisher 2: GA .NET 11 dependencies and the final JasperFx'
+    repo: fisher
+    brief: "Once on a Weasel with weasel#901, drop FisherEventLoader's local workaround for unreadable-event parking (comment points at #901). Also: once on a JasperFx with jasperfx#1259, pass the event graph's TagTypes to the new WithRecordMetadata(..., tagTypes) overload in the stepper's toEvent and drop the local EventRecord.Tags copy."
+    depends_on: [jfx-final-publish]
+  - id: wv-ga-deps
+    kind: issue
+    title: 'Wolverine 7: GA .NET 11 dependencies and the final JasperFx; full LocalGate + green CI'
+    repo: wolverine
+    brief: |-
+      Also: once store alphas carrying the JasperFx 3.9.0+ source generator are pinned (Marten alpha.7+, Polecat alpha.9+,
+      Fisher alpha.7+), drop EventSourcedSagas.Specs' direct generator reference and the docs paragraph in
+      docs/guide/durability/event-sourced-sagas.md that says bare case labels need generator 3.9.0 (#5690).
+    depends_on: [jfx-final-publish]
+  - id: weasel-readiness
+    kind: issue
+    title: 'Weasel 10: release docs page and sidebar, milestone closed out, CI workflows updated and green on the RC commit'
+    repo: weasel
+    issue: 803
+    depends_on: [weasel-ga-deps, weasel-introspection-deadlock, weasel-loader-parks-unreadable]
+  - id: marten-readiness
+    kind: issue
+    title: 'Marten 10: migration guide reviewed against the shipped diff, 10.0 milestone closed out, CI updated (no NET9 legs) and green on the RC commit, release docs page'
+    repo: marten
+    depends_on: [marten-ga-deps, marten-docs-tag-projections, marten-docs-shrinking-events, marten-parked-health, marten-ngram-test-race, marten-progression-early-pause]
+  - id: polecat-readiness
+    kind: issue
+    title: 'Polecat 6: migration guide reviewed, 6.0 milestone closed out, CI (incl. AOT smoke) updated and green on the RC commit, release docs page'
+    repo: polecat
+    depends_on: [polecat-ga-deps, parity-audit, polecat-load-timeouts, polecat-parked-health]
+  - id: fisher-readiness
+    kind: issue
+    title: 'Fisher 2: migration guide reviewed, 2.0 milestone closed out, CI (incl. windows) updated and green on the RC commit, release docs page'
+    repo: fisher
+    depends_on: [fisher-ga-deps, parity-audit, fisher-park-followups]
+  - id: parity-audit
+    kind: issue
+    title: 'Final parity audit: every Marten 10 enhancement landed in Polecat 6 and Fisher 2, or is explicitly in 6.1 / 2.1'
+    repo: polecat
+    depends_on: [marten-park-adopt, polecat-park-adopt, fisher-park-adopt]
+  - id: wv-readiness
+    kind: issue
+    title: 'Wolverine 7: every migration guide reviewed against the shipped diff, 7.0 milestone closed out'
+    repo: wolverine
+    issue: 5155
+    depends_on: [wv-ga-deps, wv-parked-health, wv-ci-flakes, wv-supervisor-heal, wv-dedup-telemetry, wv-revisioned-sagas, wv-saga-compensate-tuple, wv-saga-durable-fault-restart, wv-saga-play-scheduled-inline, wv-saga-flow-diagram, wv-saga-version-clash, wv-missing-prebuilt-types, wv-recovery-double-claim, wv-late-saga-fault]
+  - id: perf-go-ahead
+    kind: person
+    title: 'Jeremy: quiet-box go-ahead for the RC perf round'
+  - id: perf-round
+    kind: issue
+    title: 'RC perf round: Wolverine + Marten first, then Polecat (Fisher low priority); >10% unexplained median regression blocks that RC'
+    repo: css
+    issue: 24
+    brief: |-
+      CritterStackScalability harnesses, 3 interleaved rounds, medians. Lanes: 6.x/9.x/5.x/1.x vs local packs of the
+      RC candidates built from main after their GA sweeps. Include the slice index on/off cost (#6003 decision 13).
+      A median regression over 10% not explained by the .NET 11 runtime blocks that repo's RC until understood;
+      smaller ones go in release notes or x.1. Runs only after perf-go-ahead.
+    depends_on: [perf-go-ahead, marten-ga-deps, polecat-ga-deps, fisher-ga-deps, wv-ga-deps]
+  - id: rc-weasel
+    kind: publish
+    package: Weasel.Core
+    version: 10.0.0-rc.1
+    depends_on: [weasel-readiness]
+  - id: rc-marten
+    kind: publish
+    package: Marten
+    version: 10.0.0-rc.1
+    depends_on: [marten-readiness, perf-round]
+  - id: rc-polecat
+    kind: publish
+    package: Polecat
+    version: 6.0.0-rc.1
+    depends_on: [polecat-readiness, perf-round]
+  - id: rc-fisher
+    kind: publish
+    package: Fisher
+    version: 2.0.0-rc.1
+    depends_on: [fisher-readiness, perf-round]
+  - id: wv-pin-rcs
+    kind: issue
+    title: 'Wolverine 7: pin Weasel, Marten, Polecat and Fisher RCs; full LocalGate + green CI'
+    repo: wolverine
+    depends_on: [rc-marten, rc-polecat, rc-fisher, wv-readiness]
+  - id: rc-wolverine
+    kind: publish
+    package: WolverineFx
+    version: 7.0.0-rc.1
+    depends_on: [wv-pin-rcs, perf-round]
+  - id: gate-slot-jasperfx
+    kind: test-run-gate
+    title: 'Gate slot: jasperfx full local gates run through stoat gate exec here (machine limit: 3 gates, one per repo DB)'
+    repo: jasperfx
+    brief: 'Not a real gate: workers run their full local gate as  stoat gate exec critter-stack-net11-rc/gate-slot-jasperfx -- <gate command>  so Stoat holds the machine-wide gate-slots (3) and the repo DB lease while it runs. Nobody claims this node.'
+    uses: [gate-slots]
+  - id: gate-slot-weasel
+    kind: test-run-gate
+    title: 'Gate slot: weasel full local gates run through stoat gate exec here (machine limit: 3 gates, one per repo DB)'
+    repo: weasel
+    brief: ' Also holds marten-db (Jeremy 11/17): Weasel tests create and drop databases on the Marten Postgres container, so Weasel and Marten gates share one Postgres lease.'
+    uses: [gate-slots, marten-db, weasel-db]
+  - id: gate-slot-marten
+    kind: test-run-gate
+    title: 'Gate slot: marten full local gates run through stoat gate exec here (machine limit: 3 gates, one per repo DB)'
+    repo: marten
+    brief: 'Not a real gate: workers run their full local gate as  stoat gate exec critter-stack-net11-rc/gate-slot-marten -- <gate command>  so Stoat holds the machine-wide gate-slots (3) and the repo DB lease while it runs. Nobody claims this node.'
+    uses: [gate-slots, marten-db]
+  - id: gate-slot-polecat
+    kind: test-run-gate
+    title: 'Gate slot: polecat full local gates run through stoat gate exec here (machine limit: 3 gates, one per repo DB)'
+    repo: polecat
+    brief: 'Not a real gate: workers run their full local gate as  stoat gate exec critter-stack-net11-rc/gate-slot-polecat -- <gate command>  so Stoat holds the machine-wide gate-slots (3) and the repo DB lease while it runs. Nobody claims this node.'
+    uses: [gate-slots, polecat-db]
+  - id: gate-slot-fisher
+    kind: test-run-gate
+    title: 'Gate slot: fisher full local gates run through stoat gate exec here (machine limit: 3 gates, one per repo DB)'
+    repo: fisher
+    brief: 'Not a real gate: workers run their full local gate as  stoat gate exec critter-stack-net11-rc/gate-slot-fisher -- <gate command>  so Stoat holds the machine-wide gate-slots (3) and the repo DB lease while it runs. Nobody claims this node.'
+    uses: [gate-slots]
+  - id: gate-slot-wolverine
+    kind: test-run-gate
+    title: 'Gate slot: wolverine full local gates run through stoat gate exec here (machine limit: 3 gates, one per repo DB)'
+    repo: wolverine
+    brief: 'Not a real gate: workers run their full local gate as  stoat gate exec critter-stack-net11-rc/gate-slot-wolverine -- <gate command>  so Stoat holds the machine-wide gate-slots (3) and the repo DB lease while it runs. Nobody claims this node.'
+    uses: [gate-slots, wolverine-infra]
+  - id: gate-slot-jasperfx-b
+    kind: test-run-gate
+    title: 'Gate slot b: jasperfx (machine limit, see gate-slot-jasperfx)'
+    repo: jasperfx
+    brief: Second/third lane for concurrent jasperfx worktrees; same lease rules as gate-slot-jasperfx. Nobody claims this node.
+    uses: [gate-slots]
+  - id: gate-slot-jasperfx-c
+    kind: test-run-gate
+    title: 'Gate slot c: jasperfx (machine limit, see gate-slot-jasperfx)'
+    repo: jasperfx
+    brief: Second/third lane for concurrent jasperfx worktrees; same lease rules as gate-slot-jasperfx. Nobody claims this node.
+    uses: [gate-slots]
+  - id: gate-slot-weasel-b
+    kind: test-run-gate
+    title: 'Gate slot b: weasel (machine limit, see gate-slot-weasel)'
+    repo: weasel
+    brief: ' Also holds marten-db (Jeremy 11/17): Weasel tests create and drop databases on the Marten Postgres container, so Weasel and Marten gates share one Postgres lease.'
+    uses: [gate-slots, marten-db, weasel-db]
+  - id: gate-slot-weasel-c
+    kind: test-run-gate
+    title: 'Gate slot c: weasel (machine limit, see gate-slot-weasel)'
+    repo: weasel
+    brief: ' Also holds marten-db (Jeremy 11/17): Weasel tests create and drop databases on the Marten Postgres container, so Weasel and Marten gates share one Postgres lease.'
+    uses: [gate-slots, marten-db, weasel-db]
+  - id: gate-slot-marten-b
+    kind: test-run-gate
+    title: 'Gate slot b: marten (machine limit, see gate-slot-marten)'
+    repo: marten
+    brief: Second/third lane for concurrent marten worktrees; same lease rules as gate-slot-marten. Nobody claims this node.
+    uses: [gate-slots, marten-db]
+  - id: gate-slot-marten-c
+    kind: test-run-gate
+    title: 'Gate slot c: marten (machine limit, see gate-slot-marten)'
+    repo: marten
+    brief: Second/third lane for concurrent marten worktrees; same lease rules as gate-slot-marten. Nobody claims this node.
+    uses: [gate-slots, marten-db]
+  - id: gate-slot-polecat-b
+    kind: test-run-gate
+    title: 'Gate slot b: polecat (machine limit, see gate-slot-polecat)'
+    repo: polecat
+    brief: Second/third lane for concurrent polecat worktrees; same lease rules as gate-slot-polecat. Nobody claims this node.
+    uses: [gate-slots, polecat-db]
+  - id: gate-slot-polecat-c
+    kind: test-run-gate
+    title: 'Gate slot c: polecat (machine limit, see gate-slot-polecat)'
+    repo: polecat
+    brief: Second/third lane for concurrent polecat worktrees; same lease rules as gate-slot-polecat. Nobody claims this node.
+    uses: [gate-slots, polecat-db]
+  - id: gate-slot-fisher-b
+    kind: test-run-gate
+    title: 'Gate slot b: fisher (machine limit, see gate-slot-fisher)'
+    repo: fisher
+    brief: Second/third lane for concurrent fisher worktrees; same lease rules as gate-slot-fisher. Nobody claims this node.
+    uses: [gate-slots]
+  - id: gate-slot-fisher-c
+    kind: test-run-gate
+    title: 'Gate slot c: fisher (machine limit, see gate-slot-fisher)'
+    repo: fisher
+    brief: Second/third lane for concurrent fisher worktrees; same lease rules as gate-slot-fisher. Nobody claims this node.
+    uses: [gate-slots]
+  - id: gate-slot-wolverine-b
+    kind: test-run-gate
+    title: 'Gate slot b: wolverine (machine limit, see gate-slot-wolverine)'
+    repo: wolverine
+    brief: Second/third lane for concurrent wolverine worktrees; same lease rules as gate-slot-wolverine. Nobody claims this node.
+    uses: [gate-slots, wolverine-infra]
+  - id: gate-slot-wolverine-c
+    kind: test-run-gate
+    title: 'Gate slot c: wolverine (machine limit, see gate-slot-wolverine)'
+    repo: wolverine
+    brief: Second/third lane for concurrent wolverine worktrees; same lease rules as gate-slot-wolverine. Nobody claims this node.
+    uses: [gate-slots, wolverine-infra]
+  - id: polecat-load-timeouts
+    kind: issue
+    title: 'Polecat: root-cause three SQL Server tests that time out under heavy box load'
+    repo: polecat
+    issue: 1103
+  - id: wv-saga-compensate-tuple
+    kind: issue
+    title: 'Event-sourced saga: Compensate returning (event, UndoSequentially(...)) keeps completeWhenDone and logs every step'
+    repo: wolverine
+    issue: 5698
+    brief: Found while building the saga samples (CritterStackSamples PR
+  - id: wv-saga-durable-fault-restart
+    kind: issue
+    title: Durable Fault<T> to a durable local queue in the same service is delivered after a restart (investigate)
+    repo: wolverine
+    issue: 5699
+    brief: Found while building the saga samples (CritterStackSamples PR
+  - id: wv-saga-play-scheduled-inline
+    kind: issue
+    title: 'PlayScheduledMessagesAsync(advanceBy:) / WhenTimePasses: local messages keep retries and dead-lettering'
+    repo: wolverine
+    issue: 5700
+    brief: Found while building the saga samples (CritterStackSamples PR
+  - id: wv-saga-flow-diagram
+    kind: issue
+    title: 'saga-flow diagram: correct edges for [SagaMissing(Discard)], interface/object Compensate nodes, catch-all'
+    repo: wolverine
+    issue: 5701
+    brief: Found while building the saga samples (CritterStackSamples PR
+  - id: wv-saga-version-clash
+    kind: issue
+    title: "Saga.Version clashes with a saga's own Version property: migration note and a clear error"
+    repo: wolverine
+    issue: 5702
+    brief: Found while building the saga samples (CritterStackSamples PR
+  - id: wv-missing-prebuilt-types
+    kind: issue
+    title: 'MissingPreBuiltTypesException at production startup: clearer message and a migration note'
+    repo: wolverine
+    issue: 5703
+    brief: Found while building the saga samples (CritterStackSamples PR
+  - id: weasel-introspection-deadlock
+    kind: issue
+    title: SqlServerMigrator re-reads the catalog after a 1205 deadlock during introspection
+    repo: weasel
+    issue: 900
+  - id: weasel-loader-parks-unreadable
+    kind: issue
+    title: EventLoaderBase reports unreadable events on EventPage.Unreadable when the request parks them
+    repo: weasel
+    issue: 901
+  - id: fisher-park-followups
+    kind: issue
+    title: 'Fisher: stepping from EventRecords keeps DCB tags; parked_count read back into ShardState'
+    repo: fisher
+    issue: 654
+  - id: marten-parked-health
+    kind: issue
+    title: 'Marten: parked-identity health check (Degraded / Unhealthy at the cap) and command-line tests'
+    repo: marten
+    issue: 6122
+    depends_on: [marten-park-adopt]
+  - id: polecat-parked-health
+    kind: issue
+    title: 'Polecat: parked-identity health check and command-line tests (port of marten#6122)'
+    repo: polecat
+    issue: 1105
+    depends_on: [polecat-park-adopt]
+  - id: wv-recovery-double-claim
+    kind: issue
+    title: 'SQL Server message store: two competing recovery passes can claim the same envelope ids'
+    repo: wolverine
+    issue: 5708
+  - id: jfx-3-11-publish
+    kind: publish
+    title: 'JasperFx 3.11.0: #1256/#1258 (transient retry via store pipeline, NotParked race), #1257, #1259'
+    package: JasperFx.Events
+    version: 3.11.0
+  - id: weasel-alpha13-publish
+    kind: publish
+    title: 'Weasel 10.0.0-alpha.13: #900, #901, on JasperFx 3.11.0'
+    package: Weasel.Core
+    version: 10.0.0-alpha.13
+    depends_on: [jfx-3-11-publish]
+  - id: stores-adopt-3-11
+    kind: issue
+    title: 'Marten, Polecat, Fisher: pin JasperFx 3.11.0 + Weasel alpha.13, pass the resilience pipeline (#1256), use the WithRecordMetadata tag overload (#1259), drop local tag copies and the weasel#901 workarounds; full gates; publish alphas'
+    repo: marten
+    brief: |-
+      One worker per repo. Polecat's single-pool-timeout test changes from pauses to rebuilds (#1256).
+      Marten (Jeremy 11/20): pass a SEPARATE daemon batch pipeline that retries timeouts too, not the session pipeline
+      (sessions already retry every command; nesting multiplies attempts, #5587), like DaemonLoaderPipeline.
+      Polecat: its default pipeline retries nothing; add a retry whose ShouldHandle covers SqlClient pool timeouts
+      (InvalidOperationException; SqlServerTransientFailures) before the pool-timeout test can flip. Fisher: as is.
+      Publish Marten 10.0.0-alpha.7, Polecat 6.0.0-alpha.9, Fisher 2.0.0-alpha.7 (Jeremy approved this round, option b).
+    depends_on: [weasel-alpha13-publish]
+  - id: marten-alpha7-publish
+    kind: publish
+    package: Marten
+    version: 10.0.0-alpha.7
+    depends_on: [stores-adopt-3-11]
+  - id: polecat-alpha9-publish
+    kind: publish
+    package: Polecat
+    version: 6.0.0-alpha.9
+    depends_on: [stores-adopt-3-11]
+  - id: fisher-alpha7-publish
+    kind: publish
+    package: Fisher
+    version: 2.0.0-alpha.7
+    depends_on: [stores-adopt-3-11]
+  - id: wv-late-saga-fault
+    kind: issue
+    title: 'A Fault<T> for a saga that is gone: straight to dead letters (no retries); honour [SagaMissing(Discard)]'
+    repo: wolverine
+    issue: 5709
+  - id: marten-ngram-test-race
+    kind: issue
+    title: 'Marten: NgramSearchTests race on a shared table/schema when the gate runs tests side by side (fixed on 9.0 in #6124)'
+    repo: marten
+    issue: 6123
+  - id: marten-progression-early-pause
+    kind: issue
+    title: 'Marten: extended progression never records a failure for a shard that pauses before its first commit'
+    repo: marten
+    issue: 6127

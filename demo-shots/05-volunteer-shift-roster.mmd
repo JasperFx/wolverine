@@ -1,0 +1,60 @@
+---
+title: "CritterCrush"
+---
+eventmodeling
+
+    %% CancelShift (Command) in VolunteerShiftRoster
+    rf 01 ui Shift.CancelShift
+    tf 02 cmd Shift.CancelShift
+    tf 03 evt Shift.ShiftCancelled
+
+    %% CancelShiftSignup (Command) in VolunteerShiftRoster
+    rf 04 ui Shift.CancelShiftSignup
+    tf 05 cmd Shift.CancelShiftSignup
+    tf 06 evt Shift.ShiftSignupCancelled
+
+    %% CreateShift (Command) in VolunteerShiftRoster
+    rf 07 ui Shift.CreateShift
+    tf 08 cmd Shift.CreateShift
+    tf 09 evt Shift.ShiftCreated
+
+    %% SignUpForShift (Command) in VolunteerShiftRoster
+    rf 10 ui Shift.SignUpForShift
+    tf 11 cmd Shift.SignUpForShift
+    tf 12 evt Shift.VolunteerSignedUpForShift
+
+    %% Shift (View) in VolunteerShiftRoster
+    rf 13 rmo Shift ->> 03 ->> 06 ->> 09 ->> 12
+
+    %% OpenShifts (View) in VolunteerShiftRoster
+    rf 14 rmo OpenShifts ->> 09
+
+    %% ShiftRoster (View) in VolunteerShiftRoster
+    rf 15 rmo ShiftRoster ->> 12
+
+    entity CancelShift
+    entity CancelShiftSignup
+    entity OpenShifts
+    entity ShiftCancelled
+    entity ShiftCreated
+    entity ShiftRoster
+    entity ShiftSignupCancelled
+    entity SignUpForShift
+    entity VolunteerSignedUpForShift
+
+    %% spec: CancelShift/shift cancelled
+    gwt 02 given evt ShiftCreated when cmd CancelShift then evt ShiftCancelled
+
+    %% spec: CancelShiftSignup/shift signup cancelled
+    gwt 05 given evt VolunteerSignedUpForShift when cmd CancelShiftSignup then evt ShiftSignupCancelled
+
+    %% spec: CreateShift/shift created (no given / then the model can state)
+
+    %% spec: SignUpForShift/volunteer signed up for shift
+    gwt 11 given evt ShiftCreated when cmd SignUpForShift then evt VolunteerSignedUpForShift
+
+    %% spec: OpenShifts/open shifts
+    gwt 14 given evt ShiftCreated then rmo OpenShifts
+
+    %% spec: ShiftRoster/shift roster
+    gwt 15 given evt VolunteerSignedUpForShift then rmo ShiftRoster

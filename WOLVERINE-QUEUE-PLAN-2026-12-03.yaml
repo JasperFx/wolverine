@@ -1,0 +1,361 @@
+schema: 1
+plan: wolverine-queue-2026-12-03
+title: Wolverine/Weasel work queue (handed over from "Ongoing Wolverine", 2026-12-03)
+color: '#16a34a'
+repos:
+  wolverine: JasperFx/wolverine
+  weasel: JasperFx/weasel
+  marten: JasperFx/marten
+nodes:
+  - id: wv-6143-backport-6115
+    kind: pr
+    repo: wolverine
+    pr: 6143
+    merge: merge-on-green
+    brief: |-
+      6.0 backport of #6116 (carcer), hand-ported to the Marten/Polecat/Fisher integrations, Co-authored-by carcer.
+      `gh pr merge --merge`. Then remove ../wolverine-6115-backport and local branch gh-6115-backport-6.0.
+      CIAzureServiceBus was cancelled at the 20-minute cap (the job usually takes 18-19 minutes on 6.0).
+  - id: wv-6144-backport-6137
+    kind: pr
+    repo: wolverine
+    pr: 6144
+    merge: merge-on-green
+    brief: |-
+      6.0 backport of #6138 (cyclr-adrian), a clean cherry-pick. `gh pr merge --merge`.
+      Then remove ../wolverine-6137-backport and local branch gh-6137-backport-6.0.
+      CIAzureServiceBus was cancelled at the 20-minute cap.
+  - id: weasel-925-mysql-drop-order
+    kind: pr
+    repo: weasel
+    pr: 925
+    brief: cyclr-adrian, MySQL drops indexes/FKs before the columns they use (#924). `gh pr merge --merge`.
+  - id: weasel-926-backport-9-0
+    kind: pr
+    repo: weasel
+    pr: 926
+    brief: |-
+      9.0 backport of #925 plus the 9.51.2 bump. `gh pr merge --merge`. Then remove ../weasel-924-backport
+      (gh-924-backport-9.0).
+  - id: publishing-go-ahead
+    kind: person
+    title: Jeremy lifts the NuGet publishing hold
+    brief: All NuGet publishing is on hold (no Wolverine 6.67.1, no Weasel 9.51.2) until Jeremy says go.
+  - id: pub-wolverine-6-67-1
+    kind: publish
+    package: WolverineFx
+    version: 6.67.1
+    brief: |-
+      Off 6.0. Notes drafted in ~/code/wolverine/RELEASE-NOTES-6.67.1-DRAFT.md. Bump Directory.Build.props on 6.0,
+      check nuget, `gh workflow run publish_nugets.yml --ref 6.0` (expect 56 pushes, 0 errors), then
+      `gh release create V6.67.1 --target <full sha>` as Latest.
+    depends_on: [wv-6143-backport-6115, wv-6144-backport-6137, publishing-go-ahead]
+  - id: pub-weasel-9-51-2
+    kind: publish
+    package: Weasel.Core
+    version: 9.51.2
+    brief: 'Off 9.0: `gh workflow run publish_nuget.yml --ref 9.0`, then release 9.51.2 with --latest=false (10.0.0 stays Latest).'
+    depends_on: [weasel-926-backport-9-0, publishing-go-ahead]
+  - id: wv-6145-kafka-and-6122
+    kind: pr
+    repo: wolverine
+    pr: 6145
+    merge: merge-on-green
+    brief: |-
+      Kafka 7.0 batch (#6109 #6126 #6128 #6132) + #6122. #6101 deliberately NOT included (held in #6112 for
+      thomhurst/Dekaf#4278). Auto-fix is on in the release-train session.
+  - id: wv-6142-mysql-deadlock
+    kind: issue
+    repo: wolverine
+    issue: 6142
+    brief: |-
+      jordangor: MySQL mark-as-handled deadlocks with BumpStaleIncomingEnvelopesOperation (range scan on
+      (status, keep_until)) and with the owner releases (ReleaseIncomingAsync, node deletion, orphan sweep scan
+      owner_id first). Decided fix: in the sweep and the owner releases, select matching ids without locking, then
+      update by primary key in id order (as TryClaimIncomingAsync does); log a retried deadlock below Error; check
+      the SQL Server versions of the same statements. Deadlock test modelled on the issue's 5-connection repro.
+      Then a 6.0 backport.
+  - id: wv-6113-openapi-nullable
+    kind: issue
+    repo: wolverine
+    issue: 6113
+    brief: |-
+      k-schneider: on .NET 11 Microsoft.AspNetCore.OpenApi wraps every response of a Task<T?> endpoint in
+      oneOf[null,T]. Decided fix: Wolverine.Http applies an unwrapping operation transformer to chains whose
+      resource return is nullable, and the #5506 OpenAPI parity test compares response schemas. Alba tests.
+      NO upstream dotnet/aspnetcore issue (Jeremy). NO 6.0 backport (net11 only).
+  - id: marten-5710-cold-storage
+    kind: pr
+    repo: marten
+    pr: 5710
+    brief: |-
+      erdtsieck, cold event storage, retargeted to 10.1. Waiting on a rebase and the two blocking gaps
+      (natural-key FetchForWriting, DCB tags). No action until the contributor responds.
+  - id: wv-6146-asb-shard-split
+    kind: pr
+    repo: wolverine
+    pr: 6146
+    merge: merge-on-green
+    brief: |-
+      6.0 CI: moves Bug_1933_multi_tenant_conventional_routing to the Routing shard and end_to_end to the Leader
+      shard so the CIAzureServiceBus catch-all stays under the 20 minute cap. Its own CI proves the timings.
+  - id: wv-6141-bobcat-1-2-8
+    kind: pr
+    repo: wolverine
+    pr: 6141
+    merge: merge-on-green
+    brief: |-
+      Bobcat 1.2.6 -> 1.2.8 pins, plus d11c43ba0 sharding Wolverine.RabbitMQ.Tests into CIRabbitMQ and
+      CIRabbitMQCluster (CIRabbitMQ was cancelled at the 20 minute cap). `gh pr merge 6141 --merge` once green.
+  - id: wv-6147-openapi-pr
+    kind: pr
+    repo: wolverine
+    pr: 6147
+    merge: merge-on-green
+    brief: |-
+      #6113 fix from session wv-6113-openapi: net11.0-only operation transformer removing oneOf[null,T]; new
+      Microsoft.AspNetCore.OpenApi dependency on net11.0 only. Needs Jeremy's review; not merged by sessions.
+  - id: wv-6148-mysql-deadlock-pr
+    kind: pr
+    repo: wolverine
+    pr: 6148
+    merge: merge-on-green
+    brief: |-
+      #6142 fix on main from session wv-6142-mysql-deadlock. Its 6.0 backport PR is still being built. Needs
+      Jeremy's review; not merged by sessions.
+  - id: wv-6149-atomic-dead-letter-move
+    kind: issue
+    repo: wolverine
+    issue: 6149
+    brief: |-
+      SQL Server dead-letter move deletes the inbox row and inserts the dead letter without a transaction, so a
+      failed insert loses the message. Session wv-6149-dead-letter-atom: fix on main + audit EVERY persistence
+      provider for non-atomic moves. NO 6.0 backport (Jeremy). Rebases after #6148 merges.
+    depends_on: [wv-6148-mysql-deadlock-pr]
+  - id: wv-6150-mysql-deadlock-6-0
+    kind: pr
+    repo: wolverine
+    pr: 6150
+    merge: merge-on-green
+    brief: |-
+      6.0 backport of #6148 (#6142). Locally 6.0 MySqlTests 481/481; SqlServerTests 815 passed, 2 failed that went
+      green on an isolated rerun. Needs Jeremy's merge go-ahead.
+    depends_on: [wv-6148-mysql-deadlock-pr]
+  - id: wv-6151-outbox-sweep-deadlock
+    kind: issue
+    repo: wolverine
+    issue: 6151
+    brief: |-
+      Filed by the #6142 session: a suspected (NOT reproduced) deadlock between the outbox stale sweep (updates via
+      the owner index) and the sender's delete after a successful send. Unassigned; needs Jeremy's call.
+    depends_on: [wv-6148-mysql-deadlock-pr, wv-6150-mysql-deadlock-6-0]
+  - id: wv-6152-atomic-dead-letter-pr
+    kind: pr
+    repo: wolverine
+    pr: 6152
+    merge: merge-on-green
+    brief: '#6149 fix: RDBMS dead-letter move (plain + GH-5554) in one explicit transaction; SQL Server scheduled-queue promotion fixed too. Covers SQL Server, MySQL, SQLite, Polecat, Fisher; PostgreSQL proven safe by test. Open for Jeremy: RavenDB/Cosmos dead-letter id ignores destination under IdAndDestination (needs a doc-id migration); Cosmos replay is a no-op. No backport.'
+  - id: wv-6153-dead-letter-id-destination
+    kind: issue
+    repo: wolverine
+    issue: 6153
+    brief: 'RavenDB/Cosmos dead-letter id ignores destination under IdAndDestination; needs a doc-id migration story. Filed 2026-12-03 from the #6149 audit (PR #6152). Unassigned.'
+  - id: wv-6154-cosmos-replay
+    kind: issue
+    repo: wolverine
+    issue: 6154
+    brief: 'Cosmos DB replay only sets Replayable; nothing moves it back to the inbox. Filed 2026-12-03 from the #6149 audit (PR #6152). Unassigned.'
+  - id: wv-6155-oracle-dead-letter-duplicate
+    kind: issue
+    repo: wolverine
+    issue: 6155
+    brief: 'Oracle dead-letter move has no ORA-00001 handling. Filed 2026-12-03 from the #6149 audit (PR #6152). Unassigned.'
+  - id: wv-6156-oracle-scheduled-move-hang
+    kind: issue
+    repo: wolverine
+    issue: 6156
+    brief: 'Oracle MoveFromOutgoingToScheduledAsync cleanup waits on its own row lock. Filed 2026-12-03 from the #6149 audit (PR #6152). Unassigned.'
+  - id: wv-6157-test-isolation
+    kind: issue
+    repo: wolverine
+    issue: 6157
+    brief: 'SqlServerMessageStoreTests shared receiver schema; Postgres DQL expiration leftover schema. Filed 2026-12-03 from the #6149 audit (PR #6152). Unassigned.'
+  - id: wv-6160-unassigned-7-0-fixes
+    kind: pr
+    repo: wolverine
+    pr: 6160
+    merge: merge-on-green
+    brief: 'Subagent PR: #6153 (backward-compatible dead-letter ids under IdAndDestination, RavenDB/Cosmos), #6154 (Cosmos replay mover), #6155+#6158 (Oracle duplicate dead letter, id+destination delete), #6156 (Oracle lock wait), #6157 (test isolation). Local: Oracle 460/460, RavenDb 480/480, Cosmos 409/409, SqlServer 1030/0 failed, Postgresql 1295/0 failed. Not run: MySQL, SQLite, Polecat, Marten, EF Core.'
+  - id: wv-6159-ci-diagnostics-main
+    kind: pr
+    repo: wolverine
+    pr: 6159
+    merge: merge-on-green
+    brief: CI_DIAGNOSTICS switch (roll-up, OOM, ledger uploads, memory sampling off by default) + sweep on main; baseline fetch by artifact name. Needs Jeremy's merge decision.
+  - id: wv-6161-ci-diagnostics-6-0
+    kind: pr
+    repo: wolverine
+    pr: 6161
+    merge: merge-on-green
+    brief: CI_DIAGNOSTICS switch + baseline fix on 6.0. Needs Jeremy's merge decision.
+  - id: wv-6158-oracle-delete-by-id
+    kind: issue
+    repo: wolverine
+    issue: 6158
+    brief: "Oracle: dead-lettering one destination's copy deleted the inbox row at another destination. Fixed in #6160."
+    depends_on: [wv-6160-unassigned-7-0-fixes]
+  - id: wv-6162-ravendb-host-idle
+    kind: issue
+    repo: wolverine
+    issue: 6162
+    brief: RavenDbTests host sits ~114s idle after the last test before it is killed; CIRavenDb near the 20 minute cap. Unassigned.
+  - id: wv-6163-split-near-cap-jobs
+    kind: issue
+    repo: wolverine
+    issue: 6163
+    brief: Split CIMartenDistribution and CIRavenDb (up to ~1104s of 1200s); watch CIEfCore and CIMarten. Unassigned.
+  - id: wv-6164-outbox-sweep-main
+    kind: pr
+    repo: wolverine
+    pr: 6164
+    merge: merge-on-green
+    brief: '#6151 fix on main (outbox stale sweep reads keys, then updates by PK in key order). Weak repro: MySQL 1/11, SQL Server 0/5.'
+  - id: wv-6165-outbox-sweep-6-0
+    kind: pr
+    repo: wolverine
+    pr: 6165
+    merge: merge-on-green
+    brief: '#6151 backport to 6.0. Local: MySqlTests 487/487; SqlServerTests 817 passed, 1 unrelated flake that passed rerun alone.'
+  - id: ai-531-bobcat-1-2-9-skills
+    kind: issue
+    repo: JasperFx/ai-skills
+    issue: 531
+    brief: Document Bobcat 1.2.9 run settling (Outcomes, ReadDetailAsync, BOBCAT_MONITOR_SETTLE_SECONDS) and bump the skill's package sample to 1.2.9. Unassigned.
+  - id: wv-6166-sqlite-dead-letter-key
+    kind: issue
+    repo: wolverine
+    issue: 6166
+    brief: 'SQLite: under IdAndDestination the dead letter table is keyed by id alone. Being fixed in #6160 by the subagent.'
+  - id: wv-6167-sqlite-table-rebuild-migration
+    kind: issue
+    repo: wolverine
+    issue: 6167
+    brief: 'SQLite: every message store migration that rebuilds a table fails. Found by the #6160 subagent.'
+  - id: jfx-1333-empty-lane
+    kind: issue
+    repo: JasperFx/jasperfx
+    issue: 1333
+    brief: 'event-model-vue: collapse an empty stream lane to a thin line. Release subagent, stage 1.'
+  - id: jfx-1334-slice-name
+    kind: issue
+    repo: JasperFx/jasperfx
+    issue: 1334
+    brief: "event-model-vue: cut a slice's name to its column, full name on hover. Release subagent, stage 1."
+  - id: pub-jasperfx-3-20-2
+    kind: publish
+    package: JasperFx
+    version: 3.20.2
+    brief: "JasperFx NuGet with #1327/#1328 and the 8 commits since 3.20.1. Jeremy: 'publish new JasperFx'."
+  - id: pub-event-model-vue
+    kind: publish
+    package: '@jasperfx/event-model-vue'
+    feed: npmjs.org
+    bump: minor
+    brief: 'event-model-vue with #1333/#1334 (npm 0.20.0 -> next).'
+    depends_on: [jfx-1333-empty-lane, jfx-1334-slice-name]
+  - id: bc-915-gate-unit-runs
+    kind: issue
+    repo: JasperFx/bobcat
+    issue: 915
+    brief: "Bobcat.Ui: group a gate's unit runs under one row on /runs. Release subagent, stage 2."
+  - id: bc-918-finished-run-workers
+    kind: issue
+    repo: JasperFx/bobcat
+    issue: 918
+    brief: 'Bobcat.Ui run page: a finished run still shows its workers as in flight. Release subagent, stage 2.'
+  - id: pub-bobcat-next
+    kind: publish
+    package: Bobcat
+    bump: fix
+    brief: 'Bobcat after 1.3.0: JasperFx 3.20.2 + new event-model-vue + #915 + #918. Local gate only (Bobcat CI off today).'
+    depends_on: [pub-jasperfx-3-20-2, pub-event-model-vue, bc-915-gate-unit-runs, bc-918-finished-run-workers]
+  - id: cs-61
+    kind: issue
+    repo: JasperFx/critterstack
+    issue: 61
+    brief: "0.5.0 (batches 10-12, cs-050-batches): Ready page: one place for a person's steps."
+  - id: cs-62
+    kind: issue
+    repo: JasperFx/critterstack
+    issue: 62
+    brief: '0.5.0 (batches 10-12, cs-050-batches): Ready page: icon spacing, all-plans link.'
+  - id: cs-63
+    kind: issue
+    repo: JasperFx/critterstack
+    issue: 63
+    brief: '0.5.0 (batches 10-12, cs-050-batches): Merge order: never told to merge after its own PR.'
+  - id: cs-64
+    kind: issue
+    repo: JasperFx/critterstack
+    issue: 64
+    brief: '0.5.0 (batches 10-12, cs-050-batches): Plan page: one PR once per card and row.'
+  - id: cs-65
+    kind: issue
+    repo: JasperFx/critterstack
+    issue: 65
+    brief: '0.5.0 (batches 10-12, cs-050-batches): Agents page: one time per row, folded runs.'
+  - id: cs-66
+    kind: issue
+    repo: JasperFx/critterstack
+    issue: 66
+    brief: "0.5.0 (batches 10-12, cs-050-batches): Agents page: idle row shows the agent's last line."
+  - id: cs-67
+    kind: issue
+    repo: JasperFx/critterstack
+    issue: 67
+    brief: '0.5.0 (batches 10-12, cs-050-batches): Timeline: outcome colours, folded session runs.'
+  - id: cs-68
+    kind: issue
+    repo: JasperFx/critterstack
+    issue: 68
+    brief: '0.5.0 (batches 10-12, cs-050-batches): Every status indicator has a tooltip.'
+  - id: cs-69
+    kind: issue
+    repo: JasperFx/critterstack
+    issue: 69
+    brief: '0.5.0 (batches 10-12, cs-050-batches): Repositories page: open PR nodes under merging.'
+  - id: cs-70
+    kind: issue
+    repo: JasperFx/critterstack
+    issue: 70
+    brief: '0.5.0 (batches 10-12, cs-050-batches): Run console pages: Memories hidden, session name, width.'
+  - id: cs-71
+    kind: issue
+    repo: JasperFx/critterstack
+    issue: 71
+    brief: '0.5.0 (batches 10-12, cs-050-batches): critterstack publishes its own Event Model half.'
+  - id: cs-30
+    kind: issue
+    repo: JasperFx/critterstack
+    issue: 30
+    brief: '0.6.0: service install. After 0.5.0.'
+  - id: cs-39
+    kind: issue
+    repo: JasperFx/critterstack
+    issue: 39
+    brief: '0.6.0: merge-when-green service. After 0.5.0.'
+  - id: cs-44
+    kind: issue
+    repo: JasperFx/critterstack
+    issue: 44
+    brief: '0.6.0: checks that may be cancelled at the cap. After 0.5.0.'
+  - id: cs-53
+    kind: issue
+    repo: JasperFx/critterstack
+    issue: 53
+    brief: '0.6.0: spoken updates: one voice queue. After 0.5.0.'
+  - id: cs-54
+    kind: issue
+    repo: JasperFx/critterstack
+    issue: 54
+    brief: '0.6.0: spoken updates, later. After 0.5.0.'

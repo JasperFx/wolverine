@@ -1,0 +1,160 @@
+schema: 1
+plan: net11-train-ga
+title: .NET 11 release train, the road to GA (as of 2026-12-03)
+color: '#2563eb'
+repos:
+  wolverine: JasperFx/wolverine
+  critterwatch: JasperFx/CritterWatch
+  aiskills: JasperFx/ai-skills
+nodes:
+  - id: wv-6101-kafka-session-timeout
+    kind: issue
+    repo: wolverine
+    issue: 6101
+    brief: |-
+      Jeremy (2026-12-02): remove the two options for v7; wait on Dekaf for anything more.
+      PR #6112 is open and green.
+  - id: wv-6128-kafka-listener-recovery
+    kind: issue
+    repo: wolverine
+    issue: 6128
+    brief: A Dekaf consumer that stops for good (auth, authz, OffsetOutOfRange) never recovers until restart. No PR yet.
+  - id: wv-6126-kafka-replay
+    kind: issue
+    repo: wolverine
+    issue: 6126
+    brief: kafka-replay uses BuildHost() without starting it, so no handler runs and compressed topics cannot be read. No PR yet.
+  - id: wv-6132-kafka-resources-check
+    kind: issue
+    repo: wolverine
+    issue: 6132
+    brief: resources check produces a "ping" record into every application topic and auto-creates missing ones. No PR yet.
+  - id: wv-6122-describe-serverless
+    kind: issue
+    repo: wolverine
+    issue: 6122
+    brief: describe-routing shows no local routes under ServerlessWithOutbox (follow-up to
+  - id: wv-6137-add-only-migrations
+    kind: issue
+    repo: wolverine
+    issue: 6137
+    brief: |-
+      NOT in a milestone yet; recommended for 7.0 (a schema behaviour change belongs before GA).
+      PR #6138 is open, mergeable and green (51 checks).
+  - id: wv-6115-forwarding-partitioned
+    kind: issue
+    repo: wolverine
+    issue: 6115
+    brief: 'NOT in a milestone yet; recommended for 7.0 (silent wrong routing). PR #6116 is open and green (51 checks).'
+  - id: wv-6113-http-net11-nullable-schema
+    kind: issue
+    repo: wolverine
+    issue: 6113
+    brief: 'NOT in a milestone yet; recommended for 7.0: a .NET 11 OpenAPI regression for the documented Task<T?> convention.'
+  - id: wv-6109-kafka-static-membership
+    kind: issue
+    repo: wolverine
+    issue: 6109
+    brief: 'PR #6111 MERGED 2026-12-03 but the issue is still open (no closing keyword). Close it, milestone 7.0.'
+  - id: wv-6093-perf-round
+    kind: issue
+    repo: wolverine
+    issue: 6093
+    brief: |-
+      The perf-wolverine-ga gate: 6.67.0 against the newest 7.0 RC (now rc.5) with the CritterStackScalability
+      harnesses. Run on a quiet box, after the code fixes above land, so it measures what ships.
+    depends_on: [wv-6101-kafka-session-timeout, wv-6128-kafka-listener-recovery, wv-6126-kafka-replay, wv-6132-kafka-resources-check, wv-6122-describe-serverless, wv-6137-add-only-migrations, wv-6115-forwarding-partitioned, wv-6113-http-net11-nullable-schema, wv-6109-kafka-static-membership]
+  - id: cw-1711-backlog-sequence-gaps
+    kind: issue
+    repo: critterwatch
+    issue: 1711
+    brief: Items 1 and 3 landed on main (02720c3a, 2026-12-03); the rest is still open.
+  - id: cw-1710-event-model-dcb
+    kind: issue
+    repo: critterwatch
+    issue: 1710
+    brief: |-
+      By-tag-value layout on main (d1206ed5). The rest waited on wolverine#6054 and jasperfx#1316/#1317/#1318,
+      which are ALL CLOSED now, so the later half is unblocked.
+  - id: cw-1336-slow-registration
+    kind: issue
+    repo: critterwatch
+    issue: 1336
+    brief: Needs a live fleet. Scheduled for the very end of the 2.0 cycle (Jeremy, 2026-11-30).
+    assignee: person
+    depends_on: [cw-1711-backlog-sequence-gaps, cw-1710-event-model-dcb, cw-1717-shared-agent-memory]
+  - id: store-ga-hold-lifted
+    kind: person
+    title: Lift the store GA hold (CritterWatch feature work landed)
+    brief: |-
+      Jeremy, 2026-11-30: no Marten 10.0.0 / Polecat 6.0.0 / Fisher 2.0.0 bump or publish until the CritterWatch
+      work lands. Mark done when you lift the hold. Weasel 10.0.0 and JasperFx 3.20.1 are already final.
+    depends_on: [cw-1711-backlog-sequence-gaps, cw-1710-event-model-dcb, cw-1717-shared-agent-memory, cw-1633-workflow-fallback-review, review-cw-agent-line-platform, review-cw-sagas, review-cw-projections-event-store, review-cw-event-model, review-cw-ops-tenancy-messages]
+  - id: pub-marten-10
+    kind: publish
+    package: Marten
+    version: 10.0.0
+    depends_on: [store-ga-hold-lifted]
+  - id: pub-polecat-6
+    kind: publish
+    package: Polecat
+    version: 6.0.0
+    depends_on: [store-ga-hold-lifted]
+  - id: pub-fisher-2
+    kind: publish
+    package: Fisher
+    version: 2.0.0
+    depends_on: [store-ga-hold-lifted]
+  - id: pub-wolverine-7
+    kind: publish
+    package: WolverineFx
+    version: 7.0.0
+    brief: Stable packages cannot depend on prereleases (NU5104), so the store GAs ship first.
+    depends_on: [wv-6093-perf-round, pub-marten-10, pub-polecat-6, pub-fisher-2]
+  - id: pub-critterwatch-2
+    kind: publish
+    package: CritterWatch
+    version: 2.0.0
+    depends_on: [pub-wolverine-7, cw-1336-slow-registration]
+  - id: ai-330-aspire-skills
+    kind: issue
+    repo: aiskills
+    issue: 330
+    brief: Rewrite the two Aspire skills for Aspire.Hosting.CritterWatch, ServiceDefaults and Aspire 13.6.
+  - id: ai-333-skills-release
+    kind: issue
+    repo: aiskills
+    issue: 333
+    brief: 'The ai-skills release carrying every migration and refreshed skill; #327-#329, #331 and #332 are closed.'
+    depends_on: [ai-330-aspire-skills, pub-wolverine-7, pub-critterwatch-2]
+  - id: cw-1717-shared-agent-memory
+    kind: issue
+    repo: critterwatch
+    issue: 1717
+    brief: Shared agent memory tied to services, handlers, projections (part of critterstack#1). Design revised by Jeremy 2026-12-03 (no Inline VectorProjection; the console runs no async daemon). The largest open 2.0 feature; may flush out upstream (Marten/Polecat/Fisher) work.
+  - id: cw-1633-workflow-fallback-review
+    kind: issue
+    repo: critterwatch
+    issue: 1633
+    brief: A person walks the Flow Graph and Event Model views of FlowbenchStorefront (source generation) vs FlowbenchFulfillment/FlowbenchNotifications (runtime structural fallback) and decides whether the fallback reads as a complete model.
+    assignee: person
+  - id: review-cw-agent-line-platform
+    kind: person
+    title: 'Review: 2.x agent line and platform'
+    brief: 'Manual review of the 2.0 platform work: #1448 (1.x agent branch), #1450 (2.x agent on Wolverine 7 internals), #1449 (net10;net11), #1451 (MCP 2, MessagePack, ASP.NET Core), #1452 (pack-local), #1672 (Alba 9), #1673 (Wolverine 7 metric names), #1453 (cross-version suite), #1454 (2.0 migration guide), #1705/#1706 (test fixes). Upstream bugs found go into the .NET 11 milestones; fixes before the store GA hold is lifted.'
+  - id: review-cw-sagas
+    kind: person
+    title: 'Review: sagas in the console'
+    brief: 'Manual review of the saga work: #1676 (search by last changed), #1689 (saga timeline), #1690 (saga flow from SagaDescriptor), #1678 (status and compensation), #1680 (event-sourced sagas, workflows, retained completed sagas), #1677 (instance page: dead letters, operator actions), #1688 (ancillary-store routing). Upstream bugs found go into the .NET 11 milestones; fixes before the store GA hold is lifted.'
+  - id: review-cw-projections-event-store
+    kind: person
+    title: 'Review: projections, shards and event store'
+    brief: "Manual review: #1686 (compaction skips cold streams), #1685 (projection start floor), #1693 (parked identities), #1695 (aggregate health), #1711 (backlog/ETA with sequence gaps), #1712 (rollout ETA), #1718 (shard read filtering), #1720 (rebuild one stream's document), #14 (optimized single-stream rebuild), #1713 (shard tool errors), #1544 (unused indexes). Upstream bugs found go into the .NET 11 milestones; fixes before the store GA hold is lifted."
+  - id: review-cw-event-model
+    kind: person
+    title: 'Review: Event Model in the console'
+    brief: 'Manual review: #1619 (cross-service view following links), #1622 (runtime metrics and alerts overlay), #1715 (slice examples from specification bodies), #1710 (boundary table, tag chips, by-tag-value layout, per-run boundary finding on conversations). Upstream bugs found go into the .NET 11 milestones; fixes before the store GA hold is lifted.'
+  - id: review-cw-ops-tenancy-messages
+    kind: person
+    title: 'Review: operations, tenancy and messages'
+    brief: 'Manual review: #1458 (scheduled messages by GroupId), #1684 (remove/disable a tenant across a fleet), #1697 (conversation retention part 2), #1721 (evict_service, shipped in 1.5.2), #1722/#1723 (handler source on drill-down and direct load). Upstream bugs found go into the .NET 11 milestones; fixes before the store GA hold is lifted.'

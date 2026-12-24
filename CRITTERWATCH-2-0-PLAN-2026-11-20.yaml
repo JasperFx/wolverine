@@ -1,0 +1,188 @@
+schema: 1
+plan: critterwatch-2-0
+title: 'CritterWatch 2.0 on the .NET 11 wave'
+color: '#0ea5e9'
+model: claude-sonnet-5-5
+resources:
+  heavy:
+    capacity: 1
+    scope: machine
+repos:
+  critterwatch:
+    repo: JasperFx/CritterWatch
+    branch: main
+# Carried from critter-stack-net11 (archived 2026-11-20). Runs after the upstream RCs (critter-stack-net11-rc).
+nodes:
+  - id: cw-consume-wolverine
+    kind: consume
+    repo: critterwatch
+    package: WolverineFx
+    depends_on: [critter-stack-net11-rc/rc-wolverine]
+  - id: cw-consume-marten
+    kind: consume
+    repo: critterwatch
+    package: Marten
+    depends_on: [critter-stack-net11-rc/rc-marten]
+  - id: cw-consume-polecat
+    kind: consume
+    repo: critterwatch
+    package: Polecat
+    depends_on: [critter-stack-net11-rc/rc-polecat]
+  - id: cw-consume-fisher
+    kind: consume
+    repo: critterwatch
+    package: Fisher
+    depends_on: [critter-stack-net11-rc/rc-fisher]
+  - id: cw-tfm
+    kind: issue
+    title: Props default net10;net11; Slack, all single-net9 test/BFF/smoke/sample projects and the Aspire AppHost; regenerate Internal/Generated; workflows off 9.0.x; installation docs
+    repo: critterwatch
+    issue: 1449
+    brief: "This PR pins the whole upstream set itself: JasperFx* 3.0.0, JasperFx.RuntimeCompiler 6.0.0, WolverineFx 7.0.0-alpha.1, Marten 10.0.0-alpha.1, Polecat 6.0.0-alpha.1, Fisher 2.0.0-alpha.1. All are net10/net11-only, so none of the pins can land before the framework move (84 projects are on net9.0 today); the consume nodes' local pin commits never reach origin. An unpushed local branch with the JasperFx pins exists at ~/code/CritterWatch-jfx3 (jasperfx-3.0.0) on this machine."
+    depends_on: [cw-consume-wolverine, cw-consume-marten, cw-consume-polecat, cw-consume-fisher]
+  - id: cw-agent-2x
+    kind: issue
+    title: 2.x agent against Wolverine 7 internals and the new HandlerChain/MessageHandlerDescriptor shapes; 1.x wire contract preserved
+    repo: critterwatch
+    issue: 1450
+    model: claude-opus-5-5
+    depends_on: [cw-tfm]
+  - id: cw-deps
+    kind: issue
+    title: 'ModelContextProtocol 2 (Stateless defaults true: set Stateless=false), MessagePack 3.1.12, AspNetCore.OpenApi 11 per-TFM, ServiceDiscovery.Yarp 10, HealthChecks 11, TypeScript 6 alias, vue-i18n pin, pinia 4, vitest 5'
+    repo: critterwatch
+    issue: 1451
+    depends_on: [cw-tfm]
+  - id: cw-pack-local
+    kind: issue
+    title: Fix pack-local.sh; nuget.config.example with packageSourceMapping for the local feed
+    repo: critterwatch
+    issue: 1452
+    depends_on: [cw-tfm]
+  - id: cw-compat-suite
+    kind: issue
+    title: 'Cross-version suite: published 1.x agent (Wolverine 6) against the 2.0 console, standalone and Aspire'
+    repo: critterwatch
+    issue: 1453
+    depends_on: [cw-agent-2x]
+  - id: cw-gate
+    kind: test-run-gate
+    title: CritterWatch GateSuites + HeavySuites + compat suite + front-end tests green
+    repo: critterwatch
+    steps:
+      - id: release-gate
+        title: 'ReleaseGate: frontend type-check + unit tests + embedded Playwright + the 14 gate suites + the 4 heavy suites (DockerReset first)'
+        run: ./build.sh ReleaseGate
+        timeout: 3h
+      - id: cross-version
+        title: 'CrossVersion: this tree against the published client (the compat suite)'
+        run: ./build.sh CrossVersion
+        timeout: 30m
+    uses: [heavy]
+    depends_on: [cw-agent-2x, cw-deps, cw-pack-local, cw-compat-suite, cw-scheduled-group-id, cw-saga-last-changed, cw-saga-dead-letters, cw-saga-compensation-views, cw-saga-es-workflow-views, cw-remove-tenant]
+  - id: cw-publish
+    kind: publish
+    title: Wolverine.CritterWatch 2.0.0-alpha.1 on nuget.org (pre-release promotion; a person publishes after the gate)
+    package: Wolverine.CritterWatch
+    version: 2.0.0-alpha.1
+    depends_on: [cw-gate]
+  - id: rel-critterwatch
+    kind: publish
+    package: Wolverine.CritterWatch
+    version: 2.0.0
+    depends_on: [critter-stack-net11-rc/rc-wolverine]
+  - id: migration-guide-critterwatch
+    kind: issue
+    title: 'CritterWatch 2.0 migration guide: two agent lines, protocol version, Aspire.Hosting.CritterWatch, MCP 2 statefulness'
+    repo: critterwatch
+    issue: 1454
+    depends_on: [cw-tfm]
+  - id: cw-scheduled-group-id
+    kind: issue
+    title: 'Scheduled Messages page + MCP: GroupId filter/column, cancel and reschedule by GroupId'
+    repo: critterwatch
+    issue: 1458
+    depends_on: [cw-agent-2x]
+  - id: cw-alba9
+    kind: issue
+    title: Upgrade Alba 8.4.0 -> 9.0.0
+    repo: critterwatch
+    issue: 1672
+    brief: Bump Alba to 9.0.0 and fix what its breaking changes touch (BeforeEachAsync(Scenario), async-only bootstrapping, removed AlbaHost.For(Action<IWebHostBuilder>)). The issue carries the release-note summary. Run the Alba-using suites locally before opening the PR.
+    depends_on: [cw-tfm]
+  - id: cw-saga-last-changed
+    kind: issue
+    title: 'CritterWatch 2.0: search sagas by last changed (time window, sort, idle counts per type, alert rule)'
+    repo: critterwatch
+    issue: 1676
+    brief: |-
+      Do the issue in full against a local Wolverine pack that contains #5558. Keep the member-name box for services older than Wolverine 7.0 (choose by the service's reported WolverineVersion). Add the MCP twin of the filter, front-end unit tests, and a Playwright scenario.
+      House rules: no breaking public API changes (new opt-in members or interfaces, never a changed signature or a new member on an existing public interface). Do not edit any CHANGELOG; never git add -A; never --squash.
+    depends_on: [cw-tfm]
+  - id: cw-saga-dead-letters
+    kind: issue
+    title: "CritterWatch 2.0: a saga's dead letters on its instance page with retry, plus operator actions"
+    repo: critterwatch
+    issue: 1677
+    brief: |-
+      Do the issue in full against a local Wolverine pack that contains #5557. Every action is audited on the timeline and gated like its MCP twin (#1654), with an MCP tool alongside each, following the existing saga tools (#1523). Editing saga state and reset to step N are out of scope here.
+      House rules: no breaking public API changes (new opt-in members or interfaces, never a changed signature or a new member on an existing public interface). Do not edit any CHANGELOG; never git add -A; never --squash.
+    skills: [wolverine-integrations-critterwatch-dlq-triage]
+    depends_on: [cw-tfm]
+  - id: cw-saga-compensation-views
+    kind: issue
+    title: 'CritterWatch 2.0: saga status, compensation log, a Faulted / stuck view, failed attempts on the timeline'
+    repo: critterwatch
+    issue: 1678
+    brief: |-
+      Do the issue in full against a local Wolverine pack that contains #5556 and #5553. Services that report no saga status keep showing open / completed only. Shape the status and log reads on whatever #5556 settled on; ask Jeremy with ask_person if it left something the console needs undecided.
+      House rules: no breaking public API changes (new opt-in members or interfaces, never a changed signature or a new member on an existing public interface). Do not edit any CHANGELOG; never git add -A; never --squash.
+    depends_on: [cw-tfm]
+  - id: cw-saga-es-workflow-views
+    kind: issue
+    title: 'CritterWatch 2.0: event-sourced sagas, durable workflows and retained completed sagas in the console'
+    repo: critterwatch
+    issue: 1680
+    brief: |-
+      Do the issue in full against a local Wolverine pack that contains #5415, #5405 and #5572. Services that report none of these show nothing new. Add MCP twins for the read-only views, following the existing saga tools (#1523). Reset to step N is out of scope here.
+      House rules: no breaking public API changes (new opt-in members or interfaces, never a changed signature or a new member on an existing public interface). Do not edit any CHANGELOG; never git add -A; never --squash.
+    depends_on: [cw-tfm]
+  - id: cw-rewrite-stored-events
+    kind: issue
+    title: 'CritterWatch 2.0: manage, schedule and start stored-event rewrites, run as a Wolverine-managed subscription agent'
+    repo: critterwatch
+    issue: 1683
+    brief: Follow the issue. Strictly a CritterWatch feature for operators. MCP tools follow the destructive-tool honesty rules (dry run first, explicit confirmation). Open the PR and stop; Jeremy merges.
+  - id: cw-adopt-live-aggregate-cache
+    kind: issue
+    title: 'CritterWatch 2.0: evaluate CacheAggregatesForWriting<T>() for its own Live aggregates (marten#5225)'
+    repo: critterwatch
+    brief: "Jeremy 2026-11-16: consider using the new Live aggregate cache downstream in CritterWatch. Find CritterWatch's Live aggregates fetched for writing in chains of commands, measure events replayed before/after, adopt where it pays. Report findings if it does not."
+    depends_on: [cw-tfm]
+  - id: cw-remove-tenant
+    kind: issue
+    title: 'CritterWatch 2.0: remove/disable a tenant across the fleet (deregister message store, stop durability agent on every node), from wolverine#4672'
+    repo: critterwatch
+    issue: 1684
+    brief: 'Jeremy 2026-11-16: CritterWatch-only capability. The Wolverine and Marten/Polecat hooks it needs are internal plumbing (no public application API); land them in Wolverine 7.0 / the stores as needed, kept internal. Open PRs and stop; Jeremy merges.'
+    depends_on: [cw-tfm]
+  - id: cw-projection-floor
+    kind: issue
+    title: "CritterWatch 2.0: show and manage a projection's persisted start floor, from jasperfx#809"
+    repo: critterwatch
+    issue: 1685
+    brief: Follow the issue. Open the PR and stop; Jeremy merges.
+    depends_on: [cw-tfm]
+  - id: cw-jobs-view
+    kind: issue
+    title: 'CritterWatch 2.0: jobs view for Wolverine long-running jobs (status, X of Y, health, controls)'
+    repo: critterwatch
+    issue: 1687
+    brief: 'Decided with Jeremy 2026-11-17. Fed by the new IWolverineObserver job members (JobProgressed/JobCompleted/JobFailed) through CritterWatchObserver plus the persisted wolverine_jobs row. Controls: start requested run, pause/pin via AgentRestrictions, stop/cancel, restart, rewind. MCP twins with the destructive-tool honesty rules. Work against a local Wolverine pack containing wolverine#5630. Jobs moved to Wolverine 7.1 on 2026-11-20 (wolverine#5630/#5598), so this cannot ship before Wolverine 7.1 and is not part of the 2.0 gate.'
+    depends_on: [cw-tfm]
+  - id: cw-parked-identities
+    kind: issue
+    repo: critterwatch
+    issue: 1693
+    title: 'CritterWatch 2.0: parked projection identities in the console and over MCP (list, replay, discard, rebuild, step through)'
+    depends_on: [cw-tfm, critter-stack-net11-rc/wv-parked-health]

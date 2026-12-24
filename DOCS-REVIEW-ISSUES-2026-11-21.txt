@@ -1,0 +1,6 @@
+jasperfx https://github.com/JasperFx/jasperfx/issues/1262
+weasel https://github.com/JasperFx/weasel/issues/904
+marten https://github.com/JasperFx/marten/issues/6125
+polecat https://github.com/JasperFx/polecat/issues/1106
+fisher https://github.com/JasperFx/fisher/issues/657
+wolverine https://github.com/JasperFx/wolverine/issues/5715

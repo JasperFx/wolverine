@@ -1,0 +1,15 @@
+wolverine-asb-emulator-2-1	mcr.microsoft.com/azure-messaging/servicebus-emulator:2.0.1	Up About an hour
+wolverine-asb-emulator-1	mcr.microsoft.com/azure-messaging/servicebus-emulator:2.0.1	Up About an hour
+wolverine-asb-sql-2-1	mcr.microsoft.com/azure-sql-edge	Up About an hour
+wolverine-asb-sql-1	mcr.microsoft.com/azure-sql-edge	Up About an hour
+wolverine-localstack-1	localstack/localstack:4	Up 5 days (healthy)
+wolverine-kafka-1	confluentinc/confluent-local:8.0.6	Up 5 days
+wolverine-oracle-1	gvenzl/oracle-free:23-slim	Up 5 days
+wolverine-postgresql-1	postgres:17	Up 5 days
+wolverine-azurite-1	mcr.microsoft.com/azure-storage/azurite:3.36.0	Up 5 days
+wolverine-nats-1	nats:2.14.7	Up 5 days
+wolverine-fake-gcs-server-1	fsouza/fake-gcs-server:1.55.1	Up 5 days
+wolverine-gcp-pubsub-1	gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators	Up 5 days
+wolverine-pulsar-1	apachepulsar/pulsar:4.2.4	Up 5 days
+wolverine-sqlserver-1	mcr.microsoft.com/mssql/server	Up 5 days
+wolverine-rabbitmq-1	rabbitmq:4-management	Up 5 days

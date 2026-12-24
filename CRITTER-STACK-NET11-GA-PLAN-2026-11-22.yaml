@@ -1,0 +1,153 @@
+schema: 1
+# DRAFT for Jeremy's review (2026-11-22). Not imported into Stoat yet.
+# Picks up where critter-stack-net11-rc stops: the RCs shipped 11/21 (Marten 10.0.0-rc.1, Polecat 6.0.0-rc.1,
+# Fisher 2.0.0-rc.1, Weasel 10.0.0-rc.1, Wolverine 7.0.0-beta.1). The readiness nodes, the defaults reviews and the
+# open bug fixes stay on the RC plan; this plan depends on them across plans (rc/<node>) instead of copying them.
+# ai-skills (.NET 11) and CritterWatch 2.0 keep their own plans (ai-skills-net11, critterwatch-2-0).
+plan: critter-stack-net11-ga
+title: 'Critter Stack on .NET 11: RC to GA'
+color: '#16a34a'
+model: claude-sonnet-5-5
+repos:
+  weasel:
+    repo: JasperFx/weasel
+    branch: master
+  marten:
+    repo: JasperFx/marten
+    branch: master
+  polecat:
+    repo: JasperFx/polecat
+    branch: main
+  fisher:
+    repo: JasperFx/fisher
+    branch: main
+  wolverine:
+    repo: JasperFx/wolverine
+    branch: main
+
+nodes:
+  # --- Docs reviews (agents propose edits in a PR; Jeremy reviews the wording) ---
+  - id: weasel-docs-review
+    kind: issue
+    repo: weasel
+    issue: 904
+    title: 'Weasel 10.0 docs review: new and substantially changed pages'
+  - id: marten-docs-review
+    kind: issue
+    repo: marten
+    issue: 6125
+    title: 'Marten 10.0 docs review: new and substantially changed pages'
+  - id: polecat-docs-review
+    kind: issue
+    repo: polecat
+    issue: 1106
+    title: 'Polecat 6.0 docs review: new and substantially changed pages'
+  - id: fisher-docs-review
+    kind: issue
+    repo: fisher
+    issue: 657
+    title: 'Fisher 2.0 docs review: new and substantially changed pages'
+  - id: wv-docs-review
+    kind: issue
+    repo: wolverine
+    issue: 5715
+    title: 'Wolverine 7.0 docs review: new and substantially changed pages'
+
+  # --- Wolverine work that is GA-only (not needed for 7.0.0-rc.1) ---
+  - id: wv-dedup-with-response-in-tx
+    kind: issue
+    repo: wolverine
+    issue: 5721
+    title: '[DeduplicatedWithResponse] endpoints returning UpdatedAggregate claim in their transaction'
+    brief: |
+      Behaviour change for endpoints that return UpdatedAggregate and claim in their transaction (they stop falling
+      back to claim-and-release). Needs Jeremy's OK on the approach in the issue before starting.
+
+  # --- Jeremy's go-ahead for the GA publish run ---
+  - id: ga-go-ahead
+    kind: person
+    title: 'Jeremy: go-ahead to publish the GA releases'
+    depends_on:
+      - critter-stack-net11-rc/marten-defaults-review
+      - critter-stack-net11-rc/polecat-defaults-review
+
+  # --- Weasel 10.0.0 ---
+  - id: ga-weasel
+    kind: publish
+    package: Weasel.Postgresql
+    version: 10.0.0
+    depends_on: [ga-go-ahead, weasel-docs-review, critter-stack-net11-rc/weasel-readiness]
+
+  # --- Stores take Weasel 10.0.0 ---
+  - id: marten-takes-weasel
+    kind: consume
+    repo: marten
+    package: Weasel.Postgresql
+    depends_on: [ga-weasel]
+  - id: polecat-takes-weasel
+    kind: consume
+    repo: polecat
+    package: Weasel.SqlServer
+    depends_on: [ga-weasel]
+
+  # --- Marten 10.0.0, Polecat 6.0.0, Fisher 2.0.0 ---
+  - id: ga-marten
+    kind: publish
+    package: Marten
+    version: 10.0.0
+    depends_on:
+      - marten-takes-weasel
+      - marten-docs-review
+      - critter-stack-net11-rc/marten-readiness
+      - critter-stack-net11-rc/marten-defaults-review
+      - critter-stack-net11-rc/marten-bulk-insert-identity
+  - id: ga-polecat
+    kind: publish
+    package: Polecat
+    version: 6.0.0
+    depends_on:
+      - polecat-takes-weasel
+      - polecat-docs-review
+      - critter-stack-net11-rc/polecat-readiness
+      - critter-stack-net11-rc/polecat-defaults-review
+      - critter-stack-net11-rc/pc-append-allocations
+  - id: ga-fisher
+    kind: publish
+    package: Fisher
+    version: 2.0.0
+    depends_on:
+      - ga-go-ahead
+      - fisher-docs-review
+      - critter-stack-net11-rc/fisher-readiness
+
+  # --- Wolverine 7.0.0 ---
+  - id: wv-takes-marten
+    kind: consume
+    repo: wolverine
+    package: Marten
+    depends_on: [ga-marten]
+  - id: wv-takes-polecat
+    kind: consume
+    repo: wolverine
+    package: Polecat
+    depends_on: [ga-polecat]
+  - id: wv-takes-fisher
+    kind: consume
+    repo: wolverine
+    package: Fisher
+    depends_on: [ga-fisher]
+  - id: wv-ga-green
+    kind: issue
+    repo: wolverine
+    title: 'Wolverine 7.0.0: GA pins in, full CI green on the release commit'
+    depends_on: [wv-takes-marten, wv-takes-polecat, wv-takes-fisher]
+  - id: ga-wolverine
+    kind: publish
+    package: WolverineFx
+    version: 7.0.0
+    depends_on:
+      - wv-ga-green
+      - wv-docs-review
+      - wv-dedup-with-response-in-tx
+      - critter-stack-net11-rc/rc-wolverine
+      - critter-stack-net11-rc/wv-readiness

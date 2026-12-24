@@ -1,0 +1,59 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "saga-deck",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/jeremymiller/code/CritterStackSamples-saga-workflows/SagasVsDurableWorkflows/slides && npx slidev slides.md --port 3047"
+      ],
+      "port": 3047
+    },
+    {
+      "name": "jasperfx-net",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/jeremymiller/code/jasperfx-net && npx vitepress dev --port 5183"
+      ],
+      "port": 5183
+    },
+    {
+      "name": "dcb-tutorial",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/jeremymiller/code/jasperfx-net-dcb-tutorial && npx vitepress dev --port 5184"
+      ],
+      "port": 5184
+    },
+    {
+      "name": "bobcat-hm",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/jeremymiller/code/CritterStackSamples-shots/HotelManagement && /private/tmp/claude-501/-Users-jeremymiller-code-wolverine/4e2e72f2-479f-493d-8369-8689ee175472/scratchpad/bobcat-1.5.2/bobcat ui -p 5531 -n -t light --specs HotelManagement.Specs"
+      ],
+      "port": 5531
+    },
+    {
+      "name": "jasperfx-net-aspire",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/jeremymiller/code/_jasperfx_net_worktrees/tutorials-aspire && npx vitepress dev --port 5185"
+      ],
+      "port": 5185
+    },
+    {
+      "name": "wolverine-docs-review",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/jeremymiller/code/_wolverine_worktrees/tutorials-review-2 && npx vitepress dev docs --port 5050"
+      ],
+      "port": 5050
+    }
+  ]
+}

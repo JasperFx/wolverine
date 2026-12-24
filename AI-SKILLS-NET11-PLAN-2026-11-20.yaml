@@ -1,0 +1,63 @@
+schema: 1
+plan: ai-skills-net11
+title: 'AI Skills for the .NET 11 wave'
+color: '#16a34a'
+model: claude-sonnet-5-5
+repos:
+  skills:
+    repo: JasperFx/ai-skills
+    branch: main
+# Carried from critter-stack-net11 (archived 2026-11-20). Runs against the upstream RCs (critter-stack-net11-rc).
+nodes:
+  - id: skills-wolverine-v6-to-v7
+    kind: issue
+    title: New wolverine-migration-v6-to-v7 skill + update the 11 skills that reference MultipleHandlerBehavior/Separated (modular-monolith, batching, sagas, routing, transports, diagnostics)
+    repo: skills
+    issue: 327
+    depends_on: [critter-stack-net11-rc/wv-readiness]
+  - id: skills-marten-v9-to-v10
+    kind: issue
+    title: New marten-migration-v9-to-v10 skill; refresh skills touched by the lifts and union support
+    repo: skills
+    issue: 328
+    depends_on: [critter-stack-net11-rc/marten-readiness]
+  - id: skills-polecat-fisher
+    kind: issue
+    title: polecat-migration-v5-to-v6 and fisher-migration-v1-to-v2 skills; setup/decision guides refreshed for the new TFM floor and Aspire helpers
+    repo: skills
+    issue: 329
+    depends_on: [critter-stack-net11-rc/polecat-readiness, critter-stack-net11-rc/fisher-readiness]
+  - id: skills-aspire
+    kind: issue
+    title: Rewrite wolverine-integrations-aspire and wolverine-testing-with-aspire for Aspire.Hosting.CritterWatch, ServiceDefaults and Aspire 13.6/17 (named connections are covered by the wolverine-aspire-parity plan); remove the phantom AlsoTrack; add OTel names for Polecat/Fisher/CritterWatch
+    repo: skills
+    issue: 330
+  - id: skills-net11-unions
+    kind: issue
+    title: 'New skill: C# unions in Marten/Polecat/Fisher (serialization contract, LINQ shapes, refusals, net11-only)'
+    repo: skills
+    issue: 331
+  - id: skills-critterwatch-2
+    kind: issue
+    title: 'CritterWatch setup skill: two agent lines, protocol version, 2.0 console under Aspire'
+    repo: skills
+    issue: 332
+    depends_on: [critterwatch-2-0/migration-guide-critterwatch]
+  - id: skills-complete
+    kind: issue
+    title: ai-skills release carrying every migration and refreshed skill, published alongside the nuget.org replay
+    repo: skills
+    issue: 333
+    depends_on: [skills-production-codegen, skills-dcb-tag-projections, skills-wolverine-v6-to-v7, skills-marten-v9-to-v10, skills-polecat-fisher, skills-aspire, skills-net11-unions, skills-critterwatch-2]
+  - id: skills-dcb-tag-projections
+    kind: issue
+    repo: skills
+    issue: 477
+    title: 'Skills: multi-stream projections grouped by DCB tags (IdentityFromTag), matching marten#6117'
+    depends_on: [critter-stack-net11-rc/marten-docs-tag-projections]
+  - id: skills-production-codegen
+    kind: issue
+    repo: skills
+    issue: 478
+    title: 'Skills: Wolverine 7.0 loads pre-generated code in Production by default (MissingPreBuiltTypesException)'
+    depends_on: [critter-stack-net11-rc/wv-missing-prebuilt-types]

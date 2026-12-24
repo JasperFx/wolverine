@@ -7,7 +7,8 @@
     "docs": "concurrently --group mdsnippets \"vitepress dev docs --port 5050 --open\"",
     "docs:build": "concurrently --group mdsnippets \"vitepress build docs\"",
     "docs:publish": "netlify deploy --prod",
-    "ai-skills:covers": "node docs/.vitepress/refresh-ai-skills-covers.mjs"
+    "ai-skills:covers": "node docs/.vitepress/refresh-ai-skills-covers.mjs",
+    "specs": "node docs/.vitepress/render-specs.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.1.2",
