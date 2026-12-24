@@ -91,6 +91,9 @@ public partial class NodeAgentController
         var wasLeader = IsLeader;
         var nudged = false;
 
+        // First, because a node whose row was deleted by its peers has to claim what it still runs. Without those rows the
+        // leader would start it all elsewhere, next to the copies here
+        await ensureLocalNodeRegisteredAsync(token);
         await _persistence.ReregisterNodeAsync(buildLocalNode(), token);
 
         var heartbeat = new CancellationTokenSource();
@@ -140,6 +143,28 @@ public partial class NodeAgentController
         finally
         {
             Interlocked.Exchange(ref _healthCheckGuard, 0);
+        }
+    }
+
+    /// <summary>
+    ///     GH-6925. The reconciliation sweep is off on a leaving node, because during a hand-over an agent is rightly not
+    ///     running here for a moment. But a copy of an agent that another node took over while this one was thought dead
+    ///     can't wait for the end of the hand-over: nobody is going to take it.
+    /// </summary>
+    private async Task settleAgentsOwnedByOthersAsync(IReadOnlyList<WolverineNode> nodes, long snapshotSequence)
+    {
+        var self = nodes.First(x => x.NodeId == _runtime.Options.UniqueNodeId);
+        var ownedByOthers = nodes.Where(x => x != self).SelectMany(x => x.ActiveAgents).ToHashSet();
+        var contested = Agents.Keys
+            .Where(x => x != LeaderUri && ownedByOthers.Contains(x) && !_stoppingAgents.ContainsKey(x))
+            .ToArray();
+
+        if (contested.Length == 0) return;
+
+        var ownerAnswers = await askOwnersWhetherTheyRunAsync(nodes, self, contested);
+        foreach (var uri in contested)
+        {
+            await reconcileAgentAsync(nodes, self, uri, true, snapshotSequence, ownerAnswers);
         }
     }
 
@@ -258,7 +283,7 @@ public partial class NodeAgentController
 
     private static IEnumerable<WolverineNode> newestThatCanLead(IEnumerable<WolverineNode> nodes) => nodes
         .Where(x => x.Workloads.HasFlag(NodeWorkloads.Messaging) && !x.Capabilities.Contains(WarmupRoleUri))
-        .OrderByDescending(x => x.AssignedNodeNumber);
+        .OrderByDescending(x => x.AssignedNodeNumber).ThenBy(x => x.NodeId);
 
     // GH-6925. The ordinary heartbeat ends as soon as the shutdown starts, long before the last agent has stopped. That
     // is too early for a node its peers give up on sooner than the others

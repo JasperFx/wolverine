@@ -353,6 +353,7 @@ public class handing_agents_over
     private readonly IWolverineRuntime _runtime = Substitute.For<IWolverineRuntime>();
     private readonly NodeAgentController _controller;
     private readonly List<Uri> _sent = [];
+    private readonly INodeAgentPersistence _persistence = Substitute.For<INodeAgentPersistence>();
 
     public handing_agents_over()
     {
@@ -364,11 +365,20 @@ public class handing_agents_over
         _runtime.DurabilitySettings.Returns(options.Durability);
         _runtime.Observer.Returns(Substitute.For<IWolverineObserver>());
 
-        var persistence = Substitute.For<INodeAgentPersistence>();
-        persistence.MarkHealthCheckAsync(Arg.Any<WolverineNode>(), Arg.Any<CancellationToken>()).Returns(true);
+        _persistence.MarkHealthCheckAsync(Arg.Any<WolverineNode>(), Arg.Any<CancellationToken>()).Returns(true);
 
-        _controller = new NodeAgentController(_runtime, persistence, [_family],
+        _controller = new NodeAgentController(_runtime, _persistence, [_family],
             NullLogger<NodeAgentController>.Instance, CancellationToken.None);
+    }
+
+    private void clusterIs(params WolverineNode[] nodes) => _persistence.LoadNodeAgentStateAsync(Arg.Any<CancellationToken>())
+        .Returns(new NodeAgentState(nodes, new AgentRestrictions([])));
+
+    private WolverineNode node(Guid id, params Uri[] agents)
+    {
+        var node = new WolverineNode { NodeId = id, ControlUri = One.ControlUri, LastHealthCheck = DateTimeOffset.UtcNow };
+        node.ActiveAgents.AddRange(agents);
+        return node;
     }
 
     private void answers(NodeDestination destination)
@@ -431,6 +441,43 @@ public class handing_agents_over
         // A leader that did not hear about the first one asks for another node
         (await _controller.HandOverAsync(Two, groups, CancellationToken.None)).ShouldBeEmpty();
         _sent.ShouldBeEmpty();
+    }
+
+    // Its peers thought it was dead and deleted its row. Without a claim, the leader starts these agents elsewhere while
+    // they still run here
+    [Fact]
+    public async Task claims_what_it_runs_when_its_row_was_deleted()
+    {
+        await runningAsync();
+        _controller.HasStartedLocalAgentWorkflowForBalancedMode = true;
+        var hasRow = false;
+        _persistence.MarkHealthCheckAsync(Arg.Any<WolverineNode>(), Arg.Any<CancellationToken>()).Returns(_ => hasRow);
+        _persistence.When(x => x.ReregisterNodeAsync(Arg.Any<WolverineNode>(), Arg.Any<CancellationToken>())).Do(_ => hasRow = true);
+        _persistence.TryClaimAssignmentAsync(Arg.Any<Guid>(), Arg.Any<Uri>(), Arg.Any<CancellationToken>()).Returns(true);
+        clusterIs(node(_runtime.Options.UniqueNodeId, _family.AllAgentUris()));
+
+        await _controller.LeaveAsync(5.Seconds(), TestContext.Current.CancellationToken);
+        await _controller.StopAsync(Substitute.For<IMessageBus>());
+
+        var self = _runtime.Options.UniqueNodeId;
+        foreach (var uri in _family.AllAgentUris())
+        {
+            await _persistence.Received(1).TryClaimAssignmentAsync(self, uri, Arg.Any<CancellationToken>());
+        }
+    }
+
+    [Fact]
+    public async Task stops_right_away_what_another_node_runs_by_now()
+    {
+        await runningAsync();
+        var taken = _family.AllAgentUris()[0];
+        _runtime.Agents.InvokeAsync<AgentPresenceReport>(One, Arg.Any<QueryAgentPresence>(), Arg.Any<TimeSpan?>())
+            .Returns(new AgentPresenceReport([taken]));
+        clusterIs(node(_runtime.Options.UniqueNodeId, _family.AllAgentUris().Skip(1).ToArray()), node(One.NodeId, taken));
+
+        await _controller.DoHealthChecksAsync();
+
+        _controller.Agents.Keys.ShouldBe(_family.AllAgentUris().Skip(1), ignoreOrder: true);
     }
 
     [Fact]

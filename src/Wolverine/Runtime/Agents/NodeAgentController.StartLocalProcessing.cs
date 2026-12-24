@@ -54,5 +54,5 @@ public partial class NodeAgentController
         return AgentCommands.Empty;
     }
 
-    public bool HasStartedLocalAgentWorkflowForBalancedMode { get; private set; }
+    public bool HasStartedLocalAgentWorkflowForBalancedMode { get; internal set; }
 }
