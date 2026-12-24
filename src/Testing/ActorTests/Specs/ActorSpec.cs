@@ -92,35 +92,11 @@ public class ActorSpecHost : IAsyncLifetime
 ///     The vocabulary of the actor specifications: Wolverine's own steps (<c>WhenReceived</c>, <c>ThenSaga</c>,
 ///     <c>WhenTimePasses</c>) plus the steps that are only about actors, written in the words the documentation uses.
 /// </summary>
-public abstract partial class ActorSpec(ActorSpecHost app) : WolverineSpec(app.Host)
+public abstract partial class ActorSpec(ActorSpecHost app) : ActorVocabulary(app.Host)
 {
     protected readonly ActorSpecHost App = app;
 
-    protected WolverineRuntime theRuntime => App.Host.GetRuntime();
-
-    protected IActorRegistry theRegistry => App.Host.Services.GetRequiredService<IActorRegistry>();
-
-    /// <summary>The identity of an actor: <c>actor://{name}/{id}</c></summary>
-    public Uri UriOf(Type actorType, Guid id)
-    {
-        var type = theRuntime.ActorRuntime()!.TypeFor(actorType)
-                   ?? throw new InvalidOperationException($"{actorType.Name} is not an actor type of this application");
-        return ActorIdentity.UriFor(type.Alias, id);
-    }
-
-    protected bool isInMemory(Type actorType, Guid id)
-    {
-        var identity = UriOf(actorType, id).ToString();
-        var actors = theRuntime.ActorRuntime()!;
-        if (!actors.TryResolve(identity, out var type, out _, out var tenant)) return false;
-
-        return actors.SlotFor(type, identity, tenant).TryFind(identity, out var activation) && activation.IsLoaded;
-    }
-
     // ---- arrange ---------------------------------------------------------------------------
-
-    [Given("the application's clock reads {time}")]
-    public void GivenTheClockReads(string time) => BobcatClock.Controllable().SetUtcNow(Elapsed.At(time));
 
     [Given("an operator has paused the {actorType} {id} because {reason}")]
     public Task GivenPaused(Type actorType, Guid id, string reason) => pauseAsync(actorType, id, reason);
@@ -160,48 +136,10 @@ public abstract partial class ActorSpec(ActorSpecHost app) : WolverineSpec(app.H
 
     // ---- assert ----------------------------------------------------------------------------
 
-    [Then("the {actorType} {id} is registered as {status}")]
-    public async Task ThenRegisteredAs(Type actorType, Guid id, ActorStatus status)
-    {
-        var snapshot = await theRegistry.FindAsync(UriOf(actorType, id));
-        SpecAssert.Fact(snapshot != null, "the actor has a row in the registry");
-        if (snapshot != null) SpecAssert.Check("status", snapshot.Record.Status, status);
-    }
-
-    [Then("the {actorType} {id} is not in the registry")]
-    public async Task ThenNotRegistered(Type actorType, Guid id)
-    {
-        var snapshot = await theRegistry.FindAsync(UriOf(actorType, id));
-        SpecAssert.Fact(snapshot == null, "the actor has no row in the registry");
-    }
-
-    [Then("the {actorType} {id} is held in memory")]
-    public void ThenInMemory(Type actorType, Guid id) =>
-        SpecAssert.Check("held in memory", isInMemory(actorType, id), true);
-
-    [Then("the {actorType} {id} is not held in memory")]
-    public void ThenNotInMemory(Type actorType, Guid id) =>
-        SpecAssert.Check("held in memory", isInMemory(actorType, id), false);
-
-    [Then("the {actorType} {id} has a {name} reminder due in {due}")]
-    public async Task ThenReminderDueIn(Type actorType, Guid id, string name, string due)
-    {
-        var reminder = (await theRegistry.RemindersAsync(UriOf(actorType, id))).FirstOrDefault(x => x.Name == name);
-        SpecAssert.Fact(reminder != null, $"the actor has a reminder named '{name}'");
-        if (reminder != null) SpecAssert.Check("due", reminder.NextDue, Clock.GetUtcNow().Add(Elapsed.Parse(due)));
-    }
-
     [Then("the {actorType} {id} has no {name} reminder")]
     public async Task ThenNoReminder(Type actorType, Guid id, string name)
     {
         var reminders = await theRegistry.RemindersAsync(UriOf(actorType, id));
         SpecAssert.Fact(reminders.All(x => x.Name != name), $"the actor has no reminder named '{name}'");
-    }
-
-    [Then("the {actorType} {id} has no reminders")]
-    public async Task ThenNoReminders(Type actorType, Guid id)
-    {
-        var reminders = await theRegistry.RemindersAsync(UriOf(actorType, id));
-        SpecAssert.Check("reminders", reminders.Count, 0);
     }
 }

@@ -34,16 +34,6 @@ public abstract partial class ActorSpec
 
     // ---- assert ----------------------------------------------------------------------------
 
-    [Then("the {actorType} {id} has the identity actor://{alias}/{id}")]
-    public async Task ThenIdentityIs(Type actorType, string alias, Guid id)
-    {
-        var expected = $"actor://{alias}/{id}";
-        SpecAssert.Check("identity", UriOf(actorType, id).ToString(), expected);
-
-        var snapshot = await theRegistry.FindAsync(new Uri(expected));
-        SpecAssert.Fact(snapshot != null, $"the registry has an actor under {expected}");
-    }
-
     [Then("the {messageType} was placed by the group id actor://{alias}/{id}")]
     public void ThenPlacedByIdentity(Type messageType, string alias, Guid id)
     {
