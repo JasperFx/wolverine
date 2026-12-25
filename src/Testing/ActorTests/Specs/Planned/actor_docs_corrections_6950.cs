@@ -22,11 +22,18 @@ namespace ActorTests.Specs.Planned;
 //   - What a slot loads when it starts: "A slot changes owner" and "Idle passivation". CHANGED: a type's idle timeout
 //     does not decide it. A starting slot loads every Active actor, and leaves a Passivated one for its next message.
 //
+//   - An invoke from a node that does not own the actor's slot: "Actors on a cluster of two nodes", which runs two
+//     real nodes in one process.
+//   - The hung-owner fence: "The hung-owner fence of a database queue slot". CHANGED: the specifications say what a
+//     slot's listener reports (not fenced, or holding its lock). They do not count database connections.
+//   - A node that stops cleanly: "A node of the cluster stops" says its slots, actors and reminders carry on on the
+//     surviving node. It makes no claim about how long that takes.
+//
 // Still Pending below, and why:
-//   - Anything that needs two real nodes: an invoke from a node that does not own the slot, and how long a killed
-//     or a stopped node's slots have no owner.
-//   - The hung-owner fence, back pressure from one hot actor, and the storage refusals (RavenDB, CosmosDB, event
-//     sourcing through EF Core): not attempted yet.
+//   - How long a killed or a stopped node's slots have no owner with the default settings: the times are a minute
+//     and more of real time, and a node cannot be killed from inside its own process.
+//   - Back pressure from one hot actor, and the storage refusals (RavenDB, CosmosDB, event sourcing through EF
+//     Core): not attempted yet.
 //   - The last spec (a message store with no actor tables) is from a comment on GH-6953 that says it was read from
 //     the code and not verified by running it. Confirm it before making it real.
 //
@@ -43,19 +50,6 @@ namespace ActorTests.Specs.Planned;
 [BobcatFeature("Planned: the actor documentation matches what actors already do (GH-6950)")]
 public class actor_docs_corrections_6950
 {
-    [BobcatSpec(Pending = true, Rule = "An invoked message for an actor runs on the calling node, against its own copy from storage")]
-    public void an_invoked_message_runs_on_the_node_that_invoked_it()
-    {
-        // Given two nodes, and device A's slot is owned by the first
-        // And device A has handled a reading of 20.5 and is held in memory on the first node
-
-        // When the second node invokes a reading of 21.0 for device A
-
-        // Then the reading is handled on the second node, against a copy of device A it loaded from storage
-        // And nothing was put in device A's mailbox
-        // And device A's saved readings are 20.5 and 21.0
-    }
-
     [BobcatSpec(Pending = true, Rule = "A killed node's slots start elsewhere once the node is noticed missing, about a minute later with the default settings")]
     public void a_killed_nodes_slots_wait_for_the_stale_node_timeout()
     {
@@ -79,28 +73,6 @@ public class actor_docs_corrections_6950
 
         // Then it stops all of its slots before it is gone
         // And the leader starts device A's slot at its next health check, within about 10 seconds
-    }
-
-    [BobcatSpec(Pending = true, Rule = "The lock that fences a hung owner of a database queue slot is off unless the application turns it on")]
-    public void by_default_an_owner_holds_no_database_lock_for_its_slots()
-    {
-        // Given an application with its actor slots on database queues and the default settings
-
-        // When a node owns 4 slots
-
-        // Then the node holds no database lock for any of those slots
-        // And it keeps no extra database connection open for them
-    }
-
-    [BobcatSpec(Pending = true, Rule = "The lock that fences a hung owner of a database queue slot is off unless the application turns it on")]
-    public void with_the_fence_on_an_owner_holds_one_lock_and_one_connection_per_slot()
-    {
-        // Given an application with its actor slots on database queues, and the fence turned on
-
-        // When a node owns 4 slots
-
-        // Then the node holds 4 database locks, one for each slot it owns
-        // And it keeps 4 database connections open to hold them
     }
 
     [BobcatSpec(Pending = true, Rule = "An actor that receives faster than it handles fills its slot's buffers, and back pressure then holds up the whole slot")]
