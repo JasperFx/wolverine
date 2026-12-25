@@ -13,6 +13,8 @@
         <Compile Include="..\..\..\build\ServiceHeal.cs" Link="build\ServiceHeal.cs" />
         <!-- GH-6465 -->
         <Compile Include="..\..\..\build\StallPolicy.cs" Link="build\StallPolicy.cs" />
+        <!-- tests.yml's matrix jobs and groups -->
+        <Compile Include="..\..\..\build\TestsMatrixJobs.cs" Link="build\TestsMatrixJobs.cs" />
     </ItemGroup>
 
     <ItemGroup>

@@ -72,8 +72,14 @@ jobs:
       - name: Select the matrix targets
         id: plan
         env:
-          # The full matrix, one build target per line. Lines starting with # are comments.
+          # The full matrix, one job per line: a build target, which names its own job, or "Job: TargetA TargetB",
+          # a group that runs those targets one after another in one job. A pull request runs only the members of a
+          # group its change reaches, under the group's name. Lines starting with # are comments.
+          # See build/TestsMatrixJobs.cs.
           TESTS_MATRIX: |
+            # Six suites that each spent ~2.5 minutes of a job, most of it building Wolverine and the build itself, and
+            # 15-40s running tests. One job builds once: ~6 runner-minutes instead of ~18 a full run.
+            CISmallSuites: CIAmazonS3 CIAzureBlobStorage CIClaimCheck CIExtensions CIGrpc CIOtel
             # GH-6260: every actor specification on PostgreSQL, SQL Server and Rabbit MQ slots
             CIActors
             # AWS is split three ways: the SQS project is far and away the heavier of the two, so it is further
@@ -81,11 +87,9 @@ jobs:
             CIAWSSqs
             CIAWSSqsCompliance
             CIAWSSns
-            CIAmazonS3
             # Wolverine's Aspire hosting integrations: each test starts a sample AppHost, which runs its own
             # Pulsar / LocalStack / Pub/Sub emulator container through Aspire. GH-5603/5604/5605.
             CIAspireHosting
-            CIAzureBlobStorage
             # GH-4833: WolverineFx.Bobcat (net10.0;net11.0) and WolverineFx.Bobcat.Http (net10.0, Alba 9) against Postgres.
             CIBobcat
             # Wolverine.AzureServiceBus.Tests is one project sharded three ways by CLASS, balanced on
@@ -101,7 +105,6 @@ jobs:
             CIEfCoreMultiTenancy
             # Fisher is an embedded SQLite file - no container, no service dependency.
             CIFisher
-            CIGrpc
             CIKafka
             # MartenTests is one Postgres project sharded four ways (by namespace, then class), each shard strictly
             # sequential against a single database, balanced on MEASURED per-namespace durations. CIMarten
@@ -119,7 +122,6 @@ jobs:
             CIMySql
             CINATS
             CIOracle
-            CIOtel
             # PersistenceTests + PostgresqlTests split three ways: CIPostgresql owns the message store compliance
             # classes and the Transport namespace, CIPostgresqlFeatures the Agents, Bugs, Durability,
             # MultiTenancy and Sagas namespaces and the deduplication classes, CIPersistence is everything
@@ -149,9 +151,7 @@ jobs:
             # The sample code in docs/tutorials, with the tests that run it
             CITutorialSamples
             CICircuitBreaking
-            CIClaimCheck
             CIAotSmoke
-            CIExtensions
             # NOTE: CISlowTests is deliberately NOT here. It is wall-clock bound by design and blew
             # through the 20 minute cap on its first run; it lives in slow-tests.yml as a manual job.
         run: |
@@ -162,7 +162,7 @@ jobs:
           fi
 
   test:
-    name: ${{ matrix.target }}
+    name: ${{ matrix.name }}
     needs: plan
     # An empty matrix is an error rather than a no-op, so a change that reaches no target skips the job.
     if: needs.plan.outputs.count != '0'
@@ -179,8 +179,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The plan job's selection from the full list in its TESTS_MATRIX block.
-        target: ${{ fromJson(needs.plan.outputs.targets) }}
+        # The plan job's selection from the full list in its TESTS_MATRIX block: one entry per job, with the job's
+        # name and the build targets it runs (a group runs several, see build/TestsMatrixJobs.cs).
+        include: ${{ fromJson(needs.plan.outputs.targets) }}
         # HISTORY: from 2026-08 to 2026-08-24 an `include:` block here carried per-target
         # stall_deadline overrides for build/ci-memory-sampler.sh — a shell watchdog that sampled
         # RSS from outside the process, guessed which pid was the test host, inferred stalls from
@@ -222,11 +223,12 @@ jobs:
         env:
           # Names this job in the retry ledger (build/RetryLedger.cs). GITHUB_JOB is the matrix's
           # job id -- the same string, "test", for all thirty of these -- so it cannot be used.
-          CI_JOB_NAME: ${{ matrix.target }}
+          CI_JOB_NAME: ${{ matrix.name }}
         # Through the relay so a cancellation's SIGTERM reaches the build process's handler
         # (build/run-with-cancellation-relay.sh) — the partial ledger and the wedged
         # worker's async stacks both depend on it.
-        run: ./build/run-with-cancellation-relay.sh ${{ matrix.target }} --framework net10.0
+        # A group passes several targets; each has ProceedAfterFailure, so all of them run when one is red.
+        run: ./build/run-with-cancellation-relay.sh ${{ matrix.targets }} --framework net10.0
 
       # Only reachable when the runner itself survived. If the OOM killer took a *test* process
       # rather than the runner service, the kill is recorded here and nowhere else.
@@ -255,7 +257,7 @@ jobs:
         if: always() && vars.CI_DIAGNOSTICS == 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: test-ledger-${{ matrix.target }}
+          name: test-ledger-${{ matrix.name }}
           path: artifacts/test-ledger/
           if-no-files-found: ignore
           retention-days: 30
