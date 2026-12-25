@@ -11,6 +11,7 @@ using Wolverine.Marten;
 using Wolverine.Tracking;
 using Wolverine.Transports.Sending;
 using Xunit;
+using Wolverine.ComplianceTests;
 namespace Wolverine.RabbitMQ.Tests.Bugs;
 
 /// <summary>
@@ -89,16 +90,19 @@ public class Bug_2361_outbox_stuck_with_tenanted_broker
         session.Received.SingleMessage<Bug2361Message>()
             .ShouldNotBeNull();
 
-        // Wait for async outbox cleanup to complete
-        await Task.Delay(3.Seconds(), TestContext.Current.CancellationToken);
-
-        // Verify the outbox is empty - no stuck messages
+        // Verify the outbox is empty - no stuck messages. The cleanup after the send is asynchronous, so wait for the
+        // outbox to empty (up to the 3 seconds this used to sleep, and then some) rather than for a fixed time
         await using var conn = new NpgsqlConnection(Servers.PostgresConnectionString);
         await conn.OpenAsync(TestContext.Current.CancellationToken);
 
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = "SELECT count(*) FROM bug2361.wolverine_outgoing_envelopes";
-        var stuckCount = (long)(await cmd.ExecuteScalarAsync(TestContext.Current.CancellationToken))!;
+        long stuckCount = -1;
+        await Polling.UntilAsync(async () =>
+        {
+            stuckCount = (long)(await cmd.ExecuteScalarAsync(TestContext.Current.CancellationToken))!;
+            return stuckCount == 0;
+        }, 10.Seconds(), cancellation: TestContext.Current.CancellationToken);
 
         _output.WriteLine($"Outbox messages remaining: {stuckCount}");
         stuckCount.ShouldBe(0, "Messages should not be stuck in the outbox after successful send to tenanted broker");
