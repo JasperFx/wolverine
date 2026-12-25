@@ -14,6 +14,7 @@ using Wolverine.Marten;
 using Wolverine.Runtime.Partitioning;
 using Wolverine.Tracking;
 using Xunit;
+using Wolverine.ComplianceTests;
 namespace Wolverine.Kafka.Tests;
 
 /// <summary>
@@ -187,8 +188,15 @@ public class global_partitioned_aggregate_concurrency : IAsyncLifetime
         await Task.WhenAll(tasks);
         _output.WriteLine($"Published {messageCount} messages across {streamIds.Length} streams");
 
-        // Wait for processing to complete across both replicas
-        await Task.Delay(45.Seconds(), TestContext.Current.CancellationToken);
+        // Wait for processing to complete across both replicas: every command, plus the GpStreamCascaded each
+        // GpStreamCommandA sends, up to the 45 seconds this used to sleep. Then a moment more, for any retry an
+        // overlap would have set off to show up in the count
+        var expectedHandled = messageCount + messageCount / 2;
+        if (await Polling.UntilAsync(() => ConcurrencyTracker.TotalHandled >= expectedHandled, 45.Seconds(),
+                cancellation: TestContext.Current.CancellationToken))
+        {
+            await Task.Delay(3.Seconds(), TestContext.Current.CancellationToken);
+        }
 
         var errors = ConcurrencyTracker.Errors.ToList();
         var concurrentAccessCount = ConcurrencyTracker.ConcurrentAccessDetected;
