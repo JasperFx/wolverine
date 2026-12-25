@@ -902,7 +902,7 @@ public static class MartenRoomAvailabilityEndpoint
         => new(room.Sessions, room.Booked, room.Sessions - room.Booked);
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/Dcb/ImpliedTags/read_dcb_model_6574.cs#L274-L287' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_read_dcb_model_get_endpoint' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/Dcb/ImpliedTags/read_dcb_model_6574.cs#L283-L296' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_read_dcb_model_get_endpoint' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 The same on a query handler:
@@ -925,7 +925,7 @@ public static class RoomAvailabilityQueryHandler
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/Dcb/ImpliedTags/read_dcb_model_6574.cs#L232-L249' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_read_dcb_model_query_handler' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/Dcb/ImpliedTags/read_dcb_model_6574.cs#L241-L258' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_read_dcb_model_query_handler' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 * **Missing model.** No event matching the query means no model. As with `[ReadModel]`, a parameter that is not
