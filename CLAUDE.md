@@ -82,14 +82,14 @@ the .NET 10 SDK, so `dotnet test` runs in the platform's own mode:
 - **Everything CI runs, on this box:** `./build.sh LocalGate` (GH-5125) builds once, runs every suite as a unit
   of one Bobcat gate (longest first, one track per Docker service), then the AOT, samples, command-line and
   codegen gates. `./build.sh LocalGateSuites --gate-only <name>` runs a slice. The Azure Service Bus suite is
-  opt-in: a default run skips it, so add `--gate-with AzureServiceBus` when a change touches `src/Transports/Azure`
+  opt-in: a default run skips it, so add `--gate-with AzureServiceBus` when a change touches `src/Transports/Azure/Wolverine.AzureServiceBus*`
   (or run it alone with `--gate-only AzureServiceBus`). The list is `build/LocalGate.cs`;
   a new test project must go in its table or its `NotGated` list, or `./build.sh ci` fails.
 - **Only what a change reaches:** `./build.sh LocalGate --affected` runs just the suites and extras that
   dotnet-affected (pinned in `.config/dotnet-tools.json`) says the change since the merge base with `origin/main`
   can reach, uncommitted work included; `--affected-from <ref>` picks another base, and `./build.sh LocalGatePlan
   --affected` prints the selection without running it. A change under `build/`, to `docker-compose.yml`,
-  `global.json` and the like runs everything; one under `src/Transports/Azure` brings the ASB suite in by itself.
+  `global.json` and the like runs everything; one under `src/Transports/Azure/Wolverine.AzureServiceBus*` brings the ASB suite in by itself.
   Rules and the reasoning are in `build/AffectedGate.cs`. tests.yml's `plan` job applies the same rules to a pull
   request (`PlanTestsMatrix`, `build/TestsMatrixPlan.cs`): the full matrix is its `TESTS_MATRIX` list, a PR runs
   only the targets it reaches, and a push to main always runs all of them. A new matrix target goes in that list

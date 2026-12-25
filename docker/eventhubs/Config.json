@@ -1,0 +1,195 @@
+{
+  "UserConfig": {
+    "NamespaceConfig": [
+      {
+        "Type": "EventHub",
+        "Name": "emulatorNs1",
+        "Entities": [
+          {
+            "Name": "hub1",
+            "PartitionCount": 4,
+            "ConsumerGroups": [
+              {
+                "Name": "group1"
+              },
+              {
+                "Name": "group2"
+              },
+              {
+                "Name": "group3"
+              },
+              {
+                "Name": "group4"
+              }
+            ]
+          },
+          {
+            "Name": "hub2",
+            "PartitionCount": 4,
+            "ConsumerGroups": [
+              {
+                "Name": "group1"
+              },
+              {
+                "Name": "group2"
+              },
+              {
+                "Name": "group3"
+              },
+              {
+                "Name": "group4"
+              }
+            ]
+          },
+          {
+            "Name": "hub3",
+            "PartitionCount": 4,
+            "ConsumerGroups": [
+              {
+                "Name": "group1"
+              },
+              {
+                "Name": "group2"
+              },
+              {
+                "Name": "group3"
+              },
+              {
+                "Name": "group4"
+              }
+            ]
+          },
+          {
+            "Name": "hub4",
+            "PartitionCount": 4,
+            "ConsumerGroups": [
+              {
+                "Name": "group1"
+              },
+              {
+                "Name": "group2"
+              },
+              {
+                "Name": "group3"
+              },
+              {
+                "Name": "group4"
+              }
+            ]
+          },
+          {
+            "Name": "hub5",
+            "PartitionCount": 4,
+            "ConsumerGroups": [
+              {
+                "Name": "group1"
+              },
+              {
+                "Name": "group2"
+              },
+              {
+                "Name": "group3"
+              },
+              {
+                "Name": "group4"
+              }
+            ]
+          },
+          {
+            "Name": "hub6",
+            "PartitionCount": 4,
+            "ConsumerGroups": [
+              {
+                "Name": "group1"
+              },
+              {
+                "Name": "group2"
+              },
+              {
+                "Name": "group3"
+              },
+              {
+                "Name": "group4"
+              }
+            ]
+          },
+          {
+            "Name": "hub7",
+            "PartitionCount": 4,
+            "ConsumerGroups": [
+              {
+                "Name": "group1"
+              },
+              {
+                "Name": "group2"
+              },
+              {
+                "Name": "group3"
+              },
+              {
+                "Name": "group4"
+              }
+            ]
+          },
+          {
+            "Name": "hub8",
+            "PartitionCount": 4,
+            "ConsumerGroups": [
+              {
+                "Name": "group1"
+              },
+              {
+                "Name": "group2"
+              },
+              {
+                "Name": "group3"
+              },
+              {
+                "Name": "group4"
+              }
+            ]
+          },
+          {
+            "Name": "hub9",
+            "PartitionCount": 4,
+            "ConsumerGroups": [
+              {
+                "Name": "group1"
+              },
+              {
+                "Name": "group2"
+              },
+              {
+                "Name": "group3"
+              },
+              {
+                "Name": "group4"
+              }
+            ]
+          },
+          {
+            "Name": "hub10",
+            "PartitionCount": 4,
+            "ConsumerGroups": [
+              {
+                "Name": "group1"
+              },
+              {
+                "Name": "group2"
+              },
+              {
+                "Name": "group3"
+              },
+              {
+                "Name": "group4"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "LoggingConfig": {
+      "Type": "File"
+    }
+  }
+}

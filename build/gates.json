@@ -413,7 +413,7 @@
       "workers": 2,
       "optIn": true,
       "joinsWhenChanged": [
-        "src/Transports/Azure/"
+        "src/Transports/Azure/Wolverine.AzureServiceBus"
       ],
       "postgres": "OwnDatabase",
       "services": [
@@ -424,6 +424,18 @@
       "tracks": [
         "asb-emulator",
         "asb-emulator-2"
+      ]
+    },
+    {
+      "name": "Wolverine.AzureEventHubs.Tests",
+      "path": "src/Transports/Azure/Wolverine.AzureEventHubs.Tests/Wolverine.AzureEventHubs.Tests.csproj",
+      "ciTargets": "CIAzureEventHubs",
+      "workers": 1,
+      "services": [
+        "eventhubs-emulator"
+      ],
+      "tracks": [
+        "eventhubs-emulator"
       ]
     },
     {

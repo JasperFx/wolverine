@@ -66,7 +66,7 @@ stoat gate run {plan}/{node}                        # from the worktree; the nod
   and regenerates it, so a green run leaves the tree as it was. A red one leaves the regenerated files
   for you to read (`git checkout -- .` puts them back). Every extra runs even when an earlier one is red.
 - **Opt-in suites.** `Wolverine.AzureServiceBus.Tests` is left out of a default run (the log says it was
-  skipped as opt-in). Include it only when the change touches `src/Transports/Azure`: add
+  skipped as opt-in). Include it only when the change touches `src/Transports/Azure/Wolverine.AzureServiceBus*`: add
   `--gate-with AzureServiceBus` to the whole gate, or run it alone with `--gate-only AzureServiceBus`. It is
   still in the table, not in `NotGated`, so `VerifyLocalGateCoverage` counts it as gated.
 - **The list** is the table at the top of `build/LocalGate.cs`; `build/gates.json` is generated from it
@@ -195,6 +195,7 @@ own projects.
 | `CIAzureBlobStorage` | Wolverine.AzureBlobStorage.Tests | azurite | |
 | `CIAWSSqs` / `CIAWSSqsCompliance` / `CIAWSSns` (`CIAWS` runs all three) | Wolverine.AmazonSqs.Tests, Wolverine.AmazonSns.Tests | localstack, postgresql | |
 | `CIAzureServiceBusLeader` / `CIAzureServiceBusRouting` / `CIAzureServiceBus` | Wolverine.AzureServiceBus.Tests shards | asb-emulator, asb-emulator-2, postgresql | each emulator brings its SQL backend; asb-emulator-2 is a tenant namespace for GH-5196 |
+| `CIAzureEventHubs` | Wolverine.AzureEventHubs.Tests | eventhubs-emulator | the emulator brings its own Azurite; its hubs are fixed in docker/eventhubs/Config.json |
 | `CIRabbitMQ` | Wolverine.RabbitMQ.Tests | rabbitmq, postgresql, sqlserver | |
 | `CICircuitBreaking` | CircuitBreakingTests | rabbitmq, postgresql | |
 | `CIKafka` | Wolverine.Kafka.Tests | kafka, postgresql | |
