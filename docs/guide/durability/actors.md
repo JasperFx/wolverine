@@ -788,12 +788,35 @@ A few choices worth knowing about:
 * A paused actor's messages count toward its slot's buffering limits like any other messages, so a flood of messages to
   a paused actor eventually applies back pressure to its whole slot. Pause for an incident, not as a place to park
   traffic for days. The same goes for any actor that gets messages faster than it handles them: a mailbox has no
-  limit of its own, only its slot does <!-- Jeremy to review -->
+  limit of its own, only its slot does <!-- Jeremy to review -->. The limit is checked on a timer, so a slot can take
+  in more than its maximum before it stops, and while it's stopped a message for an idle actor in the same slot waits
+  too. The specification below shows it <!-- Jeremy to review -->
 * Controls that go through the actor's mailbox, like `StopAsync()`, `PassivateAsync()` and the reminder controls, wait
   behind the pause like everything else. Resume an actor before you stop it
 * An actor type can opt out with `[Actor("payments", Pausable = false)]` where holding its messages isn't safe, and
   `PauseAsync()` answers `Refused` for its actors. `ActorDescriptor.Pausable` says which types can be paused
 * `UseActors()` adds a nullable `paused_reason` column to the `wolverine_actors` table
+
+<!-- spec: One hot actor and its slot -->
+**Rule: An actor that receives faster than it handles fills its slot's buffers, and back pressure then holds up the whole slot**
+
+*one hot actor applies back pressure to its slot*
+
+- **Given** `InstallGauge(GaugeId: #theGauge)` has already been received
+- **And** `InstallGauge(GaugeId: #theIdleGauge)` has already been received
+- **And** the gauges `#theGauge` and `#theIdleGauge` live in the same slot
+- **And** the gauge `#theGauge` is in the middle of a RecordPressureSlowly of `1` from its mailbox
+- **When** `12` RecordPressure messages, of `2` upwards, are sent to the gauge `#theGauge`, and nobody waits for them
+- **Then** the listener of the gauge `#theGauge`'s slot reports `TooBusy`
+- **When** `RecordPressure(GaugeId: #theIdleGauge, Value: 50)` is sent, nobody waits for it, and `2 seconds` passes
+- **Then** the gauge `#theIdleGauge` has stored no pressures
+- **When** the gauge `#theGauge`'s RecordPressureSlowly is let through
+- **Then** the listener of the gauge `#theGauge`'s slot reports `Accepting`
+- **And** the gauge `#theIdleGauge` goes on to store the pressures `50.0`
+- **And** the gauge `#theGauge` goes on to store the pressures `1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/one_hot_actor_and_its_slot.cs' title='Specification source'>one_hot_actor_and_its_slot.cs</a></sup>
+<!-- endSpec -->
 
 By default every registered actor stays in memory. An idle timeout (`ForActor<T>(x => x.IdleTimeout = ...)`, above)
 passivates actors of that type after they've sat idle that long. A passivated actor stays registered, its reminders keep
@@ -1856,7 +1879,9 @@ How it works:
   store's database, which is where the reminder table is. For a tenant's database, or a `DbContext` enrolled in an
   ancillary store, they are written right after the commit instead. That's also what happens with
   `TransactionMiddlewareMode.Lightweight`, which has no transaction of its own to write them into
-* An event-sourced actor can't be stored through EF Core, because EF Core has no event store
+* An event-sourced actor can't be stored through EF Core, because EF Core has no event store. An application with an
+  event-sourced actor and no event store is refused at startup, mapped in a `DbContext` or not
+  <!-- Jeremy to review -->
 
 ## Keeping Completed Actors
 
