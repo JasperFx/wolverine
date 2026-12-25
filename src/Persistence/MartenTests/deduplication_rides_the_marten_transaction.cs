@@ -37,21 +37,20 @@ namespace MartenTests;
 /// against the claim-and-release implementation, which is exactly what this issue replaces.
 /// </para>
 /// </remarks>
-public class deduplication_rides_the_marten_transaction : IAsyncLifetime
+/// <summary>
+/// The host <see cref="deduplication_rides_the_marten_transaction" /> shares across its tests: one per class rather
+/// than one per test. Each test still resets Wolverine's tables (the deduplication table among them), deletes the
+/// documents it counts and zeroes the handlers' static counters first.
+/// </summary>
+public class DeduplicationRidesTheMartenTransactionHost : IAsyncLifetime
 {
-    private const string SchemaName = "tx_dedup";
+    public const string SchemaName = "tx_dedup";
 
-    private readonly ITestOutputHelper _output;
-    private IHost _host = null!;
-
-    public deduplication_rides_the_marten_transaction(ITestOutputHelper output)
-    {
-        _output = output;
-    }
+    public IHost TheHost { get; private set; } = null!;
 
     public async ValueTask InitializeAsync()
     {
-        _host = await Host.CreateDefaultBuilder()
+        TheHost = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
                 opts.Discovery.DisableConventionalDiscovery()
@@ -81,7 +80,32 @@ public class deduplication_rides_the_marten_transaction : IAsyncLifetime
                     m.Listeners.Add(new FailAfterCommitPaymentListener());
                 }).IntegrateWithWolverine().UseLightweightSessions();
             }).StartAsync(cancellationToken: TestContext.Current.CancellationToken);
+    }
 
+    public async ValueTask DisposeAsync()
+    {
+        await TheHost.StopAsync();
+        TheHost.Dispose();
+    }
+}
+
+public class deduplication_rides_the_marten_transaction : IAsyncLifetime,
+    IClassFixture<DeduplicationRidesTheMartenTransactionHost>
+{
+    private const string SchemaName = DeduplicationRidesTheMartenTransactionHost.SchemaName;
+
+    private readonly ITestOutputHelper _output;
+    private readonly IHost _host;
+
+    public deduplication_rides_the_marten_transaction(ITestOutputHelper output,
+        DeduplicationRidesTheMartenTransactionHost fixture)
+    {
+        _output = output;
+        _host = fixture.TheHost;
+    }
+
+    public async ValueTask InitializeAsync()
+    {
         await _host.ResetResourceState();
 
         // ResetResourceState clears Wolverine's own tables, the deduplication table included, but leaves
@@ -96,11 +120,7 @@ public class deduplication_rides_the_marten_transaction : IAsyncLifetime
         NothingElseHandler.Calls = 0;
     }
 
-    public async ValueTask DisposeAsync()
-    {
-        await _host.StopAsync();
-        _host.Dispose();
-    }
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     private string sourceFor<T>()
     {

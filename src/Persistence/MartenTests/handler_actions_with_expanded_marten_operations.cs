@@ -20,14 +20,18 @@ namespace MartenTests;
 /// reversal, mixed insert/delete batches, revisioned updates, patching, raw SQL, and appending
 /// to or archiving an existing event stream.
 /// </summary>
-public class handler_actions_with_expanded_marten_operations : PostgresqlContext, IAsyncLifetime
+/// <summary>
+/// The host <see cref="handler_actions_with_expanded_marten_operations" /> shares across its tests: one per class
+/// rather than one per test. The documents the tests count are still deleted before each test.
+/// </summary>
+public class ExpandedMartenOperationsHost : IAsyncLifetime
 {
-    private IHost _host = null!;
-    private IDocumentStore _store = null!;
+    public IHost TheHost { get; private set; } = null!;
+    public IDocumentStore TheStore { get; private set; } = null!;
 
     public async ValueTask InitializeAsync()
     {
-        _host = await Host.CreateDefaultBuilder()
+        TheHost = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
                 opts.Discovery.DisableConventionalDiscovery()
@@ -47,18 +51,36 @@ public class handler_actions_with_expanded_marten_operations : PostgresqlContext
                 opts.Policies.AutoApplyTransactions();
             }).StartAsync();
 
-        _store = _host.Services.GetRequiredService<IDocumentStore>();
+        TheStore = TheHost.Services.GetRequiredService<IDocumentStore>();
+    }
 
+    public async ValueTask DisposeAsync()
+    {
+        await TheHost.StopAsync();
+        TheHost.Dispose();
+    }
+}
+
+public class handler_actions_with_expanded_marten_operations : PostgresqlContext, IAsyncLifetime,
+    IClassFixture<ExpandedMartenOperationsHost>
+{
+    private readonly IHost _host;
+    private readonly IDocumentStore _store;
+
+    public handler_actions_with_expanded_marten_operations(ExpandedMartenOperationsHost fixture)
+    {
+        _host = fixture.TheHost;
+        _store = fixture.TheStore;
+    }
+
+    public async ValueTask InitializeAsync()
+    {
         await _store.Advanced.Clean.DeleteDocumentsByTypeAsync(typeof(SoftDeletedThing));
         await _store.Advanced.Clean.DeleteDocumentsByTypeAsync(typeof(RevisionedThing));
         await _store.Advanced.Clean.DeleteDocumentsByTypeAsync(typeof(PatchableThing));
     }
 
-    public async ValueTask DisposeAsync()
-    {
-        await _host.StopAsync();
-        _host.Dispose();
-    }
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     [Fact]
     public async Task hard_delete_by_id_removes_the_row_of_a_soft_deleted_document_type()

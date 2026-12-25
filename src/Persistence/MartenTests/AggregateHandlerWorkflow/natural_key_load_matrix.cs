@@ -100,44 +100,26 @@ public class MxSkuView
 #endregion
 
 /// <summary>
-/// Every attribute that loads an aggregate, for every shape of natural key: a struct wrapping a string, a
-/// struct wrapping an int, a class key, a <c>TKey?</c> member, and a mapped key of an Async view. Then each
-/// write attribute batched with another load, at a version, and exclusively.
-/// <see cref="natural_key_load_matrix_with_conjoined_tenancy" /> runs it all again in one tenant of a conjoined
-/// store, with a stream for the same key in another tenant.
+/// The host the natural key load matrix shares across its tests: one per class rather than one per test, which was
+/// most of each test's second. Every test places streams under keys of its own, and the handlers' static results are
+/// reset before each test, so nothing a test asserts depends on the host being new.
 /// </summary>
-public class natural_key_load_matrix : PostgresqlContext, IAsyncLifetime
+public class NaturalKeyLoadMatrixHost : IAsyncLifetime
 {
-    private const string OtherTenant = "tenant-b";
+    public virtual string? Tenant => null;
 
-    private readonly ITestOutputHelper _output;
-    private readonly string? _tenant;
-
-    // The other tenant's stream for the same key, by the stream a test placed
-    private readonly Dictionary<Guid, Guid> _twins = new();
-
-    private IHost _host = null!;
-    private IDocumentStore _store = null!;
-
-    public natural_key_load_matrix(ITestOutputHelper output) : this(output, null)
-    {
-    }
-
-    protected natural_key_load_matrix(ITestOutputHelper output, string? tenant)
-    {
-        _output = output;
-        _tenant = tenant;
-    }
+    public IHost Host { get; private set; } = null!;
+    public IDocumentStore Store { get; private set; } = null!;
 
     public async ValueTask InitializeAsync()
     {
-        _host = await WolverineHost.ForAsync(opts =>
+        Host = await WolverineHost.ForAsync(opts =>
         {
             opts.Services.AddMarten(m =>
                 {
                     m.Connection(Servers.PostgresConnectionString);
-                    m.DatabaseSchemaName = _tenant == null ? "nk_load_matrix" : "nk_load_matrix_conjoined";
-                    if (_tenant != null)
+                    m.DatabaseSchemaName = Tenant == null ? "nk_load_matrix" : "nk_load_matrix_conjoined";
+                    if (Tenant != null)
                     {
                         m.Policies.AllDocumentsAreMultiTenanted();
                         m.Events.TenancyStyle = TenancyStyle.Conjoined;
@@ -162,17 +144,67 @@ public class natural_key_load_matrix : PostgresqlContext, IAsyncLifetime
             opts.CodeGeneration.TypeLoadMode = TypeLoadMode.Auto;
         });
 
-        _store = _host.Services.GetRequiredService<IDocumentStore>();
-        MxLoadMatrixHandlers.LastRead = null;
-        MxLoadContextHandlers.LastBin = null;
-        MxLoadContextHandlers.LastView = null;
+        Store = Host.Services.GetRequiredService<IDocumentStore>();
     }
 
     public async ValueTask DisposeAsync()
     {
-        await _host.StopAsync();
-        _host.Dispose();
+        await Host.StopAsync();
+        Host.Dispose();
     }
+}
+
+/// <summary>The same host in one tenant of a conjoined store.</summary>
+public class ConjoinedNaturalKeyLoadMatrixHost : NaturalKeyLoadMatrixHost
+{
+    public override string? Tenant => "tenant-a";
+}
+
+/// <summary>
+/// Every attribute that loads an aggregate, for every shape of natural key: a struct wrapping a string, a
+/// struct wrapping an int, a class key, a <c>TKey?</c> member, and a mapped key of an Async view. Then each
+/// write attribute batched with another load, at a version, and exclusively.
+/// <see cref="natural_key_load_matrix_with_conjoined_tenancy" /> runs it all again in one tenant of a conjoined
+/// store, with a stream for the same key in another tenant.
+/// </summary>
+public class natural_key_load_matrix(ITestOutputHelper output, NaturalKeyLoadMatrixHost host)
+    : natural_key_load_matrix_cases<NaturalKeyLoadMatrixHost>(output, host);
+
+public class natural_key_load_matrix_with_conjoined_tenancy(ITestOutputHelper output, ConjoinedNaturalKeyLoadMatrixHost host)
+    : natural_key_load_matrix_cases<ConjoinedNaturalKeyLoadMatrixHost>(output, host);
+
+/// <summary>The cases of <see cref="natural_key_load_matrix" />, over the host <typeparamref name="THost" /> builds.</summary>
+public abstract class natural_key_load_matrix_cases<THost> : PostgresqlContext, IAsyncLifetime, IClassFixture<THost>
+    where THost : NaturalKeyLoadMatrixHost
+{
+    private const string OtherTenant = "tenant-b";
+
+    private readonly ITestOutputHelper _output;
+    private readonly string? _tenant;
+
+    // The other tenant's stream for the same key, by the stream a test placed
+    private readonly Dictionary<Guid, Guid> _twins = new();
+
+    private readonly IHost _host;
+    private readonly IDocumentStore _store;
+
+    protected natural_key_load_matrix_cases(ITestOutputHelper output, THost host)
+    {
+        _output = output;
+        _tenant = host.Tenant;
+        _host = host.Host;
+        _store = host.Store;
+    }
+
+    public ValueTask InitializeAsync()
+    {
+        MxLoadMatrixHandlers.LastRead = null;
+        MxLoadContextHandlers.LastBin = null;
+        MxLoadContextHandlers.LastView = null;
+        return ValueTask.CompletedTask;
+    }
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     // The lookup tables outlive the run and a key names one stream, so every key is new
     private static object keyFor(Type owner) => owner == typeof(MxBinOrder)
@@ -425,8 +457,6 @@ public class natural_key_load_matrix : PostgresqlContext, IAsyncLifetime
     }
 }
 
-public class natural_key_load_matrix_with_conjoined_tenancy(ITestOutputHelper output)
-    : natural_key_load_matrix(output, "tenant-a");
 
 // One message and handler per attribute and key shape.
 
