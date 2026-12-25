@@ -2,16 +2,21 @@ name: command-line
 
 # Smoke tests for the Wolverine command-line surface.
 #
-# describe-handlers-smoke: builds the Quickstart application in src/Testing/CommandLineQuickstart (which opts into
+# describe-handlers smoke: builds the Quickstart application in src/Testing/CommandLineQuickstart (which opts into
 # RunJasperFxCommands) and exercises the `wolverine-diagnostics describe-handlers`
 # command end to end: it must discover a known handler and emit the expected
 # DescribeHandlerMatch report, and it must exit non-zero for an unknown type. No
 # database or message broker is required — the command builds the host and compiles
 # the handler graph without starting it.
 #
-# codegen-drift: regenerates the committed `codegen write` output and fails if any
+# codegen test (GH-4486): runs `codegen test` against ConsoleApp with its generated code wiped.
+#
+# codegen drift: regenerates the committed `codegen write` output and fails if any
 # of it moved (GH-4421). See the CICodegenDrift target in build/CITargets.cs for
 # what it covers and what it deliberately does not.
+#
+# One job runs all three, in the order LocalGate has run them in one tree since GH-5125: each
+# used to be its own job, and each spent most of its 1.5-3.5 minutes setting up and building.
 
 on:
   push:
@@ -24,9 +29,11 @@ env:
   config: Release
 
 jobs:
-  describe-handlers-smoke:
+  command-line:
+    name: command-line smoke and codegen gates
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # The three gates took 1.6, 2.2 and 3.3 minutes as separate jobs (10, 15 and 15 minute caps)
+    timeout-minutes: 20
 
     steps:
       - name: Checkout
@@ -40,65 +47,31 @@ jobs:
           dotnet-version: |
             10.0.x
             11.0.x
-      # GH-5125: the checks live in the CICommandLineSmoke target (build/CommandLineSmoke.cs), so
-      # LocalGate runs the same ones on a developer machine.
-      - name: wolverine-diagnostics describe-handlers + event-model smoke tests
-        run: ./build.sh CICommandLineSmoke --framework net10.0
 
-  # GH-4486. Separate job from codegen-drift on purpose: both rewrite the generated tree, and this one
-  # depends on building AFTER the wipe (see the note on CICodegenTest) while the drift gate builds
-  # before it. Keeping them apart means neither has to reason about the other's leftovers.
-  codegen-test:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+      # In this order, which the targets' After() declarations fix:
+      #
+      # - CICommandLineSmoke (build/CommandLineSmoke.cs, GH-5125): builds src/Testing/CommandLineQuickstart and checks
+      #   `wolverine-diagnostics describe-handlers` and `event-model` end to end. No database or broker.
+      # - CICodegenTest (GH-4486): wipes ConsoleApp's Internal/Generated, THEN builds, then runs `codegen test` -- the
+      #   path that broke in 6.37.0 and that neither the drift gate (`codegen write`) nor AotSmoke (`publish`)
+      #   exercises. It needs to build after the wipe, so it goes before the drift gate, which builds first and
+      #   regenerates ConsoleApp's tree. Starts its own rabbitmq container.
+      # - CICodegenDrift (GH-4421): regenerates the committed `codegen write` output and fails on any diff. Only a
+      #   believable gate as of JasperFx 2.69.2, which made the emitted statement order deterministic (jasperfx#832).
+      #   Starts its own postgresql + rabbitmq containers.
+      #
+      # The first two have ProceedAfterFailure, so every gate runs when an earlier one is red, and the step fails
+      # when any of them does.
+      - name: describe-handlers + event-model smoke, codegen test, codegen drift
+        run: ./build.sh CICommandLineSmoke CICodegenTest CICodegenDrift --framework net10.0
 
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-        with:
-          fetch-depth: 1
-
-      - name: Setup .NET 10
-        uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: |
-            10.0.x
-            11.0.x
-      # Runs `codegen test` against a handler-bearing project with no pre-generated code -- the path
-      # that broke in 6.37.0 and that neither the drift gate (`codegen write`) nor AotSmoke (`publish`)
-      # exercises. The target starts its own rabbitmq container.
-      - name: Codegen test gate
-        run: ./build.sh CICodegenTest --framework net10.0
-      # No `docker compose down` at the end of these jobs: a GitHub-hosted runner's VM is discarded with
-      # its containers, and the step cost codegen-drift 10-11s a run for nothing.
-
-  codegen-drift:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-        with:
-          fetch-depth: 1
-
-      - name: Setup .NET 10
-        uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: |
-            10.0.x
-            11.0.x
-      # GH-4421. Regenerates the committed `codegen write` output and fails on any diff. This is only
-      # a believable gate as of JasperFx 2.69.2, which made the emitted statement order deterministic
-      # (jasperfx#832); before that, a byte comparison could not tell real drift from per-process
-      # hash-order noise. The target starts its own postgresql + rabbitmq containers.
-      - name: Codegen drift gate
-        run: ./build.sh CICodegenDrift --framework net10.0
-
-      # The target throws with the file list; this prints the content of the drift so a reviewer can
-      # see WHAT moved without having to reproduce the run locally.
+      # The drift target throws with the file list; this prints the content of the drift so a reviewer can
+      # see WHAT moved without having to reproduce the run locally. After a red codegen test it also shows
+      # what that gate left behind in ConsoleApp, if the drift gate did not regenerate it.
       - name: Show the drift
         if: failure()
         run: |
           git status --porcelain
           git --no-pager diff
+
+      # No `docker compose down` at the end: a GitHub-hosted runner's VM is discarded with its containers.
