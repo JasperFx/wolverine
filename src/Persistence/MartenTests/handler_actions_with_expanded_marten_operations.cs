@@ -15,12 +15,6 @@ using Wolverine.Tracking;
 namespace MartenTests;
 
 /// <summary>
-/// Coverage for the IMartenOp side effects that reach the parts of Marten's
-/// IDocumentOperations that MartenOps did not previously expose: hard deletes, soft delete
-/// reversal, mixed insert/delete batches, revisioned updates, patching, raw SQL, and appending
-/// to or archiving an existing event stream.
-/// </summary>
-/// <summary>
 /// The host <see cref="handler_actions_with_expanded_marten_operations" /> shares across its tests: one per class
 /// rather than one per test. The documents the tests count are still deleted before each test.
 /// </summary>
@@ -61,6 +55,12 @@ public class ExpandedMartenOperationsHost : IAsyncLifetime
     }
 }
 
+/// <summary>
+/// Coverage for the IMartenOp side effects that reach the parts of Marten's
+/// IDocumentOperations that MartenOps did not previously expose: hard deletes, soft delete
+/// reversal, mixed insert/delete batches, revisioned updates, patching, raw SQL, and appending
+/// to or archiving an existing event stream.
+/// </summary>
 public class handler_actions_with_expanded_marten_operations : PostgresqlContext, IAsyncLifetime,
     IClassFixture<ExpandedMartenOperationsHost>
 {

@@ -9,14 +9,17 @@ using Wolverine.Tracking;
 
 namespace PolecatTests;
 
-public class handler_actions_with_implied_polecat_operations : IAsyncLifetime
+/// <summary>
+/// The host <see cref="handler_actions_with_implied_polecat_operations" /> shares across its tests: one per class rather than one per test. The named documents the tests count are still deleted before each test.
+/// </summary>
+public class ImpliedPolecatOperationsHost : IAsyncLifetime
 {
-    private IHost _host = null!;
-    private IDocumentStore _store = null!;
+    public IHost TheHost { get; private set; } = null!;
+    public IDocumentStore TheStore { get; private set; } = null!;
 
     public async ValueTask InitializeAsync()
     {
-        _host = await Host.CreateDefaultBuilder()
+        TheHost = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
                 opts.Services.AddPolecat(m =>
@@ -30,19 +33,37 @@ public class handler_actions_with_implied_polecat_operations : IAsyncLifetime
                 opts.Policies.AutoApplyTransactions();
             }).StartAsync();
 
-        _store = _host.Services.GetRequiredService<IDocumentStore>();
-        await ((DocumentStore)_store).Database.ApplyAllConfiguredChangesToDatabaseAsync();
+        TheStore = TheHost.Services.GetRequiredService<IDocumentStore>();
+        await ((DocumentStore)TheStore).Database.ApplyAllConfiguredChangesToDatabaseAsync();
+    }
 
+    public async ValueTask DisposeAsync()
+    {
+        await TheHost.StopAsync();
+        TheHost.Dispose();
+    }
+}
+
+public class handler_actions_with_implied_polecat_operations : IAsyncLifetime,
+    IClassFixture<ImpliedPolecatOperationsHost>
+{
+    private readonly IHost _host;
+    private readonly IDocumentStore _store;
+
+    public handler_actions_with_implied_polecat_operations(ImpliedPolecatOperationsHost fixture)
+    {
+        _host = fixture.TheHost;
+        _store = fixture.TheStore;
+    }
+
+    public async ValueTask InitializeAsync()
+    {
         await using var session = _store.LightweightSession();
         session.DeleteWhere<PcNamedDocument>(x => true);
         await session.SaveChangesAsync();
     }
 
-    public async ValueTask DisposeAsync()
-    {
-        await _host.StopAsync();
-        _host.Dispose();
-    }
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     [Fact]
     public async Task storing_document()
