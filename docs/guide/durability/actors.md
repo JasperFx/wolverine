@@ -554,6 +554,77 @@ new owner waits until the old one is really gone. It costs one more database con
 and it's off by default. See
 [Fencing Exclusive Database Queues](/guide/messaging/exclusive-node-processing#fencing-exclusive-database-queues).
 
+<!-- Jeremy to review -->
+With the fence on, a slot also stops on its own the moment its listener loses that lock -- when the connection
+holding it fails, say -- without waiting for the leader to tell it anything. Until it has the lock back the slot
+hands nothing more from its actors' mailboxes to a handler, and keeps none of its actors in memory. A message that was
+already running finishes, but its copy of the actor isn't kept. The messages waiting in the mailboxes are held where
+they are: when the slot gets its lock back they carry on, in order, loading their actors from storage, and if the slot
+moves to another node instead, they go back to the inbox for the new owner, just as a paused actor's do. A slot whose
+listener hasn't taken its lock yet, right after it starts on a node, waits the same way before it loads its actors.
+
+The fence only exists for database queues. On a message broker the only thing keeping a second node off a slot is the
+leader's assignment. Wolverine's RabbitMQ slot queues, for one, don't ask the broker for a single active consumer, so
+a node that wakes up still listening to a slot gets some of that slot's messages next to the new owner
+([#6945](https://github.com/JasperFx/wolverine/issues/6945)).
+
+<!-- spec: The hung-owner fence of a database queue slot -->
+**Rule: By default no database lock fences the owner of a slot**
+
+*by default a slots owner holds no database lock*
+
+- **Then** this node owns `2` slots, and the database fence of each slot's listener is `NotFenced`
+
+**Rule: With FenceExclusiveDatabaseQueueListeners on, the owner of a slot holds the slot's database lock**
+
+*with the fence on a slots owner holds its database lock*
+
+- **Then** this node owns `2` slots, and the database fence of each slot's listener is `Held`
+
+**Rule: An actor handles its messages with the fence on**
+
+*actors handle their messages with the fence on*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` is received
+- **Then** the device `#theDevice` has stored the readings `20.5`
+- **And** this node owns `2` slots, and the database fence of each slot's listener is `Held`
+
+**Rule: A slot that loses its database lock stops at once, without waiting to be told**
+
+*a slot whose lock is lost holds its mailboxes and forgets its actors*
+
+- **Given** `InstallGauge(GaugeId: #theGauge)` has already been received
+- **And** `InstallGauge(GaugeId: #theOtherGauge)` has already been received
+- **And** `RecordPressure(GaugeId: #theOtherGauge, Value: 5)` has already been received
+- **And** the gauges `#theGauge` and `#theOtherGauge` live in the same slot
+- **And** the gauge `#theGauge` is in the middle of a RecordPressureSlowly of `7` from its mailbox
+- **And** `RecordPressure(GaugeId: #theGauge, Value: 8)` is waiting in its gauge's mailbox
+- **When** the connection that holds the database lock of the gauge `#theGauge`'s slot fails, and another session takes the lock
+- **Then** the database fence of the gauge `#theGauge`'s slot is `Lost`
+- **And** the gauge `#theOtherGauge` is soon not held in memory
+- **When** the gauge `#theGauge`'s RecordPressureSlowly is let through, and `2 seconds` passes
+- **Then** the gauge `#theGauge` has stored the pressures `7.0`
+- **And** the `Gauge` `#theGauge` is not held in memory
+- **When** the other session lets the lock go
+- **Then** the database fence of the gauge `#theGauge`'s slot is `Held`
+- **And** the gauge `#theGauge` goes on to store the pressures `7.0, 8.0`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/the_hung_owner_fence.cs' title='Specification source'>the_hung_owner_fence.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: A RabbitMQ slot read by two nodes -->
+**Rule: On RabbitMQ only the leader's assignment keeps a second node off a slot: the broker lets both read it**
+
+*two nodes listening to one rabbitmq slot both receive its messages*
+
+- **Given** two nodes, each listening to every slot queue of one actor topology on RabbitMQ
+- **When** `100` devices are registered through the first slot's queue
+- **Then** both nodes handled some of the `100` registrations, `100` in all
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_rabbitmq_slot_read_by_two_nodes.cs' title='Specification source'>a_rabbitmq_slot_read_by_two_nodes.cs</a></sup>
+<!-- endSpec -->
+
 ## The Registry
 
 Wolverine records every actor in the `wolverine_actors` table right after its first successful message. When a slot

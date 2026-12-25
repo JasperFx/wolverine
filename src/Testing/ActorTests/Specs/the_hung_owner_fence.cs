@@ -28,9 +28,18 @@ public class the_hung_owner_fence_is_off_by_default(ActorSpecHost app) : ActorSp
 }
 
 [BobcatFeature("The hung-owner fence of a database queue slot")]
-public class the_hung_owner_fence(FencedSpecHost app) : ActorSpec(app), IClassFixture<FencedSpecHost>
+public class the_hung_owner_fence : ActorSpec, IClassFixture<FencedSpecHost>, IAsyncDisposable
 {
     private readonly Guid theDevice = Guid.NewGuid();
+    private readonly Guid theGauge = Guid.NewGuid();
+    private readonly Guid theOtherGauge;
+
+    public the_hung_owner_fence(FencedSpecHost app) : base(app)
+    {
+        theOtherGauge = IdInTheSameSlotAs(typeof(Gauge), theGauge);
+    }
+
+    public ValueTask DisposeAsync() => CleanUpLongRunningWorkAsync();
 
     [BobcatSpec(Rule = "With FenceExclusiveDatabaseQueueListeners on, the owner of a slot holds the slot's database lock")]
     public async Task with_the_fence_on_a_slots_owner_holds_its_database_lock()
@@ -47,5 +56,35 @@ public class the_hung_owner_fence(FencedSpecHost app) : ActorSpec(app), IClassFi
 
         await ThenDeviceReadings(theDevice, "20.5");
         await ThenSlotsOwnedWithFence(2, ListenerFenceStatus.Held);
+    }
+
+    // GH-6945. A lost lock means another session may hold it, and with it the slot: this node is no longer the owner as
+    // far as the database is concerned, whatever the leader last said. So the slot hands nothing more from its
+    // mailboxes to a handler and keeps no actor in memory until it holds the lock again. A message already running
+    // finishes, and its copy of the actor is not kept
+    [BobcatSpec(Rule = "A slot that loses its database lock stops at once, without waiting to be told")]
+    public async Task a_slot_whose_lock_is_lost_holds_its_mailboxes_and_forgets_its_actors()
+    {
+        await GivenReceived(new InstallGauge(theGauge));
+        await GivenReceived(new InstallGauge(theOtherGauge));
+        await GivenReceived(new RecordPressure(theOtherGauge, 5.0));
+        GivenGaugesInTheSameSlot(theGauge, theOtherGauge);
+        await GivenInTheMiddleOfASlowRecording(theGauge, 7.0);
+        await GivenWaitingInTheMailbox(new RecordPressure(theGauge, 8.0));
+
+        await WhenTheSlotsLockIsTakenAway(theGauge);
+
+        await ThenSlotFenceIs(theGauge, ListenerFenceStatus.Lost);
+        await ThenSoonNotInMemory(theOtherGauge);
+
+        await WhenTheValveOpensAndTimePasses(theGauge, "2 seconds");
+
+        await ThenPressures(theGauge, "7.0");
+        ThenNotInMemory(typeof(Gauge), theGauge);
+
+        await WhenTheLockIsLetGo();
+
+        await ThenSlotFenceIs(theGauge, ListenerFenceStatus.Held);
+        await ThenGoesOnToStorePressures(theGauge, "7.0, 8.0");
     }
 }
