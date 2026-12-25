@@ -197,6 +197,34 @@ public abstract class InboxStaleTimeCompliance : IAsyncLifetime
 
         (await theInboxRowFor(envelope)).OwnerId.ShouldBe(0);
     }
+
+    /// <summary>
+    /// A node can hold more messages than SQL Server takes parameters in one command (2,100)
+    /// </summary>
+    [Fact]
+    public async Task the_heartbeat_restarts_the_clock_of_more_rows_than_one_command_can_name()
+    {
+        // The host's own stale sweep would release the backdated rows before the heartbeat
+        await TestScheduledPoll.StopTheHostsScheduledJobPollingAsync(theHost);
+
+        var envelopes = Enumerable.Range(0, 2500).Select(_ =>
+        {
+            var envelope = ObjectMother.Envelope();
+            envelope.Status = EnvelopeStatus.Incoming;
+            envelope.OwnerId = ClaimingNode;
+            return envelope;
+        }).ToArray();
+        await theStore.Inbox.StoreIncomingAsync(envelopes);
+        await BackdateAsync(envelopes[0], longerThanTheStaleTime);
+        await BackdateAsync(envelopes[^1], longerThanTheStaleTime);
+
+        await theHeartbeat.RestartStaleClockAsync(ClaimingNode, envelopes);
+        await runTheStaleSweepAsync();
+
+        (await theInboxRowFor(envelopes[0])).OwnerId.ShouldBe(ClaimingNode);
+        (await theInboxRowFor(envelopes[^1])).OwnerId.ShouldBe(ClaimingNode);
+    }
+
     /// <summary>
     /// GH-6823. The inbox <c>timestamp</c> column is written on the database's clock (its default and the stale-clock
     /// restarts), so the stale cutoff is computed on that clock too, in SQL. An application clock that disagrees with
