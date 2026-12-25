@@ -18,9 +18,6 @@ using Wolverine.Tracking;
 
 namespace MartenTests.Dcb.ImpliedTags;
 
-// GH-6574: [ReadDcbModel] reads a DCB model with AggregateByTagsAsync (and the matching events with QueryByTagsAsync)
-// for a GET endpoint or a query handler: no boundary opened for writing, no transaction, and a 404 when no event
-// matches. Mirrored in PolecatTests and FisherTests.
 /// <summary>
 /// The host <see cref="read_dcb_model_6574" /> shares across its tests: one per class rather than one per test. Every
 /// test opens rooms of its own, and the one counted handler is zeroed by the test that counts it.
@@ -72,6 +69,9 @@ public class ReadDcbModelHost : IAsyncLifetime
     }
 }
 
+// GH-6574: [ReadDcbModel] reads a DCB model with AggregateByTagsAsync (and the matching events with QueryByTagsAsync)
+// for a GET endpoint or a query handler: no boundary opened for writing, no transaction, and a 404 when no event
+// matches. Mirrored in PolecatTests and FisherTests.
 public class read_dcb_model_6574(ReadDcbModelHost fixture) : IClassFixture<ReadDcbModelHost>
 {
     private readonly IAlbaHost theHost = fixture.TheHost;

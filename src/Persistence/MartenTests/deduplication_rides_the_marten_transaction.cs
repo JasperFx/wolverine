@@ -21,23 +21,6 @@ using Xunit;
 namespace MartenTests;
 
 /// <summary>
-/// GH-4505. A logical deduplication claim on a Marten-transactional chain is written INSIDE the Marten
-/// session's transaction rather than on a connection of its own.
-/// </summary>
-/// <remarks>
-/// <para>
-/// The behaviour these pin is the one GH-4501 tried to buy with a compensating release: a failed attempt
-/// must not poison its logical id. The difference is where the correctness comes from. Claim-and-release
-/// gets there by noticing the failure and undoing the claim, which means a <c>finally</c>, a status-code
-/// test, and a window between the failure and the undo. Riding the transaction gets there by never having
-/// claimed — a rollback takes the claim with it, and there is no window because there is nothing to undo.
-/// </para>
-/// <para>
-/// So these assert on the generated source as well as on behaviour. A results-only test passes identically
-/// against the claim-and-release implementation, which is exactly what this issue replaces.
-/// </para>
-/// </remarks>
-/// <summary>
 /// The host <see cref="deduplication_rides_the_marten_transaction" /> shares across its tests: one per class rather
 /// than one per test. Each test still resets Wolverine's tables (the deduplication table among them), deletes the
 /// documents it counts and zeroes the handlers' static counters first.
@@ -89,6 +72,23 @@ public class DeduplicationRidesTheMartenTransactionHost : IAsyncLifetime
     }
 }
 
+/// <summary>
+/// GH-4505. A logical deduplication claim on a Marten-transactional chain is written INSIDE the Marten
+/// session's transaction rather than on a connection of its own.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The behaviour these pin is the one GH-4501 tried to buy with a compensating release: a failed attempt
+/// must not poison its logical id. The difference is where the correctness comes from. Claim-and-release
+/// gets there by noticing the failure and undoing the claim, which means a <c>finally</c>, a status-code
+/// test, and a window between the failure and the undo. Riding the transaction gets there by never having
+/// claimed — a rollback takes the claim with it, and there is no window because there is nothing to undo.
+/// </para>
+/// <para>
+/// So these assert on the generated source as well as on behaviour. A results-only test passes identically
+/// against the claim-and-release implementation, which is exactly what this issue replaces.
+/// </para>
+/// </remarks>
 public class deduplication_rides_the_marten_transaction : IAsyncLifetime,
     IClassFixture<DeduplicationRidesTheMartenTransactionHost>
 {

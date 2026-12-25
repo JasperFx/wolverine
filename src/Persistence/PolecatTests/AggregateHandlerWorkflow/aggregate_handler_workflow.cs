@@ -17,15 +17,17 @@ using Wolverine.Tracking;
 
 namespace PolecatTests.AggregateHandlerWorkflow;
 
-public class aggregate_handler_workflow : IAsyncLifetime
+/// <summary>
+/// The host <see cref="aggregate_handler_workflow" /> shares across its tests: one per class rather than one per test. Every test starts a stream of its own.
+/// </summary>
+public class PolecatAggregateHandlerWorkflowHost : IAsyncLifetime
 {
-    private IHost theHost = null!;
-    private IDocumentStore theStore = null!;
-    private Guid theStreamId;
+    public IHost TheHost { get; private set; } = null!;
+    public IDocumentStore TheStore { get; private set; } = null!;
 
     public async ValueTask InitializeAsync()
     {
-        theHost = await Host.CreateDefaultBuilder()
+        TheHost = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
                 opts.Services.AddPolecat(m =>
@@ -40,15 +42,22 @@ public class aggregate_handler_workflow : IAsyncLifetime
                 opts.Services.AddResourceSetupOnStartup();
             }).StartAsync();
 
-        theStore = theHost.Services.GetRequiredService<IDocumentStore>();
-        await ((DocumentStore)theStore).Database.ApplyAllConfiguredChangesToDatabaseAsync();
+        TheStore = TheHost.Services.GetRequiredService<IDocumentStore>();
+        await ((DocumentStore)TheStore).Database.ApplyAllConfiguredChangesToDatabaseAsync();
     }
 
     public async ValueTask DisposeAsync()
     {
-        await theHost.StopAsync();
-        theHost.Dispose();
+        await TheHost.StopAsync();
+        TheHost.Dispose();
     }
+}
+
+public class aggregate_handler_workflow(PolecatAggregateHandlerWorkflowHost fixture) : IClassFixture<PolecatAggregateHandlerWorkflowHost>
+{
+    private readonly IHost theHost = fixture.TheHost;
+    private readonly IDocumentStore theStore = fixture.TheStore;
+    private Guid theStreamId;
 
     internal async Task GivenAggregate()
     {

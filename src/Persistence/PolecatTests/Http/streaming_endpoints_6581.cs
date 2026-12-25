@@ -16,12 +16,12 @@ using Wolverine.Polecat;
 
 namespace PolecatTests.Http;
 
-// GH-6581: Polecat.AspNetCore's StreamOne<T>, StreamMany<T> and StreamAggregate<T> as Wolverine.HTTP endpoint return
-// values: the response, the 404, the ETag and 304, [ConditionalRequest], and the OpenAPI description. The twin of
-// Wolverine.Http.Tests.Marten.streaming_endpoints and FisherTests.Http.streaming_endpoints_6581.
-public class streaming_endpoints_6581 : IAsyncLifetime
+/// <summary>
+/// The host <see cref="streaming_endpoints_6581" /> shares across its tests: one per class rather than one per test. Every test stores documents of its own.
+/// </summary>
+public class StreamingEndpointsHost : IAsyncLifetime
 {
-    private IAlbaHost theHost = null!;
+    public IAlbaHost TheHost { get; private set; } = null!;
 
     public async ValueTask InitializeAsync()
     {
@@ -47,7 +47,7 @@ public class streaming_endpoints_6581 : IAsyncLifetime
         // What Swashbuckle, NSwag and Microsoft.AspNetCore.OpenApi read the responses from
         builder.Services.AddEndpointsApiExplorer();
 
-        theHost = await AlbaHost.For(builder, app => app.MapWolverineEndpoints(opts =>
+        TheHost = await AlbaHost.For(builder, app => app.MapWolverineEndpoints(opts =>
         {
             opts.CustomizeHttpEndpointDiscovery(q =>
                 q.Excludes.WithCondition("Not a GH-6581 endpoint",
@@ -55,13 +55,22 @@ public class streaming_endpoints_6581 : IAsyncLifetime
                             type != typeof(PolecatConditionalStreamingEndpoints)));
         }));
 
-        await ((DocumentStore)theStore).Database.ApplyAllConfiguredChangesToDatabaseAsync();
+        await ((DocumentStore)TheHost.Services.GetRequiredService<IDocumentStore>()).Database
+            .ApplyAllConfiguredChangesToDatabaseAsync();
     }
 
     public async ValueTask DisposeAsync()
     {
-        await theHost.DisposeAsync();
+        await TheHost.DisposeAsync();
     }
+}
+
+// GH-6581: Polecat.AspNetCore's StreamOne<T>, StreamMany<T> and StreamAggregate<T> as Wolverine.HTTP endpoint return
+// values: the response, the 404, the ETag and 304, [ConditionalRequest], and the OpenAPI description. The twin of
+// Wolverine.Http.Tests.Marten.streaming_endpoints and FisherTests.Http.streaming_endpoints_6581.
+public class streaming_endpoints_6581(StreamingEndpointsHost fixture) : IClassFixture<StreamingEndpointsHost>
+{
+    private readonly IAlbaHost theHost = fixture.TheHost;
 
     private IDocumentStore theStore => theHost.Services.GetRequiredService<IDocumentStore>();
 

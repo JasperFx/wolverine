@@ -22,10 +22,6 @@ using Wolverine.Tracking;
 namespace MartenTests.AggregateHandlerWorkflow;
 
 /// <summary>
-/// [WriteAggregate&lt;TKey&gt;] and [ReadAggregate&lt;TKey&gt;] name the natural key to load by, so a message carrying
-/// more than one of an aggregate's keys, or a key marked with [Identity], is unambiguous.
-/// </summary>
-/// <summary>
 /// The host <see cref="natural_key_explicit_key_type" /> shares across its tests: one per class rather than one per
 /// test. Each test still starts from no event data, and the handler's static result is reset before each test.
 /// </summary>
@@ -69,6 +65,10 @@ public class NaturalKeyExplicitKeyTypeHost : IAsyncLifetime
     }
 }
 
+/// <summary>
+/// [WriteAggregate&lt;TKey&gt;] and [ReadAggregate&lt;TKey&gt;] name the natural key to load by, so a message carrying
+/// more than one of an aggregate's keys, or a key marked with [Identity], is unambiguous.
+/// </summary>
 public class natural_key_explicit_key_type : PostgresqlContext, IAsyncLifetime, IClassFixture<NaturalKeyExplicitKeyTypeHost>
 {
     private readonly ITestOutputHelper _output;

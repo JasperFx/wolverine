@@ -17,6 +17,45 @@ using Xunit;
 namespace EfCoreTests.Bugs;
 
 /// <summary>
+/// The host <see cref="Bug_4712_load_attributes_do_not_enroll_a_transaction" /> shares across its tests: one per class rather than one per test. Every test resets the items it reads itself.
+/// </summary>
+public class Bug4712Host : IAsyncLifetime
+{
+    public IHost TheHost { get; private set; } = null!;
+
+    public async ValueTask InitializeAsync()
+    {
+        TheHost = await Host.CreateDefaultBuilder()
+            .UseWolverine(opts =>
+            {
+                opts.Discovery.DisableConventionalDiscovery()
+                    .IncludeType(typeof(RenamerHandler))
+                    .IncludeType(typeof(LoadedPlanHandler))
+                    .IncludeType(typeof(LoadedPlanTupleHandler))
+                    .IncludeType(typeof(LoadNothingPersistentHandler))
+                    .IncludeType(typeof(NoPersistenceHandler));
+
+                opts.Services.AddDbContextWithWolverineIntegration<RenamerDbContext>(o =>
+                {
+                    o.UseSqlServer(Servers.SqlServerConnectionString);
+                });
+
+                opts.PersistMessagesWithSqlServer(Servers.SqlServerConnectionString, "bug4712");
+                opts.UseEntityFrameworkCoreTransactions();
+                opts.UseEntityFrameworkCoreWolverineManagedMigrations();
+                opts.Policies.AutoApplyTransactions();
+                opts.Services.AddResourceSetupOnStartup(StartupAction.ResetState);
+            }).StartAsync(cancellationToken: TestContext.Current.CancellationToken);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await TheHost.StopAsync();
+        TheHost.Dispose();
+    }
+}
+
+/// <summary>
 /// Reproduction for GH-4712.
 ///
 /// <para>
@@ -50,40 +89,9 @@ namespace EfCoreTests.Bugs;
 /// </para>
 /// </summary>
 [Collection("sqlserver")]
-public class Bug_4712_load_attributes_do_not_enroll_a_transaction : IAsyncLifetime
+public class Bug_4712_load_attributes_do_not_enroll_a_transaction(Bug4712Host fixture) : IClassFixture<Bug4712Host>
 {
-    private IHost _host = null!;
-
-    public async ValueTask InitializeAsync()
-    {
-        _host = await Host.CreateDefaultBuilder()
-            .UseWolverine(opts =>
-            {
-                opts.Discovery.DisableConventionalDiscovery()
-                    .IncludeType(typeof(RenamerHandler))
-                    .IncludeType(typeof(LoadedPlanHandler))
-                    .IncludeType(typeof(LoadedPlanTupleHandler))
-                    .IncludeType(typeof(LoadNothingPersistentHandler))
-                    .IncludeType(typeof(NoPersistenceHandler));
-
-                opts.Services.AddDbContextWithWolverineIntegration<RenamerDbContext>(o =>
-                {
-                    o.UseSqlServer(Servers.SqlServerConnectionString);
-                });
-
-                opts.PersistMessagesWithSqlServer(Servers.SqlServerConnectionString, "bug4712");
-                opts.UseEntityFrameworkCoreTransactions();
-                opts.UseEntityFrameworkCoreWolverineManagedMigrations();
-                opts.Policies.AutoApplyTransactions();
-                opts.Services.AddResourceSetupOnStartup(StartupAction.ResetState);
-            }).StartAsync(cancellationToken: TestContext.Current.CancellationToken);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _host.StopAsync();
-        _host.Dispose();
-    }
+    private readonly IHost _host = fixture.TheHost;
 
     private string sourceFor<T>()
     {
