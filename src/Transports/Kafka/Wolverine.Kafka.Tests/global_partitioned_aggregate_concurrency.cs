@@ -69,13 +69,18 @@ public class global_partitioned_aggregate_concurrency : IAsyncLifetime
         opts.Policies.UseDurableInboxOnAllListeners();
         opts.Policies.UseDurableOutboxOnAllSendingEndpoints();
 
-        // Global partitioning with sharded Kafka topics matching the sample app
-        // 2 shards to match the 2-replica count
+        // Global partitioning with sharded Kafka topics, as in the sample app
         opts.MessagePartitioning.UseInferredMessageGrouping()
             .ByPropertyNamed("Id")
             .GlobalPartitioned(topology =>
             {
-                var sharded = topology.UseShardedKafkaTopics("gp-concurrency-test", 3);
+                // GH-6976: each shard topic's listener is an exclusive agent, and the leader only assigns those once
+                // the cluster has settled, well after the commands below have been forwarded onto the shard topics.
+                // The shard consumer group has no committed offset at that point, so on Kafka's default of
+                // "latest" the listeners started past every message already sent and handled none of them. Since
+                // nothing was ever consumed, nothing was ever committed, and every run started at "latest" again
+                var sharded = topology.UseShardedKafkaTopics("gp-concurrency-test", 3,
+                    shards => shards.ConfigureListening(listener => listener.BeginAtEarliest()));
                 sharded.Message<GpStreamCommandA>();
                 sharded.Message<GpStreamCommandB>();
                 sharded.Message<GpStreamCascaded>();
@@ -189,10 +194,12 @@ public class global_partitioned_aggregate_concurrency : IAsyncLifetime
         _output.WriteLine($"Published {messageCount} messages across {streamIds.Length} streams");
 
         // Wait for processing to complete across both replicas: every command, plus the GpStreamCascaded each
-        // GpStreamCommandA sends, up to the 45 seconds this used to sleep. Then a moment more, for any retry an
-        // overlap would have set off to show up in the count
+        // GpStreamCommandA sends. Then a moment more, for any retry an overlap would have set off to show up in the
+        // count. Only this run's streams count: the shard topics outlive a local run, and a cold start reads them
+        // from the earliest offset, so an earlier run's leftovers can be handled here too
         var expectedHandled = messageCount + messageCount / 2;
-        if (await Polling.UntilAsync(() => ConcurrencyTracker.TotalHandled >= expectedHandled, 45.Seconds(),
+        int handledForThisRun() => ConcurrencyTracker.HandledFor(streamIds);
+        if (await Polling.UntilAsync(() => handledForThisRun() >= expectedHandled, 45.Seconds(),
                 cancellation: TestContext.Current.CancellationToken))
         {
             await Task.Delay(3.Seconds(), TestContext.Current.CancellationToken);
@@ -200,7 +207,9 @@ public class global_partitioned_aggregate_concurrency : IAsyncLifetime
 
         var errors = ConcurrencyTracker.Errors.ToList();
         var concurrentAccessCount = ConcurrencyTracker.ConcurrentAccessDetected;
+        var handled = handledForThisRun();
 
+        _output.WriteLine($"Handled for this run's streams: {handled}");
         _output.WriteLine($"Total handled: {ConcurrencyTracker.TotalHandled}");
         _output.WriteLine($"Concurrent access detected: {concurrentAccessCount} times");
 
@@ -209,8 +218,12 @@ public class global_partitioned_aggregate_concurrency : IAsyncLifetime
             _output.WriteLine($"ERROR: {error}");
         }
 
-        // Verify all messages were processed (32 original + 16 cascaded from CommandA = 48)
-        _output.WriteLine($"Expected at least 32 handled messages, got {ConcurrencyTracker.TotalHandled}");
+        // Every message has to be handled, or the concurrency assertion below proves nothing: 32 commands plus
+        // the 16 GpStreamCascaded the GpStreamCommandA handler sends. GH-6976: this used to handle none of them
+        // and pass anyway
+        handled.ShouldBeGreaterThanOrEqualTo(expectedHandled,
+            $"Expected all {expectedHandled} messages ({messageCount} commands + {messageCount / 2} cascaded) " +
+            $"to be handled, but only {handled} were");
 
         // The key assertion: no concurrent access to the same stream should occur
         concurrentAccessCount.ShouldBe(0,
@@ -251,6 +264,7 @@ public partial class GpStreamAggregate : JasperFx.ILongVersioned
 public static class ConcurrencyTracker
 {
     private static readonly ConcurrentDictionary<string, int> _activeStreams = new();
+    private static readonly ConcurrentDictionary<string, int> _handledByStream = new();
     private static readonly ConcurrentBag<string> _errors = new();
     private static int _totalHandled;
     private static int _concurrentAccessDetected;
@@ -259,9 +273,13 @@ public static class ConcurrencyTracker
     public static int TotalHandled => _totalHandled;
     public static int ConcurrentAccessDetected => _concurrentAccessDetected;
 
+    public static int HandledFor(IEnumerable<Guid> streamIds) =>
+        streamIds.Sum(id => _handledByStream.TryGetValue(id.ToString(), out var count) ? count : 0);
+
     public static void Reset()
     {
         _activeStreams.Clear();
+        _handledByStream.Clear();
         while (_errors.TryTake(out _)) { }
         _totalHandled = 0;
         _concurrentAccessDetected = 0;
@@ -276,6 +294,7 @@ public static class ConcurrencyTracker
             _errors.Add($"Concurrent access to stream '{streamId}' by {handlerName} (active count: {count})");
         }
         Interlocked.Increment(ref _totalHandled);
+        _handledByStream.AddOrUpdate(streamId, 1, (_, existing) => existing + 1);
         return new StreamTracker(streamId);
     }
 
