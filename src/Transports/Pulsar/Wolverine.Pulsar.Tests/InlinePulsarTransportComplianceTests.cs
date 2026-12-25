@@ -40,8 +40,11 @@ public class InlinePulsarTransportFixture : TransportComplianceFixture, IAsyncLi
     }
 }
 
+// One sender/receiver pair for the whole class, reset before each test (TransportCompliance.InitializeAsync), instead of
+// a new pair and topic for every test
 [Collection("acceptance")]
-public class InlinePulsarTransportComplianceTests : TransportCompliance<InlinePulsarTransportFixture>
+public class InlinePulsarTransportComplianceTests(InlinePulsarTransportFixture fixture)
+    : TransportCompliance<InlinePulsarTransportFixture>(fixture), IClassFixture<InlinePulsarTransportFixture>
 {
     // GH-3797. The requeue, scheduled-retry and two dead-letter compliance tests used to be skipped here
     // as unimplemented Pulsar behaviour. They were not: UsePulsar()'s global failure rule swallowed the

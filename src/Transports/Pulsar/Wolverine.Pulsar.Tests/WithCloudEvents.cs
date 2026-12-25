@@ -40,11 +40,6 @@ public class PulsarWithCloudEventsFixture : TransportComplianceFixture, IAsyncLi
 
     public record FakeMessage;
 
-    async ValueTask IAsyncDisposable.DisposeAsync()
-    {
-        await ((IAsyncDisposable)this).DisposeAsync();
-    }
-
     public override void BeforeEach()
     {
         // A cooldown makes these tests far more reliable
@@ -52,8 +47,11 @@ public class PulsarWithCloudEventsFixture : TransportComplianceFixture, IAsyncLi
     }
 }
 
+// One sender/receiver pair for the whole class, reset before each test (TransportCompliance.InitializeAsync), instead of
+// a new pair and topic for every test
 [Collection("acceptance")]
-public class with_cloud_events : TransportCompliance<PulsarWithCloudEventsFixture>
+public class with_cloud_events(PulsarWithCloudEventsFixture fixture)
+    : TransportCompliance<PulsarWithCloudEventsFixture>(fixture), IClassFixture<PulsarWithCloudEventsFixture>
 {
     // GH-3797. The requeue, scheduled-retry and two dead-letter compliance tests used to be skipped here
     // as unimplemented Pulsar behaviour. They were not: UsePulsar()'s global failure rule swallowed the
