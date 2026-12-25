@@ -42,8 +42,11 @@ public class PostgresqlTransportDurableFixture : TransportComplianceFixture, IAs
 
 }
 
+// One sender/receiver pair for the whole class, reset before each test (TransportCompliance.InitializeAsync), instead of
+// a new pair for every test
 [Collection("marten")]
-public class PostgresqlTransport_Durable_Compliance : TransportCompliance<PostgresqlTransportDurableFixture>;
+public class PostgresqlTransport_Durable_Compliance(PostgresqlTransportDurableFixture fixture)
+    : TransportCompliance<PostgresqlTransportDurableFixture>(fixture), IClassFixture<PostgresqlTransportDurableFixture>;
 
 public class PostgresqlTransportBufferedFixture : TransportComplianceFixture, IAsyncLifetime
 {
@@ -86,8 +89,11 @@ public class PostgresqlTransportBufferedFixture : TransportComplianceFixture, IA
 
 }
 
+// One sender/receiver pair for the whole class, reset before each test (TransportCompliance.InitializeAsync), instead of
+// a new pair for every test
 [Collection("sqlserver")]
-public class PostgresqlTransport_Buffered_Compliance : TransportCompliance<PostgresqlTransportBufferedFixture>
+public class PostgresqlTransport_Buffered_Compliance(PostgresqlTransportBufferedFixture fixture)
+    : TransportCompliance<PostgresqlTransportBufferedFixture>(fixture), IClassFixture<PostgresqlTransportBufferedFixture>
 {
     [Fact]
     public void endpoints_are_all_buffered()
