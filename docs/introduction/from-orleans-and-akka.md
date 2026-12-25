@@ -265,7 +265,8 @@ We'd rather be upfront about where Wolverine isn't the right tool:
 * **Multiplayer games and lobbies.** Games want millisecond request/reply against a small, hot object in memory, which
   is where Orleans has been proven at scale, all the way back to Halo.
 * **Request/reply to an entity held in memory.** Wolverine can do request/reply, but it goes through a handler and the
-  database, not straight to an object already sitting in memory, and request/reply between two actors can deadlock.
+  database, not straight to an object already sitting in memory, and `InvokeAsync()` on an actor's message runs
+  outside that actor's mailbox. <!-- Jeremy to review -->
 
 <!-- Jeremy to review -->
 And two things you'll go looking for next that Wolverine actors don't have, with what to use instead:

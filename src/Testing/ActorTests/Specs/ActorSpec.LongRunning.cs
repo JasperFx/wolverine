@@ -70,7 +70,7 @@ public abstract partial class ActorSpec
     }
 
     // The actor's state as it is stored, or null when there is none
-    private async Task<T?> storedActorStateAsync<T>(Guid id) where T : Actor =>
+    protected async Task<T?> storedActorStateAsync<T>(Guid id) where T : Actor =>
         (T?)await storedActorStateAsync(typeof(T), id);
 
     private async Task<object?> storedActorStateAsync(Type actorType, Guid id)

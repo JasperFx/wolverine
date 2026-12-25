@@ -101,6 +101,9 @@ public abstract partial class ActorSpec(ActorSpecHost app) : ActorVocabulary(app
     [Given("an operator has paused the {actorType} {id} because {reason}")]
     public Task GivenPaused(Type actorType, Guid id, string reason) => pauseAsync(actorType, id, reason);
 
+    [Given("an operator has dropped the {actorType} {id} from memory")]
+    public Task GivenPassivated(Type actorType, Guid id) => WhenPassivated(actorType, id);
+
     // ---- act -------------------------------------------------------------------------------
 
     [When("an operator pauses the {actorType} {id} because {reason}")]
