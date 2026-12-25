@@ -44,7 +44,8 @@ using static Nuke.Common.Tools.DotNet.DotNetTasks;
 //      (configureSupervisor), and each leaves the same ledger behind, filed under "LocalGate".
 //   4. LocalGate then runs the gates that are not test hosts, one after another, as the targets they
 //      are: the describe-handlers / event-model smoke, the AOT smoke, the Bobcat samples, then the two
-//      codegen gates, which rewrite the tree.
+//      codegen gates, which rewrite the tree. The first three start beside the suites' tail, as soon as
+//      every unit has started (build/LocalGateExtras.cs); the codegen pair always runs after every suite.
 //
 // THE ISOLATION RULES, which are the whole design. A track is exclusive: units naming one run one at a
 // time. What collides on a shared server is NAMES (schemas, queues, topics, sibling databases), never
@@ -507,8 +508,9 @@ partial class Build
     };
 
     /// <summary>
-    /// The gates that are not test hosts, which <see cref="LocalGate"/> runs after the suites, in this
-    /// order, as the ordinary targets they are. CICodegenTest wipes ConsoleApp's generated tree and
+    /// The gates that are not test hosts, which <see cref="LocalGate"/> runs in this order, as the ordinary
+    /// targets they are: the first three beside the suites' tail once every unit has started
+    /// (build/LocalGateExtras.cs), the codegen pair after every suite. CICodegenTest wipes ConsoleApp's generated tree and
     /// CICodegenDrift regenerates every committed tree, so drift goes last and leaves the tree as the
     /// source says it should be.
     /// <para>
@@ -580,6 +582,12 @@ partial class Build
             // GH-5958: filled once the units are known, read as each unit starts
             var laneServers = new Dictionary<string, GateLaneServer[]>(StringComparer.OrdinalIgnoreCase);
 
+            // The extras that start beside the suites' tail once every unit has started (build/LocalGateExtras.cs)
+            var extrasBeside = extrasBesideTheSuites(healSqlServer);
+            var startedUnits = new System.Collections.Concurrent.ConcurrentDictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            var unitCount = int.MaxValue;
+            var extrasStarted = 0;
+
             foreach (var suite in suites)
             {
                 var tracks = tracksOf(suite);
@@ -596,6 +604,13 @@ partial class Build
 
                         // The gate wired its heal for a unit on a healable track; check the service's probes first.
                         confirmBeforeHealing(supervisor, unit.Name, healedServicesOf(gate, tracks));
+
+                        // Called as each unit starts: once the last one has, the extras that can start beside the tail do
+                        if (startedUnits.TryAdd(unit.Name, true) && startedUnits.Count >= unitCount &&
+                            Interlocked.Exchange(ref extrasStarted, 1) == 0)
+                        {
+                            startExtrasBesideTheSuites(extrasBeside);
+                        }
                     })
                     // Provisioned when the unit starts rather than before the gate: a database is the
                     // unit's alone, and recreating it is only safe once the unit is the one running.
@@ -621,6 +636,7 @@ partial class Build
             }
 
             var units = gate.Units();
+            unitCount = units.Count;
             seedGateDurations(gate.DurationsPath, units);
             var services = suites.SelectMany(s => s.ComposeServices()).Distinct().OrderBy(x => x).ToArray();
 
