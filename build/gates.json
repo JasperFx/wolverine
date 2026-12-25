@@ -7,7 +7,7 @@
       "name": "CoreTests",
       "path": "src/Testing/CoreTests/CoreTests.csproj",
       "ciTargets": "CoreTests",
-      "workers": 1,
+      "workers": 3,
       "services": [],
       "tracks": []
     },

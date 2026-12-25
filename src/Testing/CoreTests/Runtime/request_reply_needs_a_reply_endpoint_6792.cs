@@ -6,6 +6,7 @@ using Wolverine.Configuration;
 using Wolverine.Runtime.Routing;
 using Wolverine.Transports.Tcp;
 using Xunit;
+using Wolverine.Util;
 
 namespace CoreTests.Runtime;
 
@@ -23,12 +24,15 @@ public class request_reply_needs_a_reply_endpoint_6792
     [Fact]
     public async Task request_reply_over_a_transport_with_no_reply_endpoint_is_refused_up_front()
     {
-        // The TCP transport has no listener here, so it has no reply endpoint either
+        // The TCP transport has no listener here, so it has no reply endpoint either. A free port, so nothing another
+        // CoreTests worker process listens on answers
+        var port = PortFinder.GetAvailablePort();
+
         using var host = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
                 opts.Discovery.DisableConventionalDiscovery();
-                opts.PublishMessage<NoReplyEndpointRequest>().ToPort(2399);
+                opts.PublishMessage<NoReplyEndpointRequest>().ToPort(port);
             }).StartAsync(TestContext.Current.CancellationToken);
 
         var ex = await Should.ThrowAsync<InvalidOperationException>(() =>
@@ -36,18 +40,20 @@ public class request_reply_needs_a_reply_endpoint_6792
                 TestContext.Current.CancellationToken, 30.Seconds()).WaitAsync(10.Seconds()));
 
         ex.Message.ShouldContain("needs a reply endpoint");
-        ex.Message.ShouldContain("tcp://localhost:2399");
+        ex.Message.ShouldContain($"tcp://localhost:{port}");
         ex.Message.ShouldContain("UseForReplies()");
     }
 
     [Fact]
     public async Task an_acknowledgement_request_is_refused_up_front_too()
     {
+        var port = PortFinder.GetAvailablePort();
+
         using var host = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
                 opts.Discovery.DisableConventionalDiscovery();
-                opts.PublishMessage<NoReplyEndpointRequest>().ToPort(2398);
+                opts.PublishMessage<NoReplyEndpointRequest>().ToPort(port);
             }).StartAsync(TestContext.Current.CancellationToken);
 
         var ex = await Should.ThrowAsync<InvalidOperationException>(() =>

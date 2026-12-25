@@ -212,7 +212,8 @@ partial class Build
     static readonly GateSuite[] GateSuites =
     [
         // ─── dotnet.yml (`./build.sh ci`) ───
-        new("src/Testing/CoreTests/CoreTests.csproj", "CoreTests"),
+        // Three lanes: no service, and its TCP listeners take their ports from PortFinder (CI runs it on two)
+        new("src/Testing/CoreTests/CoreTests.csproj", "CoreTests") { Workers = 3 },
         // GH-5545: the build's own decisions (build/ServiceHeal.cs)
         new("src/Testing/BuildTests/BuildTests.csproj", "CoreTests"),
         // GH-5958: routing assertions over conventional queues named after its own message types, so it shares the broker
