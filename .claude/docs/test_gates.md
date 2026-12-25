@@ -164,6 +164,7 @@ code and commit.
 |---|---|---|
 | CoreTests | `./build.sh CoreTests --framework net10.0` | none |
 | ActorTests (GH-6260: every actor specification on PostgreSQL, SQL Server, and Rabbit MQ slots over PostgreSQL; one serial suite, ~9m) | `./build.sh CIActors --framework net10.0` | postgresql, sqlserver, rabbitmq |
+| **ActorGate** (the local gate for actor work: ActorTests whole, plus the actor classes of PolecatTests, FisherTests, Wolverine.Bobcat.Tests and TutorialSamples, as one Bobcat gate through LocalGate's machinery, `build/ActorGate.cs`; `--gate-only ActorTests` runs a slice; its unit durations are kept apart from LocalGate's) | `./build.sh ActorGate` | whatever those suites' LocalGate entries name |
 | PostgresqlTests (with PersistenceTests) | `./build.sh CIPostgresql --framework net10.0`, `./build.sh CIPostgresqlFeatures --framework net10.0` and `./build.sh CIPersistence --framework net10.0` (three shards of PostgresqlTests; all three make the whole suite) | postgresql, sqlserver, rabbitmq |
 | MartenTests | `./build.sh CIMartenDistribution --framework net10.0`, `./build.sh CIMartenNaturalKeys --framework net10.0`, `./build.sh CIMartenTenancy --framework net10.0` and `./build.sh CIMarten --framework net10.0` (four shards of one project; all four make the whole suite) | postgresql |
 | EfCoreTests (with EfCoreTests.MultiTenancy) | `./build.sh CIEfCore --framework net10.0` and `./build.sh CIEfCoreMultiTenancy --framework net10.0` | postgresql, sqlserver, rabbitmq |

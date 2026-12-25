@@ -545,169 +545,188 @@ partial class Build
         .Before(CICommandLineSmoke, CIAotSmoke, BobcatSamples, CICodegenTest, CICodegenDrift)
         .Executes(async () =>
         {
-            var clock = Stopwatch.StartNew();
             verifyLocalGateCoverage();
 
             var suites = selectGateSuites();
             if (suites.Length == 0) return;
 
-            var gate = new GateDeclaration
-            {
-                Frameworks = FrameworkSelection.Parse(Framework),
-                Configuration = Configuration,
-                SkipBuild = true, // built below, overlapped with the containers' start
-                // Shared by every worktree and read under --affected and --gate-only too, so units start longest first;
-                // units with no recorded run are seeded from build/gate-durations.seed.json below (build/LocalGateDurations.cs)
-                DurationsPath = gateDurationsPath(),
-                Log = message => Log.Information("{Message}", message)
-            };
-            gate.WorkerBudget = GateWorkers ?? defaultGateWorkers;
-
-            // GH-5545: SQL Server can be recreated mid-gate only when no two units use it at once. See gateHealsSqlServer.
-            var healSqlServer = gateHealsSqlServer(suites.Select(s => (s.Name, s.SqlServer)).ToArray(), out var whyNotSqlServer);
-            if (!healSqlServer && whyNotSqlServer is not null)
-                Log.Information("GH-5545: SQL Server is not recreated mid-gate if it degrades: {Reason}", whyNotSqlServer);
-
-            string[] tracksOf(GateSuite suite)
-            {
-                var tracks = suite.Tracks().ToList();
-
-                // The one suite on SQL Server holds its track, so the heal is the track's
-                if (healSqlServer && suite.SqlServer != ServerUse.None && !tracks.Contains("sqlserver")) tracks.Add("sqlserver");
-                return tracks.ToArray();
-            }
-
-            foreach (var track in suites.SelectMany(tracksOf).Distinct(StringComparer.OrdinalIgnoreCase))
-                gate.Tracks.Add(new Track(track));
-
-            // GH-5958: filled once the units are known, read as each unit starts
-            var laneServers = new Dictionary<string, GateLaneServer[]>(StringComparer.OrdinalIgnoreCase);
-
-            // The extras that start beside the suites' tail once every unit has started (build/LocalGateExtras.cs)
-            var extrasBeside = extrasBesideTheSuites(healSqlServer);
-            var startedUnits = new System.Collections.Concurrent.ConcurrentDictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-            var unitCount = int.MaxValue;
-            var extrasStarted = 0;
-
-            foreach (var suite in suites)
-            {
-                var tracks = tracksOf(suite);
-                var project = gate.Project(RootDirectory / suite.Path, suite.Workers)
-                    .Targeting(suite.Frameworks ?? gateFrameworksOf(suite))
-                    .Supervise((unit, supervisor) =>
-                    {
-                        configureSupervisor(supervisor, suite.Name, unit.Framework, null,
-                            message => Log.Information("  [{Unit}] {Message}", unit.Name, message));
-
-                        // GH-5545: Bobcat's degradation signal reads each test against its known duration, and a box
-                        // has none unless it fetched CI's. The gate's own last clean run is the next best thing.
-                        supervisor.KnownTestDurations ??= gateKnownDurations(suite.Name, unit.Framework);
-
-                        // The gate wired its heal for a unit on a healable track; check the service's probes first.
-                        confirmBeforeHealing(supervisor, unit.Name, healedServicesOf(gate, tracks));
-
-                        // Called as each unit starts: once the last one has, the extras that can start beside the tail do
-                        if (startedUnits.TryAdd(unit.Name, true) && startedUnits.Count >= unitCount &&
-                            Interlocked.Exchange(ref extrasStarted, 1) == 0)
-                        {
-                            startExtrasBesideTheSuites(extrasBeside);
-                        }
-                    })
-                    // Provisioned when the unit starts rather than before the gate: a database is the
-                    // unit's alone, and recreating it is only safe once the unit is the one running.
-                    .LaunchingWith(unit =>
-                    {
-                        // GH-5958: each lane's workers are told where its own brokers are
-                        Func<WorkerLaunchContext, IReadOnlyDictionary<string, string>> brokersFor = null;
-                        if (suite.LaneBrokers.Count > 0)
-                        {
-                            var brokers = suite.LaneBrokers
-                                .SelectMany(pair => pair.Value.Select(variable =>
-                                    (Variable: variable, Servers: laneServers[laneServerKey(unit.Name, pair.Key)])))
-                                .ToArray();
-                            brokersFor = context => brokers.ToDictionary(b => b.Variable,
-                                b => b.Servers[context.Lane].ConnectionString);
-                        }
-
-                        return workerFactoryFor(unit.Executable, gateConnectionStrings(suite, unit, laneServers),
-                            suite.Environment.Count > 0 ? suite.Environment : null, brokersFor);
-                    });
-
-                if (tracks.Length > 0) project.On(tracks);
-            }
-
-            var units = gate.Units();
-            unitCount = units.Count;
-            seedGateDurations(gate.DurationsPath, units);
-            var services = suites.SelectMany(s => s.ComposeServices()).Distinct().OrderBy(x => x).ToArray();
-
-            Log.Information("=== LocalGate: {Units} unit(s) from {Suites} suite(s), {Services} ===",
-                units.Count, suites.Length, services.Length == 0 ? "no docker services" : string.Join(" ", services));
-
-            // GH-5532: the gate owns its services for the run, so SQL Server and the ASB emulator pairs
-            // start fresh after the build and before any unit provisions a database or lane on them.
-            // Keyed on the compose services, not the tracks: SqlServerTests' lanes hold no sqlserver track.
-            var fresh = FreshServices.Select(f => f.Requested).Intersect(services).ToArray();
-            var rest = services.Except(fresh).ToArray();
-
-            if (rest.Length > 0) LaunchDockerServices(rest);
-
-            // GH-5958: started before the build and awaited after it, as the compose services are
-            var suitesByName = suites.ToDictionary(s => s.Name, StringComparer.OrdinalIgnoreCase);
-            foreach (var (key, servers) in startLaneServers(units.SelectMany(u =>
-                     {
-                         var suite = suitesByName[u.Project.Name];
-                         var kinds = suite.LaneBrokers.Keys.ToList();
-                         if (suite.Postgres == ServerUse.LaneServers) kinds.Add(PostgresLaneServer);
-                         return kinds.Select(kind => (u.Name, u.Workers, kind));
-                     })))
-            {
-                laneServers[key] = servers;
-            }
-
-            if (!GateSkipBuild) buildGateUnits(units);
-
-            // Taken after the build and before the emulators are started fresh, and held until every unit is done: one
-            // Azure Service Bus run on this box at a time (build/AzureServiceBusLock.cs)
-            using var asbLock = services.Contains("asb-emulator") ? acquireAzureServiceBusLock() : null;
-
-            if (fresh.Length > 0) StartServicesFresh(fresh);
-            if (rest.Length > 0) AwaitDockerServices(rest);
-
-            // GH-5545: the tracks of a service this gate started fresh may recreate it when a unit degrades on it
-            healGateTracks(gate, suites, healSqlServer);
-
-            awaitLaneServers(laneServers);
-
-            var cleanBefore = cleanFSharpFixtures();
-            GateResults results;
-            try
-            {
-                results = await gate.Run();
-            }
-            finally
-            {
-                removeLaneServers();
-            }
-
-            restoreFSharpFixtures(cleanBefore);
-
-            foreach (var unit in results.Units.Where(u => u.Results is not null))
-            {
-                recordLedger(unit.Unit.Project.Name, unit.Unit.Framework, unit.Results, GateLedgerJob);
-                recordGateDurations(unit.Unit.Project.Name, unit.Unit.Framework, unit.Results);
-            }
-
-            clock.Stop();
-            Console.WriteLine();
-            Console.WriteLine($"LocalGateSuites: {humanize(clock.Elapsed)} wall clock with the build; suites {humanize(results.Duration)} " +
-                              $"({humanize(results.SequentialDuration)} one after the other) on {results.WorkerBudget} worker(s), " +
-                              $"exit code {results.ExitCode}");
-
-            if (results.ExitCode != 0)
-                throw new InvalidOperationException(
-                    $"LocalGateSuites is red: exit code {results.ExitCode}. The report above names every unit.");
+            // Shared by every worktree and read under --affected and --gate-only too, so units start longest first;
+            // units with no recorded run are seeded from build/gate-durations.seed.json (build/LocalGateDurations.cs)
+            await runGateSuites(suites, new GateRun(nameof(LocalGateSuites), GateLedgerJob, gateDurationsPath(), SeedDurations: true));
         });
+
+    /// <summary>
+    /// How one run of <see cref="runGateSuites"/> differs from LocalGate's: its name in the log and the ledger, where its
+    /// unit durations live, whether units with no recorded run are seeded from build/gate-durations.seed.json, and the
+    /// test filter of each suite (null: the whole suite). <see cref="LocalGateSuites"/> runs every suite whole;
+    /// <see cref="ActorGate"/> (build/ActorGate.cs) runs the actor slices of a few.
+    /// </summary>
+    sealed record GateRun(string Name, string LedgerJob, AbsolutePath DurationsPath, bool SeedDurations,
+        Func<GateSuite, Func<WorkerTest, bool>> FilterFor = null);
+
+    /// <summary>
+    /// Build once, then every suite as a unit of one Bobcat gate: the body of <see cref="LocalGateSuites"/>, shared with
+    /// <see cref="ActorGate"/> so a slice of the gate is run by exactly the same machinery.
+    /// </summary>
+    async Task runGateSuites(GateSuite[] suites, GateRun run)
+    {
+        var clock = Stopwatch.StartNew();
+
+        var gate = new GateDeclaration
+        {
+            Frameworks = FrameworkSelection.Parse(Framework),
+            Configuration = Configuration,
+            SkipBuild = true, // built below, overlapped with the containers' start
+            DurationsPath = run.DurationsPath,
+            Log = message => Log.Information("{Message}", message)
+        };
+        gate.WorkerBudget = GateWorkers ?? defaultGateWorkers;
+
+        // GH-5545: SQL Server can be recreated mid-gate only when no two units use it at once. See gateHealsSqlServer.
+        var healSqlServer = gateHealsSqlServer(suites.Select(s => (s.Name, s.SqlServer)).ToArray(), out var whyNotSqlServer);
+        if (!healSqlServer && whyNotSqlServer is not null)
+            Log.Information("GH-5545: SQL Server is not recreated mid-gate if it degrades: {Reason}", whyNotSqlServer);
+
+        string[] tracksOf(GateSuite suite)
+        {
+            var tracks = suite.Tracks().ToList();
+
+            // The one suite on SQL Server holds its track, so the heal is the track's
+            if (healSqlServer && suite.SqlServer != ServerUse.None && !tracks.Contains("sqlserver")) tracks.Add("sqlserver");
+            return tracks.ToArray();
+        }
+
+        foreach (var track in suites.SelectMany(tracksOf).Distinct(StringComparer.OrdinalIgnoreCase))
+            gate.Tracks.Add(new Track(track));
+
+        // GH-5958: filled once the units are known, read as each unit starts
+        var laneServers = new Dictionary<string, GateLaneServer[]>(StringComparer.OrdinalIgnoreCase);
+
+        // The extras that start beside the suites' tail once every unit has started (build/LocalGateExtras.cs)
+        var extrasBeside = extrasBesideTheSuites(healSqlServer);
+        var startedUnits = new System.Collections.Concurrent.ConcurrentDictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        var unitCount = int.MaxValue;
+        var extrasStarted = 0;
+
+        foreach (var suite in suites)
+        {
+            var tracks = tracksOf(suite);
+            var project = gate.Project(RootDirectory / suite.Path, suite.Workers)
+                .Targeting(suite.Frameworks ?? gateFrameworksOf(suite))
+                .Supervise((unit, supervisor) =>
+                {
+                    configureSupervisor(supervisor, suite.Name, unit.Framework, run.FilterFor?.Invoke(suite),
+                        message => Log.Information("  [{Unit}] {Message}", unit.Name, message));
+
+                    // GH-5545: Bobcat's degradation signal reads each test against its known duration, and a box
+                    // has none unless it fetched CI's. The gate's own last clean run is the next best thing.
+                    supervisor.KnownTestDurations ??= gateKnownDurations(suite.Name, unit.Framework);
+
+                    // The gate wired its heal for a unit on a healable track; check the service's probes first.
+                    confirmBeforeHealing(supervisor, unit.Name, healedServicesOf(gate, tracks));
+
+                    // Called as each unit starts: once the last one has, the extras that can start beside the tail do
+                    if (startedUnits.TryAdd(unit.Name, true) && startedUnits.Count >= unitCount &&
+                        Interlocked.Exchange(ref extrasStarted, 1) == 0)
+                    {
+                        startExtrasBesideTheSuites(extrasBeside);
+                    }
+                })
+                // Provisioned when the unit starts rather than before the gate: a database is the
+                // unit's alone, and recreating it is only safe once the unit is the one running.
+                .LaunchingWith(unit =>
+                {
+                    // GH-5958: each lane's workers are told where its own brokers are
+                    Func<WorkerLaunchContext, IReadOnlyDictionary<string, string>> brokersFor = null;
+                    if (suite.LaneBrokers.Count > 0)
+                    {
+                        var brokers = suite.LaneBrokers
+                            .SelectMany(pair => pair.Value.Select(variable =>
+                                (Variable: variable, Servers: laneServers[laneServerKey(unit.Name, pair.Key)])))
+                            .ToArray();
+                        brokersFor = context => brokers.ToDictionary(b => b.Variable,
+                            b => b.Servers[context.Lane].ConnectionString);
+                    }
+
+                    return workerFactoryFor(unit.Executable, gateConnectionStrings(suite, unit, laneServers),
+                        suite.Environment.Count > 0 ? suite.Environment : null, brokersFor);
+                });
+
+            if (tracks.Length > 0) project.On(tracks);
+        }
+
+        var units = gate.Units();
+        unitCount = units.Count;
+        if (run.SeedDurations) seedGateDurations(gate.DurationsPath, units);
+        var services = suites.SelectMany(s => s.ComposeServices()).Distinct().OrderBy(x => x).ToArray();
+
+        Log.Information("=== {Gate}: {Units} unit(s) from {Suites} suite(s), {Services} ===",
+            run.Name, units.Count, suites.Length, services.Length == 0 ? "no docker services" : string.Join(" ", services));
+
+        // GH-5532: the gate owns its services for the run, so SQL Server and the ASB emulator pairs
+        // start fresh after the build and before any unit provisions a database or lane on them.
+        // Keyed on the compose services, not the tracks: SqlServerTests' lanes hold no sqlserver track.
+        var fresh = FreshServices.Select(f => f.Requested).Intersect(services).ToArray();
+        var rest = services.Except(fresh).ToArray();
+
+        if (rest.Length > 0) LaunchDockerServices(rest);
+
+        // GH-5958: started before the build and awaited after it, as the compose services are
+        var suitesByName = suites.ToDictionary(s => s.Name, StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, servers) in startLaneServers(units.SelectMany(u =>
+                 {
+                     var suite = suitesByName[u.Project.Name];
+                     var kinds = suite.LaneBrokers.Keys.ToList();
+                     if (suite.Postgres == ServerUse.LaneServers) kinds.Add(PostgresLaneServer);
+                     return kinds.Select(kind => (u.Name, u.Workers, kind));
+                 })))
+        {
+            laneServers[key] = servers;
+        }
+
+        if (!GateSkipBuild) buildGateUnits(units);
+
+        // Taken after the build and before the emulators are started fresh, and held until every unit is done: one
+        // Azure Service Bus run on this box at a time (build/AzureServiceBusLock.cs)
+        using var asbLock = services.Contains("asb-emulator") ? acquireAzureServiceBusLock() : null;
+
+        if (fresh.Length > 0) StartServicesFresh(fresh);
+        if (rest.Length > 0) AwaitDockerServices(rest);
+
+        // GH-5545: the tracks of a service this gate started fresh may recreate it when a unit degrades on it
+        healGateTracks(gate, suites, healSqlServer);
+
+        awaitLaneServers(laneServers);
+
+        var cleanBefore = cleanFSharpFixtures();
+        GateResults results;
+        try
+        {
+            results = await gate.Run();
+        }
+        finally
+        {
+            removeLaneServers();
+        }
+
+        restoreFSharpFixtures(cleanBefore);
+
+        foreach (var unit in results.Units.Where(u => u.Results is not null))
+        {
+            recordLedger(unit.Unit.Project.Name, unit.Unit.Framework, unit.Results, run.LedgerJob);
+            recordGateDurations(unit.Unit.Project.Name, unit.Unit.Framework, unit.Results);
+        }
+
+        clock.Stop();
+        Console.WriteLine();
+        Console.WriteLine($"{run.Name}: {humanize(clock.Elapsed)} wall clock with the build; suites {humanize(results.Duration)} " +
+                          $"({humanize(results.SequentialDuration)} one after the other) on {results.WorkerBudget} worker(s), " +
+                          $"exit code {results.ExitCode}");
+
+        if (results.ExitCode != 0)
+            throw new InvalidOperationException(
+                $"{run.Name} is red: exit code {results.ExitCode}. The report above names every unit.");
+    }
 
     /// <summary>
     /// The suites this run of the gate covers: --gate-only and --gate-with, then --affected. Empty only when
