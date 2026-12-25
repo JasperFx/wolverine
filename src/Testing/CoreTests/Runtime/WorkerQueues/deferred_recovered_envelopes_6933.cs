@@ -53,6 +53,53 @@ public class deferred_recovered_envelopes_6933
         await pipeline.DidNotReceiveWithAnyArgs().InvokeAsync(default!, default!);
     }
 
+    // PauseAsync and an error policy's pause may come from inside a handler, so their drain does not wait for the lanes
+    [Fact]
+    public async Task a_drain_that_cannot_wait_releases_what_is_queued_behind_a_busy_lane()
+    {
+        var endpoint = new NativeAckStubEndpoint("recovered", new StubTransport())
+        {
+            Mode = EndpointMode.NativeAck, MaxDegreeOfParallelism = 1
+        };
+        endpoint.Compile(theRuntime);
+
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pipeline = Substitute.For<IHandlerPipeline>();
+        pipeline.InvokeAsync(Arg.Any<Envelope>(), Arg.Any<IChannelCallback>()).Returns(_ =>
+        {
+            entered.TrySetResult();
+            return gate.Task;
+        });
+        theStore.ReassignIncomingAsync(Arg.Any<int>(), Arg.Any<IReadOnlyList<Envelope>>()).Returns(_ =>
+        {
+            released.TrySetResult();
+            return Task.CompletedTask;
+        });
+
+        using var receiver = new NativeAckReceiver(endpoint, theRuntime, pipeline);
+        var running = new Envelope(new object()) { Destination = theEnvelope.Destination };
+        var delivered = new Envelope(new object()) { Destination = theEnvelope.Destination };
+        var broker = new RecordingListener();
+
+        await receiver.ReceivedAsync(broker, running);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        await receiver.ReceivedAsync(broker, delivered);
+        await receiver.ReceivedAsync(new RetryOnInlineChannelCallback(theTransport, theRuntime), theEnvelope);
+
+        await receiver.DrainAsync();
+        gate.SetResult();
+        await released.Task.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+
+        await assertReleasedAsync();
+        await pipeline.Received(1).InvokeAsync(Arg.Any<Envelope>(), Arg.Any<IChannelCallback>());
+
+        // Still the broker's, which redelivers it when the listener closes
+        broker.Deferred.ShouldBeEmpty();
+        broker.Completed.ShouldBeEmpty();
+    }
+
     [Fact]
     public async Task a_requeue_persists_the_attempts_before_the_row_is_released()
     {
@@ -61,8 +108,8 @@ public class deferred_recovered_envelopes_6933
         await assertReleasedAsync();
         Received.InOrder(() =>
         {
-            theInbox.IncrementIncomingEnvelopeAttemptsAsync(theEnvelope);
-            theStore.ReassignIncomingAsync(TransportConstants.AnyNode, Arg.Any<IReadOnlyList<Envelope>>());
+            _ = theInbox.IncrementIncomingEnvelopeAttemptsAsync(theEnvelope);
+            _ = theStore.ReassignIncomingAsync(TransportConstants.AnyNode, Arg.Any<IReadOnlyList<Envelope>>());
         });
     }
 

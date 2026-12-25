@@ -59,6 +59,10 @@ internal class NativeAckReceiver : IReceiver, IFaultTrackingReceiver, ILatchedRe
 
     private bool _latched;
 
+    // GH-6933. A drain that could not wait has left the block, so what is still queued is only looked at to release the
+    // inbox rows of recovered envelopes
+    private volatile bool _abandoned;
+
     // GH-4048. Lazily built on the first delivery that arrives on a lease-renewing listener -- the listener does
     // not exist yet at construction time, because ListeningAgent builds the receiver first and hands it to the
     // listener. Null forever on a transport whose unsettled deliveries never expire (RabbitMQ, Redis Streams).
@@ -373,6 +377,9 @@ internal class NativeAckReceiver : IReceiver, IFaultTrackingReceiver, ILatchedRe
     {
         if (_latched && envelope.Listener != null)
         {
+            // The broker takes its own deliveries back when the listener closes
+            if (_abandoned && envelope.Listener is not IRecoveredEnvelopeListener) return;
+
             // Latched before this one started: hand it straight back to the broker instead of holding an
             // unacked delivery that nothing is going to process. The broker WILL redeliver it, so the guard
             // has to forget the id or the redelivery would be dropped as a duplicate of a message that never ran.
@@ -574,6 +581,13 @@ internal class NativeAckReceiver : IReceiver, IFaultTrackingReceiver, ILatchedRe
                 _logger.LogDebug(e, "Error waiting for in-flight message processing to complete at {Uri}", Uri);
             }
         }
+        else
+        {
+            // GH-6933. The block's readers stop at the message they are on. Nothing else would look at what is queued
+            // behind it, and an envelope recovered from storage has no broker delivery that comes back by itself
+            _abandoned = true;
+            _ = releaseAbandonedAsync();
+        }
 
         // Deliberately NOT a correctness requirement that the block emptied. Anything still queued was never
         // acked, so closing the channel hands it back to the broker. The cost is redelivery -- bounded by the
@@ -587,6 +601,18 @@ internal class NativeAckReceiver : IReceiver, IFaultTrackingReceiver, ILatchedRe
         if (leases != null)
         {
             await leases.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    private async Task releaseAbandonedAsync()
+    {
+        try
+        {
+            await _receivingBlock.WaitForCompletionAsync().ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e, "Error releasing the recovered messages still queued at {Uri}", Uri);
         }
     }
 
