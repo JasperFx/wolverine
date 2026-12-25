@@ -7,18 +7,20 @@ using Wolverine.Transports;
 using Wolverine.Transports.Sending;
 using Wolverine.Transports.Tcp;
 using Xunit;
+using Wolverine.Util;
 
 namespace CoreTests.Transports.Tcp.Protocol;
 
 [Collection("protocol")]
 public abstract class ProtocolContext : IDisposable
 {
-    protected static int NextPort = 6005;
     private readonly TestingListeningAgent _listener;
     public readonly Uri Destination;
     private readonly IPAddress theAddress = IPAddress.Loopback;
     private readonly OutgoingMessageBatch theMessageBatch;
-    private readonly int thePort = ++NextPort;
+    // A port of its own from the OS, not the next of a per-process counter: CoreTests runs on several worker processes
+    // at once, and each process's counter started at the same number
+    private readonly int thePort = PortFinder.GetAvailablePort();
 
 
     protected StubReceiverCallback theReceiver = new();

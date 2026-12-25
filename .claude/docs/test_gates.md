@@ -177,7 +177,7 @@ own projects.
 
 | Target | Test projects | Docker services | Notes |
 |---|---|---|---|
-| `CoreTests` | CoreTests | none | full-solution compile first |
+| `CoreTests` | CoreTests | none | full-solution compile first; 2 workers in CI, 3 in LocalGate (TCP listeners on PortFinder ports) |
 | `CIMessageRouting` | MessageRoutingTests | rabbitmq | `./build.sh ci` runs this after CoreTests |
 | `CIPostgresql` / `CIPostgresqlFeatures` / `CIPersistence` | PostgresqlTests shards (+ PersistenceTests (net10.0) in `CIPersistence`) | postgresql (+ sqlserver, rabbitmq in `CIPersistence`) | |
 | `CISqlServer` | SqlServerTests | sqlserver | 4 workers, one database per lane (`wolverine_w0..`) |
