@@ -131,12 +131,53 @@ public class actors_in_an_oracle_message_store(OracleSpecHost app)
         await ThenNoReminder(typeof(Device), theDevice, "went-quiet");
     }
 
-    [BobcatSpec(Pending = true, Rule = "On Oracle a reminder change commits in the same transaction as the actor's state")]
-    public void a_reminder_change_commits_with_state_in_lightweight_saga_tables()
+    [BobcatSpec(Rule = "The registry in an Oracle message store does everything the registry does elsewhere")]
+    public async Task registering_an_actor_again_updates_its_row()
     {
-        // Given device actors kept in lightweight saga tables in the Oracle message store's database
-        // And device A's reading handler schedules a "went quiet" check 15 minutes later
-        // When device A handles a reading of 20.5, and the transaction fails to commit
-        // Then neither the reading nor the "went quiet" reminder is stored
+        await GivenReceived(new RegisterTruck("TX-100"));
+
+        await WhenReceived(new RetireTruck("TX-100"));
+
+        await ThenTruckRegisteredAs("TX-100", ActorStatus.Completed);
+        await ThenOneRowForTruck("TX-100");
+    }
+
+    [BobcatSpec(Rule = "A starting slot loads only its own actors from the registry")]
+    public async Task a_slot_reads_only_its_own_actors()
+    {
+        await GivenReceived(new RegisterTruck("TX-100"));
+        await GivenReceived(new RegisterTruck("TX-200"));
+        await GivenReceived(new RegisterTruck("TX-300"));
+        await GivenReceived(new RegisterTruck("TX-400"));
+
+        await WhenEachSlotLoadsItsTrucks();
+
+        await ThenEachTruckLoadedByItsOwnSlot("TX-100", "TX-200", "TX-300", "TX-400");
+    }
+
+    [BobcatSpec(Rule = "Reminders in an Oracle message store are durable and fire on the node that owns the actor")]
+    public async Task a_reminder_is_loaded_by_the_node_that_takes_its_slot_over()
+    {
+        await GivenTruckReminder("TX-100", "inspection", "09:15");
+
+        await WhenEachSlotLoadsItsReminders();
+
+        ThenTheOwningSlotHoldsTheReminder("TX-100", "inspection", "09:15");
+    }
+
+    [BobcatSpec(Rule = "On Oracle a reminder change commits in the same transaction as the actor's state")]
+    public async Task a_reminder_change_rolls_back_with_its_message()
+    {
+        await WhenReminderWrittenAndRolledBack("TX-100", "inspection", "09:15");
+
+        await ThenTruckHasNoReminders("TX-100");
+    }
+
+    [BobcatSpec(Rule = "On Oracle a reminder change commits in the same transaction as the actor's state")]
+    public async Task a_reminder_change_commits_with_its_message()
+    {
+        await WhenReminderWrittenAndCommitted("TX-100", "inspection", "09:15");
+
+        await ThenTruckHasReminder("TX-100", "inspection", "09:15");
     }
 }
