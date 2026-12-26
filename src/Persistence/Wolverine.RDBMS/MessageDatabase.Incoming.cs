@@ -16,16 +16,50 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage, IHan
 
     public abstract Task<IReadOnlyList<Envelope>> LoadPageOfGloballyOwnedIncomingAsync(Uri listenerAddress, int limit);
 
-    public Task ReassignIncomingAsync(int ownerId, IReadOnlyList<Envelope> incoming)
+    // Three parameters per envelope: 1,500 a command, well under SQL Server's 2,100-parameter ceiling, the tightest of
+    // the supported databases
+    private const int ReassignChunkSize = 500;
+
+    public async Task ReassignIncomingAsync(int ownerId, IReadOnlyList<Envelope> incoming)
     {
-        if (incoming.Count == 0)
-            return Task.CompletedTask;
+        if (incoming.Count == 0) return;
 
         // GH-5022: a node claiming rows restarts their stale clock; releasing them to any node does not need to
         var restartClock = ownerId == TransportConstants.AnyNode ? string.Empty : restartIncomingStaleClock;
 
+        if (incoming.Count <= ReassignChunkSize)
+        {
+            await executeCommandBatch(buildReassignment(ownerId, restartClock, incoming), _cancellation)
+                .ConfigureAwait(false);
+            return;
+        }
+
+        // More envelopes than one command can name on SQL Server (2,100 parameters): one command per chunk, all in one
+        // transaction, so a reassignment that fails partway leaves no chunk half-moved
+        await using var conn = await DataSource.OpenConnectionAsync(_cancellation);
+        try
+        {
+            await using var tx = await conn.BeginTransactionAsync(_cancellation);
+            foreach (var chunk in incoming.Chunk(ReassignChunkSize))
+            {
+                await using var cmd = buildReassignment(ownerId, restartClock, chunk).Compile();
+                cmd.Connection = conn;
+                cmd.Transaction = tx;
+                await cmd.ExecuteNonQueryAsync(_cancellation).ConfigureAwait(false);
+            }
+
+            await tx.CommitAsync(_cancellation).ConfigureAwait(false);
+        }
+        finally
+        {
+            await conn.CloseAsync();
+        }
+    }
+
+    private DbCommandBuilder buildReassignment(int ownerId, string restartClock, IEnumerable<Envelope> envelopes)
+    {
         var builder = ToCommandBuilder();
-        foreach (var envelope in incoming)
+        foreach (var envelope in envelopes)
         {
             builder.Append($"update {QuotedTableNameFor(DatabaseConstants.IncomingTable)} set owner_id = ");
             builder.AppendParameter(ownerId);
@@ -37,7 +71,7 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage, IHan
             builder.Append(";");
         }
 
-        return executeCommandBatch(builder, _cancellation);
+        return builder;
     }
 
     /// <summary>
