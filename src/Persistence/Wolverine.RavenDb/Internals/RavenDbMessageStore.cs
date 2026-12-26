@@ -1,4 +1,3 @@
-using Raven.Client.Documents.Session;
 using System.Diagnostics.CodeAnalysis;
 using JasperFx.Core.Reflection;
 using JasperFx.Descriptors;
