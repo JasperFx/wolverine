@@ -258,6 +258,28 @@ public class EventSubscriptionAgentFamily : IStaticAgentFamily, IEventSubscripti
         return list;
     }
 
+    /// <summary>
+    ///     marten#6420: look for projection versions that were released since the last look.
+    /// </summary>
+    internal async ValueTask RefreshReleasesAsync(CancellationToken cancellation)
+    {
+        foreach (var entry in _stores.Enumerate())
+        {
+            await entry.Value.RefreshReleasesAsync(cancellation);
+        }
+    }
+
+    /// <summary>
+    ///     marten#6420: the shards that can be started, over the stores where a version can wait for its release.
+    /// </summary>
+    internal int CountStartableShards() => _stores.Enumerate().Sum(x => x.Value.CountStartableShards());
+
+    /// <summary>
+    ///     marten#6420: the markers of every projection version this node builds next to the version that is served, over
+    ///     all stores. See <see cref="BuildingMarkerFor" />.
+    /// </summary>
+    internal IEnumerable<Uri> BuildingMarkers() => _stores.Enumerate().SelectMany(x => x.Value.BuildingMarkers());
+
     public async ValueTask EvaluateAssignmentsAsync(AssignmentGrid assignments)
     {
         // Retire superseded agents FIRST — see RetireSupersededAgents below. The grid is seeded from every
@@ -445,6 +467,19 @@ public class EventSubscriptionAgentFamily : IStaticAgentFamily, IEventSubscripti
     /// </summary>
     internal static string? CapabilityKeyOf(Uri uri)
         => uri.Scheme.Equals(SchemeName, StringComparison.OrdinalIgnoreCase) ? TenantNeutralKeyOf(uri) : null;
+
+    /// <summary>
+    ///     marten#6420: the host of the marker a node publishes in its capabilities for every projection version it builds
+    ///     next to the version that is served: <c>wolverine://projection-building/marten/main/claims/all/v53</c>. That a node
+    ///     declares two versions does not say so, a node of an ordinary blue/green deployment may do that as well.
+    /// </summary>
+    internal const string BuildingMarkerHost = "projection-building";
+
+    /// <summary>
+    ///     marten#6420: the marker for a projection version that builds next to the version that is served.
+    /// </summary>
+    internal static Uri BuildingMarkerFor(EventStoreIdentity storeIdentity, ShardName name) => new(
+        $"{NodeAgentController.LeaderUri.Scheme}://{BuildingMarkerHost}/{storeIdentity.Type}/{storeIdentity.Name}/{name.RelativeUrl}");
 
     private static bool IsVersionSegment(string segment)
         => segment.Length >= 2 && (segment[0] == 'v' || segment[0] == 'V') &&

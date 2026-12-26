@@ -264,6 +264,13 @@ for lost, duplicated and stuck messages. Outside both solutions and CI, like the
 standalone; its README covers roles, `CHAOS_*` knobs, containers and how to investigate a non-clean run.
 Every non-clean result gets its own issue with a deterministic test (GH-5399, GH-5408, GH-5410).
 
+## Projection Rollout Rig (`src/Testing/ProjectionRolloutRig`)
+
+Out-of-process rig for a new version of a projection next to the served one (JasperFx/marten#6420): nodes in processes of
+their own that are deployed one by one, scaled and killed while events come in. It counts missing and double side
+effects, incomplete reads, standstill and agents without a node. `cost` measures reading and dividing tens of thousands
+of agents. Outside both solutions and CI; its README covers scenarios, `ROLLOUT_*` knobs and how to read a report.
+
 ## Additional Documentation
 
 When working on specific areas, consult these files:

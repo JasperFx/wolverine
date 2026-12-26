@@ -9,18 +9,18 @@ public partial class NodeAgentController
     {
         var current = WolverineNode.For(options);
 
-        var staticFamilies = new List<(IAgentFamily, IReadOnlyList<Uri>)>();
-        foreach (var family in _agentFamilies.Values.OfType<IStaticAgentFamily>())
-        {
-            staticFamilies.Add((family, await family.SupportedAgentsAsync()));
-        }
+        // marten#6420: which versions this node has is known before it says so, or the leader hands out a version that
+        // this node refuses to start
+        await refreshProjectionReleasesAsync();
 
-        // GH-3954 / GH-4569 / GH-5601: the agents this node can run, plus the node-level markers. See the method.
-        current.Capabilities.AddRange(BuildCapabilities(options.Durability, staticFamilies));
+        // marten#6420: counted before the capabilities are read, so a release in between is picked up again on the
+        // first heartbeat rather than missed
+        _advertisedProjections = describeProjections();
 
         // GH-3604 / D2: remember the capabilities so we can re-register with them if a peer ever deletes our
         // row out from under us. WolverineNode.For() alone carries none.
-        _capabilities = current.Capabilities.ToArray();
+        _capabilities = await readCapabilitiesAsync(options);
+        current.Capabilities.AddRange(_capabilities);
 
         current.AssignedNodeNumber = await _persistence.PersistAsync(current, _cancellation.Token);
 

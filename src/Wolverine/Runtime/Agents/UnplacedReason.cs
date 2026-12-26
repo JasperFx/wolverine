@@ -61,5 +61,12 @@ public enum UnplacedReason
     ///     GH-5840. The agent belongs to a tenant database that was deregistered from the running fleet. The leader
     ///     stops it wherever it still runs and never places it again. It disappears from the grid once no node runs it.
     /// </summary>
-    TenantRemoved
+    TenantRemoved,
+
+    /// <summary>
+    ///     marten#6420. The agent builds a new projection version next to the version that is served
+    ///     (<c>KeepPriorVersion()</c>), and the nodes that run the new release already build their share of it. It is
+    ///     placed as more nodes are replaced by the new release. Readers and side effects are not waiting for it.
+    /// </summary>
+    AwaitingRollout
 }

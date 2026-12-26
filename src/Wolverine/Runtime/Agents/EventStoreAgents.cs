@@ -317,13 +317,49 @@ public class EventStoreAgents : IAsyncDisposable
         return list;
     }
 
+    // marten#6420: costs nothing unless a version registered with StartWhenReleased() is still held
+    internal async ValueTask RefreshReleasesAsync(CancellationToken cancellation)
+    {
+        if (_store.ProjectionRollouts is { } rollouts)
+        {
+            await decidePriorVersionsAsync(cancellation);
+            await rollouts.RefreshAsync(cancellation);
+        }
+    }
+
+    // marten#6420: a store that keeps the prior version of a projection finds out once, at its start, whether that
+    // version is still needed here. Until it has, it lists a version that its daemon refuses to start. Asking again
+    // after that is free, and a store without a prior version is never asked
+    private async ValueTask decidePriorVersionsAsync(CancellationToken cancellation)
+    {
+        if (_store.ProjectionRollouts is { } rollouts && _store.ShardsBesidePriorVersion().Count > 0)
+        {
+            await rollouts.StartAsync(cancellation);
+        }
+    }
+
+    // marten#6420: a store without rollouts can't hold a version, so what it can start never changes
+    internal int CountStartableShards()
+        => _store.ProjectionRollouts == null ? 0 : _store.RegisteredShardNames().Count;
+
+    // marten#6420: a marker for every version this node builds next to the version that is served. From memory
+    internal IEnumerable<Uri> BuildingMarkers() => _store.ShardsBesidePriorVersion()
+        .Select(x => EventSubscriptionAgentFamily.BuildingMarkerFor(_store.Identity, x.Current));
+
     // GH-5002: the store's async shards -- async projections and every subscription -- from its in-memory registry,
     // with no database work. A store that does not implement RegisteredShardNames still answers through the usage
     private async ValueTask<IReadOnlyList<ShardName>> asyncShardNamesAsync(CancellationToken cancellation)
     {
+        await decidePriorVersionsAsync(cancellation);
+
         if (ProjectionsOnly)
         {
-            return _projectionShardNames ??= await asyncProjectionShardNamesAsync(cancellation);
+            _projectionShardNames ??= await asyncProjectionShardNamesAsync(cancellation);
+
+            // marten#6420: the usage descriptor lists what is registered, held versions included
+            return _store.ProjectionRollouts is { } rollouts
+                ? _projectionShardNames.Where(x => !rollouts.IsHeld(x)).ToArray()
+                : _projectionShardNames;
         }
 
         try

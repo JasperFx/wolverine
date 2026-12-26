@@ -49,6 +49,14 @@ public class MetricsConstants
     public const string DatabaseConnectionCount = "wolverine.database.connection.count";
     public const string DatabaseConnectionBudget = "wolverine.database.connection.budget";
 
+    // marten#6420. Agents without a node, reported by the leader and tagged with SourceKey, AgentSchemeKey and
+    // UnplacedReasonKey (the name of a Runtime.Agents.UnplacedReason)
+    public const string AgentsUnplaced = "wolverine.agents.unplaced";
+    // In braces, as OpenTelemetry writes a count: any other unit becomes part of the name in Prometheus
+    public const string Agents = "{agent}";
+    public const string AgentSchemeKey = "wolverine.agent.scheme";
+    public const string UnplacedReasonKey = "wolverine.agent.unplaced_reason";
+
     // GH-4048. Broker lease renewal for envelopes queued but not yet settled under EndpointMode.NativeAck.
     // "lost" is split by LeaseLossStageKey because the two halves mean different things: "not-started" is
     // duplication that was PREVENTED (the queued copy is dropped without being completed or deferred),
