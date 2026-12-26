@@ -66,6 +66,7 @@ internal sealed class ActorSlot : IActorSlot
         {
             if (_owned) return ValueTask.CompletedTask;
             _owned = true;
+            _fencedOut = false;
 
             // Anything still in memory from an earlier ownership of this slot is stale by now
             DropAll();
@@ -140,6 +141,45 @@ internal sealed class ActorSlot : IActorSlot
         }
 
         DropAll();
+        _fencedOut = false;
+    }
+
+    // GH-6945. Whether the slot's listener has lost (or not yet taken) the database lock that fences the slot's owner
+    private volatile bool _fencedOut;
+
+    /// <summary>
+    ///     GH-6945. With <c>DurabilitySettings.FenceExclusiveDatabaseQueueListeners</c> on, whether the slot's listener
+    ///     is without the database lock that fences the slot's owner: it lost it, or has not taken it yet. Another
+    ///     session may hold it, and with it the slot, so the slot hands no message from its mailboxes to a handler and
+    ///     keeps no actor in memory meanwhile. Always false with the fence off
+    /// </summary>
+    internal bool IsFencedOut => _fencedOut;
+
+    /// <summary>
+    ///     GH-6945. The slot's listener no longer holds its database lock. Hold every mailbox where it is and forget the
+    ///     actors in memory. A message already running carries on, and its copy of the actor is not kept
+    /// </summary>
+    internal void FenceLost()
+    {
+        _fencedOut = true;
+        foreach (var activation in _activations.Values)
+        {
+            activation.Evict();
+        }
+    }
+
+    /// <summary>
+    ///     GH-6945. The slot's listener holds its database lock again: the held mailboxes go on, in order, loading their
+    ///     actors from storage
+    /// </summary>
+    internal void FenceRegained()
+    {
+        _fencedOut = false;
+        var mailbox = Mailbox;
+        foreach (var activation in _activations.Values)
+        {
+            if (activation.TryRunHeld()) mailbox?.RunResumed(activation);
+        }
     }
 
     /// <summary>
@@ -463,8 +503,8 @@ internal sealed class ActorActivation : IActorActivation
             Interlocked.Increment(ref _stamp);
             LastActivity = Slot.Clock.GetUtcNow();
 
-            // GH-6339. Held, in order, until the actor is resumed
-            if (_running || _paused) return false;
+            // GH-6339. Held, in order, until the actor is resumed. GH-6945: or until the slot has its database lock back
+            if (_running || holding) return false;
 
             _running = true;
             return true;
@@ -496,6 +536,35 @@ internal sealed class ActorActivation : IActorActivation
 
     // GH-6339. Held still by IActorRegistry.PauseAsync()
     private bool _paused;
+
+    // GH-6945. Paused, or the slot lost the database lock that fences its owner. Read under _locker
+    private bool holding => _paused || Slot.IsFencedOut;
+
+    /// <summary>
+    ///     GH-6945. Whether the mailbox is held: the actor is paused, or its slot is without its database lock
+    /// </summary>
+    public bool IsHolding
+    {
+        get
+        {
+            lock (_locker) return holding;
+        }
+    }
+
+    /// <summary>
+    ///     GH-6945. The slot has its database lock back. True when messages were held and the caller must start the
+    ///     mailbox runner
+    /// </summary>
+    public bool TryRunHeld()
+    {
+        lock (_locker)
+        {
+            if (_dropped || _running || holding || _mailbox.Count == 0) return false;
+
+            _running = true;
+            return true;
+        }
+    }
 
     // GH-6412. Set when the actor's tenant is purged, cleared when the next message is taken from the mailbox
     private bool _purgedWhileRunning;
@@ -561,7 +630,7 @@ internal sealed class ActorActivation : IActorActivation
         {
             _paused = false;
             PausedReason = null;
-            if (_dropped || _running || _mailbox.Count == 0) return false;
+            if (_dropped || _running || _mailbox.Count == 0 || Slot.IsFencedOut) return false;
 
             _running = true;
             return true;
@@ -576,7 +645,7 @@ internal sealed class ActorActivation : IActorActivation
     {
         lock (_locker)
         {
-            if (!_paused || _running) return 0;
+            if (!holding || _running) return 0;
 
             var count = _mailbox.Count;
             _mailbox.Clear();
@@ -614,7 +683,7 @@ internal sealed class ActorActivation : IActorActivation
     {
         lock (_locker)
         {
-            if (_mailbox.Count > 0 && !_paused) return true;
+            if (_mailbox.Count > 0 && !holding) return true;
             _running = false;
             LastActivity = Slot.Clock.GetUtcNow();
             return false;
@@ -670,6 +739,9 @@ internal sealed class ActorActivation : IActorActivation
         {
             // GH-6416. Nor one whose tenant was purged while this message ran
             if (_dropped || _purgedWhileRunning || Generation != Slot.Generation || version <= 0) return false;
+
+            // GH-6945. A slot without its database lock keeps nothing in memory
+            if (Slot.IsFencedOut) return false;
             if (_instance != null && _version > version) return false;
 
             _instance = saga;
@@ -690,6 +762,9 @@ internal sealed class ActorActivation : IActorActivation
             // An activation from an earlier ownership of the slot, or one dropped since, must never be fed again. GH-6416:
             // nor one whose tenant was purged while this message ran
             if (_dropped || _purgedWhileRunning || Generation != Slot.Generation) return;
+
+            // GH-6945. A slot without its database lock keeps nothing in memory
+            if (Slot.IsFencedOut) return;
             _instance = saga;
             LastActivity = Slot.Clock.GetUtcNow();
             markResident();
@@ -704,7 +779,7 @@ internal sealed class ActorActivation : IActorActivation
     {
         lock (_locker)
         {
-            if (_dropped || _instance != null || _running || Generation != Slot.Generation) return false;
+            if (_dropped || _instance != null || _running || Generation != Slot.Generation || Slot.IsFencedOut) return false;
 
             // A message arrived after the load began, and may already have changed the actor
             if (Interlocked.Read(ref _stamp) != stamp) return false;

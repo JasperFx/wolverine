@@ -87,6 +87,19 @@ partial class Build
             var file = Directory
                 .EnumerateFiles(PreviousDurationsDirectory, wanted, SearchOption.AllDirectories)
                 .FirstOrDefault();
+
+            // A project whose job was renamed, such as a target that moved into a group of tests.yml's matrix
+            // (build/TestsMatrixJobs.cs), has its last durations under the old job's name: use them rather than none
+            if (file is null)
+            {
+                var anyJob = "." + fileNameSafe($"{projectName}.{framework}.durations.json");
+                file = Directory
+                    .EnumerateFiles(PreviousDurationsDirectory, "*.durations.json", SearchOption.AllDirectories)
+                    .Where(x => Path.GetFileName(x).EndsWith(anyJob, StringComparison.Ordinal))
+                    .OrderByDescending(x => new FileInfo(x).Length)
+                    .FirstOrDefault();
+            }
+
             if (file is null) return null;
 
             var raw = JsonSerializer.Deserialize<Dictionary<string, long>>(File.ReadAllText(file));

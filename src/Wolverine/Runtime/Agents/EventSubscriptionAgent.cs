@@ -12,7 +12,7 @@ public class EventSubscriptionAgent : IEventSubscriptionAgent
     private readonly ShardName _shardName;
     private readonly IProjectionDaemon _daemon;
     private readonly ILogger _logger;
-    private JasperFxSubscriptionAgent? _innerAgent;
+    private JasperFxSubscriptionAgent? _startedAgent;
 
     // Health check stall tracking
     private long _lastKnownSequence;
@@ -77,9 +77,9 @@ public class EventSubscriptionAgent : IEventSubscriptionAgent
     /// database's agents are running on this node, and let go of that database's tracker subscriptions
     /// when the last one stops.
     /// </summary>
-    internal Func<ValueTask>? OnStarted { get; set; }
+    internal Action? OnStarted { get; set; }
 
-    internal Func<ValueTask>? OnStopped { get; set; }
+    internal Action? OnStopped { get; set; }
 
     public EventSubscriptionAgent(Uri uri, ShardName shardName, IProjectionDaemon daemon, ILogger logger)
     {
@@ -113,10 +113,7 @@ public class EventSubscriptionAgent : IEventSubscriptionAgent
         }
 
         // Only count an agent that actually started - a throw above leaves the count untouched
-        if (OnStarted != null)
-        {
-            await OnStarted();
-        }
+        OnStarted?.Invoke();
     }
 
     // Start (or re-adopt) the continuous inner agent through the registered daemon path and refresh the
@@ -130,7 +127,7 @@ public class EventSubscriptionAgent : IEventSubscriptionAgent
     // projections publish no side effects until the node is cut over and restarted as a serving node.
     private async Task resumeContinuousAsync(CancellationToken cancellationToken)
     {
-        _innerAgent = StartsInRebuildMode
+        _startedAgent = StartsInRebuildMode
             ? await _daemon.StartAgentInRebuildModeAsync(_shardName, cancellationToken)
             : await _daemon.StartAgentAsync(_shardName, cancellationToken);
         Status = AgentStatus.Running;
@@ -198,10 +195,7 @@ public class EventSubscriptionAgent : IEventSubscriptionAgent
         await _daemon.StopAgentAsync(_shardName);
         Status = AgentStatus.Stopped;
 
-        if (OnStopped != null)
-        {
-            await OnStopped();
-        }
+        OnStopped?.Invoke();
     }
 
     public async Task RebuildAsync(CancellationToken cancellationToken)
@@ -284,7 +278,7 @@ public class EventSubscriptionAgent : IEventSubscriptionAgent
             sequenceFloor, timestamp);
 
         // GH-3520: same freeze as RebuildAsync. RewindSubscriptionAsync restarts continuous agents
-        // daemon-side, but the wrapper's _innerAgent still points at the stopped pre-rewind agent and
+        // daemon-side, but the wrapper's innerAgent still points at the stopped pre-rewind agent and
         // Status still reads Running. Re-adopt the live agent through the registered start path so the
         // wrapper reflects reality. This requires JasperFx#536 (rewind registers its restarted agent) so
         // the registered start resolves to that same running agent idempotently rather than spinning up a
@@ -295,6 +289,25 @@ public class EventSubscriptionAgent : IEventSubscriptionAgent
     public Uri Uri { get; }
 
     private AgentStatus _status = AgentStatus.Stopped;
+
+    // marten#6420: the daemon also stops and starts a shard by itself, when the side effects go from one version of a
+    // projection to the other. That leaves another agent than the one this was given at the start, and without looking
+    // for it the sweep of NodeAgentController would restart a shard that is running fine.
+    private JasperFxSubscriptionAgent? innerAgent
+    {
+        get
+        {
+            var started = _startedAgent;
+            if (started is not { Status: AgentStatus.Stopped }) return started;
+
+            var current = _daemon.CurrentAgents().FirstOrDefault(x => x.Name.Identity == _shardName.Identity);
+            if (current == null || ReferenceEquals(current, started)) return started;
+
+            // Unless a start got here first
+            Interlocked.CompareExchange(ref _startedAgent, current, started);
+            return _startedAgent;
+        }
+    }
 
     // GH-3519: reflect the LIVE daemon shard status once we have started rather than latching a value.
     // The wedge in the field: a shard that stops or idles underneath this wrapper -- a lost
@@ -310,7 +323,7 @@ public class EventSubscriptionAgent : IEventSubscriptionAgent
     {
         get => _status == AgentStatus.Stopped ? AgentStatus.Stopped
             : _held ? AgentStatus.Paused
-            : _innerAgent?.Status ?? _status;
+            : innerAgent?.Status ?? _status;
         private set => _status = value;
     }
 
@@ -319,7 +332,7 @@ public class EventSubscriptionAgent : IEventSubscriptionAgent
     // delegates (GH-3519) -- the daemon owns both, and it sets Failure at the same moment it flips Status
     // to Paused/Stopped and clears it on start/replay. Reading a cached copy here would let the wrapper
     // report a stale reason for a shard that has since recovered.
-    public ShardFailure? Failure => _innerAgent?.Failure;
+    public ShardFailure? Failure => innerAgent?.Failure;
 
     /// <summary>
     /// GH-5716: how many identities this shard holds parked. Marten 10, Polecat 6 and Fisher 2 park a failing
@@ -327,7 +340,7 @@ public class EventSubscriptionAgent : IEventSubscriptionAgent
     /// <see cref="Status" /> and <see cref="Failure" />. Zero before the shard has started, or for a shard that
     /// does not park
     /// </summary>
-    public int ParkedCount => _innerAgent?.ParkedCount ?? 0;
+    public int ParkedCount => innerAgent?.ParkedCount ?? 0;
 
     /// <summary>
     /// The failure categories that will fail again on the exact same event no matter how many times the
@@ -437,9 +450,9 @@ public class EventSubscriptionAgent : IEventSubscriptionAgent
         // with zero events reported the full database mark) and fed the stall detector the permanently
         // true "currentSequence < highWaterMark", auto-restarting healthy idle agents.
         var highWaterMark = _shardName.TenantId != null
-            ? _innerAgent?.HighWaterMark ?? 0
+            ? innerAgent?.HighWaterMark ?? 0
             : _daemon.Tracker.HighWaterMark;
-        var currentSequence = _innerAgent?.Position ?? 0;
+        var currentSequence = innerAgent?.Position ?? 0;
 
         var warningThreshold = _warningThreshold ?? DefaultWarningThreshold;
         var criticalThreshold = _criticalThreshold ?? DefaultCriticalThreshold;

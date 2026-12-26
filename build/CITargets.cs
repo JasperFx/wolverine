@@ -815,7 +815,8 @@ partial class Build
 
     /// <summary>
     /// GH-6260. Every actor specification on every actor backend: PostgreSQL, SQL Server, and Rabbit MQ slots over
-    /// PostgreSQL. One serial suite (the actor types keep static records), ~9 minutes.
+    /// PostgreSQL. Two lanes, each its own test host and databases (GH-6983). GH-6938: the classes whose slots
+    /// are on another broker are left to their own targets below.
     /// </summary>
     Target CIActors => _ => _
         .ProceedAfterFailure()
@@ -825,7 +826,59 @@ partial class Build
             BuildTestProjects(ActorTests);
             AwaitDockerServices("postgresql", "sqlserver", "rabbitmq");
 
-            RunTestProject(ActorTests);
+            // GH-6983: two lanes, each on its own PostgreSQL and SQL Server database (RunScope keeps their broker names
+            // apart). One lane took 18 minutes on main and ran past the job's 20-minute cap on GH-6990's first run
+            RunTestProject(ActorTests, testFilter: t => !onActorBackend(t, null), workers: 2,
+                postgresDatabasePerLane: true, sqlServerDatabasePerLane: true);
+        });
+
+    // GH-6938. Whether a test's class carries the trait ActorTests puts on a specification class whose backend needs a
+    // service CIActors does not start (ActorTests.Backends.ActorBackends): that backend's, or any (null)
+    static bool onActorBackend(WorkerTest test, string backend)
+        => test.Traits.TryGetValue("ActorBackend", out var value) && (backend is null || value.Contains(backend));
+
+    /// <summary>
+    /// GH-6938. The actor specifications that run on RabbitMQ slots, on one other broker's slots: only that broker and
+    /// PostgreSQL (SQL Server for ActorTests' one-run-at-a-time guard)
+    /// </summary>
+    void runActorSlotTransport(string transport, params string[] services)
+    {
+        string[] all = ["postgresql", "sqlserver", .. services];
+        LaunchDockerServices(all);
+        BuildTestProjects(ActorTests);
+        AwaitDockerServices(all);
+
+        RunTestProject(ActorTests, testFilter: t => onActorBackend(t, transport));
+    }
+
+    Target CIActorsKafka => _ => _.ProceedAfterFailure().Executes(() => runActorSlotTransport("Kafka", "kafka"));
+    Target CIActorsAmazonSqs => _ => _.ProceedAfterFailure().Executes(() => runActorSlotTransport("AmazonSqs", "localstack"));
+    Target CIActorsNats => _ => _.ProceedAfterFailure().Executes(() => runActorSlotTransport("Nats", "nats"));
+    Target CIActorsRedis => _ => _.ProceedAfterFailure().Executes(() => runActorSlotTransport("Redis", "redis-server"));
+    Target CIActorsPulsar => _ => _.ProceedAfterFailure().Executes(() => runActorSlotTransport("Pulsar", "pulsar"));
+    Target CIActorsPubsub => _ => _.ProceedAfterFailure().Executes(() => runActorSlotTransport("Pubsub", "gcp-pubsub"));
+
+    // GH-6953. Actors in a MySQL message store, with their slots on RabbitMQ
+    Target CIActorsMySql => _ => _.ProceedAfterFailure().Executes(() => runActorSlotTransport("MySql", "mysql", "rabbitmq"));
+
+    /// <summary>
+    /// GH-6938. The actor specifications that run on RabbitMQ slots, on Azure Service Bus slots in the emulator. The
+    /// emulator is started fresh and held under the box's Azure Service Bus lock, as Wolverine.AzureServiceBus.Tests' own
+    /// shards do (runAzureServiceBusShard), because the classes empty it as they start
+    /// </summary>
+    Target CIActorsAzureServiceBus => _ => _
+        .ProceedAfterFailure()
+        .Executes(() =>
+        {
+            string[] databases = ["postgresql", "sqlserver"];
+            LaunchDockerServices(databases);
+            BuildTestProjects(ActorTests);
+
+            using var asbLock = acquireAzureServiceBusLock();
+            StartServicesFresh("asb-emulator");
+            AwaitDockerServices(databases);
+
+            RunTestProject(ActorTests, testFilter: t => onActorBackend(t, "AzureServiceBus"), heal: ["asb"]);
         });
 
     /// <summary>
@@ -1736,7 +1789,11 @@ partial class Build
     Target CIAotSmoke => _ => _
         .ProceedAfterFailure()
         .OnlyWhenDynamic(() => gateExtraSelected(nameof(CIAotSmoke)))
-        .Executes(() =>
+        .Executes(() => runOrJoinExtra(nameof(CIAotSmoke), ciAotSmoke));
+
+    /// <summary>The work of <see cref="CIAotSmoke"/>, apart from the target, so LocalGate can start it beside the
+    /// suites' tail and the target then only waits for it (build/LocalGateExtras.cs).</summary>
+    Action ciAotSmoke => () =>
         {
             var failures = new List<string>();
 
@@ -1889,7 +1946,7 @@ partial class Build
                     string.Join(Environment.NewLine, failures.Select(x => "  " + x)) +
                     $"{Environment.NewLine}{Environment.NewLine}Each lane's own output is above, in the order they ran.");
             }
-        });
+        };
 
     /// <summary>
     ///     Run one AOT smoke lane, recording a failure instead of aborting the target.
@@ -2156,6 +2213,7 @@ partial class Build
             var drift = status.Output
                 .Select(x => x.Text)
                 .Where(line => !string.IsNullOrWhiteSpace(line) && line.Contains("Internal/Generated"))
+                .Where(line => !differsOnlyInAssemblyVersions(line))
                 .OrderBy(x => x)
                 .ToArray();
 
@@ -2170,6 +2228,36 @@ partial class Build
             Log.Information("The committed code generation output for all {Count} projects matches `codegen write`",
                 projects.Length);
         });
+
+    /// <summary>
+    ///     A generated F# file that differs from the committed one only in the <c>Version=</c> of its assembly-qualified type
+    ///     names is not drift. The F# HTTP endpoint registry names endpoint types by <c>AssemblyQualifiedName</c> (F#'s
+    ///     <c>typeof&lt;&gt;</c> cannot name module types), which carries the assembly version, so every Wolverine version
+    ///     bump changed the file without changing what it does; the C# registry uses <c>typeof()</c> and has no stamp to
+    ///     drift. Such a file is put back as committed, so a green run still leaves the tree as it was.
+    /// </summary>
+    static bool differsOnlyInAssemblyVersions(string statusLine)
+    {
+        // Porcelain v1: "XY path". Only a modified F# file can be a version-stamp-only change
+        if (statusLine.Length < 4 || statusLine[1] != 'M' && statusLine[0] != 'M') return false;
+        var path = statusLine[3..].Trim();
+        if (!path.EndsWith(".fs", StringComparison.Ordinal)) return false;
+
+        var committed = ProcessTasks.StartProcess("git", $"show HEAD:{path}", workingDirectory: RootDirectory, logOutput: false);
+        committed.WaitForExit();
+        if (committed.ExitCode != 0) return false;
+
+        static string withoutVersions(string text) =>
+            System.Text.RegularExpressions.Regex.Replace(text.Replace("\r\n", "\n"), @"Version=\d+(\.\d+){1,3}", "Version=*");
+
+        var before = withoutVersions(string.Join("\n", committed.Output.Select(x => x.Text)));
+        var after = withoutVersions(string.Join("\n", File.ReadAllLines(RootDirectory / path)));
+        if (before != after) return false;
+
+        Log.Information("Ignoring a version-stamp-only change to {Path}; restoring the committed file", path);
+        ProcessTasks.StartProcess("git", $"checkout -- {path}", workingDirectory: RootDirectory).AssertZeroExitCode();
+        return true;
+    }
 
     // GH-4486. `codegen test` (JasperFx's TryBuildAndCompileAll) is what applications use as the PR gate
     // on their pre-generated code, and nothing in this repo ran it against a project with message

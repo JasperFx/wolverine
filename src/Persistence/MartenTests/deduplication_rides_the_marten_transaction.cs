@@ -21,37 +21,19 @@ using Xunit;
 namespace MartenTests;
 
 /// <summary>
-/// GH-4505. A logical deduplication claim on a Marten-transactional chain is written INSIDE the Marten
-/// session's transaction rather than on a connection of its own.
+/// The host <see cref="deduplication_rides_the_marten_transaction" /> shares across its tests: one per class rather
+/// than one per test. Each test still resets Wolverine's tables (the deduplication table among them), deletes the
+/// documents it counts and zeroes the handlers' static counters first.
 /// </summary>
-/// <remarks>
-/// <para>
-/// The behaviour these pin is the one GH-4501 tried to buy with a compensating release: a failed attempt
-/// must not poison its logical id. The difference is where the correctness comes from. Claim-and-release
-/// gets there by noticing the failure and undoing the claim, which means a <c>finally</c>, a status-code
-/// test, and a window between the failure and the undo. Riding the transaction gets there by never having
-/// claimed — a rollback takes the claim with it, and there is no window because there is nothing to undo.
-/// </para>
-/// <para>
-/// So these assert on the generated source as well as on behaviour. A results-only test passes identically
-/// against the claim-and-release implementation, which is exactly what this issue replaces.
-/// </para>
-/// </remarks>
-public class deduplication_rides_the_marten_transaction : IAsyncLifetime
+public class DeduplicationRidesTheMartenTransactionHost : IAsyncLifetime
 {
-    private const string SchemaName = "tx_dedup";
+    public const string SchemaName = "tx_dedup";
 
-    private readonly ITestOutputHelper _output;
-    private IHost _host = null!;
-
-    public deduplication_rides_the_marten_transaction(ITestOutputHelper output)
-    {
-        _output = output;
-    }
+    public IHost TheHost { get; private set; } = null!;
 
     public async ValueTask InitializeAsync()
     {
-        _host = await Host.CreateDefaultBuilder()
+        TheHost = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
                 opts.Discovery.DisableConventionalDiscovery()
@@ -81,7 +63,49 @@ public class deduplication_rides_the_marten_transaction : IAsyncLifetime
                     m.Listeners.Add(new FailAfterCommitPaymentListener());
                 }).IntegrateWithWolverine().UseLightweightSessions();
             }).StartAsync(cancellationToken: TestContext.Current.CancellationToken);
+    }
 
+    public async ValueTask DisposeAsync()
+    {
+        await TheHost.StopAsync();
+        TheHost.Dispose();
+    }
+}
+
+/// <summary>
+/// GH-4505. A logical deduplication claim on a Marten-transactional chain is written INSIDE the Marten
+/// session's transaction rather than on a connection of its own.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The behaviour these pin is the one GH-4501 tried to buy with a compensating release: a failed attempt
+/// must not poison its logical id. The difference is where the correctness comes from. Claim-and-release
+/// gets there by noticing the failure and undoing the claim, which means a <c>finally</c>, a status-code
+/// test, and a window between the failure and the undo. Riding the transaction gets there by never having
+/// claimed — a rollback takes the claim with it, and there is no window because there is nothing to undo.
+/// </para>
+/// <para>
+/// So these assert on the generated source as well as on behaviour. A results-only test passes identically
+/// against the claim-and-release implementation, which is exactly what this issue replaces.
+/// </para>
+/// </remarks>
+public class deduplication_rides_the_marten_transaction : IAsyncLifetime,
+    IClassFixture<DeduplicationRidesTheMartenTransactionHost>
+{
+    private const string SchemaName = DeduplicationRidesTheMartenTransactionHost.SchemaName;
+
+    private readonly ITestOutputHelper _output;
+    private readonly IHost _host;
+
+    public deduplication_rides_the_marten_transaction(ITestOutputHelper output,
+        DeduplicationRidesTheMartenTransactionHost fixture)
+    {
+        _output = output;
+        _host = fixture.TheHost;
+    }
+
+    public async ValueTask InitializeAsync()
+    {
         await _host.ResetResourceState();
 
         // ResetResourceState clears Wolverine's own tables, the deduplication table included, but leaves
@@ -96,11 +120,7 @@ public class deduplication_rides_the_marten_transaction : IAsyncLifetime
         NothingElseHandler.Calls = 0;
     }
 
-    public async ValueTask DisposeAsync()
-    {
-        await _host.StopAsync();
-        _host.Dispose();
-    }
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     private string sourceFor<T>()
     {

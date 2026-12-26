@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using JasperFx.Resources;
 using NSubstitute;
 using Shouldly;
+using Wolverine.Logging;
 using Wolverine.Persistence.Durability;
 using Wolverine.Persistence.Durability.DeadLetterManagement;
 using Wolverine.Persistence.Durability.ScheduledMessageManagement;
@@ -519,8 +520,15 @@ public abstract class MessageStoreCompliance : IAsyncLifetime
         await thePersistence.Inbox.StoreIncomingAsync(envelope5);
         
         await thePersistence.Inbox.MarkIncomingEnvelopeAsHandledAsync([envelope1, envelope2, envelope3, envelope4]);
-        await Task.Delay(5000);
-        var counts = await thePersistence.Admin.FetchCountsAsync();
+
+        // A store may show the marks a moment late (a document store's index, say): wait for the counts to settle,
+        // up to the 5 seconds this used to sleep and then some, rather than for a fixed time
+        PersistedCounts counts = null!;
+        await Polling.UntilAsync(async () =>
+        {
+            counts = await thePersistence.Admin.FetchCountsAsync();
+            return counts is { Incoming: 1, Handled: 4 };
+        }, 10.Seconds());
 
         counts.Incoming.ShouldBe(1);
         counts.Scheduled.ShouldBe(0);

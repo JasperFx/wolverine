@@ -1,0 +1,106 @@
+using IntegrationTests;
+using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
+using Shouldly;
+using Weasel.Postgresql;
+using Wolverine;
+using Wolverine.Persistence.Durability;
+using Wolverine.Postgresql;
+using Wolverine.RDBMS;
+using Wolverine.Runtime.Agents;
+
+namespace PostgresqlTests.Agents;
+
+/// <summary>
+///     marten#6420. Every node reads all nodes on every heartbeat. What they can run is one URI for each projection of
+///     each tenant, and it hardly ever changes, so it is only read when it did.
+/// </summary>
+[Collection("marten")]
+public class unchanged_capabilities_are_not_read_again_6420 : IAsyncLifetime
+{
+    private readonly PostgresqlMessageStore theStore = new(
+        new DatabaseSettings
+        {
+            ConnectionString = Servers.PostgresConnectionString, SchemaName = "known_capabilities",
+            Role = MessageStoreRole.Main
+        }, new DurabilitySettings(), NpgsqlDataSource.Create(Servers.PostgresConnectionString),
+        NullLogger<PostgresqlMessageStore>.Instance);
+
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    private static readonly Uri[] OldRelease = [new("event-subscriptions://marten/main/db/claims/all/v52")];
+
+    private static readonly Uri[] NewRelease =
+        [new("event-subscriptions://marten/main/db/claims/all/v52"), new("event-subscriptions://marten/main/db/claims/all/v53")];
+
+    public async ValueTask InitializeAsync()
+    {
+        await using (var conn = new NpgsqlConnection(Servers.PostgresConnectionString))
+        {
+            await conn.OpenAsync();
+            await conn.DropSchemaAsync("known_capabilities");
+        }
+
+        await theStore.Admin.MigrateAsync();
+    }
+
+    public ValueTask DisposeAsync() => theStore.DisposeAsync();
+
+    private async Task<WolverineNode> startNodeAsync(params Uri[] capabilities)
+    {
+        var node = new WolverineNode { NodeId = Guid.NewGuid(), ControlUri = new Uri("tcp://node") };
+        node.Capabilities.AddRange(capabilities);
+        node.AssignedNodeNumber = await theStore.Nodes.PersistAsync(node, Token);
+        return node;
+    }
+
+    private async Task<IReadOnlyList<Uri>> capabilitiesOf(WolverineNode node)
+        => (await theStore.Nodes.LoadNodeAgentStateAsync(Token)).Nodes.Single(x => x.NodeId == node.NodeId).Capabilities;
+
+    [Fact]
+    public async Task they_are_the_same_objects_the_second_time()
+    {
+        var node = await startNodeAsync(OldRelease);
+
+        var first = await capabilitiesOf(node);
+        var second = await capabilitiesOf(node);
+
+        second.ShouldBe(OldRelease);
+        second[0].ShouldBeSameAs(first[0]);
+    }
+
+    [Fact]
+    public async Task nodes_of_one_release_share_them()
+    {
+        var one = await startNodeAsync(NewRelease);
+        var other = await startNodeAsync(NewRelease);
+
+        (await capabilitiesOf(other))[1].ShouldBeSameAs((await capabilitiesOf(one))[1]);
+    }
+
+    [Fact]
+    public async Task a_change_is_seen_on_the_next_read()
+    {
+        var node = await startNodeAsync(OldRelease);
+        await capabilitiesOf(node);
+
+        node.Capabilities.Clear();
+        node.Capabilities.AddRange(NewRelease);
+        await theStore.Nodes.ReregisterNodeAsync(node, Token);
+        (await capabilitiesOf(node)).ShouldBe(NewRelease);
+
+        node.Capabilities.Clear();
+        await theStore.Nodes.ReregisterNodeAsync(node, Token);
+        (await capabilitiesOf(node)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task what_one_caller_does_with_its_list_is_not_seen_by_the_next()
+    {
+        var node = await startNodeAsync(OldRelease);
+        var state = await theStore.Nodes.LoadNodeAgentStateAsync(Token);
+        state.Nodes.Single(x => x.NodeId == node.NodeId).Capabilities.Clear();
+
+        (await capabilitiesOf(node)).ShouldBe(OldRelease);
+    }
+}

@@ -52,6 +52,38 @@ internal class PostgresqlNodePersistence : DatabaseConstants, INodeAgentPersiste
 
     private string nodeColumns => advertisesLoad ? $"{NodeColumns}, {LoadFactor}" : NodeColumns;
 
+    // marten#6420: the capabilities this node has read, by their hash. There is one for each projection of each tenant,
+    // and every node reads those of all the others on every heartbeat, while they hardly ever change. With 60,000 of them
+    // on 8 nodes that was 45 MB each time. Now the database only sends what this node doesn't have yet. Nodes of one
+    // release have the same ones, so they share a list.
+    private IReadOnlyDictionary<long, Uri[]> _knownCapabilities = new Dictionary<long, Uri[]>();
+
+    private string selectNodes =>
+        $"select {nodeColumns.Replace(Capabilities, $"case when known.hash = any(:known) then null else {Capabilities} end as {Capabilities}")}, known.hash as capabilities_hash from {_nodeTable} cross join lateral (select hash_array_extended({Capabilities}, 0) as hash offset 0) known";
+
+    private async Task<List<WolverineNode>> readNodesAsync(DbDataReader reader, IReadOnlyDictionary<long, Uri[]> known,
+        CancellationToken cancellationToken)
+    {
+        var nodes = new List<WolverineNode>();
+        var current = new Dictionary<long, Uri[]>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            var hash = await reader.GetFieldValueAsync<long>(reader.GetOrdinal("capabilities_hash"), cancellationToken);
+            if (!current.TryGetValue(hash, out var capabilities) && !known.TryGetValue(hash, out capabilities))
+            {
+                capabilities = await readCapabilitiesAsync(reader);
+            }
+
+            current[hash] = capabilities;
+            nodes.Add(await readNodeAsync(reader, capabilities));
+        }
+
+        // Only what is still in use, so that this doesn't grow with every release
+        _knownCapabilities = current;
+
+        return nodes;
+    }
+
     public bool AdvertisesNodeLoad => true;
 
     public Task ClearAllAsync(CancellationToken cancellationToken)
@@ -100,17 +132,14 @@ internal class PostgresqlNodePersistence : DatabaseConstants, INodeAgentPersiste
 
     public async Task<IReadOnlyList<WolverineNode>> LoadAllNodesAsync(CancellationToken cancellationToken)
     {
-        var nodes = new List<WolverineNode>();
+        var known = _knownCapabilities;
 
         await using var cmd = _dataSource.CreateCommand(
-            $"select {nodeColumns} from {_nodeTable};select {Id}, {NodeId}, {Started} from {_assignmentTable};");
+                $"{selectNodes};select {Id}, {NodeId}, {Started} from {_assignmentTable};")
+            .With("known", known.Keys.ToArray());
 
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            var node = await readNodeAsync(reader);
-            nodes.Add(node);
-        }
+        var nodes = await readNodesAsync(reader, known, cancellationToken);
 
         var dict = nodes.ToDictionary(x => x.NodeId);
 
@@ -165,19 +194,16 @@ internal class PostgresqlNodePersistence : DatabaseConstants, INodeAgentPersiste
 
     public async Task<NodeAgentState> LoadNodeAgentStateAsync(CancellationToken cancellationToken)
     {
-        var nodes = new List<WolverineNode>();
         var restrictions = new List<AgentRestriction>();
-        
+        var known = _knownCapabilities;
+
         await using var cmd = _dataSource.CreateCommand(
-            $"select {nodeColumns} from {_nodeTable};select {Id}, {NodeId}, {Started} from {_assignmentTable};select id, uri, type, node from {_restrictionTable}");
-        
+                $"{selectNodes};select {Id}, {NodeId}, {Started} from {_assignmentTable};select id, uri, type, node from {_restrictionTable}")
+            .With("known", known.Keys.ToArray());
+
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            var node = await readNodeAsync(reader);
-            nodes.Add(node);
-        }
-        
+        var nodes = await readNodesAsync(reader, known, cancellationToken);
+
         var dict = nodes.ToDictionary(x => x.NodeId);
         
         await reader.NextResultAsync(cancellationToken);
@@ -225,7 +251,7 @@ internal class PostgresqlNodePersistence : DatabaseConstants, INodeAgentPersiste
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
         if (await reader.ReadAsync(cancellationToken))
         {
-            returnValue = await readNodeAsync(reader);
+            returnValue = await readNodeAsync(reader, await readCapabilitiesAsync(reader));
 
             await reader.NextResultAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
@@ -418,7 +444,13 @@ internal class PostgresqlNodePersistence : DatabaseConstants, INodeAgentPersiste
         return _database.AdvisoryLock.ReleaseLockAsync(_lockId);
     }
 
-    private async Task<WolverineNode> readNodeAsync(DbDataReader reader)
+    private static async Task<Uri[]> readCapabilitiesAsync(DbDataReader reader)
+    {
+        var capabilities = await reader.GetFieldValueAsync<string[]>(7);
+        return capabilities.Select(x => new Uri(x)).ToArray();
+    }
+
+    private async Task<WolverineNode> readNodeAsync(DbDataReader reader, Uri[] capabilities)
     {
         var node = new WolverineNode
         {
@@ -436,8 +468,7 @@ internal class PostgresqlNodePersistence : DatabaseConstants, INodeAgentPersiste
             node.Version = System.Version.Parse(rawVersion);
         }
 
-        var capabilities = await reader.GetFieldValueAsync<string[]>(7);
-        node.Capabilities.AddRange(capabilities.Select(x => new Uri(x)));
+        node.Capabilities.AddRange(capabilities);
 
         // GH-3959: resolved by name -- a select that stops appending the column should fail loudly
         // here rather than read a wrong hard-coded ordinal.

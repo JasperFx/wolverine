@@ -108,8 +108,11 @@ public class efcore_actors_in_tenant_databases_6355 : IAsyncLifetime
 
     private IHost _host = null!;
 
+    // GH-6983: databases beside the run's own, so named after it
+    private static string databaseFor(string tenant) => RunScope.SiblingDatabase($"efcore_actors_{tenant}");
+
     private static string connectionStringFor(string tenant) =>
-        new NpgsqlConnectionStringBuilder(Servers.PostgresConnectionString) { Database = $"efcore_actors_{tenant}" }
+        new NpgsqlConnectionStringBuilder(Servers.PostgresConnectionString) { Database = databaseFor(tenant) }
             .ConnectionString;
 
     public async ValueTask InitializeAsync()
@@ -123,11 +126,11 @@ public class efcore_actors_in_tenant_databases_6355 : IAsyncLifetime
             {
                 await using var exists = conn.CreateCommand();
                 exists.CommandText = "select count(*) from pg_database where datname = @name";
-                exists.Parameters.AddWithValue("name", $"efcore_actors_{tenant}");
+                exists.Parameters.AddWithValue("name", databaseFor(tenant));
                 if (Convert.ToInt32(await exists.ExecuteScalarAsync()) > 0) continue;
 
                 await using var create = conn.CreateCommand();
-                create.CommandText = $"create database efcore_actors_{tenant}";
+                create.CommandText = $"create database {databaseFor(tenant)}";
                 await create.ExecuteNonQueryAsync();
             }
         }

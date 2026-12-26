@@ -4,6 +4,9 @@ using JasperFx.Core;
 using Microsoft.Extensions.Hosting;
 using Wolverine.Postgresql;
 using Xunit;
+using System.Collections.Concurrent;
+using Shouldly;
+using Wolverine.ComplianceTests;
 
 namespace Wolverine.RabbitMQ.Tests.Bugs;
 
@@ -14,12 +17,19 @@ public class Bug_1716_weird_serialization_issue
     {
         using var host1 = await startHost();
 
+        // A name of this run's own, so a message left in the queue or the store by an earlier run cannot answer for it
+        var name = "what-" + Guid.NewGuid();
+
         var bus = host1.MessageBus();
-        await bus.ScheduleAsync(new Bug1716("what"), DateTimeOffset.UtcNow.AddSeconds(15));
+        await bus.ScheduleAsync(new Bug1716(name), DateTimeOffset.UtcNow.AddSeconds(15));
         await host1.StopAsync(TestContext.Current.CancellationToken);
 
+        // GH-1716 was a scheduled envelope whose time-to-send could not be read back. The second node has to recover it
+        // once it comes due and handle it: wait for that, rather than sleeping for two minutes and asserting nothing
         using var host2 = await startHost();
-        await Task.Delay(2.Minutes(), TestContext.Current.CancellationToken);
+        (await Polling.UntilAsync(() => Bug1716Handler.Handled.ContainsKey(name), 2.Minutes(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("The second node never handled the scheduled message the first one stored");
     }
 
     [Fact]
@@ -49,8 +59,10 @@ public record Bug1716(string Name);
 
 public static class Bug1716Handler
 {
+    public static readonly ConcurrentDictionary<string, bool> Handled = new();
+
     public static void Handle(Bug1716 message)
     {
-        // nothing
+        Handled[message.Name] = true;
     }
 }

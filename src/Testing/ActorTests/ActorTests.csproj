@@ -15,6 +15,10 @@
         <!-- GH-6410. Reminders on the application's clock -->
         <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
         <PackageReference Include="xunit.v3"/>
+        <!-- The Bobcat specifications in Specs/: the same behaviour as the backend tests, written as Given/When/Then
+             so the actor work can be reviewed, and rendered into the documentation -->
+        <PackageReference Include="Bobcat.Xunit" />
+        <PackageReference Include="Bobcat.Generators" />
         <!-- GH-6284. The generated HTTP status endpoint of an actor -->
         <PackageReference Include="Alba" />
         <!-- Alba brings an older Microsoft.Bcl.Cryptography with a known vulnerability (NU1903) -->
@@ -34,10 +38,21 @@
         <ProjectReference Include="..\..\Wolverine.RuntimeCompilation\Wolverine.RuntimeCompilation.csproj"/>
         <ProjectReference Include="..\..\Persistence\Wolverine.Postgresql\Wolverine.Postgresql.csproj"/>
         <ProjectReference Include="..\..\Persistence\Wolverine.SqlServer\Wolverine.SqlServer.csproj"/>
+        <!-- GH-6953. Actors in a MySQL message store, see Backends/MySqlActors.cs -->
+        <ProjectReference Include="..\..\Persistence\MySql\Wolverine.MySql\Wolverine.MySql.csproj"/>
         <ProjectReference Include="..\..\Persistence\Wolverine.Marten\Wolverine.Marten.csproj"/>
         <ProjectReference Include="..\..\Persistence\Wolverine.EntityFrameworkCore\Wolverine.EntityFrameworkCore.csproj"/>
         <ProjectReference Include="..\..\Transports\RabbitMQ\Wolverine.RabbitMQ\Wolverine.RabbitMQ.csproj" />
+        <!-- GH-6938. The other broker slot transports, see Backends/SlotTransportActors.cs -->
+        <ProjectReference Include="..\..\Transports\Kafka\Wolverine.Kafka\Wolverine.Kafka.csproj" />
+        <ProjectReference Include="..\..\Transports\AWS\Wolverine.AmazonSqs\Wolverine.AmazonSqs.csproj" />
+        <ProjectReference Include="..\..\Transports\NATS\Wolverine.Nats\Wolverine.Nats.csproj" />
+        <ProjectReference Include="..\..\Transports\Redis\Wolverine.Redis\Wolverine.Redis.csproj" />
+        <ProjectReference Include="..\..\Transports\Pulsar\Wolverine.Pulsar\Wolverine.Pulsar.csproj" />
+        <ProjectReference Include="..\..\Transports\GCP\Wolverine.Pubsub\Wolverine.Pubsub.csproj" />
+        <ProjectReference Include="..\..\Transports\Azure\Wolverine.AzureServiceBus\Wolverine.AzureServiceBus.csproj" />
         <ProjectReference Include="..\..\Http\Wolverine.Http\Wolverine.Http.csproj" />
+        <ProjectReference Include="..\..\Bobcat\Wolverine.Bobcat\Wolverine.Bobcat.csproj" />
     </ItemGroup>
 
     <ItemGroup>
@@ -48,7 +63,7 @@
         <Compile Include="..\..\Servers.cs">
             <Link>Servers.cs</Link>
         </Compile>
-        <!-- GH-6375: one run of this suite per server at a time (TestRunGuard) -->
+        <!-- GH-6375: one run of this suite per database at a time (TestRunGuard; per database since GH-6983) -->
         <Compile Include="..\..\TestRunGuards\TestRunGuard.cs">
             <Link>TestRunGuards\TestRunGuard.cs</Link>
         </Compile>
@@ -57,6 +72,9 @@
         </Compile>
         <Compile Include="..\..\TestRunGuards\SqlServerRunLock.cs">
             <Link>TestRunGuards\SqlServerRunLock.cs</Link>
+        </Compile>
+        <Compile Include="..\..\TestRunGuards\TestRunGuardCompliance.cs">
+            <Link>TestRunGuards\TestRunGuardCompliance.cs</Link>
         </Compile>
     </ItemGroup>
 

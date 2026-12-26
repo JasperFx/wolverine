@@ -188,9 +188,14 @@ internal sealed class ActorRuntime : IActorsRuntime
     {
         var provider = options.CodeGeneration.GetPersistenceProviders(chain, container);
         var support = provider as IActorPersistenceSupport;
-        var reason = support != null
-            ? support.WhyActorIsNotSupported(chain.SagaType, container)
-            : $"its saga storage ({provider.GetType().FullNameInCode()}) has no optimistic concurrency check that Wolverine can rely on to fence a stale copy of an actor";
+
+        // GH-6950. An event-sourced actor whose storage is not an event store would otherwise start, and then fail
+        // every one of its messages
+        var reason = chain.IsEventSourced && provider is not Wolverine.Persistence.EventSourcing.IEventSourcingFrameProvider
+            ? $"it is event sourced, and its storage ({provider.GetType().FullNameInCode()}) is not an event store. Store event-sourced actors in Marten, Polecat or Fisher, integrated with IntegrateWithWolverine()"
+            : support != null
+                ? support.WhyActorIsNotSupported(chain.SagaType, container)
+                : $"its saga storage ({provider.GetType().FullNameInCode()}) has no optimistic concurrency check that Wolverine can rely on to fence a stale copy of an actor";
 
         if (reason != null)
         {

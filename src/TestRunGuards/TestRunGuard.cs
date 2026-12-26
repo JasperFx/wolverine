@@ -66,8 +66,59 @@ public abstract class TestRunGuard : IAsyncLifetime
 
     public TimeSpan MaximumWait { get; init; } = DefaultMaximumWait;
 
-    /// <summary>Where a run says it is waiting. Standard error, so it shows under a test host's own output.</summary>
-    public TextWriter Log { get; init; } = Console.Error;
+    /// <summary>
+    ///     Where a run says it is waiting. Standard error, so it shows under a test host's own output, and also the file
+    ///     <see cref="GateLogVariable" /> names when a gate sets it (GH-6983), because a supervised gate shows none of a
+    ///     worker's own output.
+    /// </summary>
+    public TextWriter Log { get; init; } = DefaultLog();
+
+    /// <summary>
+    ///     GH-6983. The environment variable LocalGate and ActorGate (build/LocalGate.cs) set on every worker: the file a
+    ///     guard appends its waiting and finished lines to, which the gate prints as they arrive.
+    /// </summary>
+    public const string GateLogVariable = "WOLVERINE_RUN_GUARD_LOG";
+
+    private static TextWriter DefaultLog()
+    {
+        var path = Environment.GetEnvironmentVariable(GateLogVariable);
+        return string.IsNullOrWhiteSpace(path) ? Console.Error : new GateLogWriter(Console.Error, path.Trim());
+    }
+
+    /// <summary>Standard error, and every whole line appended to the gate's file as well</summary>
+    private sealed class GateLogWriter(TextWriter inner, string path) : TextWriter
+    {
+        public override System.Text.Encoding Encoding => inner.Encoding;
+
+        public override void Write(char value) => inner.Write(value);
+
+        public override void WriteLine(string? value)
+        {
+            inner.WriteLine(value);
+            appendToGate(value);
+        }
+
+        public override async Task WriteLineAsync(string? value)
+        {
+            await inner.WriteLineAsync(value);
+            appendToGate(value);
+        }
+
+        private void appendToGate(string? value)
+        {
+            try
+            {
+                File.AppendAllText(path, $"[pid {Environment.ProcessId}] {value}{Environment.NewLine}");
+            }
+            catch (IOException)
+            {
+                // The gate's copy is a convenience: standard error still has the line
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
+    }
 
     /// <summary>The application lock or advisory lock name a lock takes for this suite.</summary>
     public string ResourceFor(RunLock runLock) => runLock.ResourceFor(Suite);

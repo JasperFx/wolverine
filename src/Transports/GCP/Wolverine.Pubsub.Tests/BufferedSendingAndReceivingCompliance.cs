@@ -47,8 +47,11 @@ public class BufferedComplianceFixture : TransportComplianceFixture, IAsyncLifet
 
 }
 
+// One sender/receiver pair for the whole class, reset before each test (TransportCompliance.InitializeAsync), instead of
+// a new pair, topic and subscription for every test
 [Collection("acceptance")]
-public class BufferedSendingAndReceivingCompliance : TransportCompliance<BufferedComplianceFixture>
+public class BufferedSendingAndReceivingCompliance(BufferedComplianceFixture fixture)
+    : TransportCompliance<BufferedComplianceFixture>(fixture), IClassFixture<BufferedComplianceFixture>
 {
     [Fact]
     public virtual async Task dl_mechanics()

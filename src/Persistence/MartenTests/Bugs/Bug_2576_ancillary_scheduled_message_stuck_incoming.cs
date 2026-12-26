@@ -13,6 +13,7 @@ using Wolverine.Runtime;
 using Wolverine.Tracking;
 using Wolverine.Util;
 using Xunit;
+using Wolverine.ComplianceTests;
 
 namespace MartenTests.Bugs;
 
@@ -137,16 +138,19 @@ public class Bug_2576_ancillary_scheduled_message_stuck_incoming : IAsyncLifetim
             .Timeout(30.Seconds())
             .InvokeMessageAndWaitAsync(message);
 
-        // The scheduled message has to wake up out of the scheduled-jobs poller
-        // and run through the handler. Give it a moment.
-        await Task.Delay(5.Seconds(), TestContext.Current.CancellationToken);
-
         var runtime = _host.GetRuntime();
         var ancillaryStore = runtime.Stores.FindAncillaryStore(typeof(IAncillaryStore2576));
 
-        var ancillaryIncoming = await ancillaryStore.Admin.AllIncomingAsync();
-
         var someMessageTypeName = typeof(SomeMessage2576).ToMessageTypeName();
+
+        // The scheduled message has to wake up out of the scheduled-jobs poller and run through the handler. Wait for it
+        // to be marked handled (up to the 5 seconds this used to sleep, and then some) rather than for a fixed time
+        IReadOnlyList<Envelope> ancillaryIncoming = [];
+        await Polling.UntilAsync(async () =>
+        {
+            ancillaryIncoming = await ancillaryStore.Admin.AllIncomingAsync();
+            return ancillaryIncoming.Any(x => x.MessageType == someMessageTypeName && x.Status == EnvelopeStatus.Handled);
+        }, 15.Seconds(), cancellation: TestContext.Current.CancellationToken);
 
         ancillaryIncoming
             .Count(x => x.MessageType == someMessageTypeName && x.Status == EnvelopeStatus.Incoming)

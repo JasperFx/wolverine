@@ -18,15 +18,17 @@ using Wolverine.Tracking;
 
 namespace PolecatTests.AggregateHandlerWorkflow;
 
-public class polecat_command_workflow_middleware : IAsyncLifetime, IDisposable
+/// <summary>
+/// The host <see cref="polecat_command_workflow_middleware" /> shares across its tests: one per class rather than one per test. Every test starts a stream of its own.
+/// </summary>
+public class PolecatCommandWorkflowMiddlewareHost : IAsyncLifetime
 {
-    private IHost theHost = null!;
-    private IDocumentStore theStore = null!;
-    private Guid theStreamId;
+    public IHost TheHost { get; private set; } = null!;
+    public IDocumentStore TheStore { get; private set; } = null!;
 
     public async ValueTask InitializeAsync()
     {
-        theHost = await WolverineHost.ForAsync(opts =>
+        TheHost = await WolverineHost.ForAsync(opts =>
         {
             opts.Services.AddPolecat(m =>
                 {
@@ -42,16 +44,23 @@ public class polecat_command_workflow_middleware : IAsyncLifetime, IDisposable
             opts.CodeGeneration.TypeLoadMode = TypeLoadMode.Auto;
         });
 
-        theStore = theHost.Services.GetRequiredService<IDocumentStore>();
-        await ((DocumentStore)theStore).Database.ApplyAllConfiguredChangesToDatabaseAsync();
+        TheStore = TheHost.Services.GetRequiredService<IDocumentStore>();
+        await ((DocumentStore)TheStore).Database.ApplyAllConfiguredChangesToDatabaseAsync();
     }
 
-    ValueTask IAsyncDisposable.DisposeAsync() => ValueTask.CompletedTask;
-
-    public void Dispose()
+    public async ValueTask DisposeAsync()
     {
-        theHost?.Dispose();
+        await TheHost.StopAsync();
+        TheHost.Dispose();
     }
+}
+
+public class polecat_command_workflow_middleware(PolecatCommandWorkflowMiddlewareHost fixture)
+    : IClassFixture<PolecatCommandWorkflowMiddlewareHost>
+{
+    private readonly IHost theHost = fixture.TheHost;
+    private readonly IDocumentStore theStore = fixture.TheStore;
+    private Guid theStreamId;
 
     internal async Task GivenAggregate()
     {

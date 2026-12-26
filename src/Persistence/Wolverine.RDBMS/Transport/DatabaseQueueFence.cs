@@ -8,8 +8,8 @@ namespace Wolverine.RDBMS.Transport;
 /// <summary>
 /// GH-6331. The database's half of an exclusive database queue listener's ownership. The leader assigns an
 /// exclusive listener to one node, but a node that is hung or cut off from the leader, and not from the database,
-/// never hears that the listener moved and goes on polling. A broker keeps a second reader out on its own
-/// (RabbitMQ's single active consumer, a Kafka consumer group); a database queue had nothing but the assignment.
+/// never hears that the listener moved and goes on polling. A database queue had nothing but the assignment. (Nor do
+/// Wolverine's RabbitMQ queues, which declare no single active consumer: GH-6945.)
 ///
 /// <para>
 /// This holds a lock the database enforces, on a dedicated connection that the listener also polls through. The

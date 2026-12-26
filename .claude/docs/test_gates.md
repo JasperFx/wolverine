@@ -51,10 +51,18 @@ stoat gate run {plan}/{node}                        # from the worktree; the nod
 - **Framework.** `.nuke/parameters.json` pins `net10.0`, as in CI; a suite that does not target it runs
   on its newest. `--framework all` runs every framework a suite declares (net10.0 and net11.0).
 - **Most work first (predicted wall clock × workers, Bobcat 1.1.1+), under one worker budget** (`--gate-workers`, default two thirds of the cores: 12 on an 18-core box, GH-5958). Durations
-  are kept in `.bobcat/gate-durations.json` for the next run's order.
-- **Extras**, which `LocalGate` runs after the suites, one after another, as the ordinary targets
-  they are: `CICommandLineSmoke` (describe-handlers and event-model), `CIAotSmoke`, `BobcatSamples`,
-  `CICodegenTest`, then `CICodegenDrift`. The codegen pair rewrites the generated tree; drift goes last
+  are kept in `bobcat/gate-durations.json` under the git common directory (`.git/` of the main checkout), which every
+  worktree shares, and `--affected` and `--gate-only` runs read and record them too. A unit with no recorded run is
+  seeded from the committed `build/gate-durations.seed.json`; without a prediction Bobcat starts a unit first, in table
+  order, which is how a fresh worktree used to start Wolverine.RabbitMQ.Tests (the longest unit) ~11 minutes in.
+  `./build.sh LocalGatePlan` prints the order the gate will use (build/LocalGateDurations.cs).
+- **Extras**, which `LocalGate` runs one after another, as the ordinary targets they are:
+  `CICommandLineSmoke` (describe-handlers and event-model), `CIAotSmoke`, `BobcatSamples`, `CICodegenTest`, then
+  `CICodegenDrift`. The first three start beside the suites' tail, as soon as every unit has started (their schemas
+  and databases are their own, so they share PostgreSQL and SQL Server with the suites safely); their targets then
+  wait for them and report them. They run after the suites instead when the gate may recreate SQL Server mid-run
+  (GH-5545), or with `--gate-extras-after-suites` (build/LocalGateExtras.cs). The codegen pair always runs after
+  every suite and those three. The codegen pair rewrites the generated tree; drift goes last
   and regenerates it, so a green run leaves the tree as it was. A red one leaves the regenerated files
   for you to read (`git checkout -- .` puts them back). Every extra runs even when an earlier one is red.
 - **Opt-in suites.** `Wolverine.AzureServiceBus.Tests` is left out of a default run (the log says it was
@@ -73,7 +81,7 @@ How the suites share the box (the tracks; a track is held by one unit at a time)
 | Postgres, SQL Server | A suite that only uses the database its connection string names gets its own, `wolverine_gate_<project>`, recreated per run and handed over as `ConnectionStrings__postgres` / `ConnectionStrings__sqlserver`; it holds no track (`ServerUse.OwnDatabase`). A suite that also creates sibling databases under fixed names on Postgres (MartenTests, PostgresqlTests, PersistenceTests, the EF suites) gets a **Postgres server of its own per lane** (`ServerUse.LaneServers`, GH-5958, below), so it holds no `postgresql` track and can run on several lanes. On SQL Server those suites and PolecatTests each get a database of their own (`OwnDatabase`): their siblings there are theirs alone (`db1`-`db3`, `polecat_*`) or named after the catalog, so no suite holds the `sqlserver` track any more. SqlServerTests keeps its four `wolverine_w*` lanes (`ServerUse.Lanes`). |
 | Each broker and emulator | One track per compose service: rabbitmq, kafka, localstack, asb-emulator, pulsar, nats, mysql, oracle, azurite, fake-gcs-server. Wolverine.Pubsub.Tests no longer uses the compose `gcp-pubsub`: each of its two lanes gets an emulator of its own (GH-5958, below). |
 | Fixed ports, heavy emulators | `mqtt-broker-ports` (both MQTT suites host a broker on 1883/1884), `cosmos-emulator` (each Cosmos suite starts one through Testcontainers), `ravendb`. |
-| Nothing | CoreTests, SQLite, Fisher, gRPC, the extension and F# suites: the worker budget only. |
+| Nothing | CoreTests, SQLite, Fisher, gRPC, the extension and F# suites: the worker budget only. As fsharp.yml does, Wolverine.Core.FSharpTests gets redis-server, localstack and azurite (shared: its bucket, container and keys are its own), and the Marten, Marten aggregate and EF Core F# suites a Postgres database of their own (`OwnDatabase`). |
 
 A broker a suite uses only under queue names of its own is listed in its `SharesServices`: the service is
 started for it, but the suite holds no track on it. PostgresqlTests, PersistenceTests, EfCoreTests,
@@ -156,6 +164,8 @@ code and commit.
 |---|---|---|
 | CoreTests | `./build.sh CoreTests --framework net10.0` | none |
 | ActorTests (GH-6260: every actor specification on PostgreSQL, SQL Server, and Rabbit MQ slots over PostgreSQL; one serial suite, ~9m) | `./build.sh CIActors --framework net10.0` | postgresql, sqlserver, rabbitmq |
+| **ActorGate** (the local gate for actor work: ActorTests whole, plus the actor classes of PolecatTests, FisherTests, Wolverine.Bobcat.Tests and TutorialSamples, as one Bobcat gate through LocalGate's machinery, `build/ActorGate.cs`; `--gate-only ActorTests` runs a slice; its unit durations are kept apart from LocalGate's) | `./build.sh ActorGate` (`--gate-with AzureServiceBus` adds ActorTests' opt-in Azure Service Bus slot classes and the emulator, GH-6938) | whatever those suites' LocalGate entries name |
+| ActorTests on Azure Service Bus slots (GH-6938, opt-in like the ASB suite: the `ActorBackend=AzureServiceBus` classes, which CIActors and a default gate leave out) | `./build.sh CIActorsAzureServiceBus --framework net10.0` (takes the box's Azure Service Bus lock and starts the emulator fresh) | postgresql, sqlserver, asb-emulator |
 | PostgresqlTests (with PersistenceTests) | `./build.sh CIPostgresql --framework net10.0`, `./build.sh CIPostgresqlFeatures --framework net10.0` and `./build.sh CIPersistence --framework net10.0` (three shards of PostgresqlTests; all three make the whole suite) | postgresql, sqlserver, rabbitmq |
 | MartenTests | `./build.sh CIMartenDistribution --framework net10.0`, `./build.sh CIMartenNaturalKeys --framework net10.0`, `./build.sh CIMartenTenancy --framework net10.0` and `./build.sh CIMarten --framework net10.0` (four shards of one project; all four make the whole suite) | postgresql |
 | EfCoreTests (with EfCoreTests.MultiTenancy) | `./build.sh CIEfCore --framework net10.0` and `./build.sh CIEfCoreMultiTenancy --framework net10.0` | postgresql, sqlserver, rabbitmq |
@@ -169,7 +179,7 @@ own projects.
 
 | Target | Test projects | Docker services | Notes |
 |---|---|---|---|
-| `CoreTests` | CoreTests | none | full-solution compile first |
+| `CoreTests` | CoreTests | none | full-solution compile first; 2 workers in CI, 3 in LocalGate (TCP listeners on PortFinder ports) |
 | `CIMessageRouting` | MessageRoutingTests | rabbitmq | `./build.sh ci` runs this after CoreTests |
 | `CIPostgresql` / `CIPostgresqlFeatures` / `CIPersistence` | PostgresqlTests shards (+ PersistenceTests (net10.0) in `CIPersistence`) | postgresql (+ sqlserver, rabbitmq in `CIPersistence`) | |
 | `CISqlServer` | SqlServerTests | sqlserver | 4 workers, one database per lane (`wolverine_w0..`) |
@@ -340,7 +350,12 @@ For Stoat's resource declarations (JasperFx/stoat#101):
   session of its own (Postgres advisory lock in `postgres`, `sp_getapplock` in `master`, MySQL `GET_LOCK`, Oracle
   `DBMS_LOCK`), so a second run of the **same suite** against the same server waits for the first (up to an hour,
   then fails) and says so on stderr. SqlServerTests locks per catalog instead (`wolverine-tests:SqlServerTests:<catalog>`),
-  because its lanes share one server. LocalGate and CI never wait on it: their lanes and units already get a server
+  because its lanes share one server. ActorTests locks per database too (GH-6983): every name it uses outside its own
+  PostgreSQL database (tenant databases beside it, MySQL databases, slot queues and topics on every broker) is derived
+  from that database by `ActorTests.RunScope`, unchanged on the default `postgres` database, so a gate unit and a run
+  from an IDE no longer wait for each other, and the gate runs ActorTests on three lanes. In a gate, every worker is
+  also told a file (`WOLVERINE_RUN_GUARD_LOG`) to copy its guard's waiting and finished lines to, and the gate prints
+  them as `[run guard]` lines (`build/RunGuardLog.cs`): the supervisor shows none of a worker's own output. LocalGate and CI never wait on it: their lanes and units already get a server
   or database of their own. It does **not** keep two *different* suites apart, so the rule above still applies across
   suites, and to every suite not in that list (the transport suites, the claim-check and leader-election suites,
   Wolverine.Http.Tests, CIBobcat).

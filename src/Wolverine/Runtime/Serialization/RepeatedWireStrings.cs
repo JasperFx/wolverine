@@ -48,6 +48,10 @@ internal static class RepeatedWireStrings
         uri = entry.Uri;
         if (uri == null && Uri.TryCreate(text, UriKind.Absolute, out uri))
         {
+            // Finish parsing before other listeners can use this Uri. ToString can skip
+            // creating the host string for a canonical DNS name, so ask for it too.
+            _ = uri.ToString();
+            _ = uri.Host;
             entry.Uri = uri;
         }
     }
@@ -110,6 +114,6 @@ internal static class RepeatedWireStrings
     {
         public readonly byte[] Utf8 = utf8;
         public readonly string Value = value;
-        public Uri? Uri;
+        public volatile Uri? Uri;
     }
 }

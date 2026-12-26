@@ -81,6 +81,12 @@ public class DatabaseFixture : RavenTestDriver
             GracefulShutdownTimeout = TimeSpan.Zero
         };
 
+        // The in-memory databases' scratch files go in the server's data directory and temp path. Give each test
+        // process its own, deleted when it exits, instead of the shared defaults in bin/ that grew without limit
+        var runDirectory = RavenTestServerDirectory.CreateForThisProcess();
+        options.DataDirectory = runDirectory;
+        options.CommandLineArgs.Add($"--Storage.TempPath={Path.Combine(runDirectory, "Temp")}");
+
         // Check for brew-installed .NET 8 which has newer runtime
         var brewDotNetPath = "/opt/homebrew/opt/dotnet@8/bin/dotnet";
         if (File.Exists(brewDotNetPath))

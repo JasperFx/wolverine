@@ -74,8 +74,9 @@ public class ScheduledMessageTests(ITestOutputHelper output)
         tracker.ReceivedMessages.ShouldNotContain(command.Id);
         
         // Wait for the message to be processed after the scheduled time
-        await Task.Delay(7000, TestContext.Current.CancellationToken);
-        
+        await _poller.WaitForAsync($"scheduled message {command.Id} to be received",
+            () => tracker.ReceivedMessages.Contains(command.Id));
+
         tracker.ReceivedMessages.ShouldContain(command.Id);
         var executionTime = tracker.GetExecutionTime(command.Id);
         
@@ -100,7 +101,8 @@ public class ScheduledMessageTests(ITestOutputHelper output)
         await bus.ScheduleAsync(command3, DateTimeOffset.UtcNow.AddSeconds(1));
         
         // Wait for all messages to be processed
-        await Task.Delay(6000, TestContext.Current.CancellationToken);
+        await _poller.WaitForAsync("all three scheduled messages to be received",
+            () => new[] { command1.Id, command2.Id, command3.Id }.All(tracker.ReceivedMessages.Contains));
         
         tracker.ReceivedMessages.ShouldContain(command1.Id);
         tracker.ReceivedMessages.ShouldContain(command2.Id);

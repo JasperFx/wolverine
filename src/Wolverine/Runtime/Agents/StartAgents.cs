@@ -213,13 +213,13 @@ internal record AssignAgents(NodeDestination Destination, Uri[] AgentIds) : IAge
 
         if (unconfirmed.Length == 0)
         {
-            runtime.Logger.LogInformation("Successfully started agents {Agents} on node {NodeNumber}", AgentIds, runtime.Options.Durability.AssignedNodeNumber);
+            runtime.Logger.LogInformation("Successfully started agents {Agents} on node {NodeId}", AgentIds, Destination.NodeId);
         }
         else
         {
             runtime.Logger.LogWarning(
-                "Node {NodeNumber} confirmed {ConfirmedCount} of {RequestedCount} requested agents; {UnconfirmedCount} did not report started and remain unconfirmed: {UnconfirmedAgents}",
-                runtime.Options.Durability.AssignedNodeNumber, confirmed.Length, AgentIds.Length,
+                "Node {NodeId} confirmed {ConfirmedCount} of {RequestedCount} requested agents; {UnconfirmedCount} did not report started and remain unconfirmed: {UnconfirmedAgents}",
+                Destination.NodeId, confirmed.Length, AgentIds.Length,
                 unconfirmed.Length, unconfirmed);
         }
 

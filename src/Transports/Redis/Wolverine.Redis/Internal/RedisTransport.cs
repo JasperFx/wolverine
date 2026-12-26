@@ -47,10 +47,11 @@ public class RedisTransport : BrokerTransport<RedisStreamEndpoint>, IAsyncDispos
     // StackExchange.Redis extensions such as Microsoft.Azure.StackExchangeRedis for Entra ID /
     // Managed Identity token refresh. Wolverine owns (and disposes) only the multiplexers it builds
     // itself from ConfigurationOptions / a connection string.
-    private readonly IConnectionMultiplexer? _externalConnection;
-    private readonly Func<IServiceProvider, IConnectionMultiplexer>? _connectionFactory;
+    // Not readonly: a repeated UseRedisTransport() call configures this transport again rather than replacing it (GH-6987)
+    private IConnectionMultiplexer? _externalConnection;
+    private Func<IServiceProvider, IConnectionMultiplexer>? _connectionFactory;
     private IServiceProvider? _services;
-    private readonly ConfigurationOptions? _configurationOptions;
+    private ConfigurationOptions? _configurationOptions;
     // Not readonly: UseRedisTransportUsingNamedConnection() / AddNamedRedisBrokerUsingNamedConnection() replace it
     // with the value resolved from IConfiguration at the top of host startup. GH-5126.
     private string? _connectionString;
@@ -243,6 +244,33 @@ public class RedisTransport : BrokerTransport<RedisStreamEndpoint>, IAsyncDispos
         }
 
         _connectionString = connectionString;
+    }
+
+    /// <summary>
+    /// GH-6987. Connect with another connection source than the one this transport was built with: the last
+    /// <c>UseRedisTransport()</c> call wins, as the last <c>UseRabbitMq(configure)</c> call does, and everything already
+    /// configured on this transport stays on it. Exactly one of the arguments is not null. Configuration time only.
+    /// </summary>
+    internal void ReplaceConnectionSource(string? connectionString = null, ConfigurationOptions? configurationOptions = null,
+        IConnectionMultiplexer? connection = null, Func<IServiceProvider, IConnectionMultiplexer>? connectionFactory = null)
+    {
+        var given = (connectionString != null ? 1 : 0) + (configurationOptions != null ? 1 : 0) + (connection != null ? 1 : 0) +
+                    (connectionFactory != null ? 1 : 0);
+        if (given != 1)
+        {
+            throw new ArgumentException("Exactly one Redis connection source must be given");
+        }
+
+        if (_defaultConnection.IsValueCreated)
+        {
+            throw new InvalidOperationException(
+                "The Redis transport has already connected, so its connection can no longer be changed.");
+        }
+
+        _connectionString = connectionString;
+        _configurationOptions = configurationOptions;
+        _externalConnection = connection;
+        _connectionFactory = connectionFactory;
     }
 
     private LightweightCache<string, RedisStreamEndpoint> buildStreamCache()

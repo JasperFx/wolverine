@@ -847,16 +847,27 @@ public class RedisStreamListener : IListener, ISupportDeadLetterQueue, IReportCo
 
     private async Task LookForScheduledMessagesAsync()
     {
-        // Add randomness to prevent all nodes from polling at the exact same time
-        await Task.Delay(_settings.ScheduledJobFirstExecution);
+        // GH-6986. Every wait here ends when the listener stops. StopAsync waits for this loop, and a wait that ignored
+        // the cancellation held a stopping listener (and an actor slot on it) for up to ScheduledJobPollingTime
+        var token = _cancellation.Token;
+
+        try
+        {
+            // Add randomness to prevent all nodes from polling at the exact same time
+            await Task.Delay(_settings.ScheduledJobFirstExecution, token);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return;
+        }
 
         var failedCount = 0;
 
-        while (!_cancellation.Token.IsCancellationRequested)
+        while (!token.IsCancellationRequested)
         {
             try
             {
-                var count = await MoveScheduledToReadyStreamAsync(_cancellation.Token);
+                var count = await MoveScheduledToReadyStreamAsync(token);
                 if (count > 0)
                 {
                     _logger.LogInformation("Propagated {Number} scheduled messages to Redis stream {StreamKey}", count, _endpoint.StreamKey);
@@ -866,22 +877,28 @@ public class RedisStreamListener : IListener, ISupportDeadLetterQueue, IReportCo
 
                 failedCount = 0;
 
-                await Task.Delay(_settings.ScheduledJobPollingTime);
+                await Task.Delay(_settings.ScheduledJobPollingTime, token);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                break;
             }
             catch (Exception e)
             {
-                if (e is TaskCanceledException && _cancellation.IsCancellationRequested)
-                {
-                    break;
-                }
-
                 failedCount++;
                 var pauseTime = failedCount > 5 ? 1.Seconds() : (failedCount * 100).Milliseconds();
 
                 _logger.LogError(e, "Error while trying to propagate scheduled messages from Redis stream {StreamKey}",
                     _endpoint.StreamKey);
 
-                await Task.Delay(pauseTime);
+                try
+                {
+                    await Task.Delay(pauseTime, token);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    break;
+                }
             }
         }
     }

@@ -3,6 +3,7 @@ using Wolverine.ComplianceTests;
 using Wolverine.Tracking;
 using Wolverine.Transports.Tcp;
 using Xunit;
+using Wolverine.Util;
 
 namespace CoreTests.Transports;
 
@@ -11,6 +12,9 @@ public class envelope_username_tracking
     [Fact]
     public async Task username_is_propagated_through_tcp_transport()
     {
+        // A free port, not a fixed one: CoreTests runs on several worker processes at once
+        var port = PortFinder.GetAvailablePort();
+
         using var host = await WolverineHost.ForAsync(opts =>
         {
             opts.DisableConventionalDiscovery();
@@ -20,10 +24,10 @@ public class envelope_username_tracking
             opts.Publish(x =>
             {
                 x.Message<UserNameTrackingMessage>();
-                x.ToPort(2399);
+                x.ToPort(port);
             });
 
-            opts.ListenAtPort(2399);
+            opts.ListenAtPort(port);
         });
 
         UserNameTrackingHandler.ReceivedUserName = null;
@@ -36,7 +40,7 @@ public class envelope_username_tracking
                 // Set UserName on the message context — this gets relayed to outgoing envelopes
                 c.UserName = "testuser@example.com";
 
-                return c.EndpointFor("tcp://localhost:2399".ToUri())
+                return c.EndpointFor($"tcp://localhost:{port}".ToUri())
                     .SendAsync(new UserNameTrackingMessage("hello"));
             });
 
@@ -49,6 +53,8 @@ public class envelope_username_tracking
     [Fact]
     public async Task username_is_not_propagated_when_relay_disabled()
     {
+        var port = PortFinder.GetAvailablePort();
+
         using var host = await WolverineHost.ForAsync(opts =>
         {
             opts.DisableConventionalDiscovery();
@@ -59,10 +65,10 @@ public class envelope_username_tracking
             opts.Publish(x =>
             {
                 x.Message<UserNameTrackingMessage>();
-                x.ToPort(2398);
+                x.ToPort(port);
             });
 
-            opts.ListenAtPort(2398);
+            opts.ListenAtPort(port);
         });
 
         UserNameTrackingHandler.ReceivedUserName = null;
@@ -74,7 +80,7 @@ public class envelope_username_tracking
             {
                 c.UserName = "should-not-arrive@example.com";
 
-                return c.EndpointFor("tcp://localhost:2398".ToUri())
+                return c.EndpointFor($"tcp://localhost:{port}".ToUri())
                     .SendAsync(new UserNameTrackingMessage("hello"));
             });
 

@@ -248,7 +248,10 @@ public partial class NodeAgentController
     ///     GH-3748: start one agent from a deferred batch, honoring any stop command that arrived after
     ///     the batch was accepted. Returns whether the agent is genuinely running here afterward.
     /// </summary>
-    internal async Task<bool> StartAgentGuardedAsync(Uri agentUri, long asOfSequence)
+    internal Task<bool> StartAgentGuardedAsync(Uri agentUri, long asOfSequence)
+        => startAgentGuardedAsync(agentUri, asOfSequence, StartAgentAsync);
+
+    private async Task<bool> startAgentGuardedAsync(Uri agentUri, long asOfSequence, Func<Uri, Task> start)
     {
         if (isRevokedSince(agentUri, asOfSequence))
         {
@@ -258,7 +261,7 @@ public partial class NodeAgentController
             return false;
         }
 
-        await StartAgentAsync(agentUri);
+        await start(agentUri);
 
         // A stop that landed while this start was in flight found nothing to stop — its no-op must not
         // stand while the agent it aimed at comes up right behind it.
@@ -362,6 +365,22 @@ public partial class NodeAgentController
 
     public async Task StartAgentAsync(Uri agentUri)
     {
+        try
+        {
+            await withinTimeLimitAsync(agentUri, _overdueStarts, "start", () => startAgentAsync(agentUri));
+        }
+        catch (TimeoutException e)
+        {
+            throw new AgentStartingException(agentUri, _runtime.Options.UniqueNodeId, e);
+        }
+    }
+
+    private async Task startAgentAsync(Uri agentUri)
+    {
+        // GH-5747: a stop stamped after this point -- a pause that landed while the start was in flight, when
+        // this node had not recorded the agent anywhere a pause could see -- is honored once the start completes
+        var startedAt = CurrentCommandSequence;
+
         if (Agents.TryGetValue(agentUri, out var existing))
         {
             // Idempotent for an agent that is genuinely still running -- or one deliberately Paused by an
@@ -408,10 +427,6 @@ public partial class NodeAgentController
         // GH-5601: before anything is marked as starting, so a refused agent leaves nothing behind
         assertRunsWorkloadFor(agentUri);
         assertListensToExternalTransportsFor(agentUri);
-
-        // GH-5747: a stop stamped after this point -- a pause that landed while the start was in flight, when
-        // this node had not recorded the agent anywhere a pause could see -- is honored once the start completes
-        var startedAt = CurrentCommandSequence;
 
         _startingAgents[agentUri] = default;
         try
@@ -665,6 +680,19 @@ public partial class NodeAgentController
         // budget the setting promises.
         _failedStarts.TryRemove(agentUri, out _);
 
+        try
+        {
+            await withinTimeLimitAsync(agentUri, _overdueStops, "stop",
+                () => stopRunningAgentAsync(agentUri, removeAssignment));
+        }
+        catch (TimeoutException e)
+        {
+            throw new AgentStoppingException(agentUri, _runtime.Options.UniqueNodeId, e);
+        }
+    }
+
+    private async Task stopRunningAgentAsync(Uri agentUri, bool removeAssignment)
+    {
         // GH-4240: claim the stop before any of it is observable. Deliberately NOT done by deregistering
         // the agent up front instead: AllRunningAgentUris() is what answers the leader's QueryAgentPresence
         // probe, and an agent that stays Running through its own teardown must keep answering "still here"
@@ -973,6 +1001,15 @@ public partial class NodeAgentController
             return false;
         }
 
+        // The eviction stops the old shard, which can take as long as any stop, so it is inside the time limit too
+        var isRunning = false;
+        await withinTimeLimitAsync(agentUri, _overdueStarts, "restart",
+            async () => isRunning = await evictAndStartAsync(agentUri, existing, sequence));
+        return isRunning;
+    }
+
+    private async Task<bool> evictAndStartAsync(Uri agentUri, IAgent existing, long sequence)
+    {
         await evictForRestartAsync(agentUri, existing);
 
         // A stop that landed during the eviction found nothing registered, so it has already done everything it
@@ -986,7 +1023,7 @@ public partial class NodeAgentController
             return false;
         }
 
-        return await StartAgentGuardedAsync(agentUri, sequence);
+        return await startAgentGuardedAsync(agentUri, sequence, startAgentAsync);
     }
 
     /// <summary>
@@ -1157,6 +1194,12 @@ public partial class NodeAgentController
                 // of the ledger, so anything still here has failed every attempt since.
                 (exhausted ??= new()).Add(new ReleaseCandidate(entry.Key, null, entry.Value.Failure));
             }
+
+            // And a start that threw nothing because it never returned
+            foreach (var candidate in overdueStartsToRelease(startBudget))
+            {
+                (exhausted ??= new()).Add(candidate);
+            }
         }
 
         if (exhausted != null)
@@ -1262,6 +1305,7 @@ public partial class NodeAgentController
                 if (pair.IsFailedStart)
                 {
                     _failedStarts.TryRemove(pair.Uri, out _);
+                    refundOverdueStart(pair.Uri);
                 }
                 else
                 {
@@ -1311,7 +1355,7 @@ public partial class NodeAgentController
             if (candidate.IsFailedStart)
             {
                 _logger.LogWarning(
-                    "Agent {AgentUri} on node {NodeNumber} is being released after failing to start here {Attempts} consecutive times. A live peer advertises the same capability, and the leader will reassign it there. This node will not advertise the capability again before {EmbargoUntil:u}. Last start failure: {Failure}",
+                    "Agent {AgentUri} on node {NodeNumber} is being released because it does not start here ({Attempts} attempts, or as long as those may take). A live peer advertises the same capability, and the leader will reassign it there. This node will not advertise the capability again before {EmbargoUntil:u}. Last start failure: {Failure}",
                     uri, _runtime.Options.Durability.AssignedNodeNumber,
                     _runtime.Options.Durability.MaxAgentStartFailuresBeforeRelease, embargoUntil,
                     candidate.StartFailure?.ToString() ?? "none reported");
@@ -1372,7 +1416,10 @@ public partial class NodeAgentController
         }
 
         var now = TimeProvider.GetUtcNow();
-        var expired = _releasedAgents.Where(x => x.Value <= now).Select(x => x.Key).ToArray();
+
+        // Not an agent whose start is still out: this node would only refuse it
+        var expired = _releasedAgents.Where(x => x.Value <= now && !_overdueStarts.ContainsKey(x.Key))
+            .Select(x => x.Key).ToArray();
         if (expired.Length == 0)
         {
             return;

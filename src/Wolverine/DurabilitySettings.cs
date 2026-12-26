@@ -1537,8 +1537,21 @@ public class DurabilitySettings : IDescribeMyself
     ///     that is wedged or gone costs a bounded wait. Sized to the slowest legitimate single agent
     ///     start we know of: a Marten projection shard replaying behind a version bump under the
     ///     daemon's bounded side-effect gate, which has a five-minute ceiling. Default 5 minutes.
+    ///
+    ///     <para>The node that starts or stops an agent waits no longer than this for that one agent either, and then goes
+    ///     on with the others. A start that is still out after this long times
+    ///     <see cref="MaxAgentStartFailuresBeforeRelease" /> is released to another node, as one that keeps failing is.</para>
     /// </summary>
     public TimeSpan AgentProgressStallTimeout { get; set; } = 5.Minutes();
+
+    /// <summary>
+    ///     <see cref="AgentProgressStallTimeout" /> as something a timer accepts: zero, negative or more than it can count
+    ///     means no limit
+    /// </summary>
+    internal TimeSpan AgentWorkTimeLimit =>
+        AgentProgressStallTimeout > TimeSpan.Zero && AgentProgressStallTimeout.TotalMilliseconds <= int.MaxValue
+            ? AgentProgressStallTimeout
+            : Timeout.InfiniteTimeSpan;
 
     /// <summary>
     ///     GH-4871: how long <see cref="IAgentRuntime.ApplyRestrictionsAsync" /> waits for an agent that an

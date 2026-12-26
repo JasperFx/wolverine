@@ -19,7 +19,11 @@ using Serilog;
 // inputs or tests.yml changed, when a target maps to no suite or extra, and when dotnet-affected itself fails,
 // the target runs. A skipped job that should have run is a regression nobody sees; an extra job is minutes.
 //
-// Writes `targets` (a JSON array for fromJson) and `count` to GITHUB_OUTPUT, and a table to the step summary.
+// A line of TESTS_MATRIX is a job: one target, or a group of small targets that share a job (build/TestsMatrixJobs.cs).
+// Selection is per target, so a group runs only the members a change reaches.
+//
+// Writes `targets` (a JSON array of {name, targets} for the matrix's include) and `count` (jobs) to GITHUB_OUTPUT, and a
+// table to the step summary.
 // Run locally with TESTS_MATRIX set to see what a branch would get.
 partial class Build
 {
@@ -32,24 +36,23 @@ partial class Build
         .Description("tests.yml's plan job: the matrix targets a change reaches (with --affected), as GITHUB_OUTPUT")
         .Executes(() =>
         {
-            var all = (Environment.GetEnvironmentVariable(TestsMatrixVariable) ?? "")
-                .Split('\n')
-                .Select(x => x.Trim())
-                .Where(x => x.Length > 0 && !x.StartsWith('#'))
-                .Distinct(StringComparer.Ordinal)
-                .ToArray();
-
-            if (all.Length == 0)
+            var jobs = TestsMatrixJob.Parse(Environment.GetEnvironmentVariable(TestsMatrixVariable));
+            if (jobs.Length == 0)
                 throw new InvalidOperationException(
-                    $"{TestsMatrixVariable} is empty. tests.yml's plan step lists the full matrix there, one target per line.");
+                    $"{TestsMatrixVariable} is empty. tests.yml's plan step lists the full matrix there, one job per line.");
 
-            var (selected, reason) = selectTestsMatrix(all);
-            var skipped = all.Except(selected).ToArray();
+            var all = jobs.SelectMany(x => x.Targets).ToArray();
+            var (selectedTargets, reason) = selectTestsMatrix(all);
+            var selected = TestsMatrixJob.Select(jobs, selectedTargets.Contains);
+            var skipped = all.Except(selectedTargets).ToArray();
 
-            Log.Information("{Selected} of {All} matrix target(s) run: {Reason}", selected.Length, all.Length, reason);
+            Log.Information("{Selected} of {All} matrix target(s) run, in {Jobs} of {AllJobs} job(s): {Reason}",
+                selectedTargets.Length, all.Length, selected.Length, jobs.Length, reason);
+            foreach (var group in selected.Where(x => x.Targets.Length > 1 || x.Targets[0] != x.Name))
+                Log.Information("  {Job} runs {Targets}", group.Name, string.Join(" ", group.Targets));
             if (skipped.Length > 0) Log.Information("Not running: {Skipped}", string.Join(", ", skipped));
 
-            var json = JsonSerializer.Serialize(selected);
+            var json = JsonSerializer.Serialize(selected.Select(x => x.ToMatrixEntry()));
             Console.WriteLine(json);
 
             appendGitHubFile("GITHUB_OUTPUT", $"targets={json}\ncount={selected.Length}\n");
@@ -102,15 +105,20 @@ partial class Build
                || extras.Any(x => x.Inputs.Any(changes.Reaches));
     }
 
-    static string testsMatrixSummary(string[] selected, string[] skipped, string reason)
+    static string testsMatrixSummary(TestsMatrixJob[] selected, string[] skipped, string reason)
     {
+        var running = selected.SelectMany(x => x.Targets).Count();
         var summary = new StringBuilder()
             .AppendLine("## Test matrix")
             .AppendLine()
-            .AppendLine($"**{selected.Length} of {selected.Length + skipped.Length}** target(s) run: {reason}.")
+            .AppendLine($"**{running} of {running + skipped.Length}** target(s) run, in {selected.Length} job(s): {reason}.")
             .AppendLine();
 
-        if (selected.Length > 0) summary.AppendLine($"Running: {string.Join(", ", selected.Select(x => $"`{x}`"))}").AppendLine();
+        if (selected.Length > 0)
+            summary.AppendLine("Running: " + string.Join(", ", selected.Select(x =>
+                x.Targets.Length == 1 && x.Targets[0] == x.Name
+                    ? $"`{x.Name}`"
+                    : $"`{x.Name}` ({string.Join(", ", x.Targets.Select(t => $"`{t}`"))})"))).AppendLine();
         if (skipped.Length > 0)
             summary.AppendLine($"Not running, because the change reaches none of their test projects: " +
                                string.Join(", ", skipped.Select(x => $"`{x}`"))).AppendLine();

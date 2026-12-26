@@ -7,7 +7,7 @@
       "name": "CoreTests",
       "path": "src/Testing/CoreTests/CoreTests.csproj",
       "ciTargets": "CoreTests",
-      "workers": 1,
+      "workers": 3,
       "services": [],
       "tracks": []
     },
@@ -104,17 +104,24 @@
     {
       "name": "ActorTests",
       "path": "src/Testing/ActorTests/ActorTests.csproj",
-      "ciTargets": "CIActors",
-      "workers": 1,
+      "ciTargets": "CIActors, CIActorsKafka, CIActorsAmazonSqs, CIActorsNats, CIActorsRedis, CIActorsPulsar, CIActorsPubsub, CIActorsMySql, CIActorsAzureServiceBus",
+      "workers": 3,
       "frameworks": [
         "net10.0"
       ],
-      "postgres": "OwnDatabase",
-      "sqlServer": "OwnDatabase",
+      "postgres": "DatabasePerLane",
+      "sqlServer": "DatabasePerLane",
       "services": [
         "postgresql",
         "sqlserver",
-        "rabbitmq"
+        "rabbitmq",
+        "kafka",
+        "localstack",
+        "nats",
+        "redis-server",
+        "pulsar",
+        "gcp-pubsub",
+        "mysql"
       ],
       "tracks": []
     },
@@ -696,7 +703,11 @@
       "watches": [
         "src/Testing/Wolverine.Core.FSharp"
       ],
-      "services": [],
+      "services": [
+        "redis-server",
+        "localstack",
+        "azurite"
+      ],
       "tracks": []
     },
     {
@@ -718,7 +729,10 @@
       "watches": [
         "src/Testing/Wolverine.EfCore.FSharp"
       ],
-      "services": [],
+      "postgres": "OwnDatabase",
+      "services": [
+        "postgresql"
+      ],
       "tracks": []
     },
     {
@@ -729,7 +743,10 @@
       "watches": [
         "src/Testing/Wolverine.Marten.FSharp"
       ],
-      "services": [],
+      "postgres": "OwnDatabase",
+      "services": [
+        "postgresql"
+      ],
       "tracks": []
     },
     {
@@ -740,7 +757,10 @@
       "watches": [
         "src/Testing/Wolverine.MartenAggregate.FSharp"
       ],
-      "services": [],
+      "postgres": "OwnDatabase",
+      "services": [
+        "postgresql"
+      ],
       "tracks": []
     },
     {
