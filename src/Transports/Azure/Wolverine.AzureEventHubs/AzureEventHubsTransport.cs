@@ -81,6 +81,19 @@ public class AzureEventHubsTransport : BrokerTransport<AzureEventHub>, IAsyncDis
     [IgnoreDescription]
     internal BlobContainerClient? CheckpointContainer { get; set; }
 
+    /// <summary>
+    /// The hub for messages that fail for good on a listener with a native dead letter queue
+    /// </summary>
+    public string DeadLetterHubName { get; set; } = DeadLetterQueueConstants.DefaultQueueName;
+
+    internal AzureEventHub DeadLetterHub => Hubs[MaybeCorrectName(DeadLetterHubName)];
+
+    // Known from the start, so that AutoProvision and the resource checks find out when it is missing
+    protected override void tryBuildSystemEndpoints(IWolverineRuntime runtime)
+    {
+        if (Hubs.Any(x => x is { IsListener: true, NativeDeadLetterQueueEnabled: true })) DeadLetterHub.Compile(runtime);
+    }
+
     internal List<Action<EventProcessorOptions>> ProcessorConfigurations { get; } = [];
 
     internal ConsumerGroupVerifier? ConsumerGroupVerifier { get; set; }

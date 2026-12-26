@@ -21,17 +21,23 @@ namespace Wolverine.AzureEventHubs.Internal;
 /// while this node still owns the partitions, then lets go of them.</para>
 /// </summary>
 public class EventHubListener : IListener, ISettlesAfterHandlingListener, IPausesForBackPressure,
-    IReportConnectionState, IEventHubProcessorHandler
+    IReportConnectionState, ISupportDeadLetterQueue, IEventHubProcessorHandler
 {
     /// <summary>
     /// How long a deferred event waits before the receiver gets it again, so one that keeps deferring cannot spin
     /// </summary>
     internal static readonly TimeSpan DeferralDelay = 1.Seconds();
 
+    /// <summary>
+    /// How long a failed message waits for another attempt when there was nowhere to put it. As in the durable receiver
+    /// </summary>
+    internal TimeSpan DeadLetterRedeliveryDelay { get; set; } = 30.Seconds();
+
     private readonly AzureEventHub _hub;
     private readonly IReceiver _receiver;
     private readonly ILogger _logger;
     private readonly TimeSpan _drainTimeout;
+    private readonly DeadLetters? _deadLetters;
     private readonly EventHubProcessor _processor;
     private readonly EventHubCheckpointer _checkpointer;
     private readonly IIncomingMapper<EventData> _mapper;
@@ -57,13 +63,14 @@ public class EventHubListener : IListener, ISettlesAfterHandlingListener, IPause
     private volatile TaskCompletionSource? _paused;
 
     internal EventHubListener(AzureEventHub hub, IIncomingMapper<EventData> mapper, IReceiver receiver, ILogger logger,
-        TimeSpan drainTimeout, TimeProvider? clock = null)
+        TimeSpan drainTimeout, TimeProvider? clock = null, DeadLetters? deadLetters = null)
     {
         _hub = hub;
         _mapper = mapper;
         _receiver = receiver;
         _logger = logger;
         _drainTimeout = drainTimeout;
+        _deadLetters = deadLetters;
         _stoppingToken = _stopping.Token;
         _messageTypeName = hub.MessageType?.ToMessageTypeName();
         Address = hub.Uri;
@@ -268,7 +275,8 @@ public class EventHubListener : IListener, ISettlesAfterHandlingListener, IPause
             }
 
             envelope.MessageType ??= _messageTypeName;
-            envelope.PartitionKey ??= data.PartitionKey;
+            envelope.PartitionKey ??= EventHubInterop.KeyOf(data);
+            if (_hub.GroupByKey) envelope.GroupId = envelope.PartitionKey;
             return envelope;
         }
         catch (Exception e)
@@ -290,18 +298,20 @@ public class EventHubListener : IListener, ISettlesAfterHandlingListener, IPause
     /// Event Hubs cannot take an event back, so the receiver gets it again after a pause. Once this listener stops, the
     /// event is left alone: no checkpoint has passed it, so whoever reads the partition next gets it
     /// </summary>
-    public ValueTask DeferAsync(Envelope envelope)
+    public ValueTask DeferAsync(Envelope envelope) => deferAsync(envelope, DeferralDelay);
+
+    private ValueTask deferAsync(Envelope envelope, TimeSpan delay)
     {
         // On a task of its own. A receiver that defers whatever it gets would otherwise recurse until the stack ran out
-        if (!_stoppingToken.IsCancellationRequested) _ = Task.Run(() => redeliverAsync(envelope), CancellationToken.None);
+        if (!_stoppingToken.IsCancellationRequested) _ = Task.Run(() => redeliverAsync(envelope, delay), CancellationToken.None);
         return ValueTask.CompletedTask;
     }
 
-    private async Task redeliverAsync(Envelope envelope)
+    private async Task redeliverAsync(Envelope envelope, TimeSpan delay)
     {
         try
         {
-            await Task.Delay(DeferralDelay, _stoppingToken);
+            await Task.Delay(delay, _stoppingToken);
             await waitWhilePausedAsync(_stoppingToken);
             if (!tryBeginHandingOver()) return;
 
@@ -321,6 +331,27 @@ public class EventHubListener : IListener, ISettlesAfterHandlingListener, IPause
         catch (Exception e)
         {
             _logger.LogError(e, "Error redelivering deferred envelope {EnvelopeId} at {Uri}", envelope.Id, Address);
+        }
+    }
+
+    bool ISupportDeadLetterQueue.NativeDeadLetterQueueEnabled => _deadLetters != null;
+
+    /// <summary>
+    /// For inline and buffered listeners. The caller finishes the event once this returns. When the message could not be
+    /// stored anywhere, this throws instead and the event stays unfinished, so neither a retry nor a restart loses it
+    /// </summary>
+    async Task ISupportDeadLetterQueue.MoveToErrorsAsync(Envelope envelope, Exception exception)
+    {
+        try
+        {
+            await _deadLetters!.MoveAsync(envelope, exception, _logger);
+        }
+        catch (Exception e)
+        {
+            await deferAsync(envelope, DeadLetterRedeliveryDelay);
+            throw new DeadLetterMoveFailedException(
+                $"Envelope {envelope.Id} from {Address} could not be dead lettered. It is tried again in {DeadLetterRedeliveryDelay}, or when its partition is next read",
+                e);
         }
     }
 

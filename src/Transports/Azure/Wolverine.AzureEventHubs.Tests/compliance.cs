@@ -52,6 +52,41 @@ public class BufferedComplianceFixture : TransportComplianceFixture, IAsyncLifet
 
 public class BufferedSendingAndReceivingCompliance : TransportCompliance<BufferedComplianceFixture>;
 
+public class BufferedComplianceWithDeadLetterHubFixture : TransportComplianceFixture, IAsyncLifetime
+{
+    private readonly BlobContainerClient _checkpoints = Checkpoints.NewContainer();
+
+    public BufferedComplianceWithDeadLetterHubFixture() : base(AzureEventHubsEndpointUri.Hub("hub5"), 60)
+    {
+        ExpectsTransportHealthCheck = true;
+    }
+
+    public async ValueTask InitializeAsync()
+    {
+        await ReceiverIs(opts =>
+        {
+            opts.UseAzureEventHubs(Servers.AzureEventHubsConnectionString).CheckpointToBlobStorage(_checkpoints)
+                .DeadLetterHubName("hub8").AutoProvision();
+            opts.ListenToAzureEventHub("hub5").Named("receiver").BufferedInMemory().EnableNativeDeadLetterQueue();
+            opts.Services.AddResourceSetupOnStartup();
+        });
+
+        await SenderIs(opts =>
+        {
+            opts.UseAzureEventHubs(Servers.AzureEventHubsConnectionString).CheckpointToBlobStorage(_checkpoints)
+                .AutoProvision();
+            opts.ListenToAzureEventHub("hub6").UseForReplies();
+            opts.PublishAllMessages().ToAzureEventHub("hub5").BufferedInMemory();
+            opts.Services.AddResourceSetupOnStartup();
+        });
+    }
+
+    protected override Task AfterDisposeAsync() => _checkpoints.DeleteIfExistsAsync();
+}
+
+public class BufferedSendingAndReceivingWithDeadLetterHubCompliance
+    : TransportCompliance<BufferedComplianceWithDeadLetterHubFixture>;
+
 public class InlineComplianceFixture : TransportComplianceFixture, IAsyncLifetime
 {
     private readonly BlobContainerClient _checkpoints = Checkpoints.NewContainer();

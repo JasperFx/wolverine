@@ -65,6 +65,19 @@ public class AzureEventHubsConfiguration : BrokerExpression<AzureEventHubsTransp
     }
 
     /// <summary>
+    /// The event hub for failed messages of listeners that call <c>EnableNativeDeadLetterQueue()</c>. Like every hub, it
+    /// must already exist. The default is <c>wolverine-dead-letter-queue</c>
+    /// </summary>
+    /// <param name="eventHubName"></param>
+    /// <returns></returns>
+    public AzureEventHubsConfiguration DeadLetterHubName(string eventHubName)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(eventHubName);
+        Transport.DeadLetterHubName = eventHubName;
+        return this;
+    }
+
+    /// <summary>
     /// Look every listener's consumer group up in Azure when the application starts, and refuse to start without it.
     /// Worth it because Event Hubs reports no error for a group that was never created. Needs a TokenCredential, whose
     /// identity must be able to read the group in Azure Resource Manager: the role Azure Event Hubs Data Receiver can

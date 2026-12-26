@@ -1,6 +1,4 @@
 using System.Diagnostics.CodeAnalysis;
-using System.Globalization;
-using System.Text;
 using Azure.Messaging.EventHubs;
 using Wolverine.Configuration;
 using Wolverine.Transports;
@@ -18,15 +16,20 @@ public class EventHubEnvelopeMapper : EnvelopeMapper<EventData, EventData>, IEve
         MapProperty(x => x.Data!, (e, m) => e.CopyBodyFrom(m.EventBody.ToMemory().Span),
             (e, m) => m.EventBody = new BinaryData(e.Data!));
 
-        MapProperty(x => x.ContentType!, (e, m) => e.ContentType = m.ContentType,
+        // A Kafka client cannot set the next three properties of an event. Wolverine's Kafka transport, for one, writes
+        // them as headers
+        MapProperty(x => x.ContentType!,
+            (e, m) => e.ContentType = m.ContentType ?? EventHubInterop.ReadProperty(m, EnvelopeConstants.ContentTypeKey),
             (e, m) => m.ContentType = e.ContentType);
 
-        MapProperty(x => x.CorrelationId!, (e, m) => e.CorrelationId = m.CorrelationId,
+        MapProperty(x => x.CorrelationId!,
+            (e, m) => e.CorrelationId = m.CorrelationId ??
+                                        EventHubInterop.ReadProperty(m, EnvelopeConstants.CorrelationIdKey),
             (e, m) => m.CorrelationId = e.CorrelationId);
 
         MapProperty(x => x.Id, (e, m) =>
         {
-            if (Guid.TryParse(m.MessageId, out var id)) e.Id = id;
+            if (Guid.TryParse(m.MessageId ?? EventHubInterop.ReadProperty(m, EnvelopeConstants.IdKey), out var id)) e.Id = id;
         }, (e, m) => m.MessageId = e.Id.ToString());
     }
 
@@ -43,7 +46,7 @@ public class EventHubEnvelopeMapper : EnvelopeMapper<EventData, EventData>, IEve
     {
         if (incoming.Properties.TryGetValue(key, out var raw))
         {
-            value = readValue(raw);
+            value = EventHubInterop.ReadValue(raw);
             return value != null;
         }
 
@@ -53,20 +56,6 @@ public class EventHubEnvelopeMapper : EnvelopeMapper<EventData, EventData>, IEve
 
     protected override void writeIncomingHeaders(EventData incoming, Envelope envelope)
     {
-        foreach (var pair in incoming.Properties) envelope.Headers[pair.Key] = readValue(pair.Value);
-    }
-
-    // A header written by a Kafka client arrives as untyped bytes
-    private static string? readValue(object? value)
-    {
-        return value switch
-        {
-            null => null,
-            string text => text,
-            byte[] bytes => Encoding.UTF8.GetString(bytes),
-            ArraySegment<byte> bytes => Encoding.UTF8.GetString(bytes),
-            IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
-            _ => value.ToString()
-        };
+        foreach (var pair in incoming.Properties) envelope.Headers[pair.Key] = EventHubInterop.ReadValue(pair.Value);
     }
 }

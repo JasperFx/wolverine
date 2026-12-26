@@ -65,6 +65,24 @@ public class AzureEventHub : Endpoint<IEventHubEnvelopeMapper, EventHubEnvelopeM
     /// </summary>
     public int MaximumMessagesToReceive { get; set; } = 100;
 
+    /// <summary>
+    /// Send messages that fail for good to the transport's dead letter hub instead of Wolverine's own dead letter storage
+    /// </summary>
+    public bool NativeDeadLetterQueueEnabled { get; set; }
+
+    // The dead letter hub's own listener would send whatever fails there straight back to itself
+    internal bool UsesDeadLetterHub => NativeDeadLetterQueueEnabled && Parent.DeadLetterHub != this;
+
+    public override DeadLetterStorageMode DeadLetterStorage => UsesDeadLetterHub
+        ? DeadLetterStorageMode.Native
+        : DeadLetterStorageMode.Durable;
+
+    /// <summary>
+    /// Group received messages by the key they were sent with. See
+    /// <see cref="AzureEventHubListenerConfiguration.ProcessConcurrentlyByKey" />
+    /// </summary>
+    internal bool GroupByKey { get; set; }
+
     // See EventHubSending.PartitionKeyFor
     internal override bool KeysSendsByGroupId => true;
 
@@ -83,7 +101,7 @@ public class AzureEventHub : Endpoint<IEventHubEnvelopeMapper, EventHubEnvelopeM
 
         var listener = new EventHubListener(this, EnvelopeMapper, receiver,
             runtime.LoggerFactory.CreateLogger<EventHubListener>(), runtime.DurabilitySettings.DrainTimeout,
-            runtime.DurabilitySettings.Clock);
+            runtime.DurabilitySettings.Clock, UsesDeadLetterHub ? new DeadLetters(buildDeadLetterSender(runtime), runtime) : null);
 
         try
         {
@@ -95,6 +113,27 @@ public class AzureEventHub : Endpoint<IEventHubEnvelopeMapper, EventHubEnvelopeM
             await listener.DisposeAsync();
             throw;
         }
+    }
+
+    /// <summary>
+    /// Only for the durable receiver. The buffered one takes every event for finished as soon as it has arrived, and
+    /// would drop it if the dead letter hub refused it. Here the event is still unfinished, so the listener keeps it
+    /// </summary>
+    public override bool TryBuildDeadLetterSender(IWolverineRuntime runtime, out ISender? deadLetterSender)
+    {
+        deadLetterSender = UsesDeadLetterHub && Mode == EndpointMode.Durable ? buildDeadLetterSender(runtime) : null;
+        return deadLetterSender != null;
+    }
+
+    private DeadLetterHubSender buildDeadLetterSender(IWolverineRuntime runtime)
+    {
+        // The dead letter hub's mapper, whatever this hub uses: raw JSON would leave out what went wrong
+        var hub = Parent.DeadLetterHub;
+        hub.EnvelopeMapper ??= hub.BuildMapper(runtime);
+
+        // Not cancelled on shutdown, so that a message which fails while the application stops is not lost
+        return new DeadLetterHubSender(new InlineEventHubSender(hub, hub.EnvelopeMapper, Parent.ProducerFor(hub.HubName),
+            CancellationToken.None));
     }
 
     protected override ISender CreateSender(IWolverineRuntime runtime)

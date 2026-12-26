@@ -1,6 +1,9 @@
+using System.Text.Json;
 using Azure.Messaging.EventHubs.Consumer;
 using Wolverine.AzureEventHubs.Internal;
 using Wolverine.Configuration;
+using Wolverine.Runtime.Partitioning;
+using Wolverine.Runtime.Serialization;
 
 namespace Wolverine.AzureEventHubs;
 
@@ -112,6 +115,77 @@ public class AzureEventHubListenerConfiguration : InteroperableListenerConfigura
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximum);
         add(e => e.MaximumMessagesToReceive = maximum);
+        return this;
+    }
+
+    /// <summary>
+    /// Handle messages of the same partition at the same time, as long as their keys differ. Messages with the same key
+    /// stay in order. Those without a key are spread out, in no particular order.
+    ///
+    /// Adding partitions and nodes is the first way to handle more at once. This helps when a few partitions are busy, or
+    /// when the hub cannot have more partitions. Turns on the durable inbox, so a partition's position moves on as soon
+    /// as its messages are stored. The key is the event's partition key, or the message key of a Kafka client
+    /// </summary>
+    /// <param name="numberOfSlots">How many messages to handle at once</param>
+    /// <returns></returns>
+    public AzureEventHubListenerConfiguration ProcessConcurrentlyByKey(PartitionSlots numberOfSlots)
+    {
+        add(e =>
+        {
+            e.GroupShardingSlotNumber = numberOfSlots;
+            e.GroupByKey = true;
+        });
+
+        UseDurableInbox();
+        return this;
+    }
+
+    /// <summary>
+    /// Receive plain JSON of one message type, as sent by an application that does not use Wolverine
+    /// </summary>
+    /// <param name="options">How to read the JSON. The default is Wolverine's: camel case, case-insensitive</param>
+    /// <typeparam name="T"></typeparam>
+    /// <returns></returns>
+    public AzureEventHubListenerConfiguration ReceiveRawJson<T>(JsonSerializerOptions? options = null)
+    {
+        return ReceiveRawJson(typeof(T), options);
+    }
+
+    /// <summary>
+    /// Receive plain JSON of one message type, as sent by an application that does not use Wolverine
+    /// </summary>
+    /// <param name="messageType"></param>
+    /// <param name="options">How to read the JSON. The default is Wolverine's: camel case, case-insensitive</param>
+    /// <returns></returns>
+    public AzureEventHubListenerConfiguration ReceiveRawJson(Type messageType, JsonSerializerOptions? options = null)
+    {
+        DefaultIncomingMessage(messageType);
+        if (options != null) add(e => e.DefaultSerializer = new SystemTextJsonSerializer(options));
+
+        // (e, _) would pick the overload that customizes the default mapper, and drop this one
+        return UseInterop((_, e) => new RawJsonMapper(e));
+    }
+
+    /// <summary>
+    /// Send messages that fail for good to the dead letter hub, with the failure in their headers, instead of Wolverine's
+    /// dead letter storage. The hub must already exist: see
+    /// <see cref="AzureEventHubsConfiguration.DeadLetterHubName" />. Event Hubs deletes them after the hub's retention
+    /// time, which can be as short as a day
+    /// </summary>
+    /// <returns></returns>
+    public AzureEventHubListenerConfiguration EnableNativeDeadLetterQueue()
+    {
+        add(e => e.NativeDeadLetterQueueEnabled = true);
+        return this;
+    }
+
+    /// <summary>
+    /// (Default) Keep messages that fail for good in Wolverine's dead letter storage
+    /// </summary>
+    /// <returns></returns>
+    public AzureEventHubListenerConfiguration DisableNativeDeadLetterQueue()
+    {
+        add(e => e.NativeDeadLetterQueueEnabled = false);
         return this;
     }
 }
