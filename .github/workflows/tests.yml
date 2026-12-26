@@ -87,6 +87,8 @@ jobs:
             CIActorSlotTransports: CIActorsKafka CIActorsAmazonSqs CIActorsNats CIActorsRedis CIActorsPulsar CIActorsPubsub
             # GH-6953: the actor specifications of RabbitMQ slots, with a MySQL message store
             CIActorsMySql
+            # GH-6938: the actor specifications of RabbitMQ slots, on Azure Service Bus slots in the emulator
+            CIActorsAzureServiceBus
             # AWS is split three ways: the SQS project is far and away the heavier of the two, so it is further
             # split into its compliance batteries and everything else. See #3350.
             CIAWSSqs

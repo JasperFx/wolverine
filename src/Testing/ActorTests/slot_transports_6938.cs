@@ -4,7 +4,7 @@ namespace ActorTests;
 
 // GH-6938. The specifications that run on RabbitMQ slots, on the six other broker slot transports. Each class carries
 // the trait of its transport (ActorBackends), so CIActors leaves them out and each CIActors<Transport> target runs
-// only its own, with only its own broker and PostgreSQL. Azure Service Bus is not here yet: see GH-6938
+// only its own, with only its own broker and PostgreSQL. Azure Service Bus is in azure_service_bus_slots_6938.cs
 
 // ---- Kafka ----
 [Trait(ActorBackends.Trait, ActorBackends.Kafka)]

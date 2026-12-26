@@ -104,7 +104,7 @@
     {
       "name": "ActorTests",
       "path": "src/Testing/ActorTests/ActorTests.csproj",
-      "ciTargets": "CIActors, CIActorsKafka, CIActorsAmazonSqs, CIActorsNats, CIActorsRedis, CIActorsPulsar, CIActorsPubsub, CIActorsMySql",
+      "ciTargets": "CIActors, CIActorsKafka, CIActorsAmazonSqs, CIActorsNats, CIActorsRedis, CIActorsPulsar, CIActorsPubsub, CIActorsMySql, CIActorsAzureServiceBus",
       "workers": 3,
       "frameworks": [
         "net10.0"

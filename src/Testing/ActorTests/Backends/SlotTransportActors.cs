@@ -32,6 +32,9 @@ public static class ActorBackends
     public const string Pulsar = "Pulsar";
     public const string Pubsub = "Pubsub";
     public const string MySql = "MySql";
+
+    // GH-6938. Opt-in: also left out of LocalGate and ActorGate unless --gate-with AzureServiceBus names it
+    public const string AzureServiceBus = "AzureServiceBus";
 }
 
 /// <summary>The broker-neutral part: one schema of slots per specification, named as RabbitMqActors names them</summary>

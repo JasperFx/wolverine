@@ -43,6 +43,9 @@ public class ActorSpecHost : IAsyncLifetime
     {
     }
 
+    /// <summary>Anything to do before the application starts (GH-6938: AzureServiceBusSlotsSpecHost empties its emulator)</summary>
+    protected virtual Task BeforeStartAsync() => Task.CompletedTask;
+
     public IHost Host { get; private set; } = null!;
 
     /// <summary>The document actors of the specifications: every concrete <see cref="Actor" /> in this namespace</summary>
@@ -52,6 +55,8 @@ public class ActorSpecHost : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
+        await BeforeStartAsync();
+
         Host = await Microsoft.Extensions.Hosting.Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {

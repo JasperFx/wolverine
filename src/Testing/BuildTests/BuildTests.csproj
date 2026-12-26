@@ -15,6 +15,8 @@
         <Compile Include="..\..\..\build\StallPolicy.cs" Link="build\StallPolicy.cs" />
         <!-- tests.yml's matrix jobs and groups -->
         <Compile Include="..\..\..\build\TestsMatrixJobs.cs" Link="build\TestsMatrixJobs.cs" />
+        <!-- GH-6938: a suite's opt-in tests -->
+        <Compile Include="..\..\..\build\GateOptIn.cs" Link="build\GateOptIn.cs" />
     </ItemGroup>
 
     <ItemGroup>

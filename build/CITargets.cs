@@ -859,6 +859,26 @@ partial class Build
     Target CIActorsMySql => _ => _.ProceedAfterFailure().Executes(() => runActorSlotTransport("MySql", "mysql", "rabbitmq"));
 
     /// <summary>
+    /// GH-6938. The actor specifications that run on RabbitMQ slots, on Azure Service Bus slots in the emulator. The
+    /// emulator is started fresh and held under the box's Azure Service Bus lock, as Wolverine.AzureServiceBus.Tests' own
+    /// shards do (runAzureServiceBusShard), because the classes empty it as they start
+    /// </summary>
+    Target CIActorsAzureServiceBus => _ => _
+        .ProceedAfterFailure()
+        .Executes(() =>
+        {
+            string[] databases = ["postgresql", "sqlserver"];
+            LaunchDockerServices(databases);
+            BuildTestProjects(ActorTests);
+
+            using var asbLock = acquireAzureServiceBusLock();
+            StartServicesFresh("asb-emulator");
+            AwaitDockerServices(databases);
+
+            RunTestProject(ActorTests, testFilter: t => onActorBackend(t, "AzureServiceBus"), heal: ["asb"]);
+        });
+
+    /// <summary>
     /// PostgresqlTests shard: the agent, bug regression, durability, multi-tenancy and saga namespaces,
     /// and the deduplication classes.
     /// </summary>
