@@ -482,6 +482,14 @@ internal class GlobalPartitionedInterceptor : IReceiver, IHasQueueDepth, IReceiv
             }
 
             outbound.CopyContextCorrelationFrom(_inbound);
+
+            // The copy brings back the tenant id as it was received, and the message was routed with it in the
+            // application's casing. A broker per tenant is found by the tenant id on the envelope
+            if (outbound.TenantId.IsNotEmpty())
+            {
+                outbound.TenantId = TenantId;
+            }
+
             outbound.Store = Storage;
         }
     }

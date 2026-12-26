@@ -807,7 +807,12 @@ public class GlobalPartitionedInterceptorTests
         ArrangeRouter<GlobalTestMessage>(options =>
         {
             tenantId = options?.TenantId;
-            return [];
+            return [new Envelope(new GlobalTestMessage("123"))
+            {
+                Sender = NoopSendingAgent.Instance,
+                Destination = NoopSendingAgent.Instance.Destination,
+                Status = EnvelopeStatus.Outgoing,
+            }];
         });
 
         var envelope = ObjectMother.Envelope();
@@ -817,6 +822,9 @@ public class GlobalPartitionedInterceptorTests
         await interceptor.ReceivedAsync(_listener, envelope);
 
         tenantId.ShouldBe("tenant-42");
+
+        var outgoing = _routedEnvelopes.ShouldHaveSingleItem();
+        outgoing.TenantId.ShouldBe("tenant-42");
     }
 
     [Theory]
