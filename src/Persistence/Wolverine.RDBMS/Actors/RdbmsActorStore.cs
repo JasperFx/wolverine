@@ -156,6 +156,32 @@ internal sealed partial class RdbmsActorStore : IActorStore
         return await readAllAsync(cmd, token).ConfigureAwait(false);
     }
 
+    // GH-6944. Ordered and limited in the database, so a slot of a million rows reads only the ones it keeps
+    public async Task<IReadOnlyList<ActorRecord>> LoadMostRecentInSlotAsync(IReadOnlyList<string> aliases, int slot,
+        int slotCount, ActorStatus status, int limit, CancellationToken token)
+    {
+        if (aliases.Count == 0 || limit <= 0) return [];
+
+        var aliasParameters = aliases.Select((_, i) => $"@a{i}").Join(", ");
+        await using var connCmd = await openAsync(token).ConfigureAwait(false);
+        await using var cmd = command(connCmd,
+                $"select {Fields} from {_table} where {DatabaseConstants.ActorStatus} = @status " +
+                $"and {_dialect.Modulo(DatabaseConstants.PlacementHash, "@count")} = @slot and {DatabaseConstants.ActorAlias} in ({aliasParameters}) " +
+                $"order by {DatabaseConstants.LastActivity} desc, {DatabaseConstants.ActorUri} " +
+                (_dialect.PageWithLimit ? "limit @take" : "offset 0 rows fetch next @take rows only"))
+            .With("status", status.ToString())
+            .With("count", (long)slotCount)
+            .With("slot", (long)slot)
+            .With("take", (long)limit);
+
+        for (var i = 0; i < aliases.Count; i++)
+        {
+            cmd.With($"a{i}", aliases[i]);
+        }
+
+        return await readAllAsync(cmd, token).ConfigureAwait(false);
+    }
+
     public async Task SetStatusAsync(string uri, ActorStatus status, DateTimeOffset at, CancellationToken token)
     {
         // GH-6339. Only ResumeAsync() takes an actor out of Paused

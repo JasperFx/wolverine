@@ -1495,6 +1495,162 @@ By default every registered actor stays in memory. An idle timeout (`ForActor<T>
 passivates actors of that type after they've sat idle that long. A passivated actor stays registered, its reminders keep
 firing, and its next message loads it again.
 
+### A Limit on the Actors a Slot Keeps in Memory <Badge type="tip" text="7.5" />
+
+<!-- Jeremy to review -->
+`MaxLoadedActorsPerSlot` caps how many actors one slot keeps in memory. It's off by default:
+
+```cs
+opts.UseActors(actors =>
+{
+    actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues("actors", 8));
+    actors.MaxLoadedActorsPerSlot = 20_000;
+
+    // An actor type with slots of its own can have a limit of its own
+    actors.ForActor<FileImport>(x =>
+    {
+        x.GlobalPartitioned(t => t.UseShardedPostgresqlQueues("imports", 4));
+        x.MaxLoadedActorsPerSlot = 100;
+    });
+});
+```
+
+* When an actor coming into memory puts a slot over its limit, the slot passivates the actors that have gone longest
+  without a message until it's back at the limit. They're passivated just like idle actors: they stay registered as
+  `Passivated`, their reminders keep firing, and their next message or reminder loads them again
+* An actor that's running a message, has messages waiting or is paused is never dropped. A slot whose actors are all busy
+  stays over its limit until some of them are idle
+* A starting slot loads no more actors than its limit, the most recently active first. On a relational message store it
+  reads only that many registry rows
+* A passivation caused by the limit is counted under the reason `limit` on `wolverine.actors.passivations`, apart from
+  `idle` and `requested`
+
+`EagerLoad = false` turns off loading a slot's registered actors as the slot starts. Each actor is then loaded by its
+first message instead, which spreads the reads out over time.
+
+::: details The specifications
+<!-- spec: A limit on the actors a slot keeps in memory -->
+**Rule: A slot at its limit drops the actor that has been idle the longest**
+
+*the least recently active actor is dropped at the limit*
+
+- **Given** the devices `#deviceA, #deviceB, #deviceC` each handled the reading 20.5, one minute apart, in that order
+- **When** `RegisterDevice(DeviceId: #deviceD)` is received
+- **Then** the device `#deviceA` is no longer held in memory
+- **And** the `Device` `#deviceB` is held in memory
+- **And** the `Device` `#deviceC` is held in memory
+- **And** the `Device` `#deviceD` is held in memory
+- **And** the `Device` `#deviceA` is registered as `Passivated`
+
+*a slot of 12 actors with a limit of 3 keeps the 3 most recently active*
+
+- **When** the devices `#devices` each handle the reading 20.5, one minute apart, in that order
+- **Then** the devices held in memory are `devices[^3..]`, and no others
+
+*an actor dropped by the limit is loaded again by its next message*
+
+- **Given** the devices `#deviceA, #deviceB, #deviceC, #deviceD` each handled the reading 20.5, one minute apart, in that order
+- **And** the device `#deviceA` was dropped from memory by the limit
+- **When** `DeviceReading(DeviceId: #deviceA, Value: 21)` is received
+- **Then** the device `#deviceA` has handled the readings `20.5, 21`, in that order
+- **And** the `Device` `#deviceA` is held in memory
+
+**Rule: An actor that is running, has messages waiting or is paused is never dropped by the limit**
+
+*an actor with a message running is not dropped*
+
+- **Given** `StartReindex(ReindexId: #theReindex)` has already been received
+- **And** the reindex `#theReindex` is running a step over `5` pages, and has reported page `2`
+- **And** the devices `#deviceB, #deviceC, #deviceD` each handled the reading 20.5, one minute apart, in that order
+- **When** `RegisterDevice(DeviceId: #deviceE)` is received
+- **Then** the device `#deviceB` is no longer held in memory
+- **And** the step of the `Reindex` `#theReindex` is still running
+- **And** the `Device` `#deviceE` is held in memory
+
+*a paused actor is not dropped*
+
+- **Given** the devices `#deviceA, #deviceB, #deviceC` each handled the reading 20.5, one minute apart, in that order
+- **And** an operator has paused the `Device` `#deviceA` because `INC-4211`
+- **When** `RegisterDevice(DeviceId: #deviceD)` is received
+- **Then** the device `#deviceB` is no longer held in memory
+- **And** the `Device` `#deviceA` is held in memory
+- **And** the `Device` `#deviceA` is registered as `Paused`
+
+**Rule: A starting slot loads no more actors than its limit, the most recently active first**
+
+*a slot with 8 registered actors and a limit of 3 loads the 3 most recent*
+
+- **Given** the devices `#devices` each handled the reading 20.5, one minute apart, in that order
+- **And** the devices `devices[5], devices[1], devices[7], devices[0], devices[3], devices[6], devices[2], devices[4]` are registered as active, last active in that order
+- **When** the listener of the device `#deviceA`'s slot is stopped, and started again
+- **Then** the devices held in memory are `devices[6], devices[2], devices[4]`, and no others
+
+*an actor the slot did not load is loaded by its next message*
+
+- **Given** the devices `#deviceA, #deviceB, #deviceC, #deviceD` each handled the reading 20.5, one minute apart, in that order
+- **And** the devices `#deviceA, #deviceB, #deviceC, #deviceD` are registered as active, last active in that order
+- **And** the listener of the device `#deviceA`'s slot was stopped, and started again
+- **Then** the `Device` `#deviceA` is not held in memory
+- **When** `DeviceReading(DeviceId: #deviceA, Value: 21)` is received
+- **Then** the device `#deviceA` has handled the readings `20.5, 21`, in that order
+- **And** the `Device` `#deviceA` is held in memory
+
+**Rule: An actor dropped by the limit keeps its reminders**
+
+*a dropped actors reminder still fires and loads it again*
+
+- **Given** the application's clock reads `09:00`
+- **And** the devices `#deviceA, #deviceB, #deviceC, #deviceD` each handled the reading 20.5, one minute apart, in that order
+- **And** the device `#deviceA` was dropped from memory by the limit
+- **When** `15 minutes` passes
+- **Then** the device `#deviceA` is marked offline
+- **And** the `Device` `#deviceA` is held in memory
+
+**Rule: A passivation caused by the limit is counted apart from an idle one and a requested one**
+
+*the limit shows as its own reason on the passivation count*
+
+- **Given** the devices `#deviceA, #deviceB, #deviceC` each handled the reading 20.5, one minute apart, in that order
+- **When** `RegisterDevice(DeviceId: #deviceD)` is received
+- **Then** the passivation is counted with the reason `limit`
+
+**Rule: With the eager load turned off, a starting slot loads none of its actors, and each one is loaded by its first message**
+
+*a slot without the eager load loads each actor with its first message*
+
+- **Given** the devices `#deviceA, #deviceB` each handled the reading 20.5, one minute apart, in that order
+- **And** the application's actors are not loaded as their slot starts (EagerLoad = false)
+- **And** the listener of the device `#deviceA`'s slot was stopped, and started again
+- **When** `DeviceReading(DeviceId: #deviceA, Value: 21)` is received
+- **Then** the `Device` `#deviceA` is held in memory
+- **And** the `Device` `#deviceB` is not held in memory
+- **And** the device `#deviceA` has handled the readings `20.5, 21`, in that order
+
+**Rule: An actor that is running, has messages waiting or is paused is never dropped by the limit**
+
+*an actor with messages waiting is not dropped* (planned, not built yet)
+
+- **Given** a slot that may keep at most 3 actors in memory, and runs one actor at a time
+- **And** devices A, B and C are in memory, A handled its last message first
+- **And** a reading for device A is waiting in its mailbox
+- **When** device D, in the same slot, receives a reading
+- **Then** device A is still held in memory
+- **And** device B is not held in memory
+
+**Rule: A slot at its limit drops the actor that has been idle the longest**
+
+*event sourced actors count toward the limit* (planned, not built yet)
+
+- **Given** a slot that may keep at most 3 actors in memory
+- **And** event-sourced flights A, B and C are in memory, A handled its last message first
+- **When** event-sourced flight D, in the same slot, receives a message
+- **Then** flight D is held in memory
+- **And** flight A is not held in memory
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_limit_on_loaded_actors.cs' title='Specification source'>a_limit_on_loaded_actors.cs</a></sup>
+<!-- endSpec -->
+:::
+
 <!-- Jeremy to review -->
 `PurgeTenantAsync(tenantId)` forgets every actor of one tenant <Badge type="tip" text="7.0" />: their registry rows and
 reminders are deleted, and every node in the cluster drops its own in-memory copies of them, along with the reminders
@@ -2634,12 +2790,15 @@ Everything else on `UseActors()` has a default you rarely need to change:
 | `MaxConcurrentActorsPerSlot` | 50         | How many different actors one slot runs at the same time. `ForActor<T>()` can override it for an actor type with slots of its own |
 | `PassivationPollingTime`     | 30 seconds | How often a slot looks for actors that have sat idle longer than their type's `IdleTimeout`      |
 | `LoadBatchSize`              | 100        | How many registered actors a slot loads into memory at a time when it starts                    |
+| `MaxLoadedActorsPerSlot` <Badge type="tip" text="7.5" /> | none | How many actors one slot keeps in memory. See [the limit](#a-limit-on-the-actors-a-slot-keeps-in-memory) |
+| `EagerLoad` <Badge type="tip" text="7.5" /> | `true` | Whether a slot loads its registered actors into memory as it starts |
 | `ReminderPollingTime`        | 1 second   | How often a slot looks for reminders that have come due, which is also a reminder's resolution  |
 | `ReminderRetryDelay`         | 30 seconds | How long after a failed reminder message the reminder is delivered again                         |
 | `ExpectProgressWithin`       | none       | The default for how long a [long-running step](#long-running-work) may go without reporting progress |
 
 And per actor type, through `ForActor<T>(x => ...)`: `IdleTimeout`, `KeepCompletedFor`, `ExpectProgressWithin`,
-`MaxConcurrentActorsPerSlot` and `GlobalPartitioned(...)` for slots of its own.
+`MaxConcurrentActorsPerSlot`, `MaxLoadedActorsPerSlot` <Badge type="tip" text="7.5" /> and `GlobalPartitioned(...)` for
+slots of its own.
 
 ## Describing Actor Types <Badge type="tip" text="7.0" />
 
@@ -2708,7 +2867,7 @@ The actor runtime publishes these instruments on Wolverine's own `Wolverine` met
 |---------------------------------------|------------------|------------------------------------------------------------|
 | `wolverine.actors.loaded`             | Observable gauge | `wolverine.actor.alias`, `wolverine.actor.topology`        |
 | `wolverine.actors.activations`        | Counter          | `wolverine.actor.alias`                                    |
-| `wolverine.actors.passivations`       | Counter          | `wolverine.actor.alias`, `wolverine.actor.passivation.reason` (`idle` or `requested`) |
+| `wolverine.actors.passivations`       | Counter          | `wolverine.actor.alias`, `wolverine.actor.passivation.reason` (`idle`, `requested`, or `limit` <Badge type="tip" text="7.5" />) |
 | `wolverine.actors.completions`        | Counter          | `wolverine.actor.alias`                                    |
 | `wolverine.actors.load_failures`      | Counter          | `wolverine.actor.alias`, `exception.type`                  |
 | `wolverine.actors.mailbox.depth`      | Observable gauge | `wolverine.actor.topology`, `wolverine.actor.slot`, for the slots this node owns |

@@ -14,6 +14,9 @@ internal sealed class ActorMetrics
     internal const string Idle = "idle";
     internal const string Requested = "requested";
 
+    // GH-6944. Dropped by the slot's limit on loaded actors
+    internal const string Limit = "limit";
+
     private readonly ActorRuntime _actors;
     private readonly string _source;
     private readonly Counter<int> _activations;

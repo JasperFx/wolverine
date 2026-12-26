@@ -169,6 +169,18 @@ public interface IActorStore
     Task<IReadOnlyList<ActorRecord>> LoadSlotAsync(IReadOnlyList<string> aliases, int slot, int slotCount,
         ActorStatus status, CancellationToken token);
 
+    /// <summary>
+    ///     GH-6944. At most <paramref name="limit" /> actors of one slot with this status, the most recently active first,
+    ///     for a starting slot with a limit on the actors it keeps in memory. A store that can order and limit its query
+    ///     reads no more rows than that
+    /// </summary>
+    async Task<IReadOnlyList<ActorRecord>> LoadMostRecentInSlotAsync(IReadOnlyList<string> aliases, int slot,
+        int slotCount, ActorStatus status, int limit, CancellationToken token)
+    {
+        var rows = await LoadSlotAsync(aliases, slot, slotCount, status, token).ConfigureAwait(false);
+        return rows.OrderByDescending(x => x.LastActivity).ThenBy(x => x.Uri, StringComparer.Ordinal).Take(limit).ToArray();
+    }
+
     Task SetStatusAsync(string uri, ActorStatus status, DateTimeOffset at, CancellationToken token);
 
     /// <summary>

@@ -177,6 +177,37 @@ public abstract partial class MessageStoreCompliance
         (await theActors.LoadSlotAsync([], 1, 4, ActorStatus.Active, CancellationToken.None)).ShouldBeEmpty();
     }
 
+    // GH-6944
+    [Fact]
+    public async Task actors_a_slot_loads_its_most_recently_active_actors_up_to_a_limit()
+    {
+        var alias = newAlias("device");
+        var other = newAlias("truck");
+
+        // Slot 1 of 4: d1, d5, d9, d13, d17, last active in the order d9, d1, d17, d5, d13
+        string[] order = ["d9", "d1", "d17", "d5", "d13"];
+        for (var hash = 1; hash <= 17; hash += 4)
+        {
+            await theActors.RegisterAsync(actorRecord(alias, $"d{hash}", hash), CancellationToken.None);
+            await theActors.RegisterAsync(actorRecord(other, $"t{hash}", hash), CancellationToken.None);
+        }
+
+        for (var i = 0; i < order.Length; i++)
+        {
+            await theActors.SetStatusAsync($"actor://{alias}/{order[i]}", ActorStatus.Active, Nine.AddMinutes(i),
+                CancellationToken.None);
+        }
+
+        var recent = await theActors.LoadMostRecentInSlotAsync([alias], 1, 4, ActorStatus.Active, 3, CancellationToken.None);
+        recent.Select(x => x.Id).ShouldBe(["d13", "d5", "d17"]);
+
+        (await theActors.LoadMostRecentInSlotAsync([alias], 1, 4, ActorStatus.Active, 50, CancellationToken.None))
+            .Count.ShouldBe(5);
+        (await theActors.LoadMostRecentInSlotAsync([alias], 1, 4, ActorStatus.Passivated, 3, CancellationToken.None))
+            .ShouldBeEmpty();
+        (await theActors.LoadMostRecentInSlotAsync([], 1, 4, ActorStatus.Active, 3, CancellationToken.None)).ShouldBeEmpty();
+    }
+
     [Fact]
     public async Task actors_a_slot_finds_actors_with_large_placement_hashes()
     {

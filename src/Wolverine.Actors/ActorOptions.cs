@@ -28,6 +28,21 @@ public sealed class ActorOptions
     public int MaxConcurrentActorsPerSlot { get; set; } = 50;
 
     /// <summary>
+    ///     GH-6944. How many actors one slot keeps in memory. Over the limit, the slot drops the actors that have gone
+    ///     longest without a message, as idle passivation does: they stay registered as passivated, their reminders still
+    ///     fire, and a message or a reminder loads them again. An actor that is running, has messages waiting or is paused
+    ///     is never dropped. A starting slot loads no more than this many, the most recently active first. Off (null) by
+    ///     default, which keeps every registered actor in memory
+    /// </summary>
+    public int? MaxLoadedActorsPerSlot { get; set; }
+
+    /// <summary>
+    ///     GH-6944. Whether a slot loads its registered actors into memory as it starts on a node. On by default. Turned
+    ///     off, every actor is loaded by its first message instead, which spreads the reads out over time
+    /// </summary>
+    public bool EagerLoad { get; set; } = true;
+
+    /// <summary>
     ///     Place actors on a global partitioned topology of their own. Configure it like any other global partitioned
     ///     topology, with any transport's sharded endpoints, for example <c>t.UseShardedPostgresqlQueues("actors", 8)</c>
     ///     or <c>t.UseShardedRabbitQueues("actors", 8)</c>. Wolverine adds every message type an actor handles to it.
@@ -42,7 +57,7 @@ public sealed class ActorOptions
             throw new InvalidOperationException("The actor topology has already been configured");
         }
 
-        _topology = ActorTopology.Build(this, configure, () => MaxConcurrentActorsPerSlot);
+        _topology = ActorTopology.Build(this, configure, () => MaxConcurrentActorsPerSlot, () => MaxLoadedActorsPerSlot);
         return this;
     }
 
@@ -161,7 +176,8 @@ public sealed class ActorTypeOptions
         }
 
         Topology = ActorTopology.Build(_parent, configure,
-            () => MaxConcurrentActorsPerSlot ?? _parent.MaxConcurrentActorsPerSlot);
+            () => MaxConcurrentActorsPerSlot ?? _parent.MaxConcurrentActorsPerSlot,
+            () => MaxLoadedActorsPerSlot ?? _parent.MaxLoadedActorsPerSlot);
         return this;
     }
 
@@ -181,6 +197,12 @@ public sealed class ActorTypeOptions
     ///     <see cref="GlobalPartitioned" />; falls back to <see cref="ActorOptions.MaxConcurrentActorsPerSlot" />
     /// </summary>
     public int? MaxConcurrentActorsPerSlot { get; set; }
+
+    /// <summary>
+    ///     GH-6944. How many actors one of this type's own slots keeps in memory. Only used with
+    ///     <see cref="GlobalPartitioned" />; falls back to <see cref="ActorOptions.MaxLoadedActorsPerSlot" />
+    /// </summary>
+    public int? MaxLoadedActorsPerSlot { get; set; }
 
     /// <summary>
     ///     Passivate an actor of this type after it has been idle this long: drop it from memory while it stays
@@ -205,6 +227,7 @@ internal sealed class ActorTopology
     private readonly ActorOptions _options;
 
     private readonly Func<int> _maxConcurrentActorsPerSlot;
+    private readonly Func<int?> _maxLoadedActorsPerSlot;
 
     /// <summary>
     ///     Build a global partitioned topology for actors and register it with the other global partitioned topologies,
@@ -212,20 +235,22 @@ internal sealed class ActorTopology
     ///     Its message types are added at startup, once the actor types are known
     /// </summary>
     internal static ActorTopology Build(ActorOptions options, Action<GlobalPartitionedMessageTopology> configure,
-        Func<int> maxConcurrentActorsPerSlot)
+        Func<int> maxConcurrentActorsPerSlot, Func<int?> maxLoadedActorsPerSlot)
     {
         var global = new GlobalPartitionedMessageTopology(options.Parent);
         configure(global);
 
-        var topology = new ActorTopology(options, global, maxConcurrentActorsPerSlot);
+        var topology = new ActorTopology(options, global, maxConcurrentActorsPerSlot, maxLoadedActorsPerSlot);
         options.Parent.MessagePartitioning.GlobalPartitionedTopologies.Add(global);
         return topology;
     }
 
-    private ActorTopology(ActorOptions options, GlobalPartitionedMessageTopology global, Func<int> maxConcurrentActorsPerSlot)
+    private ActorTopology(ActorOptions options, GlobalPartitionedMessageTopology global, Func<int> maxConcurrentActorsPerSlot,
+        Func<int?> maxLoadedActorsPerSlot)
     {
         _options = options;
         _maxConcurrentActorsPerSlot = maxConcurrentActorsPerSlot;
+        _maxLoadedActorsPerSlot = maxLoadedActorsPerSlot;
         Global = global;
 
         if (global.UsesNativeAcks)
@@ -267,6 +292,9 @@ internal sealed class ActorTopology
     public ActorSlot[] Slots { get; }
 
     public int MaxConcurrentActorsPerSlot => _maxConcurrentActorsPerSlot();
+
+    /// <summary>GH-6944. How many actors one slot of this topology keeps in memory, or null for no limit</summary>
+    public int? MaxLoadedActorsPerSlot => _maxLoadedActorsPerSlot() is { } limit and > 0 ? limit : null;
 
     public TimeSpan ReminderRetryDelay => _options.ReminderRetryDelay;
 

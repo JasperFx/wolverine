@@ -74,6 +74,7 @@ internal sealed class ActorSlot : IActorSlot
             if (runtime is WolverineRuntime { Actors: ActorRuntime } wolverineRuntime)
             {
                 _owner = ActorSlotOwnership.Start(this, wolverineRuntime);
+                _limitSignal = _owner;
             }
         }
 
@@ -81,6 +82,13 @@ internal sealed class ActorSlot : IActorSlot
     }
 
     private ActorSlotOwnership? _owner;
+
+    // GH-6944. The owner, read without the ownership lock by an actor becoming resident under its own lock: AcquiredAsync
+    // takes the activation locks (DropAll) while it holds the ownership lock, so taking them the other way round could
+    // deadlock
+    private volatile ActorSlotOwnership? _limitSignal;
+
+    internal void RequestLimitCheck() => _limitSignal?.RequestLimitCheck();
 
     /// <summary>
     ///     GH-6256. Completes once the slot's registered actors have been loaded into memory after this node acquired it
@@ -206,6 +214,7 @@ internal sealed class ActorSlot : IActorSlot
         {
             ownership = _owner;
             _owner = null;
+            _limitSignal = null;
         }
 
         if (ownership != null)
@@ -662,6 +671,9 @@ internal sealed class ActorActivation : IActorActivation
         if (_resident) return;
         _resident = true;
         Slot.Metrics?.Activated(Alias);
+
+        // GH-6944. One more actor in memory may put the slot over its limit
+        if (Slot.Topology.MaxLoadedActorsPerSlot != null) Slot.RequestLimitCheck();
     }
 
     /// <summary>
