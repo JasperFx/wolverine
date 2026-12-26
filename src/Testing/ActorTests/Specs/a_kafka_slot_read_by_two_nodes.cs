@@ -72,6 +72,8 @@ public class TwoReadersOfOneKafkaSlotHost : IAsyncLifetime
 
 // GH-6945 (8.4). On Kafka the consumer group keeps a second reader off a slot topic with one partition: Kafka gives a
 // partition to one member of the group at a time
+// Run by CIActorsKafka, which starts Kafka, rather than CIActors, which does not
+[Trait(ActorBackends.Trait, ActorBackends.Kafka)]
 [BobcatFeature("A Kafka slot read by two nodes")]
 public class a_kafka_slot_read_by_two_nodes(TwoReadersOfOneKafkaSlotHost app)
     : ActorVocabulary(app.One), IClassFixture<TwoReadersOfOneKafkaSlotHost>
