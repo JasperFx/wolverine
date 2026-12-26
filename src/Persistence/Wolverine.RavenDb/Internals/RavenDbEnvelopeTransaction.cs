@@ -32,6 +32,18 @@ public class RavenDbEnvelopeTransaction : IEnvelopeTransaction
 
         _context = context;
         Session = session;
+        Session.Advanced.OnBeforeStore += startOwnershipClock;
+    }
+
+    private void startOwnershipClock(object? sender, BeforeStoreEventArgs args)
+    {
+        // A handler can stage a child long before it saves. Once saved, the document has a
+        // change vector and subsequent edits must leave the receiver's clock alone.
+        if (args.Entity is IncomingMessage { LastOwnershipAt: not null } child &&
+            Session.Advanced.GetChangeVectorFor(child) == null)
+        {
+            child.LastOwnershipAt = _store.Clock.GetUtcNow();
+        }
     }
 
     /// <summary>
@@ -136,6 +148,7 @@ public class RavenDbEnvelopeTransaction : IEnvelopeTransaction
 
     public ValueTask RollbackAsync()
     {
+        Session.Advanced.OnBeforeStore -= startOwnershipClock;
         return ValueTask.CompletedTask;
     }
 }
