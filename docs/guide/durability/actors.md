@@ -1518,6 +1518,40 @@ and it's off by default. See
 [Fencing Exclusive Database Queues](/guide/messaging/exclusive-node-processing#fencing-exclusive-database-queues).
 
 <!-- Jeremy to review -->
+Because it's off by default, a node in `Balanced` mode whose actor slots are on PostgreSQL, SQL Server, MySQL or
+Oracle queues logs a warning at startup <Badge type="tip" text="7.5" /> when the fence isn't on. A `Solo` node shares its
+slots with no one and isn't warned about.
+
+<!-- Jeremy to review -->
+A process that's frozen outright (a `SIGSTOP`, a VM suspended with its connections still open) keeps its database
+session, so it keeps the lock: its slots are never read twice, but they stand still until the process either wakes up or
+dies and the database drops its session. There's no lease that expires underneath a frozen owner. That's a deliberate
+trade: safe but stalled, and visible, since the waiting node's health for the slot is degraded.
+
+<!-- spec: An unfenced actor cluster is warned about -->
+**Rule: A Balanced cluster with actor slots on database queues and the fence off logs a warning at startup**
+
+*an unfenced balanced cluster logs a warning*
+
+- **When** a `Balanced` node starts with actor slots on PostgreSQL queues and the fence `off`
+- **Then** a warning naming `'fence-warning'` and `FenceExclusiveDatabaseQueueListeners` is logged
+
+*a fenced balanced cluster logs nothing*
+
+- **When** a `Balanced` node starts with actor slots on PostgreSQL queues and the fence `on`
+- **Then** no warning naming `FenceExclusiveDatabaseQueueListeners` is logged
+
+**Rule: A single node shares its slots with no one, so it needs no fence**
+
+*a solo node logs nothing*
+
+- **When** a `Solo` node starts with actor slots on PostgreSQL queues and the fence `off`
+- **Then** no warning naming `FenceExclusiveDatabaseQueueListeners` is logged
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/an_unfenced_cluster_is_warned_about.cs' title='Specification source'>an_unfenced_cluster_is_warned_about.cs</a></sup>
+<!-- endSpec -->
+
+<!-- Jeremy to review -->
 With the fence on, a slot also stops on its own the moment its listener loses that lock -- when the connection
 holding it fails, say -- without waiting for the leader to tell it anything. Until it has the lock back the slot
 hands nothing more from its actors' mailboxes to a handler, and keeps none of its actors in memory. A message that was
@@ -1526,10 +1560,11 @@ they are: when the slot gets its lock back they carry on, in order, loading thei
 moves to another node instead, they go back to the inbox for the new owner, just as a paused actor's do. A slot whose
 listener hasn't taken its lock yet, right after it starts on a node, waits the same way before it loads its actors.
 
-The fence only exists for database queues. On a message broker the only thing keeping a second node off a slot is the
-leader's assignment. Wolverine's RabbitMQ slot queues, for one, don't ask the broker for a single active consumer, so
-a node that wakes up still listening to a slot gets some of that slot's messages next to the new owner
-([#6945](https://github.com/JasperFx/wolverine/issues/6945)).
+The fence only exists for database queues. On a message broker, what keeps a second node off a slot is whatever the
+broker itself does with a second reader, and on most of them that's nothing but the leader's assignment. By default
+Wolverine's RabbitMQ slot queues don't ask the broker for a single active consumer, so a node that wakes up still
+listening to a slot gets some of that slot's messages next to the new owner. See
+[what each transport does](#what-keeps-a-second-node-off-a-slot) below.
 
 <!-- spec: The hung-owner fence of a database queue slot -->
 **Rule: By default no database lock fences the owner of a slot**
@@ -1586,6 +1621,76 @@ a node that wakes up still listening to a slot gets some of that slot's messages
 - **Then** both nodes handled some of the `100` registrations, `100` in all
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_rabbitmq_slot_read_by_two_nodes.cs' title='Specification source'>a_rabbitmq_slot_read_by_two_nodes.cs</a></sup>
+<!-- endSpec -->
+
+<!-- Jeremy to review -->
+### A Single Active Consumer on RabbitMQ <Badge type="tip" text="7.5" /> {#a-single-active-consumer-on-rabbitmq}
+
+To have RabbitMQ keep a second reader off a slot, declare the slot queues with a single active consumer:
+
+```cs
+opts.UseActors(actors =>
+{
+    actors.GlobalPartitioned(t => t.UseShardedRabbitQueues("actors", 8, queues => queues.SingleActiveConsumer()));
+});
+```
+
+The broker then hands a queue's messages to one consumer at a time. A second node listening to the queue gets
+nothing until the first consumer goes away, and then takes over. It works for any global partitioned topology on
+sharded RabbitMQ queues, not only actors.
+
+::: warning
+RabbitMQ only takes `x-single-active-consumer` when a queue is first declared, and refuses to declare an existing queue
+again with different arguments. To turn it on for slot queues that already exist, stop every node, let the queues
+drain, delete them, and start the nodes again with `SingleActiveConsumer()` so they're declared afresh. The same is
+true of turning it off again.
+:::
+
+<!-- spec: A RabbitMQ slot with a single active consumer -->
+**Rule: With SingleActiveConsumer(), the broker hands a slot's messages to only one of the nodes listening to it**
+
+*only one node reads a rabbitmq slot*
+
+- **Given** two nodes, each listening to every slot queue of one actor topology on RabbitMQ queues declared with a single active consumer
+- **When** `100` devices are registered through the first slot's queue
+- **Then** one node handled all `100` registrations, and the other none
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_rabbitmq_slot_read_by_two_nodes.cs' title='Specification source'>a_rabbitmq_slot_read_by_two_nodes.cs</a></sup>
+<!-- endSpec -->
+
+<!-- Jeremy to review -->
+### What Keeps a Second Node off a Slot {#what-keeps-a-second-node-off-a-slot}
+
+When a node hangs and wakes up after its slots were given away, the leader's assignment can't stop it from reading a
+slot until it hears of the move. What can is the transport underneath. Written from reading each transport's code,
+with the ones a specification checks marked:
+
+| Slots on | Kept to one reader by the transport? | Notes |
+|----------|--------------------------------------|-------|
+| PostgreSQL, SQL Server, MySQL, Oracle queues | **Yes, with the fence on** | `opts.Durability.FenceExclusiveDatabaseQueueListeners = true`. Off by default, with a startup warning in `Balanced` mode. Checked by a specification |
+| SQLite queues | Not needed | A single node only |
+| RabbitMQ queues | **Yes, with `SingleActiveConsumer()`** | Off by default: both nodes get some of the slot's messages. Both are checked by specifications |
+| Kafka topics | **Yes, through the consumer group**, for a slot topic with one partition | Every node joins the same consumer group (the service name by default), and Kafka gives a partition to one member of the group at a time. A slot topic with more than one partition is split between the nodes. A consumer that was hung can still finish messages it fetched before the group took the partition away. Checked by a specification |
+| Pulsar topics | **Yes, by default** | Wolverine subscribes `Exclusive` unless told otherwise, so the broker refuses a second consumer. `Failover` also keeps to one reader; `Shared` and `KeyShared` don't |
+| Azure Service Bus queues | No | Competing consumers. Sessions would hold a lock per session, but slot queues don't use them |
+| Amazon SQS queues | No | Competing consumers |
+| Google Cloud Pub/Sub topics | No | Subscribers of one subscription share its messages |
+| NATS subjects | No | A queue group shares a subject's messages between its members |
+| Redis streams | No | A consumer group shares a stream's entries between its consumers |
+
+Where the transport doesn't keep a slot to one reader, the version check still keeps each actor's saved state right,
+but for that window both nodes run handlers for the same actor.
+
+<!-- spec: A Kafka slot read by two nodes -->
+**Rule: On Kafka the consumer group keeps a second node off a slot topic with one partition**
+
+*only one node in the group reads a kafka slot*
+
+- **Given** two nodes in one consumer group, each listening to every slot topic of one actor topology on Kafka
+- **When** `100` devices are registered through the first slot's topic
+- **Then** one node handled all `100` registrations, and the other none
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_kafka_slot_read_by_two_nodes.cs' title='Specification source'>a_kafka_slot_read_by_two_nodes.cs</a></sup>
 <!-- endSpec -->
 
 ## The Registry

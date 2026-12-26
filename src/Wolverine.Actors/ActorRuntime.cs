@@ -534,7 +534,29 @@ internal sealed class ActorRuntime : IActorsRuntime
     public async Task RunStartupChecksAsync(CancellationToken token)
     {
         warnAboutReloadingOutsideDevelopment();
+        warnAboutUnfencedDatabaseSlots();
         await checkLayoutsAsync(token).ConfigureAwait(false);
+    }
+
+    // GH-6945. The database queue transports whose listeners can hold the fence's lock
+    private static readonly string[] _fenceableSchemes = ["postgresql", "sqlserver", "mysql", "oracle"];
+
+    // GH-6945 (8.1). The fence stays opt-in, so a cluster sharing database queue slots without it is warned about: a
+    // hung owner that wakes up after its slots moved reads them next to the new owner until it hears of the move
+    private void warnAboutUnfencedDatabaseSlots()
+    {
+        if (Runtime.Options.Durability.Mode != DurabilityMode.Balanced) return;
+        if (Runtime.Options.Durability.FenceExclusiveDatabaseQueueListeners) return;
+
+        foreach (var topology in Topologies)
+        {
+            var scheme = topology.Slots.FirstOrDefault()?.External.Uri.Scheme;
+            if (scheme == null || !_fenceableSchemes.Contains(scheme)) continue;
+
+            Runtime.Logger.LogWarning(
+                "Actor topology '{Topology}' runs its slots on {Scheme} queues shared by the nodes of a Balanced cluster, without the database queue fence. A node that hangs and wakes up after its slots moved goes on reading them next to their new owner until it hears of the move: the version check keeps each actor's state right, but both nodes run handlers for the same actor in that window. Set opts.Durability.FenceExclusiveDatabaseQueueListeners = true to have the database keep a second reader off a slot",
+                topology.Name, scheme);
+        }
     }
 
     // GH-6949. A testing switch, which makes every message load its actor
