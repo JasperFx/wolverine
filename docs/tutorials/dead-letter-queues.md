@@ -159,7 +159,7 @@ table:
   [SQS Dead Letter Queues](/guide/messaging/transports/sqs/deadletterqueues).
 - **Azure Service Bus** uses its native dead letter queueing for `Inline` endpoints, and a Wolverine-managed dead letter queue
   for buffered and durable ones. See [Azure Service Bus Dead Letter Queues](/guide/messaging/transports/azureservicebus/deadletterqueues).
-- **Kafka, Redis, GCP Pub/Sub and Pulsar** can dead letter natively too, but only when you opt in. Until you do, their
+- **Kafka, Azure Event Hubs, Redis, GCP Pub/Sub and Pulsar** can dead letter natively too, but only when you opt in. Until you do, their
   dead letters go to the database table. See the page for your transport.
 
 The trade-off: native transport DLQs are managed by the broker, so the database-backed tooling in the rest of this page
@@ -397,7 +397,7 @@ not quite real time.
 ## Diagnostic Headers on Dead Letter Messages <Badge type="tip" text="6.21" />
 
 Whenever Wolverine moves a failed message to a *native* dead letter destination (a RabbitMQ dead letter
-queue, a Kafka DLQ topic (or tiered retry topic), the Azure Service Bus `$DeadLetterQueue`, an SQS dead letter
+queue, a Kafka DLQ topic (or tiered retry topic), an Azure Event Hubs dead letter hub, the Azure Service Bus `$DeadLetterQueue`, an SQS dead letter
 queue, a Pulsar DLQ or retry-letter topic, a Redis dead letter stream, a GCP Pub/Sub dead letter topic, or a
 NATS dead-letter subject), it stamps one standard set of diagnostic headers on the moved message:
 
@@ -408,8 +408,8 @@ NATS dead-letter subject), it stamps one standard set of diagnostic headers on t
 | `exception-stack` | The exception stack trace, truncated to 8,192 characters |
 | `failed-at` | Unix timestamp (milliseconds) when the failure occurred |
 | `original-destination` | The Wolverine endpoint Uri the message was originally received from |
-| `original-partition` | The broker partition the message was received from (partitioned brokers such as Kafka only) |
-| `original-offset` | The broker offset of the original message (offset-tracking brokers such as Kafka only) |
+| `original-partition` | The broker partition the message was received from (partitioned brokers such as Kafka and Azure Event Hubs only) |
+| `original-offset` | The broker offset of the original message (offset-tracking brokers such as Kafka and Azure Event Hubs only) |
 | `original-exchange` | The exchange the original message was received from (RabbitMQ only, written when `KeepOriginalMessage` is on) |
 | `original-routing-key` | The routing key the original message was received with (RabbitMQ only, written when `KeepOriginalMessage` is on) |
 

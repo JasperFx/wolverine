@@ -1312,6 +1312,7 @@ choice.
 | Amazon SQS | FIFO `MessageGroupId` | A FIFO queue plus [`EnableFairQueueMessageGroups()`](/guide/messaging/transports/sqs/) |
 | GCP Pub/Sub | Ordering keys | `EnableMessageOrdering`; Wolverine already maps the envelope's `GroupId` onto `OrderingKey` |
 | Pulsar | `KeyShared` subscription | `SubscriptionType(SubscriptionType.KeyShared)` on the listener |
+| Azure Event Hubs | Partitions + consumer group | One [event hub](/guide/messaging/transports/azureeventhubs/) with N partitions. Wolverine already uses the envelope's `GroupId` as the partition key |
 | Kafka | Partitions + consumer group | One topic with N partitions plus [`PropagateGroupIdToPartitionKey()`](/guide/messaging/transports/kafka) |
 
 The important difference is the **unit of ordering**:

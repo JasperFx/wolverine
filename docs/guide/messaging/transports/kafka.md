@@ -16,6 +16,9 @@ dotnet add package WolverineFx.Kafka
 
 ::: warning Kafka 4.0+ broker required
 The Dekaf client speaks only the [KIP-848](https://cwiki.apache.org/confluence/display/KAFKA/KIP-848%3A+The+Next+Generation+of+the+Consumer+Rebalance+Protocol) consumer-group protocol, so the Kafka transport requires a **Kafka 4.0 or later** broker.
+
+The Kafka endpoint of Azure Event Hubs does not have that protocol, so listeners cannot use it. Use the
+[Azure Event Hubs transport](/guide/messaging/transports/azureeventhubs/) instead.
 :::
 
 Dekaf on its own only decompresses gzip. The Kafka transport also registers the LZ4, Zstd and Snappy codecs, so a
