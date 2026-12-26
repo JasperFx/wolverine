@@ -453,6 +453,11 @@ scratch takes hours. You don't want your users looking at a half built read mode
 natural thing to do is to stand up the new release ("green") next to the release that's currently serving
 traffic ("blue"), let green catch the new projection versions up off to the side, and only then cut over.
 
+::: tip
+If all you need is that the prior version stays readable while the next one is built, one ordinary deployment is enough.
+See [Building a New Projection Version on the Same Nodes](#building-a-new-projection-version-on-the-same-nodes).
+:::
+
 The catch is that green has to be part of the same Wolverine cluster to get those projection agents assigned to
 it at all -- and a normal Wolverine node in that cluster will also happily pick up messages from its listeners,
 recover persisted envelopes, and run scheduled messages with the *new* code. If that new code appends an event
@@ -525,6 +530,111 @@ warm-up node, so you'll want to walk through this checklist yourself:
 * **Inline side effects in an `EventProjection`.** Rebuild mode stops `RaiseSideEffects()`, but anything your own
   projection code does directly inside an `Apply()` method runs regardless of the mode.
 
+## Deploying a Projection Version Without Starting It <Badge type="tip" text="7.5" /> {#deploying-a-projection-version-without-starting-it}
+
+A projection version registered with Marten's `StartWhenReleased()` is deployed, but doesn't build until you
+[release it](https://martendb.io/events/projections/rebuilding#deploying-a-new-version-without-starting-it).
+Wolverine doesn't assign a held version to any node. Every node looks for releases on its heartbeat, so once you
+release the version, it starts on a node that has it, without a restart. That also works for warm-up nodes, and in a
+cluster where only the green nodes know the version.
+
+## Building a New Projection Version on the Same Nodes <Badge type="tip" text="7.5" /> {#building-a-new-projection-version-on-the-same-nodes}
+
+With Marten's [`KeepPriorVersion()`](https://martendb.io/events/projections/rebuilding) one deployment runs two versions
+of a projection: the one your users read, and the next one that is being built from history. You don't need warm-up nodes
+or a second deployment for that. The new version is ordinary work for the cluster, and Wolverine places it so that it
+stays out of the way:
+
+* **While the release is rolled out**, some nodes know the new version and others don't. Each new node only gets the
+  share of the build it will have once every node runs the release, rather than the whole build at once. The rest waits,
+  as `UnplacedReason.AwaitingRollout`. Nobody notices, because everything is still served from the prior version.
+* **What is served moves as little as possible.** When a node goes away during the rollout, its agents go to a node that
+  stays, instead of to one that is about to be replaced as well.
+* **When a node has too much**, by count or by [load](/guide/durability/leadership-and-troubleshooting#capacity-aware-agent-assignment),
+  it gives up agents that build before agents that are served.
+* **What is served starts first.** A node starts its agents in batches, and whatever it has to build waits until everything
+  that is served has started.
+* **With [database affinity](#database-affine-distribution-for-multi-database-stores)**, a build goes to the node that has
+  the database open already, as long as that node has room for it.
+
+::: warning
+In a canary deployment that stays at, say, one new node out of ten, that node builds a tenth of the new version. The rest
+waits for the other nodes. Finish the rollout to build all of it.
+:::
+
+How many shards build at the same time is up to Marten, per database and per database server over all nodes. See
+[building without getting in the way](https://martendb.io/events/projections/rebuilding#building-without-getting-in-the-way).
+
+### Scaling out for the build
+
+Three metrics tell you how much work there is:
+
+| Metric | Published by | Meaning |
+| --- | --- | --- |
+| `marten.projection.build.events_behind` | each node | Events that the new versions on that node still have to process. Tagged by `projection` and `version` |
+| `marten.projection.build.shards` | each node | Shards of the new versions on that node that are behind, including the ones that wait for their turn |
+| `wolverine.agents.unplaced` | the leader | Agents without a node. Tagged by `source`, `wolverine.agent.scheme` and `wolverine.agent.unplaced_reason` |
+
+None of them has a tag for the tenant or the database, so the number of series stays the same however many you have. The
+first two are on the `Marten` meter and the last one is on the `Wolverine` meter.
+
+This is an example for [KEDA](https://keda.sh), with the metrics in Prometheus. The names are the same whether Prometheus
+scrapes your application or gets the metrics through OTLP:
+
+```yaml
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: trips
+spec:
+  scaleTargetRef:
+    name: trips # your Deployment
+  minReplicaCount: 3 # what serves your users without a build
+  maxReplicaCount: 8 # what your database servers can take
+  fallback:
+    failureThreshold: 5
+    replicas: 3
+    behavior: currentReplicasIfHigher # keep going when Prometheus is away
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          policies:
+            - type: Pods
+              value: 1
+              periodSeconds: 120
+        scaleDown:
+          stabilizationWindowSeconds: 900
+          policies:
+            - type: Pods
+              value: 1
+              periodSeconds: 300
+  triggers:
+    # One replica for every 10 million events that new projection versions still have to process
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus.monitoring.svc:9090
+        query: sum(marten_projection_build_events_behind{job="trips"})
+        threshold: "10000000"
+    # One more replica as long as agents wait because every node is full. Only with capacity-aware assignment
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus.monitoring.svc:9090
+        query: |
+          count(target_info{job="trips"}) + 1
+            and on() sum(wolverine_agents_unplaced{job="trips",wolverine_agent_unplaced_reason="AwaitingCapacity"}) > 0
+        threshold: "1"
+```
+
+The numbers are yours to choose. A few things to know when you do:
+
+* **More nodes only help when the nodes are the bottleneck.** If the build is held back by the limit per database server,
+  then the shards on a new node wait just as long. Raise the limit first, or leave `maxReplicaCount` where it is.
+* **Don't scale on `AwaitingRollout`.** Those agents wait for the deployment to finish, not for more nodes.
+* **Scale in slowly.** Every node that leaves hands its agents to the others. A build continues from its last committed
+  progress, but a lot of those moves right after each other is work for nothing.
+* **Don't go to zero replicas.** Somebody has to run the projections that report the metrics.
+
 ## Memory at Scale: Tenants x Projections <Badge type="tip" text="7.0" />
 
 If you combine this distribution with per-tenant event partitioning or lots of tenant databases, Wolverine ends
@@ -582,7 +692,7 @@ using var host = await Host.CreateDefaultBuilder()
             .IntegrateWithWolverine(m => m.UseWolverineManagedEventSubscriptionDistribution = true);
     }).StartAsync();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/Distribution/Support/SingleTenantContext.cs#L171-L199' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_budget_what_tenant_agents_can_load' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/Distribution/Support/SingleTenantContext.cs#L174-L202' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_budget_what_tenant_agents_can_load' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 `TenantLoadBudget` is how many events the store's tenant agents may hold in memory on one node, loaded but not yet
@@ -647,7 +757,7 @@ using var host = await Host.CreateDefaultBuilder()
             .IntegrateWithWolverine(m => m.UseWolverineManagedEventSubscriptionDistribution = true);
     }).StartAsync();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/Distribution/Support/SingleTenantContext.cs#L135-L165' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_size_the_projection_hopper_for_many_tenants' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/Distribution/Support/SingleTenantContext.cs#L138-L168' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_size_the_projection_hopper_for_many_tenants' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 If you'd rather keep that next to the projection itself, the same `AsyncOptions` are available as `Options` inside

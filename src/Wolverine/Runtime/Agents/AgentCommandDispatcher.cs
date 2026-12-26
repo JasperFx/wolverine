@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using System.Threading.Channels;
 using JasperFx.Core;
 using Microsoft.Extensions.Logging;
@@ -89,6 +90,14 @@ internal class AgentCommandDispatcher : IAsyncDisposable
     ///     for tests.
     /// </summary>
     internal static TimeSpan LaneShutdownTimeout { get; set; } = 5.Seconds();
+
+    /// <summary>
+    ///     marten#6420. Whether an agent only builds a new projection version next to the one that is served. What a lane
+    ///     has to do for those waits for everything else in that lane. A node that comes in with a new version gets its
+    ///     share of the build before it gets what the node it replaces served, and the served agents must not wait for
+    ///     that whole build to be started: until they run, readers see nothing new.
+    /// </summary>
+    internal Func<Uri, bool> IsBuilding { get; init; } = _ => false;
 
     internal AgentCommandDispatcher(
         Func<IAgentCommand, CancellationToken, Task<AgentCommands?>> executor,
@@ -186,7 +195,7 @@ internal class AgentCommandDispatcher : IAsyncDisposable
 
         var lane = laneFor(destination);
         Interlocked.Increment(ref lane.Queued);
-        if (!lane.Queue.Writer.TryWrite(command))
+        if (!lane.TryQueue(command, AgentsOf(command), IsBuilding))
         {
             Interlocked.Decrement(ref lane.Queued);
             // The lane is closed (shutdown). Let go of the claims so nothing is suppressed by a command that
@@ -333,6 +342,16 @@ internal class AgentCommandDispatcher : IAsyncDisposable
         _ => null
     };
 
+    /// <summary>
+    ///     Every agent a command is about, whatever it does with it.
+    /// </summary>
+    internal static Uri[] AgentsOf(IAgentCommand command) => command switch
+    {
+        StopRemoteAgent stop => [stop.AgentUri],
+        StopRemoteAgents batch => batch.AgentIds,
+        _ => MovedAgentsOf(command)?.Agents ?? StartedAgentsOf(command)
+    };
+
     private void release(IAgentCommand command, Guid destination)
     {
         _queued.TryRemove(command, out _);
@@ -409,7 +428,7 @@ internal class AgentCommandDispatcher : IAsyncDisposable
         if (!_lanes.TryRemove(nodeId, out var lane)) return;
 
         lane.Queue.Writer.TryComplete();
-        while (lane.Queue.Reader.TryRead(out var abandoned))
+        while (lane.TryTake(out var abandoned))
         {
             Interlocked.Decrement(ref lane.Queued);
             release(abandoned, nodeId);
@@ -439,7 +458,7 @@ internal class AgentCommandDispatcher : IAsyncDisposable
             IAgentCommand command;
             try
             {
-                command = await lane.Queue.Reader.ReadAsync(token);
+                command = await lane.TakeAsync(token);
 
                 // Executing first, so the lane never looks idle while it holds a command
                 lane.Executing = command;
@@ -520,7 +539,7 @@ internal class AgentCommandDispatcher : IAsyncDisposable
             // Abandon whatever is still buffered rather than executing it on the way out. Each of these
             // would otherwise cost its own reply window -- AgentBatchTimeouts.ReplyWindowFor(50) is 25.5
             // minutes -- and they are aimed at a cluster this node is in the middle of leaving.
-            while (pair.Value.Queue.Reader.TryRead(out var abandoned))
+            while (pair.Value.TryTake(out var abandoned))
             {
                 Interlocked.Decrement(ref pair.Value.Queued);
                 release(abandoned, pair.Key);
@@ -564,14 +583,76 @@ internal class AgentCommandDispatcher : IAsyncDisposable
         }
     }
 
+    /// <param name="Command">What to do</param>
+    /// <param name="Waiting">The agents it is about when it waits for everything that is served, otherwise empty</param>
+    /// <param name="Sequence">When it was queued</param>
+    private readonly record struct Queued(IAgentCommand Command, Uri[] Waiting, long Sequence) : IComparable<Queued>
+    {
+        public int CompareTo(Queued other)
+        {
+            var byKind = (Waiting.Length > 0).CompareTo(other.Waiting.Length > 0);
+            return byKind != 0 ? byKind : Sequence.CompareTo(other.Sequence);
+        }
+    }
+
     private class Lane
     {
         private Task? _worker;
         private readonly object _gate = new();
         private CancellationTokenSource? _cancellation;
 
-        public Channel<IAgentCommand> Queue { get; } =
-            Channel.CreateUnbounded<IAgentCommand>(new UnboundedChannelOptions { SingleReader = true });
+        // In the order they were queued, except that a build waits for everything else. See IsBuilding
+        public Channel<Queued> Queue { get; } =
+            Channel.CreateUnboundedPrioritized(new UnboundedPrioritizedChannelOptions<Queued> { SingleReader = true });
+
+        // The agents that some waiting build command is about, and how many of those there are
+        private readonly Dictionary<Uri, int> _waiting = new();
+        private long _sequence;
+
+        /// <summary>
+        ///     Commands about one agent always run in the order they were queued, also when its version stops being a
+        ///     build in between: a stop that overtook the start would leave the agent running. So a command about an
+        ///     agent that already waits, waits behind it.
+        /// </summary>
+        public bool TryQueue(IAgentCommand command, Uri[] agents, Func<Uri, bool> isBuilding)
+        {
+            lock (_waiting)
+            {
+                var waits = agents.Length > 0 && (agents.Any(_waiting.ContainsKey) || agents.All(isBuilding));
+                if (!Queue.Writer.TryWrite(new Queued(command, waits ? agents : [], _sequence++))) return false;
+
+                if (waits)
+                {
+                    foreach (var uri in agents) _waiting[uri] = _waiting.GetValueOrDefault(uri) + 1;
+                }
+
+                return true;
+            }
+        }
+
+        public async ValueTask<IAgentCommand> TakeAsync(CancellationToken token)
+            => taken(await Queue.Reader.ReadAsync(token));
+
+        public bool TryTake([NotNullWhen(true)] out IAgentCommand? command)
+        {
+            command = Queue.Reader.TryRead(out var queued) ? taken(queued) : null;
+            return command != null;
+        }
+
+        private IAgentCommand taken(Queued queued)
+        {
+            if (queued.Waiting.Length == 0) return queued.Command;
+
+            lock (_waiting)
+            {
+                foreach (var uri in queued.Waiting)
+                {
+                    if (--_waiting[uri] == 0) _waiting.Remove(uri);
+                }
+            }
+
+            return queued.Command;
+        }
 
         public Task? Worker => _worker;
 

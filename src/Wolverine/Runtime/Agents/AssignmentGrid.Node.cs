@@ -72,6 +72,7 @@ public partial class AssignmentGrid
             _capabilityLookup = null;
             _capabilityKeys = null;
             _workloads = null;
+            _buildingVersions = null;
             _orderedByScheme.Clear();
             return this;
         }
@@ -120,6 +121,17 @@ public partial class AssignmentGrid
         ///     GH-5601. Whether this node runs every workload in <paramref name="workloads" />.
         /// </summary>
         public bool Runs(NodeWorkloads workloads) => (Workloads & workloads) == workloads;
+
+        /// <summary>
+        ///     marten#6420. The projection versions this node builds next to the version that is served, read from the
+        ///     markers it published.
+        /// </summary>
+        internal IReadOnlyList<BuildingProjectionVersion> BuildingVersions => _buildingVersions ??= _capabilities
+            .Select(BuildingProjectionVersion.From)
+            .OfType<BuildingProjectionVersion>()
+            .ToArray();
+
+        private IReadOnlyList<BuildingProjectionVersion>? _buildingVersions;
 
         public bool IsLeader { get; internal set; }
 
@@ -188,6 +200,7 @@ public partial class AssignmentGrid
 
             return mine
                 .Where(x => !x.IsPinned)
+                .OrderBy(x => x.IsBuilding) // marten#6420: a build moves before anything that is served
                 .Skip(Math.Max(0, ceiling - pinned))
                 .ToArray();
         }

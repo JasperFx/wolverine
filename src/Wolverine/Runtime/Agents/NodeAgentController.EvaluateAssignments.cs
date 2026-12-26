@@ -7,6 +7,11 @@ public partial class NodeAgentController
 {
     public AssignmentGrid? LastAssignments { get; internal set; }
 
+    /// <summary>
+    ///     marten#6420: whether an agent only builds a new projection version, according to the last evaluation
+    /// </summary>
+    internal bool IsBuilding(Uri agentUri) => LastAssignments?.IsBuilding(agentUri) ?? false;
+
     // GH-3604 / D3+D6, extended by GH-3698: leader-side, in-memory record of agent starts dispatched but not
     // yet confirmed running on their destination. A first-time assignment (grid Agent.OriginalNode == null)
     // is emitted as AssignAgent, but a heavily loaded node — e.g. one starting thousands of Marten
@@ -372,7 +377,7 @@ public partial class NodeAgentController
 
         if (commands.Any())
         {
-            batchCommands(commands);
+            batchCommands(commands, grid);
         }
 
         return commands;
@@ -695,7 +700,7 @@ public partial class NodeAgentController
         }
     }
 
-    private void batchCommands(List<IAgentCommand> commands)
+    private void batchCommands(List<IAgentCommand> commands, AssignmentGrid grid)
     {
         // GH-3604 / D3: chunk a destination's assignments into batches of at most AgentStartBatchSize rather
         // than one mega-batch. A node cannot start thousands of daemon agents inside one reply window; with
@@ -722,22 +727,26 @@ public partial class NodeAgentController
         // the same evaluation. One pass now sorts each command into its batch key and the list is rebuilt
         // rather than edited in place. The result is unchanged: a group of one, or a command type that
         // never batches, keeps its place; the batches follow in first-seen group order, starts first.
-        var starts = new BatchGroups<NodeDestination>();
-        var stops = new BatchGroups<NodeDestination>();
-        var reassignments = new BatchGroups<(NodeDestination, NodeDestination)>();
+        //
+        // marten#6420: what is served never shares a batch with the build of a new projection version, so that the
+        // dispatcher can let every build of a node wait for it.
+        var starts = new BatchGroups<(NodeDestination, bool IsBuilding)>();
+        var stops = new BatchGroups<(NodeDestination, bool IsBuilding)>();
+        var reassignments = new BatchGroups<(NodeDestination, NodeDestination, bool IsBuilding)>();
 
         foreach (var command in commands)
         {
             switch (command)
             {
                 case AssignAgent assign:
-                    starts.Add(assign.Destination, assign.AgentUri);
+                    starts.Add((assign.Destination, grid.IsBuilding(assign.AgentUri)), assign.AgentUri);
                     break;
                 case StopRemoteAgent stop:
-                    stops.Add(stop.Destination, stop.AgentUri);
+                    stops.Add((stop.Destination, grid.IsBuilding(stop.AgentUri)), stop.AgentUri);
                     break;
                 case ReassignAgent reassign:
-                    reassignments.Add((reassign.OriginalNode, reassign.ActiveNode), reassign.AgentUri);
+                    reassignments.Add(
+                        (reassign.OriginalNode, reassign.ActiveNode, grid.IsBuilding(reassign.AgentUri)), reassign.AgentUri);
                     break;
             }
         }
@@ -752,9 +761,10 @@ public partial class NodeAgentController
         {
             var batched = command switch
             {
-                AssignAgent assign => starts.IsBatched(assign.Destination),
-                StopRemoteAgent stop => stops.IsBatched(stop.Destination),
-                ReassignAgent reassign => reassignments.IsBatched((reassign.OriginalNode, reassign.ActiveNode)),
+                AssignAgent assign => starts.IsBatched((assign.Destination, grid.IsBuilding(assign.AgentUri))),
+                StopRemoteAgent stop => stops.IsBatched((stop.Destination, grid.IsBuilding(stop.AgentUri))),
+                ReassignAgent reassign => reassignments.IsBatched(
+                    (reassign.OriginalNode, reassign.ActiveNode, grid.IsBuilding(reassign.AgentUri))),
                 _ => false
             };
 
@@ -764,17 +774,17 @@ public partial class NodeAgentController
             }
         }
 
-        foreach (var (destination, uris) in starts.Batches)
+        foreach (var ((destination, _), uris) in starts.Batches)
         {
             foreach (var chunk in uris.Chunk(batchSize)) rebuilt.Add(new AssignAgents(destination, chunk));
         }
 
-        foreach (var (destination, uris) in stops.Batches)
+        foreach (var ((destination, _), uris) in stops.Batches)
         {
             foreach (var chunk in uris.Chunk(batchSize)) rebuilt.Add(new StopRemoteAgents(destination, chunk));
         }
 
-        foreach (var ((original, active), uris) in reassignments.Batches)
+        foreach (var ((original, active, _), uris) in reassignments.Batches)
         {
             foreach (var chunk in uris.Chunk(batchSize)) rebuilt.Add(new ReassignAgents(original, active, chunk));
         }

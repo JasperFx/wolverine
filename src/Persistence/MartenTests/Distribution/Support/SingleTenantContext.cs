@@ -90,18 +90,21 @@ public abstract class SingleTenantContext(ITestOutputHelper output) : IAsyncLife
     }
     
 
-    protected async Task<IHost> startGreenHostAsync()
+    protected async Task<IHost> startGreenHostAsync(Action<AsyncOptions>? configureTrip = null,
+        NodeRole role = NodeRole.Serving)
     {
         var host = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
+                opts.Durability.NodeRole = role;
+
                 opts.Services.AddMarten(m =>
                     {
                         m.Connection(Servers.PostgresConnectionString);
                         m.DatabaseSchemaName = "csp";
                         m.DisableNpgsqlLogging = true;
 
-                        m.Projections.Add<Trip2Projection>(ProjectionLifecycle.Async);
+                        m.Projections.Add<Trip2Projection>(ProjectionLifecycle.Async, configureTrip);
                         m.Projections.Add<DayProjection>(ProjectionLifecycle.Async);
                         m.Projections.Add<DistanceProjection>(ProjectionLifecycle.Async);
                         m.Projections.Add<StartingProjection>(ProjectionLifecycle.Async);
