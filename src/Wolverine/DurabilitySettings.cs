@@ -1897,6 +1897,15 @@ public class DurabilitySettings : IDescribeMyself
     public TimeSpan? NodeAssignmentHealthCheckTraceSamplingPeriod { get; set; }
 
     /// <summary>
+    /// How long a node that is stopping may take to hand its agents over to the other nodes before it goes on with its
+    /// shutdown. It keeps running what has not been handed over yet, and it does not wait when there is nothing to hand
+    /// over or no node to hand it to. Default is null, which is two thirds of the host's
+    /// <c>HostOptions.ShutdownTimeout</c>: 20 seconds unless the application changed it. Zero turns the hand-over off.
+    /// Only applies to <see cref="DurabilityMode.Balanced" />.
+    /// </summary>
+    public TimeSpan? NodeHandOverTimeout { get; set; }
+
+    /// <summary>
     /// Maximum time to wait for in-flight message handlers to complete during graceful
     /// shutdown before proceeding with the shutdown sequence. Default is 30 seconds.
     /// </summary>
@@ -1961,6 +1970,7 @@ public class DurabilitySettings : IDescribeMyself
         desc.AddValue(nameof(AgentReleaseCooldown), AgentReleaseCooldown);
         desc.AddValue(nameof(SendingAgentIdleTimeout), SendingAgentIdleTimeout);
         desc.AddValue(nameof(AgentRestrictionConfirmationTimeout), AgentRestrictionConfirmationTimeout);
+        desc.AddValue(nameof(NodeHandOverTimeout), NodeHandOverTimeout?.ToString() ?? "Two thirds of HostOptions.ShutdownTimeout");
         desc.AddValue(nameof(DrainTimeout), DrainTimeout);
         desc.AddValue(nameof(EnableInboxPartitioning), EnableInboxPartitioning);
         desc.AddValue(nameof(MessageDeduplicationMode), MessageDeduplicationMode);

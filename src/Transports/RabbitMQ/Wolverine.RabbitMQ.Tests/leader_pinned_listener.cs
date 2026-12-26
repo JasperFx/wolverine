@@ -27,8 +27,10 @@ public class leader_pinned_listener : IAsyncDisposable
 
     private async Task<IHost> startHost()
     {
-        await dropSchemaAsync();
-        
+        // Only for the first one: a schema that is dropped under running nodes leaves them without rows, and gives every
+        // node the same number
+        if (_hosts.Count == 0) await dropSchemaAsync();
+
         var host =  await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
@@ -106,13 +108,14 @@ public class leader_pinned_listener : IAsyncDisposable
         host.Dispose();
         _hosts.Remove(host);
 
-        await host2.WaitUntilAssumesLeadershipAsync(30.Seconds());
-        await host2.WaitUntilAssignmentsChangeTo(w =>
+        // GH-6925: the newest node succeeds a leader that stops
+        await host4.WaitUntilAssumesLeadershipAsync(30.Seconds());
+        await host4.WaitUntilAssignmentsChangeTo(w =>
         {
             w.AgentScheme = LeaderPinnedListenerFamily.SchemeName;
-            w.ExpectRunningAgents(host2, 2);
+            w.ExpectRunningAgents(host4, 2);
+            w.ExpectRunningAgents(host2, 0);
             w.ExpectRunningAgents(host3, 0);
-            w.ExpectRunningAgents(host4, 0);
         }, 5.Seconds());
     }
 }

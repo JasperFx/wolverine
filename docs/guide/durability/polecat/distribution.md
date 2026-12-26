@@ -106,6 +106,13 @@ Polecat. See [Warming Up a New Release on Its Own Nodes](/guide/durability/marte
 on the Marten page for what a warm-up node does and doesn't do, and the checklist of what you still have to
 turn off yourself.
 
+## A Node That Stops Hands Its Agents Over <Badge type="tip" text="7.5" />
+
+A node that gets its stop signal hands its projection and subscription agents over to the other nodes before it shuts
+down, one shard database after another, exactly as it does with Marten. See
+[A Node That Stops Hands Its Agents Over](/guide/durability/marten/distribution#a-node-that-stops-hands-its-agents-over)
+on the Marten page for how it works, how long it may take, and what to set in Kubernetes.
+
 ## Memory at Scale: Tenants x Projections <Badge type="tip" text="6.x" />
 
 Polecat runs on the same async daemon as Marten, so the same memory math applies: what costs memory is the number of

@@ -267,6 +267,11 @@ public partial class AssignmentGrid
             return;
         }
 
+        foreach (var agent in agents)
+        {
+            agent.Group = groupKey(agent.Uri);
+        }
+
         if (!HasWarmupNodes)
         {
             groupAffinityPass(agents, pool, sameCapabilities, groupKey);

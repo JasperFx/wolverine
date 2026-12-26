@@ -35,7 +35,14 @@ internal class AgentCommandDispatcher : IAsyncDisposable
     private readonly ILogger _logger;
     private readonly CancellationToken _cancellation;
 
-    private readonly ConcurrentDictionary<Guid, Lane> _lanes = new();
+    // GH-6925: a hand-over has a lane per pair of nodes. It runs for as long as the leaving node paces it, and the
+    // hand-overs to its other destinations must not wait for it. Every other command has only the one node.
+    private readonly record struct LaneKey(Guid Node, Guid HandsOverTo = default);
+
+    private readonly ConcurrentDictionary<LaneKey, Lane> _lanes = new();
+
+    // GH-6925: latched when this node gives up the leadership because it is leaving
+    private volatile bool _quiescing;
 
     // Commands queued or executing right now. An evaluation that re-emits work already in flight must not
     // queue it again -- the pending-assignment ledger only suppresses re-emission for its TTL, and a lane
@@ -115,7 +122,7 @@ internal class AgentCommandDispatcher : IAsyncDisposable
     ///     Lets a test drive the lanes deterministically. Exposed for tests.
     /// </summary>
     internal IEnumerable<(Guid Destination, IAgentCommand? Executing, int Queued)> LaneStates
-        => _lanes.Select(pair => (pair.Key, pair.Value.Executing, Volatile.Read(ref pair.Value.Queued)));
+        => _lanes.Select(pair => (pair.Key.Node, pair.Value.Executing, Volatile.Read(ref pair.Value.Queued)));
 
     /// <summary>
     ///     Is a start for this agent still queued or executing, and if so against which node? This is the
@@ -139,6 +146,7 @@ internal class AgentCommandDispatcher : IAsyncDisposable
     public void Enqueue(IAgentCommand command)
     {
         if (_cancellation.IsCancellationRequested || _disposing) return;
+        if (_quiescing && MovedAgentsOf(command) != null) return;
 
         if (withdrawQueuedStarts(command) is not { } remaining) return;
         command = remaining;
@@ -184,7 +192,9 @@ internal class AgentCommandDispatcher : IAsyncDisposable
             foreach (var uri in moving.Value.Agents) _moving[uri] = moving.Value.Destination;
         }
 
-        var lane = laneFor(destination);
+        var lane = laneFor(command is HandOver handOver
+            ? new LaneKey(destination, handOver.ActiveNode.NodeId)
+            : new LaneKey(destination));
         Interlocked.Increment(ref lane.Queued);
         if (!lane.Queue.Writer.TryWrite(command))
         {
@@ -233,10 +243,13 @@ internal class AgentCommandDispatcher : IAsyncDisposable
         {
             ReassignAgent one => (one.OriginalNode, one.ActiveNode),
             ReassignAgents many => (many.OriginalNode, many.ActiveNode),
+            HandOver many => (many.OriginalNode, many.ActiveNode),
             _ => throw new InvalidOperationException($"Unexpected reassignment {command}")
         };
 
         Enqueue(withdrawn.Length == 1 ? new AssignAgent(withdrawn[0], active) : new AssignAgents(active, withdrawn));
+
+        if (command is HandOver handOver) return handOver.Without(withdrawn);
 
         var rest = AgentUriSet.Missing(move.Agents, withdrawn);
         return rest.Length switch
@@ -330,6 +343,7 @@ internal class AgentCommandDispatcher : IAsyncDisposable
     {
         ReassignAgent reassign => ([reassign.AgentUri], reassign.ActiveNode.NodeId),
         ReassignAgents batch => (batch.AgentUris, batch.ActiveNode.NodeId),
+        HandOver batch => (batch.AgentUris, batch.ActiveNode.NodeId),
         _ => null
     };
 
@@ -367,6 +381,7 @@ internal class AgentCommandDispatcher : IAsyncDisposable
         {
             ReassignAgent one => (one.OriginalNode.NodeId, [one.AgentUri]),
             ReassignAgents many => (many.OriginalNode.NodeId, many.AgentUris),
+            HandOver many => (many.OriginalNode.NodeId, many.AgentUris),
             StopRemoteAgent one => (one.Destination.NodeId, [one.AgentUri]),
             StopRemoteAgents many => (many.Destination.NodeId, many.AgentIds),
             _ => (Guid.Empty, null)
@@ -381,12 +396,12 @@ internal class AgentCommandDispatcher : IAsyncDisposable
         }
     }
 
-    private Lane laneFor(Guid destination)
+    private Lane laneFor(LaneKey key)
     {
         // GetOrAdd's factory can run more than once under contention, so the worker is started through a
         // Lazy inside the Lane rather than by the factory itself.
-        var lane = _lanes.GetOrAdd(destination, _ => new Lane());
-        lane.Start(this, destination);
+        var lane = _lanes.GetOrAdd(key, _ => new Lane());
+        lane.Start(this, key.Node);
         return lane;
     }
 
@@ -406,8 +421,19 @@ internal class AgentCommandDispatcher : IAsyncDisposable
     public void AbandonLane(Guid nodeId)
     {
         if (nodeId == SharedLane) return;
-        if (!_lanes.TryRemove(nodeId, out var lane)) return;
 
+        // GH-6925: a hand-over is lost with either of its nodes
+        foreach (var key in _lanes.Keys.Where(x => x.Node == nodeId || x.HandsOverTo == nodeId).ToArray())
+        {
+            abandonLane(key);
+        }
+    }
+
+    private void abandonLane(LaneKey key)
+    {
+        if (!_lanes.TryRemove(key, out var lane)) return;
+
+        var nodeId = key.Node;
         lane.Queue.Writer.TryComplete();
         while (lane.Queue.Reader.TryRead(out var abandoned))
         {
@@ -417,17 +443,37 @@ internal class AgentCommandDispatcher : IAsyncDisposable
 
         // Whatever the lane's executing command claimed is released by its own finally once the cancellation
         // unwinds it. The hand-over record is this node's alone, and the node is gone.
-        lock (_claims)
+        if (key.HandsOverTo == Guid.Empty)
         {
-            _handedOver.RemoveWhere(x => x.Node == nodeId);
-            _withdrawn.RemoveWhere(x => x.Lane == nodeId);
+            lock (_claims)
+            {
+                _handedOver.RemoveWhere(x => x.Node == nodeId);
+                _withdrawn.RemoveWhere(x => x.Lane == nodeId);
+            }
         }
 
         lane.Abandon();
 
         _logger.LogInformation(
             "Abandoned the agent command lane for departed node {NodeId}; anything it was still working on will be re-evaluated",
-            nodeId);
+            key.HandsOverTo == Guid.Empty ? nodeId : key.HandsOverTo);
+    }
+
+    /// <summary>
+    ///     GH-6925. This node is about to give up the leadership because it is leaving, and the next leader knows nothing
+    ///     of what is on its way here. Moves that have not begun are dropped, the next leader decides on those afresh.
+    ///     What has begun, and the starts, get <paramref name="timeout" /> to finish.
+    /// </summary>
+    public async Task QuiesceAsync(TimeSpan timeout)
+    {
+        _quiescing = true;
+
+        var started = TimeProvider.System.GetTimestamp();
+        while (_lanes.Values.Any(x => x.Executing != null || Volatile.Read(ref x.Queued) > 0) &&
+               TimeProvider.System.GetElapsedTime(started) < timeout && !_cancellation.IsCancellationRequested)
+        {
+            await Task.Delay(50.Milliseconds());
+        }
     }
 
     private async Task runLaneAsync(Lane lane, Guid destination)
@@ -462,6 +508,14 @@ internal class AgentCommandDispatcher : IAsyncDisposable
                 release(command, destination);
                 lane.Executing = null;
                 return;
+            }
+
+            // GH-6925: see QuiesceAsync
+            if (_quiescing && MovedAgentsOf(command) != null)
+            {
+                release(command, destination);
+                lane.Executing = null;
+                continue;
             }
 
             var claimed = claimStarts(command, destination);
@@ -523,7 +577,7 @@ internal class AgentCommandDispatcher : IAsyncDisposable
             while (pair.Value.Queue.Reader.TryRead(out var abandoned))
             {
                 Interlocked.Decrement(ref pair.Value.Queued);
-                release(abandoned, pair.Key);
+                release(abandoned, pair.Key.Node);
             }
         }
 
@@ -541,7 +595,7 @@ internal class AgentCommandDispatcher : IAsyncDisposable
                 // teardownAgentsAsync -- and therefore the node's own deregistration -- queued behind it.
                 _logger.LogWarning(
                     "Agent command lane for node {NodeId} did not finish within {Timeout} during shutdown; abandoning it",
-                    pair.Key == SharedLane ? null : pair.Key, LaneShutdownTimeout);
+                    pair.Key.Node == SharedLane ? null : pair.Key.Node, LaneShutdownTimeout);
             }
             catch (Exception)
             {

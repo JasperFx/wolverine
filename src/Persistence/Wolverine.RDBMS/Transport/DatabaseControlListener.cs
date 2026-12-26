@@ -26,9 +26,30 @@ internal class DatabaseControlListener : IListener
     private const long IdleAfterMilliseconds = 10_000;
     private long _lastActivityTicks = Environment.TickCount64;
 
+    // GH-6925: a poll only hands its work to the receiver, so the loop is already in its idle wait by the time the
+    // first message after a quiet spell is found. What follows that message must not wait for the rest of it.
+    private volatile TaskCompletionSource? _nextActivity;
+
     internal void MarkActivity()
     {
         Interlocked.Exchange(ref _lastActivityTicks, Environment.TickCount64);
+        _nextActivity?.TrySetResult();
+    }
+
+    private async Task waitForNextPollAsync(CancellationToken token)
+    {
+        // Set before the ticks are read: activity from here on ends the idle wait, anything before it shows in the ticks
+        var nextActivity = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _nextActivity = nextActivity;
+
+        var idleFor = Environment.TickCount64 - Interlocked.Read(ref _lastActivityTicks);
+        if (idleFor >= IdleAfterMilliseconds)
+        {
+            await Task.WhenAny(nextActivity.Task, Task.Delay(IdlePollInterval - ActivePollInterval, token));
+        }
+
+        // Never right after the activity: the rows that were just read are deleted once they have been delivered
+        await Task.Delay(ActivePollInterval, token);
     }
 
     public DatabaseControlListener(DatabaseControlTransport transport, DatabaseControlEndpoint endpoint,
@@ -66,11 +87,9 @@ internal class DatabaseControlListener : IListener
 
                 // StopAsync awaits this loop, so the delay has to observe cancellation. Otherwise stopping a
                 // quiet node waits out the rest of the idle interval before the endpoints can drain.
-                var idleFor = Environment.TickCount64 - Interlocked.Read(ref _lastActivityTicks);
                 try
                 {
-                    await Task.Delay(idleFor < IdleAfterMilliseconds ? ActivePollInterval : IdlePollInterval,
-                        _cancellation.Token);
+                    await waitForNextPollAsync(_cancellation.Token);
                 }
                 catch (OperationCanceledException)
                 {

@@ -108,6 +108,12 @@ public partial class AssignmentGrid
         public bool IsWarmup => Declares(NodeAgentController.WarmupRoleUri);
 
         /// <summary>
+        ///     GH-6925. Whether this node said it is leaving the cluster. It runs no workloads any more, so no
+        ///     distribution places anything on it, and its agents go to the other nodes.
+        /// </summary>
+        public bool IsLeaving => Declares(NodeAgentController.LeavingRoleUri);
+
+        /// <summary>
         ///     GH-5601. The workloads this node runs, read from the marker it published
         ///     (<see cref="NodeAgentController.WorkloadsMarkerFor" />). A node without one -- every 6.x node, and every
         ///     node left on the default -- runs <see cref="NodeWorkloads.All" />.
