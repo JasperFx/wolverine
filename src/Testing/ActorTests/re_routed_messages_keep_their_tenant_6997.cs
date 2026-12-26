@@ -76,7 +76,8 @@ public abstract class re_routed_messages_keep_their_tenant_6997<TBackend> : IAsy
     private async Task sendFromTheOtherServiceAsync(TopUpWallet message)
     {
         await _otherService.MessageBus().SendAsync(message, new DeliveryOptions { TenantId = "acme" });
-        await Poll.UntilAsync(() => WalletActor.TopUps.ContainsKey(message.Id), 30.Seconds());
+        await Poll.UntilAsync(() => WalletActor.TopUps.TryGetValue(message.Id, out var topUps) && !topUps.IsEmpty,
+            30.Seconds());
     }
 
     [Fact]
@@ -147,3 +148,6 @@ public record TopUpWallet(Guid Id, int Amount);
 // The backends this specification runs on
 public class re_routed_messages_keep_their_tenant_6997_on_postgresql
     : re_routed_messages_keep_their_tenant_6997<PostgresqlActors>;
+
+public class re_routed_messages_keep_their_tenant_6997_on_sqlserver
+    : re_routed_messages_keep_their_tenant_6997<SqlServerActors>;
