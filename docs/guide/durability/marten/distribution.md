@@ -525,6 +525,14 @@ warm-up node, so you'll want to walk through this checklist yourself:
 * **Inline side effects in an `EventProjection`.** Rebuild mode stops `RaiseSideEffects()`, but anything your own
   projection code does directly inside an `Apply()` method runs regardless of the mode.
 
+## Deploying a Projection Version Without Starting It <Badge type="tip" text="7.5" /> {#deploying-a-projection-version-without-starting-it}
+
+A projection version registered with Marten's `StartWhenReleased()` is deployed, but doesn't build until you
+[release it](https://martendb.io/events/projections/rebuilding#deploying-a-new-version-without-starting-it).
+Wolverine doesn't assign a held version to any node. Every node looks for releases on its heartbeat, so once you
+release the version, it starts on a node that has it, without a restart. That also works for warm-up nodes, and in a
+cluster where only the green nodes know the version.
+
 ## Memory at Scale: Tenants x Projections <Badge type="tip" text="7.0" />
 
 If you combine this distribution with per-tenant event partitioning or lots of tenant databases, Wolverine ends
@@ -582,7 +590,7 @@ using var host = await Host.CreateDefaultBuilder()
             .IntegrateWithWolverine(m => m.UseWolverineManagedEventSubscriptionDistribution = true);
     }).StartAsync();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/Distribution/Support/SingleTenantContext.cs#L171-L199' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_budget_what_tenant_agents_can_load' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/Distribution/Support/SingleTenantContext.cs#L174-L202' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_budget_what_tenant_agents_can_load' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 `TenantLoadBudget` is how many events the store's tenant agents may hold in memory on one node, loaded but not yet
@@ -647,7 +655,7 @@ using var host = await Host.CreateDefaultBuilder()
             .IntegrateWithWolverine(m => m.UseWolverineManagedEventSubscriptionDistribution = true);
     }).StartAsync();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/Distribution/Support/SingleTenantContext.cs#L135-L165' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_size_the_projection_hopper_for_many_tenants' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/Distribution/Support/SingleTenantContext.cs#L138-L168' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_size_the_projection_hopper_for_many_tenants' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 If you'd rather keep that next to the projection itself, the same `AsyncOptions` are available as `Options` inside
