@@ -403,6 +403,8 @@ public partial class AssignmentGrid
 
         foreach (var agentUri in restrictions.FindPausedAgentUris())
         {
+            // A pattern restriction's own URI is never an agent; the pass below applies it.
+            //
             // A paused-agent restriction can legitimately reference a URI that is NOT a distributable
             // grid agent — e.g. a receiving-endpoint listener paused application-wide (CritterWatch #533).
             // Such a URI honors its pause directly in ListeningAgent.StartAsync() via FindPausedAgentUris(),
@@ -415,14 +417,33 @@ public partial class AssignmentGrid
                 continue;
             }
 
-            agent.IsPaused = true;
-            agent.UnplacedReason = UnplacedReason.Paused;
-            if (agent.AssignedNode != null)
+            pause(agent);
+        }
+
+        // A pattern restriction (IAgentFamilyPatterns), such as a version-wide pause of a projection, names no agent:
+        // it covers whichever agents match it now, so every agent is asked on every evaluation. That is what keeps an
+        // agent the pattern did not know about -- a tenant database added after the pause -- paused from the first
+        // evaluation that sees it. Only paid for when a pattern restriction exists.
+        if (restrictions.HasPausedPatterns)
+        {
+            foreach (var agent in _agents.Values)
             {
-                agent.Detach();
+                if (!agent.IsPaused && restrictions.IsPaused(agent.Uri))
+                {
+                    pause(agent);
+                }
             }
         }
-        
+    }
+
+    private static void pause(Agent agent)
+    {
+        agent.IsPaused = true;
+        agent.UnplacedReason = UnplacedReason.Paused;
+        if (agent.AssignedNode != null)
+        {
+            agent.Detach();
+        }
     }
 
     public AgentRestrictions? Restrictions { get; set; }

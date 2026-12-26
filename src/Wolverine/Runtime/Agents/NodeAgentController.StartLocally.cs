@@ -106,12 +106,12 @@ public partial class NodeAgentController
         // restrictions" forever -- which is how the first cut of this fix changed nothing at all.
         // Storage.Nodes is where ApplyRestrictionsAsync writes the durable row, so it is the one source
         // that agrees with what the operator was told was persisted.
-        var paused = await loadPausedAgentUrisAsync();
+        var paused = await loadRestrictionsAsync();
 
         // GH-5458: a pause stops the agent, as the assignment grid does in Balanced. Skipping the start alone
         // was not enough: nothing else stops a paused agent in Solo -- ApplyRestrictionsAsync's evaluation has
         // no grid to detach it from -- so a shard paused while running kept advancing indefinitely.
-        foreach (var uri in AllRunningAgentUris().Where(paused.Contains))
+        foreach (var uri in AllRunningAgentUris().Where(paused.IsPaused))
         {
             try
             {
@@ -148,7 +148,7 @@ public partial class NodeAgentController
             {
                 // GH-4672: an operator's pause outranks the family's "everything I know about" answer.
                 // A running paused agent was stopped above (GH-5458).
-                if (paused.Contains(uri))
+                if (paused.IsPaused(uri))
                 {
                     continue;
                 }
@@ -173,7 +173,7 @@ public partial class NodeAgentController
     }
 
     /// <summary>
-    ///     GH-4672: the agent URIs an operator has paused, for the Solo startup loop.
+    ///     GH-4672: the agent restrictions, for the Solo startup loop to skip whatever an operator has paused, by exact URI or by pattern.
     /// </summary>
     /// <remarks>
     ///     A read that fails returns nothing rather than throwing, which deliberately degrades to the
@@ -181,17 +181,17 @@ public partial class NodeAgentController
     ///     nuisance they can repeat the pause for; refusing to start ANY agent because one query failed
     ///     takes a whole single-instance deployment down with it.
     /// </remarks>
-    private async Task<HashSet<Uri>> loadPausedAgentUrisAsync()
+    private async Task<AgentRestrictions> loadRestrictionsAsync()
     {
         try
         {
             var state = await _runtime.Storage.Nodes.LoadNodeAgentStateAsync(_cancellation.Token);
-            return state.Restrictions.FindPausedAgentUris().ToHashSet();
+            return UseFamilyPatterns(state.Restrictions);
         }
         catch (Exception e)
         {
             _logger.LogError(e, "Error trying to load agent restrictions while starting agents locally");
-            return [];
+            return new AgentRestrictions([]);
         }
     }
 }

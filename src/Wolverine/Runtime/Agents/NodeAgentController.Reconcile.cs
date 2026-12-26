@@ -58,7 +58,7 @@ public partial class NodeAgentController
 
         var claimed = self.ActiveAgents.Where(x => x != LeaderUri).ToHashSet();
         var running = Agents.Keys.Where(x => x != LeaderUri).ToHashSet();
-        var paused = restrictions.FindPausedAgentUris().ToHashSet();
+        UseFamilyPatterns(restrictions);
 
         var mismatches = new List<(Uri Uri, bool RunningNotClaimed)>();
 
@@ -82,7 +82,7 @@ public partial class NodeAgentController
             // row, an operator's pause outranks the row, and a row for a scheme this deployment cannot
             // run (blue/green) is a peer's business.
             if (_releasedAgents.ContainsKey(uri)) continue;
-            if (paused.Contains(uri)) continue;
+            if (restrictions.IsPaused(uri)) continue;
             if (!_agentFamilies.ContainsKey(uri.Scheme)) continue;
 
             mismatches.Add((uri, false));

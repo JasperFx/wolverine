@@ -66,6 +66,88 @@ A start that never returns is usually waiting for its database. Look at the node
 `confirmed ... of ... requested agents` warning names, and in PostgreSQL at `pg_stat_activity` and `pg_locks` for what
 its sessions are waiting for.
 
+## Pausing a Projection Version Everywhere <Badge type="tip" text="7.5" /> {#pausing-a-projection-version-everywhere}
+
+An agent restriction pauses or pins one agent by its exact URI. A projection in a multi-tenant or multi-database event
+store runs as one agent per database, or per tenant, so pausing it that way pauses one database's copy and leaves the
+others running. A **version-wide pause** is one restriction that pauses one version of a projection or subscription
+shard in every database and for every tenant of its event store, including databases and tenants added while the pause
+stands:
+
+```cs
+var agents = host.GetRuntime().Agents;
+var store = new EventStoreIdentity("main", "marten"); // IEventStore.Identity
+
+// Stop version 2 of the Trips projection everywhere. Every agent it covers has stopped when this returns
+await agents.PauseProjectionVersionAsync(store, "Trips", version: 2);
+
+// ...and start it everywhere again
+await agents.ResumeProjectionVersionAsync(store, "Trips", version: 2);
+```
+
+The pause is an ordinary `Paused` agent restriction whose URI is a pattern rather than an agent:
+`event-subscriptions-version://{storeType}/{storeName}/{projection}/{shardKey}/v{version}`.
+`EventSubscriptionAgentFamily.VersionPatternUriFor()` builds it, so you can also put it in an `AgentRestrictions` change
+yourself with `PauseAgent()`, next to other pins and pauses, and apply it with `ApplyRestrictionsAsync()`. Nothing in
+any node-persistence table changes.
+
+A few things to know about how it behaves:
+
+* It covers exactly one version of one shard. Version 1 of the same projection, the shard of another projection and
+  the same projection in another event store keep running.
+* The leader checks it against every agent on every assignment evaluation, so a tenant database added while the
+  version is paused never starts that version's agent.
+* Resuming the version removes the version-wide pause only. If you had also paused one of its agents on its own, that
+  pause stays until you resume that agent. Resuming one agent while its version is paused does not start it.
+* `Solo` mode honours it too.
+
+### From the command line
+
+The `agents` command lists the restrictions and pauses or resumes a version without starting the application. It
+writes the restriction to the node storage the cluster shares, and the leader acts on it at its next assignment
+evaluation:
+
+```bash
+# List the restrictions, and how many known agents each version-wide pause covers
+dotnet run -- agents
+
+# Pause or resume version 2 of the Trips projection everywhere
+dotnet run -- agents pause Trips --version 2
+dotnet run -- agents resume Trips --version 2
+
+# More than one event store: choose one by name, or as name:type
+dotnet run -- agents pause Trips --version 2 --store main
+
+# Pause or resume one agent by its URI
+dotnet run -- agents pause event-subscriptions://marten/main/localhost.tenant1/trips/all/v2
+```
+
+`--shard-key` chooses a shard other than `All`.
+
+### While older nodes are still running
+
+A node running a Wolverine older than 7.5 reads a version-wide pause as a pause of an agent that does not exist, so on
+its own the pause would mean nothing to an older leader during a rolling upgrade. Every 7.5 node advertises the
+`wolverine://features/agent-restriction-patterns` capability, and while any live node lacks it, pausing a version also
+writes an ordinary exact pause for each agent of that version that exists at that moment. An older leader honours
+those. Resuming the version removes them again, and only them: they are recognised by an id derived from the pattern
+and the agent URI.
+
+The cost is one restriction row per agent covered when the pause is written, which for a version pause is one per
+database per tenant of that projection shard, written in the same batch as the pause itself and only while the cluster
+is mixed. They are not written again later, so an agent that appears afterwards, such as a tenant database added
+while an older node leads, is covered only by the pattern and can run until a 7.5 node leads again. Pausing the version
+again writes rows for whatever agents exist then.
+
+### Pattern restrictions for your own agent families
+
+The version pause is one use of a general mechanism. An `IAgentFamily` can also implement `IAgentFamilyPatterns`, with
+a `PatternScheme` of its own and a `Covers(pattern, agentUri)` method, and a `Paused` restriction whose URI uses that
+scheme then pauses every agent of the family it covers. Wolverine registers the grammar of every family that implements
+it. Code that asks whether an agent is paused should call `AgentRestrictions.IsPaused(agentUri)`, which applies both
+exact and pattern restrictions; `FindPausedAgentUris()` still returns every paused row's URI exactly as stored, pattern
+URIs included.
+
 ## Node Health Checks and Hosts That Pause
 
 Every Wolverine node writes its own health check to the message store every

@@ -84,6 +84,9 @@ public class node_workloads_unit_tests_5601
     private static readonly Uri Listener = new("wolverine-listener://rabbitmq/orders");
     private static readonly Uri Projection = new("event-subscriptions://marten/main/main/trips/all/v1");
 
+    // Every node of 7.5 and later says it understands pattern agent restrictions (a version-wide projection pause)
+    private static readonly Uri Patterns = NodeAgentController.PatternRestrictionsCapabilityUri;
+
     private static List<Uri> capabilitiesOf(DurabilitySettings settings)
     {
         var listeners = new WorkloadCluster.StaticHarnessFamily("wolverine-listener", NodeWorkloads.Messaging, (AssignmentGrid _, string _) => { });
@@ -98,7 +101,7 @@ public class node_workloads_unit_tests_5601
     {
         var capabilities = capabilitiesOf(new DurabilitySettings());
 
-        capabilities.ShouldBe([Listener, Projection, MessageStoreCollection.DurabilityCapabilityUri], ignoreOrder: true);
+        capabilities.ShouldBe([Listener, Projection, MessageStoreCollection.DurabilityCapabilityUri, Patterns], ignoreOrder: true);
     }
 
     [Fact]
@@ -107,7 +110,7 @@ public class node_workloads_unit_tests_5601
         var settings = new DurabilitySettings();
         settings.RunAsHttpOnlyNode();
 
-        capabilitiesOf(settings).ShouldBe([new Uri("wolverine://node-workloads/none")]);
+        capabilitiesOf(settings).ShouldBe([new Uri("wolverine://node-workloads/none"), Patterns], ignoreOrder: true);
     }
 
     [Fact]
@@ -117,7 +120,7 @@ public class node_workloads_unit_tests_5601
         settings.RunAsMessagingNode();
 
         capabilitiesOf(settings).ShouldBe(
-            [Listener, Projection, new Uri("wolverine://node-workloads/messaging+projections")], ignoreOrder: true);
+            [Listener, Projection, new Uri("wolverine://node-workloads/messaging+projections"), Patterns], ignoreOrder: true);
     }
 
     [Fact]
@@ -126,7 +129,7 @@ public class node_workloads_unit_tests_5601
         var settings = new DurabilitySettings { Workloads = NodeWorkloads.Messaging | NodeWorkloads.Durability };
 
         capabilitiesOf(settings).ShouldBe(
-            [Listener, MessageStoreCollection.DurabilityCapabilityUri, new Uri("wolverine://node-workloads/messaging+durability")],
+            [Listener, MessageStoreCollection.DurabilityCapabilityUri, new Uri("wolverine://node-workloads/messaging+durability"), Patterns],
             ignoreOrder: true);
     }
 

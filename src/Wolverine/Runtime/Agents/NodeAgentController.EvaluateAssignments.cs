@@ -220,6 +220,9 @@ public partial class NodeAgentController
             ? WolverineTracing.ActivitySource.StartActivity("wolverine_node_assignments") 
             : null;
 
+        // Pattern restrictions of this node's own agent families, on top of the built-in ones
+        UseFamilyPatterns(restrictions);
+
         // Not sure how this *could* happen, but we had a report of it happening in production
         // probably because someone messed w/ the database though
         if (!nodes.Any())

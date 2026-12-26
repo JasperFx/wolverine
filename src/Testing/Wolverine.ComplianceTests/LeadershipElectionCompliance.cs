@@ -179,6 +179,29 @@ public abstract class LeadershipElectionCompliance : IAsyncLifetime
         the.NodeRuns(third, LeadershipSteps.AllFakeAgents.Select(x => x.ToString()).First(x => x != paused));
     }
 
+    /// <summary>
+    ///     A pattern restriction on a real cluster against real storage: one Paused row whose URI is a pattern stops
+    ///     every agent it covers wherever it runs, a node that joins afterwards is not given them, and resuming the
+    ///     pattern starts them all again. The event-subscription version pause works this way; the fake family's
+    ///     pattern stands in for it.
+    /// </summary>
+    [BobcatSpec]
+    public async Task pausing_a_pattern_stops_every_agent_it_covers_until_it_is_resumed()
+    {
+        await the.NodeBecomesTheLeader(_first);
+        var second = await the.ANodeStarts();
+        await the.EveryAgentRunsExactlyOnce();
+
+        await the.APatternIsPaused("t", second);
+        await the.EveryAgentOutsideThePatternRunsExactlyOnce("t");
+
+        var third = await the.ANodeStarts();
+        await the.EveryAgentOutsideThePatternRunsExactlyOnce("t");
+
+        await the.APatternIsResumed("t", third);
+        await the.EveryAgentRunsExactlyOnce();
+    }
+
     // GH-4407: the divergences the GH-3987 reconciliation sweep exists to heal, each fabricated directly on a
     // real cluster against real storage. Every provider has to come back to exactly one copy of every agent.
 

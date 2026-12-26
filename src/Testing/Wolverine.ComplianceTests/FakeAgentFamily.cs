@@ -4,8 +4,21 @@ using Wolverine.Runtime.Agents;
 
 namespace Wolverine.ComplianceTests;
 
-public class FakeAgentFamily : IStaticAgentFamily
+public class FakeAgentFamily : IStaticAgentFamily, IAgentFamilyPatterns
 {
+    /// <summary>
+    ///     The pattern restrictions of this family (<see cref="IAgentFamilyPatterns" />): <c>fake-pattern://t</c> covers
+    ///     every agent of this family whose name starts with <c>t</c> -- two, three, ten and twelve. A stand-in for the
+    ///     event-subscription version pattern, so the leadership battery can pause a pattern on a real cluster.
+    /// </summary>
+    public string PatternScheme => $"{Scheme}-pattern";
+
+    public static Uri PatternCovering(string prefix) => new($"fake-pattern://{prefix}");
+
+    public bool Covers(Uri pattern, Uri agentUri)
+        => pattern.Scheme == PatternScheme && agentUri.Scheme == Scheme &&
+           agentUri.Host.StartsWith(pattern.Host, StringComparison.OrdinalIgnoreCase);
+
     public FakeAgentFamily()
     {
     }
