@@ -213,6 +213,15 @@ on Azure Service Bus before you depend on it.
 - **When** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` is received
 - **Then** the device `#theDevice` has stored the readings `20.5`
 
+**Rule: On Redis slots, an actor type with slots of its own gets them on the one Redis transport, however many times the application calls UseRedisTransport()**
+
+*an actor type with slots of its own on redis slots*
+
+- **Given** `InstallGauge(GaugeId: #theGauge)` has already been received
+- **When** `RecordPressure(GaugeId: #theGauge, Value: 1.5)` is received
+- **And** `RecordPressure(GaugeId: #theGauge, Value: 2.5)` is received
+- **Then** the gauge `#theGauge` has stored the pressures `1.5, 2.5`
+
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
 <!-- endSpec -->
 

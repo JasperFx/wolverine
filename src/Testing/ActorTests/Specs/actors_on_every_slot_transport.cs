@@ -3,6 +3,7 @@ using ActorTests.Backends;
 using Bobcat;
 using Bobcat.Xunit;
 using Wolverine;
+using Wolverine.Actors;
 using Wolverine.Bobcat;
 
 namespace ActorTests.Specs;
@@ -146,6 +147,12 @@ public class RedisSlotsSpecHost : ActorSpecHost
         opts.Durability.ScheduledJobFirstExecution = 100.Milliseconds();
         opts.Durability.ScheduledJobPollingTime = 30.Seconds();
     }
+
+    // GH-6987. Gauges get slots of their own, so the application calls UseRedisTransport() a second time
+    protected override void ConfigureActors(WolverineOptions opts, ActorOptions actors)
+    {
+        actors.ForActor<Gauge>(x => x.GlobalPartitioned(t => Backend.UseSlots(opts, t, Schema, "gauges", 2)));
+    }
 }
 
 [Trait(ActorBackends.Trait, ActorBackends.Redis)]
@@ -153,6 +160,7 @@ public class RedisSlotsSpecHost : ActorSpecHost
 public class actors_on_redis_slots(RedisSlotsSpecHost app) : ActorSpec(app), IClassFixture<RedisSlotsSpecHost>
 {
     private readonly Guid theDevice = Guid.NewGuid();
+    private readonly Guid theGauge = Guid.NewGuid();
 
     [BobcatSpec(Rule = "On every slot transport, an actor handles its own messages one at a time, in order, on the node that owns its slot")]
     public async Task readings_are_handled_in_order_on_redis_slots()
@@ -192,6 +200,19 @@ public class actors_on_redis_slots(RedisSlotsSpecHost app) : ActorSpec(app), ICl
 
         await WhenReceived(new DeviceReading(theDevice, 20.5));
         await ThenDeviceReadings(theDevice, "20.5");
+    }
+
+    // GH-6987. A second UseRedisTransport() call used to replace the Redis transport, and the slots configured on the
+    // first one were never started
+    [BobcatSpec(Rule = "On Redis slots, an actor type with slots of its own gets them on the one Redis transport, however many times the application calls UseRedisTransport()")]
+    public async Task an_actor_type_with_slots_of_its_own_on_redis_slots()
+    {
+        await GivenReceived(new InstallGauge(theGauge));
+
+        await WhenReceived(new RecordPressure(theGauge, 1.5));
+        await WhenReceived(new RecordPressure(theGauge, 2.5));
+
+        await ThenPressures(theGauge, "1.5, 2.5");
     }
 }
 

@@ -6,7 +6,6 @@ using Wolverine.Nats;
 using Wolverine.Pubsub;
 using Wolverine.Pulsar;
 using Wolverine.Redis;
-using Wolverine.Redis.Internal;
 using Wolverine.Runtime.Partitioning;
 
 namespace ActorTests.Backends;
@@ -100,12 +99,7 @@ public class RedisActors : BrokerSlotActors
     public override GlobalPartitionedMessageTopology UseSlots(WolverineOptions opts,
         GlobalPartitionedMessageTopology topology, string schema, string name, int slots)
     {
-        // UseRedisTransport() adds a new transport every time it is called, which would leave the slots of a second
-        // topology (an actor type with slots of its own) on a transport that is never started. GH-6987
-        if (!opts.Transports.OfType<RedisTransport>().Any())
-        {
-            opts.UseRedisTransport("localhost:6379").AutoProvision().AutoPurgeOnStartup();
-        }
+        opts.UseRedisTransport("localhost:6379").AutoProvision().AutoPurgeOnStartup();
 
         return topology.UseShardedRedisStreams(SlotTopologyName(schema, name), slots);
     }
