@@ -1,4 +1,7 @@
+using System.Data;
 using System.Data.Common;
+using System.Globalization;
+using System.Text;
 using JasperFx.Core;
 using Microsoft.Data.SqlClient;
 using Weasel.Core;
@@ -45,6 +48,82 @@ internal class SqlServerNodePersistence : DatabaseConstants, INodeAgentPersisten
     private bool advertisesLoad => _durability.CapacityAwareAssignment;
 
     private string nodeColumns => advertisesLoad ? $"{NodeColumns}, {LoadFactor}" : NodeColumns;
+
+    // marten#6420, ported from PostgresqlNodePersistence: the capabilities this node has read, by their hash and length.
+    // There is one for each projection of each tenant, and every node reads those of all the others on every heartbeat,
+    // while they hardly ever change. The database only sends what this node doesn't have yet. Nodes of one release have
+    // the same ones, so they share a list. The hash is the first 8 bytes of the SHA-256 of the stored text, and the
+    // length is its DATALENGTH, so that a 64-bit collision between two lists of different lengths can't hand a node the
+    // wrong list.
+    private IReadOnlyDictionary<CapabilitiesKey, Uri[]> _knownCapabilities = new Dictionary<CapabilitiesKey, Uri[]>();
+
+    internal readonly record struct CapabilitiesKey(long Hash, long Length);
+
+    // Test hook: lets a test plant a cache entry, e.g. one with a known hash but the wrong length
+    internal IReadOnlyDictionary<CapabilitiesKey, Uri[]> KnownCapabilities
+    {
+        get => _knownCapabilities;
+        set => _knownCapabilities = value;
+    }
+
+    private const string CapabilitiesHash = "capabilities_hash";
+    private const string CapabilitiesLength = "capabilities_length";
+
+    // The known keys go in ONE parameter, "|hash:length|hash:length|", so the command text never changes with how many
+    // there are (plan cache) and can't run into the 2,100 parameter limit. The column list is spelled out: readNodeAsync
+    // reads the first seven by position, and the capabilities are read by name. A NULL column hashes as the empty text
+    // it means.
+    private string selectNodes =>
+        $"select {Id}, {NodeNumber}, {Description}, {Uri}, {Started}, {HealthCheck}, {Version}, " +
+        $"case when charindex(concat('|', known.{CapabilitiesHash}, ':', known.{CapabilitiesLength}, '|'), @known) > 0 then null else {Capabilities} end as {Capabilities}" +
+        (advertisesLoad ? $", {LoadFactor}" : string.Empty) +
+        $", known.{CapabilitiesHash}, known.{CapabilitiesLength} from {_nodeTable} " +
+        $"cross apply (select cast(substring(hashbytes('SHA2_256', coalesce({Capabilities}, N'')), 1, 8) as bigint) as {CapabilitiesHash}, " +
+        $"datalength(coalesce({Capabilities}, N'')) as {CapabilitiesLength}) known";
+
+    private static SqlParameter knownCapabilitiesParameter(IReadOnlyDictionary<CapabilitiesKey, Uri[]> known)
+    {
+        var builder = new StringBuilder("|");
+        foreach (var key in known.Keys)
+        {
+            builder.Append(key.Hash.ToString(CultureInfo.InvariantCulture))
+                .Append(':')
+                .Append(key.Length.ToString(CultureInfo.InvariantCulture))
+                .Append('|');
+        }
+
+        // varchar(max) always, so the parameter's declared type doesn't vary with its length either
+        return new SqlParameter("@known", SqlDbType.VarChar, -1) { Value = builder.ToString() };
+    }
+
+    private async Task<List<WolverineNode>> readNodesAsync(DbDataReader reader,
+        IReadOnlyDictionary<CapabilitiesKey, Uri[]> known, CancellationToken cancellationToken)
+    {
+        var nodes = new List<WolverineNode>();
+        var current = new Dictionary<CapabilitiesKey, Uri[]>();
+        var hashOrdinal = reader.GetOrdinal(CapabilitiesHash);
+        var lengthOrdinal = reader.GetOrdinal(CapabilitiesLength);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            var key = new CapabilitiesKey(
+                await reader.GetFieldValueAsync<long>(hashOrdinal, cancellationToken),
+                await reader.GetFieldValueAsync<long>(lengthOrdinal, cancellationToken));
+
+            // The database withheld the list exactly when both the hash and the length are known
+            if (!current.TryGetValue(key, out var capabilities) && !known.TryGetValue(key, out capabilities))
+            {
+                capabilities = await readCapabilitiesAsync(reader);
+            }
+
+            current[key] = capabilities;
+            nodes.Add(await readNodeAsync(reader, capabilities));
+        }
+
+        // Only what is still in use, so that this doesn't grow with every release
+        _knownCapabilities = current;
+
+        return nodes;
+    }
 
     public bool AdvertisesNodeLoad => true;
 
@@ -111,19 +190,16 @@ internal class SqlServerNodePersistence : DatabaseConstants, INodeAgentPersisten
 
     public async Task<IReadOnlyList<WolverineNode>> LoadAllNodesAsync(CancellationToken cancellationToken)
     {
-        var nodes = new List<WolverineNode>();
+        var known = _knownCapabilities;
 
         await using var conn = _settings.CreateSqlConnection();
         await conn.OpenAsync(cancellationToken);
 
-        await using var cmd = conn.CreateCommand($"select {nodeColumns} from {_nodeTable};select {Id}, {NodeId}, {Started} from {_assignmentTable}");
+        await using var cmd = conn.CreateCommand($"{selectNodes};select {Id}, {NodeId}, {Started} from {_assignmentTable}");
+        cmd.Parameters.Add(knownCapabilitiesParameter(known));
 
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            var node = await readNodeAsync(reader);
-            nodes.Add(node);
-        }
+        var nodes = await readNodesAsync(reader, known, cancellationToken);
 
         var dict = nodes.ToDictionary(x => x.NodeId);
 
@@ -182,21 +258,18 @@ internal class SqlServerNodePersistence : DatabaseConstants, INodeAgentPersisten
 
     public async Task<NodeAgentState> LoadNodeAgentStateAsync(CancellationToken cancellationToken)
     {
-        var nodes = new List<WolverineNode>();
         var restrictions = new List<AgentRestriction>();
-        
+        var known = _knownCapabilities;
+
         await using var conn = _settings.CreateSqlConnection();
         await conn.OpenAsync(cancellationToken);
-        
+
         await using var cmd = conn.CreateCommand(
-            $"select {nodeColumns} from {_nodeTable};select {Id}, {NodeId}, {Started} from {_assignmentTable};select id, uri, type, node from {_restrictionTable}");
-        
+            $"{selectNodes};select {Id}, {NodeId}, {Started} from {_assignmentTable};select id, uri, type, node from {_restrictionTable}");
+        cmd.Parameters.Add(knownCapabilitiesParameter(known));
+
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            var node = await readNodeAsync(reader);
-            nodes.Add(node);
-        }
+        var nodes = await readNodesAsync(reader, known, cancellationToken);
         
         var dict = nodes.ToDictionary(x => x.NodeId);
         
@@ -257,7 +330,7 @@ internal class SqlServerNodePersistence : DatabaseConstants, INodeAgentPersisten
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
         if (await reader.ReadAsync(cancellationToken))
         {
-            returnValue = await readNodeAsync(reader);
+            returnValue = await readNodeAsync(reader, await readCapabilitiesAsync(reader));
 
             await reader.NextResultAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
@@ -334,7 +407,24 @@ internal class SqlServerNodePersistence : DatabaseConstants, INodeAgentPersisten
         await conn.CloseAsync();
     }
 
-    private async Task<WolverineNode> readNodeAsync(DbDataReader reader)
+    // By name, not by ordinal; the column is nullable, and a NULL or empty text is an empty list
+    private static async Task<Uri[]> readCapabilitiesAsync(DbDataReader reader)
+    {
+        var ordinal = reader.GetOrdinal(Capabilities);
+        if (await reader.IsDBNullAsync(ordinal)) return [];
+
+        var capabilities = await reader.GetFieldValueAsync<string>(ordinal);
+
+        // GH-3165: split on newline (see persistNode) — a comma can appear inside an agent URI, so it
+        // is not a safe delimiter. Tolerate legacy comma-joined rows that carried no comma-bearing URI
+        // by also treating a lone comma-free string as a single entry (newline-split yields one element).
+        return capabilities
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(x => new Uri(x))
+            .ToArray();
+    }
+
+    private async Task<WolverineNode> readNodeAsync(DbDataReader reader, Uri[] capabilities)
     {
         var node = new WolverineNode
         {
@@ -352,16 +442,8 @@ internal class SqlServerNodePersistence : DatabaseConstants, INodeAgentPersisten
             node.Version = System.Version.Parse(rawVersion);
         }
 
-        var capabilities = await reader.GetFieldValueAsync<string>(7);
-        if (capabilities.IsNotEmpty())
-        {
-            // GH-3165: split on newline (see persistNode) — a comma can appear inside an agent URI, so it
-            // is not a safe delimiter. Tolerate legacy comma-joined rows that carried no comma-bearing URI
-            // by also treating a lone comma-free string as a single entry (newline-split yields one element).
-            node.Capabilities.AddRange(capabilities
-                .Split('\n', StringSplitOptions.RemoveEmptyEntries)
-                .Select(x => new Uri(x)));
-        }
+        // Each node gets its own list; the array may be shared with other nodes and with later reads
+        node.Capabilities.AddRange(capabilities);
 
         // GH-4593: resolved by name -- a select that stops appending the column should fail loudly here
         // rather than read a wrong hard-coded ordinal.
