@@ -64,7 +64,14 @@ public partial class NodeAgentController
             Interlocked.Increment(ref _groupsInHandOver);
             try
             {
-                if (_handOverClosed || endedByEjection(ejections, destination)) return;
+                if (_handOverClosed) return;
+
+                // Ends the groups after it as well, so it is said once or so, not once per group
+                if (endedByEjection(ejections, destination))
+                {
+                    Volatile.Write(ref refused, true);
+                    return;
+                }
 
                 var (sent, confirmed) = await handOverGroupAsync(destination, group, acceptedAt, ejections, token);
                 foreach (var uri in confirmed) started.Add(uri);
