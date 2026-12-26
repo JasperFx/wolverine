@@ -855,6 +855,9 @@ partial class Build
     Target CIActorsPulsar => _ => _.ProceedAfterFailure().Executes(() => runActorSlotTransport("Pulsar", "pulsar"));
     Target CIActorsPubsub => _ => _.ProceedAfterFailure().Executes(() => runActorSlotTransport("Pubsub", "gcp-pubsub"));
 
+    // GH-6953. Actors in a MySQL message store, with their slots on RabbitMQ
+    Target CIActorsMySql => _ => _.ProceedAfterFailure().Executes(() => runActorSlotTransport("MySql", "mysql", "rabbitmq"));
+
     /// <summary>
     /// PostgresqlTests shard: the agent, bug regression, durability, multi-tenancy and saga namespaces,
     /// and the deduplication classes.

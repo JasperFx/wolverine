@@ -276,7 +276,11 @@ A few things to know:
 * The actor topology has to be durable, and can't use `ProcessInParallelWithNativeAcks()`, which takes away the local
   queues the actors' mailboxes run on
 * `UseActors()` adds two tables to your main message store, `wolverine_actors` and `wolverine_actor_reminders`, on
-  PostgreSQL, SQL Server and SQLite. Applications that don't use actors get no schema change at all
+  PostgreSQL, SQL Server, MySQL <Badge type="tip" text="7.0" /> and SQLite. Applications that don't use actors get no
+  schema change at all <!-- Jeremy to review -->
+* A MySQL message store has no sharded MySQL queues, so its actors' slots go on a message broker, such as Rabbit MQ
+  ([#6953](https://github.com/JasperFx/wolverine/issues/6953)). An Oracle message store has no actor tables yet
+  ([#6954](https://github.com/JasperFx/wolverine/issues/6954)) <!-- Jeremy to review -->
 * Wolverine checks your actor types and their topology at startup, and refuses anything it can't run as an actor with
   an [InvalidActorException](/errors/invalid-actor-exception) that names the type and the rule it broke <!-- Jeremy to review -->
 
@@ -548,7 +552,7 @@ always has the latest state.
 The saga storage's optimistic concurrency check is what keeps two copies of one actor from ever overwriting each
 other. That's why Wolverine refuses an actor type at startup if its storage doesn't have one:
 
-* The lightweight saga tables for PostgreSQL and SQL Server always check the saga's version
+* The lightweight saga tables for PostgreSQL, SQL Server and MySQL always check the saga's version <!-- Jeremy to review -->
 * A Marten, Polecat or Fisher document actor must implement `JasperFx.IRevisioned`
 * An [actor stored through EF Core](#actors-in-ef-core) must have a concurrency token mapped on its entity type, such as
   `Version` with `.IsConcurrencyToken()` <Badge type="tip" text="7.0" />

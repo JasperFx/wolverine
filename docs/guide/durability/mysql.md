@@ -518,6 +518,82 @@ See the details on [Lightweight Saga Storage](/guide/durability/sagas.html#light
 
 MySQL saga storage uses the native `JSON` column type for saga state and supports optimistic concurrency with version tracking.
 
+## Actors <Badge type="tip" text="7.0" />
+
+<!-- Jeremy to review -->
+A MySQL message store can hold [actors](/guide/durability/actors): `opts.UseActors()` adds the `wolverine_actors` and
+`wolverine_actor_reminders` tables to it, and actors kept in the lightweight saga tables work as they do on PostgreSQL
+and SQL Server. There are no sharded MySQL queues, so put the actor topology's slots on a message broker:
+
+```cs
+opts.PersistMessagesWithMySql(connectionString, "orders");
+opts.UseRabbitMq().AutoProvision();
+
+opts.UseActors(actors =>
+{
+    actors.GlobalPartitioned(t => t.UseShardedRabbitQueues("orders-actors", 8));
+});
+```
+
+<!-- spec: Actors in a MySQL message store -->
+**Rule: An application whose message store is MySQL turns actors on, and records every actor right after its first successful message**
+
+*an actor is registered after its first message and can be found*
+
+- **When** `RegisterTruck(Plate: "TX-100")` is received
+- **Then** the truck `TX-100` is registered as `Active`
+- **And** a query for the `truck` actors lists `"TX-100"`, in the order of their identities
+
+**Rule: A query of a MySQL registry reads a page at a time**
+
+*a query pages through the actors*
+
+- **Given** `RegisterTruck(Plate: "TX-100")` has already been received
+- **And** `RegisterTruck(Plate: "TX-200")` has already been received
+- **When** `RegisterTruck(Plate: "TX-300")` is received
+- **Then** page `1` of the `truck` actors, `2` to a page, lists `"TX-100", "TX-200"` out of `3` in all
+- **And** page `2` of the `truck` actors, `2` to a page, lists `"TX-300"` out of `3` in all
+
+**Rule: A MySQL registry stores and reads back the application's time as the same moment**
+
+*times are stored and read back as the same moment*
+
+- **Given** the application's clock reads `12:00`
+- **When** `ShipParcel(ParcelId: #theParcel, Destination: "Austin")` is received
+- **Then** the registry shows the last activity of the `Parcel` `#theParcel` at `12:00`
+
+**Rule: A MySQL registry counts actors by type and status**
+
+*the registry counts actors by type and status*
+
+- **Given** `RegisterTruck(Plate: "TX-100")` has already been received
+- **And** `RegisterTruck(Plate: "TX-200")` has already been received
+- **When** `RetireTruck(Plate: "TX-200")` is received
+- **Then** the registry counts `1` `Active` `truck` actor(s)
+- **And** the registry counts `1` `Completed` `truck` actor(s)
+
+**Rule: Reminders in a MySQL message store fire in the actor's own mailbox, on the application's clock**
+
+*an interval reminder fires once a minute*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** `5 minutes` passes
+- **Then** the device `#theDevice` has run `5` health check(s)
+- **And** the `Device` `#theDevice` has a `health-check` reminder that is next due in `1 minute`
+
+*a one time reminder fires once and is gone*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **When** `15 minutes` passes
+- **Then** the device `#theDevice` is marked offline
+- **And** the `Device` `#theDevice` has no `went-quiet` reminder
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_in_a_mysql_message_store.cs' title='Specification source'>actors_in_a_mysql_message_store.cs</a></sup>
+<!-- endSpec -->
+
 ## MySQL-Specific Considerations
 
 ### Advisory Locks

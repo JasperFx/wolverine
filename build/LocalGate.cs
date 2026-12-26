@@ -256,11 +256,11 @@ partial class Build
         // GH-6260: actor state in the database each connection string names, slot queues named per schema on the broker.
         // GH-6938: the same on six more brokers' slots, each named per schema too, so it shares every broker it uses
         new("src/Testing/ActorTests/ActorTests.csproj",
-            "CIActors, CIActorsKafka, CIActorsAmazonSqs, CIActorsNats, CIActorsRedis, CIActorsPulsar, CIActorsPubsub")
+            "CIActors, CIActorsKafka, CIActorsAmazonSqs, CIActorsNats, CIActorsRedis, CIActorsPulsar, CIActorsPubsub, CIActorsMySql")
         {
             Postgres = ServerUse.OwnDatabase, SqlServer = ServerUse.OwnDatabase,
-            Services = ["rabbitmq", "kafka", "localstack", "nats", "redis-server", "pulsar", "gcp-pubsub"],
-            SharesServices = ["rabbitmq", "kafka", "localstack", "nats", "redis-server", "pulsar", "gcp-pubsub"],
+            Services = ["rabbitmq", "kafka", "localstack", "nats", "redis-server", "pulsar", "gcp-pubsub", "mysql"],
+            SharesServices = ["rabbitmq", "kafka", "localstack", "nats", "redis-server", "pulsar", "gcp-pubsub", "mysql"],
             Frameworks = ["net10.0"]
         },
         new("src/Persistence/SqlServerTests/SqlServerTests.csproj", "CISqlServer, CISqlServerTransport")
