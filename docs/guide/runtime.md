@@ -5,6 +5,12 @@ Wolverine makes absolutely no differentiation between logical [events and comman
 everything is just a message.
 :::
 
+::: tip
+This page is the overview. [Wolverine Internals](/guide/extending/) goes one level deeper, into the types that do this work and
+how they fit together, and leads to complete examples of [building a transport](/guide/extending/transports) and
+[building a message store](/guide/extending/message-stores).
+:::
+
 The two key parts of a Wolverine application are messages:
 
 <!-- snippet: sample_debutaccount_command -->
@@ -43,7 +49,27 @@ At runtime, you can use Wolverine to invoke the message handling for a message *
 
 It's a bit more complicated than that though, as the inline invocation looks like this simplified sequence diagram:
 
-![Invoke a Message Inline](/invoke-message-sequence-diagram.png)
+```mermaid
+sequenceDiagram
+    participant App as Application Code
+    participant Bus as MessageBus
+    participant Runtime as IWolverineRuntime
+    participant Executor as IExecutor
+    participant Handler as MessageHandler (generated)
+
+    App->>Bus: InvokeAsync(message)
+    Bus->>Runtime: FindInvoker(message type)
+    Note over Runtime: Finds or creates the execution strategy for the<br/>message type, error handling policies included
+    Runtime-->>Bus: IExecutor
+    Bus->>Executor: InvokeAsync(message, bus)
+    Note over Executor: Open Telemetry tracing and correlation
+    loop Until it succeeds, or the error policies give up
+        Executor->>Handler: HandleAsync(MessageContext)
+    end
+    Executor->>Bus: FlushOutgoingMessagesAsync()
+    Note over Bus: Sends the cascading messages
+    Bus-->>App: 
+```
 
 As you can hopefully see, even the inline invocation is adding some value beyond merely "mediating" between the caller
 and the actual message handler by:
@@ -80,7 +106,23 @@ have Wolverine execute that message in another process (or back to the original 
 
 The internals of publishing a message are shown in this simplified sequence diagram:
 
-![Publish a Message](/publish-message-sequence-diagram.png)
+```mermaid
+sequenceDiagram
+    participant App as Application Code
+    participant Bus as MessageBus
+    participant Runtime as IWolverineRuntime
+    participant Router as IMessageRouter
+    participant Agent as ISendingAgent
+
+    App->>Bus: PublishAsync(message, options)
+    Bus->>Runtime: RoutingFor(message type)
+    Runtime-->>Bus: IMessageRouter
+    Bus->>Router: RouteForPublish(message, options)
+    Router-->>Bus: Envelope[], one for each subscriber
+    Note over Bus: Stamps correlation, tenant and Open Telemetry data
+    Bus->>Agent: StoreAndForwardAsync(envelope)
+    Note over Agent: Serializes the message, and writes the body and<br/>the metadata to the outgoing transport
+```
 
 Along the way, Wolverine has to:
 
@@ -92,7 +134,30 @@ Along the way, Wolverine has to:
 
 On the flip side, listening for a message follows this sequence shown for the "happy path" of receiving a message through Rabbit MQ:
 
-![Listen for a Message](/listen-for-message-sequence-diagram.png)
+```mermaid
+sequenceDiagram
+    participant Broker as Rabbit MQ
+    participant Listener as RabbitMqListener
+    participant Mapper as EnvelopeMapper
+    participant Receiver as IReceiver
+    participant Pipeline as IHandlerPipeline
+    participant Executor as IExecutor
+    participant Handler as MessageHandler (generated)
+
+    Broker->>Listener: Incoming message
+    Listener->>Mapper: Map Rabbit MQ's model to an Envelope
+    Listener->>Receiver: ReceivedAsync(listener, envelope)
+    Receiver->>Pipeline: InvokeAsync(envelope, channel)
+    Note over Pipeline: Finds the message type,<br/>and deserializes the body
+    Pipeline->>Executor: ExecuteAsync(MessageContext)
+    Executor->>Handler: HandleAsync(MessageContext)
+    Handler-->>Executor: Success, or an exception
+    Executor-->>Pipeline: IContinuation, what to do next
+    Pipeline->>Listener: CompleteAsync(envelope)
+    Listener->>Broker: Ack
+```
+
+That is an `Inline` endpoint. The other [endpoint types](#endpoint-types) acknowledge the message at another moment.
 
 During the listening process, Wolverine has to:
 
@@ -207,8 +272,9 @@ incoming and outgoing messages:
 
 ![Durable Endpoints](/durable-endpoints.png)
 
-Outgoing messages are deleted in the durable outbox upon successful sending acknowledgements from the external broker. Likewise,
-incoming messages are also deleted from the durable inbox upon successful message execution.
+Outgoing messages are deleted in the durable outbox upon successful sending acknowledgements from the external broker. Incoming
+messages are marked as *handled* in the durable inbox upon successful message execution, and deleted a while later. Until then (five minutes by default,
+see `DurabilitySettings.KeepAfterMessageHandling`) Wolverine recognizes a second delivery of the same message, and discards it.
 
 The `Durable` endpoint option makes Wolverine's [local queueing](/guide/messaging/transports/local) robust enough to use for cases where you need 
 guaranteed processing of messages, but don't want to use an external broker.
@@ -219,6 +285,18 @@ The fourth option, `EndpointMode.NativeAck`, processes messages in memory like *
 delivery unacknowledged until the handler finishes. The broker message is then acked on success, or nacked or dead lettered
 natively on a terminal failure. That's Buffered's throughput with Inline's no-loss guarantee and no database involved.
 Only some transports opt into this mode. See [Native Ack Endpoints](/guide/messaging/listeners#native-ack-endpoints) for the details.
+
+### When Is a Message Acknowledged?
+
+The endpoint type comes down to when Wolverine tells the broker that it is done with a message, and so to what happens to the
+message when the process crashes:
+
+| Mode | Acknowledged | After a crash |
+|------|--------------|---------------|
+| `Inline` | After the handler finished | The broker delivers it again |
+| `Buffered` | When it is in the in memory queue | It is lost |
+| `Durable` | When it is in the inbox | Another node recovers it from the inbox |
+| `NativeAck` | After the handler finished, while other messages are handled at the same time | The broker delivers it again |
 
 ## How Wolverine Calls Your Message Handlers
 
@@ -365,6 +443,8 @@ Built in examples of the agent and agent family are:
 <Badge type="tip" text="7.0" /> Each node can be told which of these kinds of work it takes on, so one application can run
 HTTP-only, messaging and durability nodes. See [Node Roles](/guide/durability/node-roles). A custom `IAgentFamily` declares
 the workload its agents need through `RequiredWorkload`. <!-- Jeremy to review -->
+
+See [Nodes, Agents and Leader Election](/guide/extending/#nodes-agents-and-leader-election) for how that works inside.
 
 ## IoC Container Integration
 

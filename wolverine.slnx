@@ -199,6 +199,12 @@
     <Project Path="src/Samples/GeneratedClientSample/OrdersApi.Client/OrdersApi.Client.csproj" />
     <Project Path="src/Samples/GeneratedClientSample/OrdersApi.Tests/OrdersApi.Tests.csproj" />
   </Folder>
+  <!-- The code in docs/guide/extending: a transport and a message store built with Wolverine's public API only -->
+  <Folder Name="/Samples/ExtendingWolverine/">
+    <Project Path="src/Samples/ExtendingWolverine/ExtendingWolverine.Tests/ExtendingWolverine.Tests.csproj" />
+    <Project Path="src/Samples/ExtendingWolverine/FolderTransport/FolderTransport.csproj" />
+    <Project Path="src/Samples/ExtendingWolverine/JsonFileMessageStore/JsonFileMessageStore.csproj" />
+  </Folder>
   <Folder Name="/Samples/Diagnostics/">
     <Project Path="src/Samples/Diagnostics/DiagnosticsApp/DiagnosticsApp.csproj" />
     <Project Path="src/Samples/Diagnostics/DiagnosticsModule/DiagnosticsModule.csproj" />

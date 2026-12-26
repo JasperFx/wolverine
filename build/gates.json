@@ -231,6 +231,14 @@
       "tracks": []
     },
     {
+      "name": "ExtendingWolverine.Tests",
+      "path": "src/Samples/ExtendingWolverine/ExtendingWolverine.Tests/ExtendingWolverine.Tests.csproj",
+      "ciTargets": "CIFisher",
+      "workers": 1,
+      "services": [],
+      "tracks": []
+    },
+    {
       "name": "CosmosDbTests",
       "path": "src/Persistence/CosmosDbTests/CosmosDbTests.csproj",
       "ciTargets": "CICosmosDb",

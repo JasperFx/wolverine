@@ -220,6 +220,14 @@ const config: UserConfig<DefaultTheme.Config> = {
                         {text: 'LLM Callouts', link: '/guide/ai'},
                         {text: 'Durable AI Agents', link: '/guide/ai-agents'},
                         {text: 'Extensions', link: '/guide/extensions'},
+                        {
+                            text: 'Wolverine Internals', link: '/guide/extending/',
+                            collapsed: true,
+                            items: [
+                                {text: 'Building a Transport', link: '/guide/extending/transports'},
+                                {text: 'Building a Message Store', link: '/guide/extending/message-stores'},
+                            ]
+                        },
                         {text: 'Sample Projects', link: '/guide/samples'}
                     ]
                 },
