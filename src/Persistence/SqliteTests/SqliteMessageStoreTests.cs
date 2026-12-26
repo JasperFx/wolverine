@@ -27,6 +27,7 @@ public class SqliteMessageStoreTests : MessageStoreCompliance, IAsyncLifetime
         var host = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
+                opts.EnableActorStoreForCompliance();
                 opts.PersistMessagesWithSqlite(_database.ConnectionString);
 
                 opts.ListenAtPort(2345).UseDurableInbox();

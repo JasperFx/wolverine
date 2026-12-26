@@ -44,7 +44,7 @@ internal class ApplyActorReminderChanges : global::Marten.Internal.Operations.IS
                 $"insert into {_table} ({DatabaseConstants.ActorUri}, {DatabaseConstants.ReminderName}, {DatabaseConstants.ActorAlias}, " +
                 $"{DatabaseConstants.TenantId}, {DatabaseConstants.PlacementHash}, {DatabaseConstants.ReminderMessageType}, " +
                 $"{DatabaseConstants.ReminderBody}, {DatabaseConstants.ReminderNextDue}, {DatabaseConstants.ReminderInterval}, " +
-                $"{DatabaseConstants.ReminderCron}) values (");
+                $"{DatabaseConstants.ReminderCron}, {DatabaseConstants.ReminderPolicy}) values (");
             builder.AppendParameter(reminder.ActorUri);
             builder.Append(", ");
             builder.AppendParameter(reminder.Name);
@@ -66,6 +66,8 @@ internal class ApplyActorReminderChanges : global::Marten.Internal.Operations.IS
                 : DBNull.Value);
             builder.Append(", ");
             builder.AppendParameter((object?)reminder.Cron ?? DBNull.Value);
+            builder.Append(", ");
+            builder.AppendParameter((object?)ActorReminderPolicy.Write(reminder.Policy, reminder.Fired) ?? DBNull.Value);
             builder.Append(
                 $") on conflict ({DatabaseConstants.ActorUri}, {DatabaseConstants.ReminderName}) do update set " +
                 $"{DatabaseConstants.ActorAlias} = excluded.{DatabaseConstants.ActorAlias}, " +
@@ -75,7 +77,8 @@ internal class ApplyActorReminderChanges : global::Marten.Internal.Operations.IS
                 $"{DatabaseConstants.ReminderBody} = excluded.{DatabaseConstants.ReminderBody}, " +
                 $"{DatabaseConstants.ReminderNextDue} = excluded.{DatabaseConstants.ReminderNextDue}, " +
                 $"{DatabaseConstants.ReminderInterval} = excluded.{DatabaseConstants.ReminderInterval}, " +
-                $"{DatabaseConstants.ReminderCron} = excluded.{DatabaseConstants.ReminderCron};");
+                $"{DatabaseConstants.ReminderCron} = excluded.{DatabaseConstants.ReminderCron}, " +
+                $"{DatabaseConstants.ReminderPolicy} = excluded.{DatabaseConstants.ReminderPolicy};");
         }
     }
 

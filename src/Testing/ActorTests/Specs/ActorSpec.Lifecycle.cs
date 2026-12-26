@@ -29,7 +29,7 @@ public abstract partial class ActorSpec
         }
     }
 
-    private ActorSlot mailboxSlotOf(Type actorType, Guid id)
+    private protected ActorSlot mailboxSlotOf(Type actorType, Guid id)
     {
         var identity = UriOf(actorType, id).ToString();
         var actors = theRuntime.ActorRuntime()!;

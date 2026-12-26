@@ -31,6 +31,9 @@ public class compliance_using_table_partitioning : MessageStoreCompliance
                 
 
                 #endregion
+
+                // Outside the docs sample: every message store compliance host keeps an actor registry
+                opts.EnableActorStoreForCompliance();
                 opts.Services.AddMarten(x =>
                 {
                     x.Connection(Servers.PostgresConnectionString);

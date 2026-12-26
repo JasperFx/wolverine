@@ -861,6 +861,9 @@ partial class Build
     // GH-6953. Actors in a MySQL message store, with their slots on RabbitMQ
     Target CIActorsMySql => _ => _.ProceedAfterFailure().Executes(() => runActorSlotTransport("MySql", "mysql", "rabbitmq"));
 
+    // GH-6954. Actors in an Oracle message store, with their slots on RabbitMQ
+    Target CIActorsOracle => _ => _.ProceedAfterFailure().Executes(() => runActorSlotTransport("Oracle", "oracle", "rabbitmq"));
+
     /// <summary>
     /// GH-6938. The actor specifications that run on RabbitMQ slots, on Azure Service Bus slots in the emulator. The
     /// emulator is started fresh and held under the box's Azure Service Bus lock, as Wolverine.AzureServiceBus.Tests' own
@@ -1658,7 +1661,10 @@ partial class Build
             var cosmosDbTests = RootDirectory / "src" / "Persistence" / "CosmosDbTests" / "CosmosDbTests.csproj";
             var leaderElectionTests = RootDirectory / "src" / "Persistence" / "LeaderElection" / "CosmosDbTests.LeaderElection" / "CosmosDbTests.LeaderElection.csproj";
 
+            // GH-6951. The actor specifications put their slots on RabbitMQ
+            LaunchDockerServices("rabbitmq");
             BuildTestProjects(cosmosDbTests, leaderElectionTests);
+            AwaitDockerServices("rabbitmq");
 
             RunTestProjects([cosmosDbTests, leaderElectionTests]);
         });
@@ -1670,7 +1676,10 @@ partial class Build
             var ravenDbTests = RootDirectory / "src" / "Persistence" / "RavenDbTests" / "RavenDbTests.csproj";
             var leaderElectionTests = RootDirectory / "src" / "Persistence" / "LeaderElection" / "RavenDbTests.LeaderElection" / "RavenDbTests.LeaderElection.csproj";
 
+            // GH-6952. The actor specifications put their slots on RabbitMQ
+            LaunchDockerServices("rabbitmq");
             BuildTestProjectsWithFramework("net10.0", ravenDbTests, leaderElectionTests);
+            AwaitDockerServices("rabbitmq");
 
             RunTestProjects([ravenDbTests, leaderElectionTests], frameworkOverride: "net10.0");
         });

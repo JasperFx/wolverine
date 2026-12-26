@@ -31,6 +31,7 @@ public class PostgresqlMessageStore_with_IdAndDestination_Identity : MessageStor
         var host = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
+                opts.EnableActorStoreForCompliance();
                 opts.Services.AddMarten(x =>
                 {
                     x.Connection(Servers.PostgresConnectionString);

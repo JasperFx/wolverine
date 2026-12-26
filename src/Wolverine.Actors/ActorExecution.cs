@@ -338,9 +338,10 @@ public static class ActorExecution
 
         if (context.Envelope?.ActorReminderTick is { } delivered && delivered.ActorUri == identity)
         {
-            var next = delivered.NextAfter(now);
-            changes[delivered.Name] = next.HasValue
-                ? ActorReminderChange.Replace(delivered with { NextDue = next.Value })
+            // GH-6948. Counted, and deleted once it reaches its Times or would next come due after its Until
+            var next = delivered.AfterFiring(now);
+            changes[delivered.Name] = next != null
+                ? ActorReminderChange.Replace(next)
                 : ActorReminderChange.Delete(identity, delivered.Name);
         }
 

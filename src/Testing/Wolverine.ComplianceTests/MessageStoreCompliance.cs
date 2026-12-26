@@ -18,7 +18,7 @@ using Xunit;
 
 namespace Wolverine.ComplianceTests;
 
-public abstract class MessageStoreCompliance : IAsyncLifetime
+public abstract partial class MessageStoreCompliance : IAsyncLifetime
 {
     public IHost theHost { get; private set; } = null!;
     protected IMessageStore thePersistence = null!;

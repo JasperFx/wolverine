@@ -118,6 +118,12 @@ internal class QueueInboxMarkFrame : SyncFrame
 /// </summary>
 internal class SagaSaveChangesFrame : AsyncFrame
 {
+    /// <summary>
+    ///     GH-6952. The actor this commit saves, when the saga is an actor: its change vector is kept with the copy its
+    ///     slot holds in memory
+    /// </summary>
+    public Variable? Actor { get; init; }
+
     private Variable? _cancellation;
     private Variable? _context;
     private Variable? _session;
@@ -132,6 +138,8 @@ internal class SagaSaveChangesFrame : AsyncFrame
 
         _context = chain.TryFindVariable(typeof(MessageContext), VariableSource.NotServices);
         if (_context != null) yield return _context;
+
+        if (Actor != null) yield return Actor;
     }
 
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
@@ -144,7 +152,17 @@ internal class SagaSaveChangesFrame : AsyncFrame
         }
 
         writer.WriteComment("Commit all pending changes");
-        SaveChangesFrame.WriteSave(writer, _session!, _context, _cancellation!);
+        if (Actor != null)
+        {
+            // GH-6952. The actor's next message may run against this copy, saved by a session that never loaded it
+            writer.WriteComment("Commit, and keep the actor's change vector with the copy its slot holds in memory");
+            writer.Write(
+                $"await {typeof(RavenDbActorMemory).FullNameInCode()}.{nameof(RavenDbActorMemory.SaveChangesAsync)}({_session!.Usage}, {(_context == null ? "null" : _context.Usage)}, {Actor.Usage}, {_cancellation!.Usage}).ConfigureAwait(false);");
+        }
+        else
+        {
+            SaveChangesFrame.WriteSave(writer, _session!, _context, _cancellation!);
+        }
 
         Next?.GenerateCode(method, writer);
     }
@@ -159,7 +177,15 @@ internal class SagaSaveChangesFrame : AsyncFrame
         }
 
         writer.WriteComment("Commit all pending changes");
-        SaveChangesFrame.WriteFSharpSave(method, writer, _session!, _context, _cancellation!);
+        if (Actor != null)
+        {
+            writer.Write(
+                $"do! {typeof(RavenDbActorMemory).FSharpName()}.{nameof(RavenDbActorMemory.SaveChangesAsync)}({_session!.FSharpUsage}, {(_context == null ? "null" : _context.FSharpUsage)}, {Actor.FSharpUsage}, {_cancellation!.FSharpUsage})");
+        }
+        else
+        {
+            SaveChangesFrame.WriteFSharpSave(method, writer, _session!, _context, _cancellation!);
+        }
 
         Next?.GenerateFSharpCode(method, writer);
     }

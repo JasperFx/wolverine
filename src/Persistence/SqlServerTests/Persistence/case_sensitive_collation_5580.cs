@@ -34,6 +34,7 @@ public class case_sensitive_collation_5580 : MessageStoreCompliance
         var host = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
+                opts.EnableActorStoreForCompliance();
                 opts.PersistMessagesWithSqlServer(ConnectionString, "cs5580");
                 opts.Durability.EnableDynamicListeners = true;
             })

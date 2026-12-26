@@ -593,6 +593,46 @@ opts.UseActors(actors =>
 - **Then** the device `#theDevice` is marked offline
 - **And** the `Device` `#theDevice` has no `went-quiet` reminder
 
+**Rule: The registry in a MySQL message store does everything the registry does elsewhere**
+
+*registering an actor again updates its row*
+
+- **Given** `RegisterTruck(Plate: "TX-100")` has already been received
+- **When** `RetireTruck(Plate: "TX-100")` is received
+- **Then** the truck `TX-100` is registered as `Completed`
+- **And** the registry has one row for the truck `TX-100`
+
+**Rule: A starting slot loads only its own actors from the registry**
+
+*a slot reads only its own actors*
+
+- **Given** `RegisterTruck(Plate: "TX-100")` has already been received
+- **And** `RegisterTruck(Plate: "TX-200")` has already been received
+- **And** `RegisterTruck(Plate: "TX-300")` has already been received
+- **And** `RegisterTruck(Plate: "TX-400")` has already been received
+- **When** each of the two slots loads its trucks from the registry, as a node taking the slot over does
+- **Then** each of the trucks `"TX-100", "TX-200", "TX-300", "TX-400"` is loaded by one slot only: the one its placement names
+
+**Rule: Reminders in a MySQL message store are durable and fire on the node that owns the actor**
+
+*a reminder is loaded by the node that takes its slot over*
+
+- **Given** the truck `TX-100` has a `inspection` reminder due at `09:15`
+- **When** each of the two slots loads its reminders from the message store, as a node taking the slot over does
+- **Then** the slot that owns the truck `TX-100` holds its `inspection` reminder, due at `09:15`, and the other slot does not
+
+**Rule: On MySQL a reminder change commits in the same transaction as the actor's state**
+
+*a reminder change rolls back with its message*
+
+- **When** the truck `TX-100`'s `inspection` reminder, due at `09:15`, is written in a message's transaction, and the transaction rolls back
+- **Then** the truck `TX-100` has no reminders
+
+*a reminder change commits with its message*
+
+- **When** the truck `TX-100`'s `inspection` reminder, due at `09:15`, is written in a message's transaction, and the transaction commits
+- **Then** the truck `TX-100` has a `inspection` reminder due at `09:15`
+
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_in_a_mysql_message_store.cs' title='Specification source'>actors_in_a_mysql_message_store.cs</a></sup>
 <!-- endSpec -->
 

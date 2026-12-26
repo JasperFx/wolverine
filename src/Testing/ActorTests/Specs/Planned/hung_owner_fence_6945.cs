@@ -8,14 +8,13 @@ namespace ActorTests.Specs.Planned;
 // actor documentation does not mention it. This work is the default, the specifications and the edges: a lost lock,
 // a frozen process, and broker slots.
 //
-// Open question (Jeremy's): for actor slots on database queues, is the fence on by default (proposed), opt-in with a
-// warning at startup when the nodes share the slots, or a matter of documentation only?
-// Open question (Jeremy's): RabbitMQ slot queues do not declare a single active consumer today. Is that a bug to fix
-// now, for every global partitioned topology on RabbitMQ, or part of this plan?
-// Open question (Jeremy's): is a lease with an expiry worth having for a frozen process, or is "safe but stalled,
-// and visible" enough? Proposed: do not build the lease.
-// Not settled in the issue: how a RabbitMQ slot queue that already exists would gain a single active consumer
-// (a migration or an opt-in), since a queue cannot be declared again with a new argument.
+// Decided (8.1): the fence stays opt-in, with a startup warning for an unfenced Balanced topology on database queues:
+// built, "An unfenced actor cluster is warned about". Revisit the default for 8.0.
+// Decided (8.2): RabbitMQ slot queues get SingleActiveConsumer() as an opt-in, for new queues: built, "A RabbitMQ
+// slot with a single active consumer". An existing queue is deleted and declared again while the cluster is stopped.
+// Decided (8.3): no lease with an expiry for a frozen owner: "safe but stalled", documented.
+// Decided (8.4): the per-transport fencing table is in the docs, with a two-reader specification for Kafka, "A Kafka
+// slot read by two nodes".
 //
 // Made real, in the folder above:
 //   - A slot whose lock is lost: "The hung-owner fence of a database queue slot". CHANGED: the slot does not forget
@@ -105,63 +104,5 @@ public class hung_owner_fence_6945
 
         // Then its slots hold no lock on the database
         // And the application starts without a warning about the fence
-    }
-
-    [BobcatSpec(Pending = true, Rule = "IF DECIDED: the fence is on by default for actor slots on database queues")]
-    public void actor_slots_on_database_queues_are_fenced_without_being_asked()
-    {
-        // Given actors with slots on database queues, and nothing said about the fence
-
-        // When the application starts and a node takes a slot
-
-        // Then that slot's listener holds the database's lock for the slot, on a connection of its own
-        // And listeners that are not actor slots are fenced only if the application asked for it
-    }
-
-    [BobcatSpec(Pending = true, Rule = "IF DECIDED: the fence is on by default for actor slots on database queues")]
-    public void an_application_can_turn_the_default_fence_off()
-    {
-        // Given actors with slots on database queues
-        // And the application says its actor slots are not to be fenced
-
-        // When the application starts and a node takes a slot
-
-        // Then that slot's listener holds no lock, and opens no extra connection
-    }
-
-    [BobcatSpec(Pending = true, Rule = "IF DECIDED: the fence stays opt-in, and an unfenced actor topology is warned about at startup")]
-    public void an_unfenced_actor_topology_in_a_cluster_logs_a_warning()
-    {
-        // Given actors with slots on database queues, and the fence off
-        // And the application's nodes share the slots between them
-
-        // When the application starts
-
-        // Then a warning says the actor slots are not fenced, and what a hung owner can then do
-        // And the application starts
-    }
-
-    [BobcatSpec(Pending = true, Rule = "IF DECIDED: RabbitMQ slot queues are declared so that the broker lets only one node read a slot")]
-    public void only_one_node_reads_a_rabbitmq_slot()
-    {
-        // Given two nodes, with slots on RabbitMQ queues
-        // And both nodes are listening to the same slot's queue
-
-        // When 100 numbered readings are sent to devices in that slot
-
-        // Then all 100 readings are received by one node, and none by the other
-        // And when that node goes away, the other starts receiving the slot's messages
-    }
-
-    [BobcatSpec(Pending = true, Rule = "IF DECIDED: a lease with an expiry is built for a frozen owner")]
-    public void a_frozen_owners_hold_on_its_slot_expires()
-    {
-        // Given two nodes, with slots on database queues and the fence on
-        // And the first node is frozen while holding a slot, and its hold expires after 30 seconds
-        // And the second node is waiting for that slot
-
-        // When 30 seconds pass
-
-        // Then the second node starts reading the slot, though the first node's process is still frozen
     }
 }

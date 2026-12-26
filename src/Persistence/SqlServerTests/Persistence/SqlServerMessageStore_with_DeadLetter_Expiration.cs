@@ -29,6 +29,7 @@ public class SqlServerMessageStore_with_DeadLetter_Expiration : MessageStoreComp
         var host = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
+                opts.EnableActorStoreForCompliance();
                 opts.PersistMessagesWithSqlServer(Servers.SqlServerConnectionString, "receiver_dlq_expiration");
 
                 // This setting changes the internal message storage identity

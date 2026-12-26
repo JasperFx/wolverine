@@ -18,25 +18,40 @@ internal sealed class ActorReminderRequests
 {
     private List<ActorReminderRequest>? _requests;
 
-    public void Schedule(string name, object message, DateTimeOffset dueAt)
+    public void Schedule(string name, object message, DateTimeOffset dueAt, ActorReminderPolicy? policy = null)
     {
         add(new ActorReminderRequest(name, message ?? throw new ArgumentNullException(nameof(message)), dueAt, null,
-            null));
+            null) { Policy = validate(policy) });
     }
 
-    public void Schedule(string name, object message, TimeSpan interval, DateTimeOffset? firstDue)
+    public void Schedule(string name, object message, TimeSpan interval, DateTimeOffset? firstDue,
+        ActorReminderPolicy? policy = null)
     {
         if (interval <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(interval), "Must be positive");
         add(new ActorReminderRequest(name, message ?? throw new ArgumentNullException(nameof(message)), firstDue,
-            interval, null));
+            interval, null) { Policy = validate(policy) });
     }
 
-    public void Schedule(string name, object message, string cronExpression)
+    public void Schedule(string name, object message, string cronExpression, ActorReminderPolicy? policy = null)
     {
         // Parsed now so a bad expression fails the handler, not the slot's reminder loop
         CronSchedule.Parse(cronExpression);
         add(new ActorReminderRequest(name, message ?? throw new ArgumentNullException(nameof(message)), null, null,
-            cronExpression));
+            cronExpression) { Policy = validate(policy) });
+    }
+
+    // GH-6948. Checked in the handler, so a bad policy fails the message that asked for it
+    internal static ActorReminderPolicy? validate(ActorReminderPolicy? policy)
+    {
+        if (policy == null || policy.IsDefault) return null;
+
+        if (policy.Times is <= 0) throw new ArgumentOutOfRangeException(nameof(policy), "A reminder's Times must be positive");
+        if (policy.Jitter is { } jitter && jitter < TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(policy), "A reminder's Jitter cannot be negative");
+        if (policy.DeliverWithin is { } window && window < TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(policy), "A reminder's DeliverWithin cannot be negative");
+
+        return policy;
     }
 
     public void Cancel(string name)
@@ -52,6 +67,9 @@ internal sealed class ActorReminderRequests
         _requests.RemoveAll(x => x.Name == request.Name);
         _requests.Add(request);
     }
+
+    /// <summary>GH-6949. What is asked for so far, without taking it</summary>
+    public IReadOnlyList<ActorReminderRequest> Peek() => _requests?.ToArray() ?? [];
 
     public List<ActorReminderRequest>? Take()
     {
@@ -83,6 +101,31 @@ public sealed class ActorReminderAttribute : Attribute
 
     /// <summary>Or repeat on this cron schedule</summary>
     public string? Cron { get; set; }
+
+    /// <summary>GH-6948. Fire nothing for missed occurrences, and carry on from the first occurrence after now</summary>
+    public bool SkipMissed { get; set; }
+
+    /// <summary>GH-6948. Delete the reminder after it fired this many times. 0, the default, for no limit</summary>
+    public int Times { get; set; }
+
+    /// <summary>GH-6948. Move each occurrence later by a random amount up to this many seconds. 0 for none</summary>
+    public int JitterSeconds { get; set; }
+
+    /// <summary>GH-6948. Skip an occurrence found more than this many seconds late. 0 for no limit</summary>
+    public int DeliverWithinSeconds { get; set; }
+
+    internal ActorReminderPolicy? Policy()
+    {
+        var policy = new ActorReminderPolicy
+        {
+            Missed = SkipMissed ? MissedReminders.Skip : MissedReminders.FireOnce,
+            Times = Times > 0 ? Times : null,
+            Jitter = JitterSeconds > 0 ? TimeSpan.FromSeconds(JitterSeconds) : null,
+            DeliverWithin = DeliverWithinSeconds > 0 ? TimeSpan.FromSeconds(DeliverWithinSeconds) : null
+        };
+
+        return policy.IsDefault ? null : policy;
+    }
 }
 
 /// <summary>
@@ -92,6 +135,9 @@ internal sealed record ActorReminderRequest(string Name, object? Message, DateTi
     string? Cron)
 {
     public bool IsCancel => Message == null;
+
+    // GH-6948
+    public ActorReminderPolicy? Policy { get; init; }
 
     [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Reminder messages are application message types, rooted by handler discovery")]
     [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Reminder messages are application message types, rooted by handler discovery")]
@@ -113,7 +159,8 @@ internal sealed record ActorReminderRequest(string Name, object? Message, DateTi
             Body = JsonSerializer.Serialize(Message, Message.GetType()),
             NextDue = due,
             Interval = Interval,
-            Cron = Cron
+            Cron = Cron,
+            Policy = Policy
         };
     }
 }

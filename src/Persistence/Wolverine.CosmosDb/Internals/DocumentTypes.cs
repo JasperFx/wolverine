@@ -15,6 +15,13 @@ public static class DocumentTypes
     // GH-6826: an Eager idempotency check's claim on a message while its handler runs
     public const string IdempotencyClaim = "idempotency-claim";
 
+    // GH-6951: the actor registry and actor reminders, behind opts.UseActors()
+    public const string Actor = "actor";
+    public const string ActorReminder = "actor-reminder";
+
+    // GH-6946: the recorded layout of each actor topology
+    public const string ActorLayout = "actor-layout";
+
     public const string ContainerName = "wolverine";
     public const string PartitionKeyPath = "/partitionKey";
     public const string PartitionKeyProperty = "partitionKey";

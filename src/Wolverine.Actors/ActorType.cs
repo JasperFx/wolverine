@@ -63,6 +63,58 @@ public sealed partial class ActorType
     public bool TenantPlacement { get; }
 
     /// <summary>
+    ///     GH-6946. How actors of this type are placed, for the topology's layout: <c>identity</c>, <c>tenant</c>,
+    ///     <c>key:{name}</c> or <c>with:{alias}</c> (GH-6947)
+    /// </summary>
+    public string PlacementDescription => _placedWith != null
+        ? $"with:{_placedWith.Alias}"
+        : _placementRule?.Description ?? (TenantPlacement ? "tenant" : "identity");
+
+    private ActorPlacementRule? _placementRule;
+    private ActorType? _placedWith;
+
+    /// <summary>GH-6947. Whether this type is placed by a key or with another type, not by its identity or tenant</summary>
+    public bool HasCustomPlacement => _placementRule != null;
+
+    /// <summary>
+    ///     GH-6947. Place this type by the rule configured with <c>PlaceBy()</c> or <c>PlaceWith&lt;T&gt;()</c>, once every
+    ///     actor type is known
+    /// </summary>
+    internal void UsePlacement(ActorPlacementRule rule, IReadOnlyDictionary<Type, ActorType> types)
+    {
+        if (TenantPlacement)
+        {
+            throw new InvalidActorException(
+                $"Actor type {Type.FullNameInCode()} is placed by its tenant with [Actor(TenantPlacement = true)], and also by PlaceBy() or PlaceWith(). Choose one");
+        }
+
+        if (rule.WithType != null)
+        {
+            if (!types.TryGetValue(rule.WithType, out var other))
+            {
+                throw new InvalidActorException(
+                    $"Actor type {Type.FullNameInCode()} is placed with {rule.WithType.FullNameInCode()}, which is not an actor type of this application");
+            }
+
+            if (!ReferenceEquals(other.Topology, Topology))
+            {
+                throw new InvalidActorException(
+                    $"Actor type {Type.FullNameInCode()} is placed with {rule.WithType.FullNameInCode()}, which is on another topology ({other.Topology.Name}). Actors share a slot only on the same topology");
+            }
+
+            if (other._placementRule?.WithType != null || ReferenceEquals(other, this))
+            {
+                throw new InvalidActorException(
+                    $"Actor type {Type.FullNameInCode()} is placed with {rule.WithType.FullNameInCode()}, which is itself placed with another actor type. Place it with the type at the end of that chain");
+            }
+
+            _placedWith = other;
+        }
+
+        _placementRule = rule;
+    }
+
+    /// <summary>
     ///     GH-6339. Whether actors of this type may be paused with <c>IActorRegistry.PauseAsync()</c>
     /// </summary>
     public bool Pausable { get; }
@@ -173,7 +225,7 @@ public sealed partial class ActorType
 
             var request = new ActorReminderRequest(attribute.Name, message, null,
                 attribute.IntervalSeconds > 0 ? TimeSpan.FromSeconds(attribute.IntervalSeconds) : null,
-                attribute.IntervalSeconds > 0 ? null : attribute.Cron);
+                attribute.IntervalSeconds > 0 ? null : attribute.Cron) { Policy = attribute.Policy() };
 
             list.Add(request.ToReminder(this, identity, tenantId, now));
         }
@@ -298,6 +350,39 @@ public sealed partial class ActorType
     public string PlacementKeyFor(string identity, string? tenantId)
     {
         var tenant = ActorIdentity.NormalizeTenant(tenantId);
+        if (_placementRule != null) return customPlacementKeyFor(identity, tenant);
+
         return TenantPlacement && tenant != null ? tenant : identity;
+    }
+
+    // GH-6947. Worked out from the id in the identity, the same way on every node
+    private string customPlacementKeyFor(string identity, string? tenant)
+    {
+        if (!ActorIdentity.TryParse(new Uri(identity), out _, out _, out var id))
+        {
+            throw new InvalidActorException($"'{identity}' is not an actor identity");
+        }
+
+        string key;
+        try
+        {
+            key = _placementRule!.FromId(id);
+        }
+        catch (Exception e)
+        {
+            throw new InvalidActorException(
+                $"The placement of actor type {Type.FullNameInCode()} could not work out a key from the id '{id}': {e.Message}");
+        }
+
+        if (key.IsEmpty())
+        {
+            throw new InvalidActorException(
+                $"The placement of actor type {Type.FullNameInCode()} worked out an empty key from the id '{id}'");
+        }
+
+        // Placed with another type: wherever that type places the actor with this id
+        return _placedWith != null
+            ? _placedWith.PlacementKeyFor(_placedWith.IdentityFor(key, tenant), tenant)
+            : $"{_placementRule.Name}:{key}";
     }
 }

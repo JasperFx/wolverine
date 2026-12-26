@@ -22,6 +22,14 @@ internal class LoadDocumentFrame : AsyncFrame
 
     public Variable Saga { get; }
 
+    /// <summary>
+    ///     GH-6951. Resolve an actor: the copy its slot keeps in memory, with the ETag it was last saved at, or else the
+    ///     stored document
+    /// </summary>
+    public bool InMemoryActor { get; init; }
+
+    private Variable? _context;
+
     // GH-6572. An [Entity] document is loaded by this frame as well as a saga, so the comment says which
     private string loadComment => Saga.VariableType.CanBeCastTo<Saga>()
         ? "Try to load the existing saga document from CosmosDB"
@@ -77,6 +85,12 @@ internal class LoadDocumentFrame : AsyncFrame
 
         _cancellation = chain.FindVariable(typeof(CancellationToken));
         yield return _cancellation;
+
+        if (InMemoryActor)
+        {
+            _context = chain.FindVariable(typeof(Wolverine.Runtime.MessageContext));
+            yield return _context;
+        }
     }
 
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
@@ -85,6 +99,19 @@ internal class LoadDocumentFrame : AsyncFrame
         var etag = EtagVariableName(Saga);
 
         writer.WriteLine("");
+        if (InMemoryActor)
+        {
+            writer.WriteComment("The actor's copy kept in memory by its slot, with the ETag it was last saved at, or else the stored document");
+            writer.Write(
+                $"var {Saga.Usage} = {typeof(CosmosDbActorMemory).FullNameInCode()}.{nameof(CosmosDbActorMemory.TakeInMemory)}<{Saga.VariableType.FullNameInCode()}>({_context!.Usage}, out var {etag});");
+            writer.Write($"BLOCK:if ({Saga.Usage} == null)");
+            writeRead(writer, true, etag);
+            writer.FinishBlock();
+
+            Next?.GenerateCode(method, writer);
+            return;
+        }
+
         writer.WriteComment(loadComment);
         writer.Write(
             $"{Saga.VariableType.FullNameInCode()} {Saga.Usage} = default;");
@@ -96,6 +123,13 @@ internal class LoadDocumentFrame : AsyncFrame
             writer.Write($"string {etag} = null;");
         }
 
+        writeRead(writer, capturesEtag, etag);
+
+        Next?.GenerateCode(method, writer);
+    }
+
+    private void writeRead(ISourceWriter writer, bool capturesEtag, string etag)
+    {
         writer.Write($"try");
         writer.Write($"{{");
         writer.Write(
@@ -113,8 +147,6 @@ internal class LoadDocumentFrame : AsyncFrame
         writer.Write($"{{");
         writer.Write($"    {Saga.Usage} = default;");
         writer.Write($"}}");
-
-        Next?.GenerateCode(method, writer);
     }
 
     public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
@@ -127,11 +159,20 @@ internal class LoadDocumentFrame : AsyncFrame
         // Declare as mutable so it can be assigned in either the try or the with branch.
         writer.Write($"let mutable {Saga.FSharpUsage} = Unchecked.defaultof<{Saga.VariableType.FSharpName()}>");
 
-        if (capturesEtag)
+        if (capturesEtag || InMemoryActor)
         {
             writer.WriteComment(
                 "Capture the ETag so the eventual write can be a compare-and-swap against this exact revision");
             writer.Write($"let mutable {etag} : string = null");
+        }
+
+        if (InMemoryActor)
+        {
+            // GH-6951. The actor's copy kept in memory by its slot, with the ETag it was last saved at
+            writer.Write(
+                $"{Saga.FSharpUsage} <- {typeof(CosmosDbActorMemory).FSharpName()}.{nameof(CosmosDbActorMemory.TakeInMemory)}<{Saga.VariableType.FSharpName()}>({_context!.FSharpUsage}, &{etag})");
+            writer.Write($"BLOCK:if isNull (box {Saga.FSharpUsage}) then");
+            capturesEtag = true;
         }
 
         writer.Write("BLOCK:try");
@@ -150,6 +191,8 @@ internal class LoadDocumentFrame : AsyncFrame
             $"BLOCK:with :? {typeof(CosmosException).FSharpName()} as e when e.StatusCode = System.Net.HttpStatusCode.NotFound ->");
         writer.Write("()");
         writer.FinishBlock();
+
+        if (InMemoryActor) writer.FinishBlock();
 
         Next?.GenerateFSharpCode(method, writer);
     }

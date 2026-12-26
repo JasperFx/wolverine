@@ -227,7 +227,7 @@ public abstract partial class MessageDatabase<T> : DatabaseBase<T>,
         {
             Actors = new Actors.RdbmsActorStore(_dataSource, QuotedTableNameFor(DatabaseConstants.ActorsTableName),
                 QuotedTableNameFor(DatabaseConstants.ActorRemindersTableName), IsUniqueConstraintViolation,
-                ActorQueriesPageWithLimit);
+                ActorQueriesPageWithLimit, QuotedTableNameFor(DatabaseConstants.ActorLayoutsTableName));
         }
 
         // GH-3475. The broker's handles on natively scheduled messages: Main store only, behind its opt-in, and only

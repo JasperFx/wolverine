@@ -353,9 +353,11 @@ public static class SagaFlowDiagram
     // GH-6408: "reminder health-check, every minute" or "reminder nightly, cron 0 2 * * *"
     private static string describeReminder(ActorReminderDescriptor reminder)
     {
-        if (reminder.Interval is { } interval) return $"reminder {reminder.Name}, every {describeInterval(interval)}";
-        if (reminder.Cron is { Length: > 0 } cron) return $"reminder {reminder.Name}, cron {cron}";
-        return $"reminder {reminder.Name}";
+        // GH-6948: "reminder poll, every 5 minutes, skips missed occurrences"
+        var policy = reminder.Policy is { Length: > 0 } p ? $", {p}" : "";
+        if (reminder.Interval is { } interval) return $"reminder {reminder.Name}, every {describeInterval(interval)}{policy}";
+        if (reminder.Cron is { Length: > 0 } cron) return $"reminder {reminder.Name}, cron {cron}{policy}";
+        return $"reminder {reminder.Name}{policy}";
     }
 
     // 60 seconds reads as "minute", 90 seconds as "1 minute 30 seconds", 2 hours as "2 hours"

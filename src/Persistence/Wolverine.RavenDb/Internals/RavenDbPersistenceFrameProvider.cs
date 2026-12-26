@@ -16,7 +16,7 @@ using MethodCall = JasperFx.CodeGeneration.Frames.MethodCall;
 
 namespace Wolverine.RavenDb.Internals;
 
-public class RavenDbPersistenceFrameProvider : IPersistenceFrameProvider
+public class RavenDbPersistenceFrameProvider : IPersistenceFrameProvider, IActorPersistenceSupport
 {
     public Frame[] DetermineFrameToNullOutMaybeSoftDeleted(Variable entity) => [];
     
@@ -136,8 +136,47 @@ public class RavenDbPersistenceFrameProvider : IPersistenceFrameProvider
 
     public Frame CommitUnitOfWorkFrame(Variable saga, IServiceContainer container)
     {
-        // GH-6824: the incoming envelope is marked Handled in the same save as the saga
-        return new SagaSaveChangesFrame();
+        // GH-6824: the incoming envelope is marked Handled in the same save as the saga. GH-6952: an actor's change
+        // vector is kept with the copy its slot holds in memory
+        return new SagaSaveChangesFrame
+        {
+            Actor = saga.VariableType.CanBeCastTo<Wolverine.Actors.IActorSaga>() ? saga : null
+        };
+    }
+
+    // GH-6952. Every save of a saga runs under the session's optimistic concurrency, and an actor's copy in memory is
+    // entered into the next session at the change vector it was saved at, so a stale copy is always refused
+    public string? WhyActorIsNotSupported(Type actorType, IServiceContainer container) => null;
+
+    public Frame DetermineActorLoadFrame(IServiceContainer container, Type actorType, Variable actorId)
+    {
+        return new LoadDocumentFrame(actorType, actorId) { InMemoryActor = true };
+    }
+
+    // GH-6952. Load an actor document, with its change vector, for a slot loading its actors at start
+    [UnconditionalSuppressMessage("AOT", "IL3050",
+        Justification = "Actor types are classes rooted by handler discovery, and a generic method closed over a reference type shares canonical code.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2060",
+        Justification = "Actor types are rooted by handler discovery.")]
+    public async Task<Saga?> LoadActorAsync(IWolverineRuntime runtime, Type actorType, object id, string? tenantId,
+        CancellationToken token)
+    {
+        if (runtime.Services.GetService(typeof(IDocumentStore)) is not IDocumentStore store) return null;
+
+        using var session = store.OpenAsyncSession();
+        var method = typeof(RavenDbPersistenceFrameProvider)
+            .GetMethod(nameof(loadActorAsync), BindingFlags.Static | BindingFlags.NonPublic)!
+            .MakeGenericMethod(actorType);
+
+        return await ((Task<Saga?>)method.Invoke(null, [session, id.ToString()!, token])!).ConfigureAwait(false);
+    }
+
+    private static async Task<Saga?> loadActorAsync<TActor>(IAsyncDocumentSession session, string id,
+        CancellationToken token) where TActor : Saga
+    {
+        var actor = await session.LoadAsync<TActor>(id, token).ConfigureAwait(false);
+        if (actor != null) RavenDbActorMemory.Remember(session, actor);
+        return actor;
     }
 
     public Frame DetermineUpdateFrame(Variable saga, IServiceContainer container)

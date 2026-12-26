@@ -44,6 +44,7 @@ public class MySqlMessageStore_with_IdAndDestination_Identity : MessageStoreComp
         var host = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
+                opts.EnableActorStoreForCompliance();
                 opts.PersistMessagesWithMySql(Servers.MySqlConnectionString, SchemaName);
                 opts.ListenAtPort(2346).UseDurableInbox();
                 opts.Durability.Mode = DurabilityMode.Solo;

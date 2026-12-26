@@ -27,7 +27,8 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // The spec projects whose specifications the documentation may include, relative to the repository root
-const projects = ['src/Testing/ActorTests'];
+// GH-6951 / GH-6952: the actor specifications of the document stores live beside those stores' own test servers
+const projects = ['src/Testing/ActorTests', 'src/Persistence/RavenDbTests', 'src/Persistence/CosmosDbTests'];
 
 const framework = 'net10.0';
 const sourceUrl = 'https://github.com/JasperFx/wolverine/blob/main';

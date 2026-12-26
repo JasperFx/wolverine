@@ -35,12 +35,15 @@ namespace ActorTests.Specs.Planned;
 //     reached, because the message store's lightweight saga tables take the actor first. The application started, and
 //     every message of the actor failed; it is now refused at startup for having no event store.
 //
-// Still Pending below, and why:
-//   - How long a killed or a stopped node's slots have no owner with the default settings: the times are a minute
-//     and more of real time, and a node cannot be killed from inside its own process.
-//   - The storage refusals of RavenDB and CosmosDB: ActorTests references neither store.
-//   - The last spec (a message store with no actor tables) is from a comment on GH-6953 that says it was read from
-//     the code and not verified by running it. Confirm it before making it real.
+// Still Pending below, and why (13.4): how long a killed or a stopped node's slots have no owner with the default
+// settings takes a minute and more of real time, and a node cannot be killed from inside its own process. They belong
+// to the durability chaos rig (GH-6937), which kills real processes; they stay here as the record until it has them.
+//
+// Settled since, and dropped from here: the storage refusals of RavenDB and CosmosDB, and a MySQL or Oracle message
+// store with no actor tables. Every message store now holds actors ("Actors in a RavenDB message store", "Actors in a
+// CosmosDB message store", "Actors in an Oracle message store", and the actor store compliance facts).
+// 13.1 and 13.2 are in the docs with their specifications ("Actor types refused at startup", "An invoked message for
+// an actor, and timeouts"), and 13.3 links the planned issues from "What's Not Here" in from-orleans-and-akka.md.
 //
 // "Invoked" below means a message for an actor that the caller runs and waits on (InvokeAsync), as opposed to one
 // that is sent to the actor.
@@ -52,7 +55,7 @@ namespace ActorTests.Specs.Planned;
 //     changed node by node: the issue asks for it to be written down without saying what it is (GH-6946 adds the guard).
 //   - "A handler in a mailbox is not cancelled when its slot is released": the issue says this is from reading the
 //     code and must be confirmed first.
-[BobcatFeature("Planned: the actor documentation matches what actors already do (GH-6950)")]
+[BobcatFeature("Planned for the chaos rig: how long a lost node's slots wait (GH-6950, GH-6937)")]
 public class actor_docs_corrections_6950
 {
     [BobcatSpec(Pending = true, Rule = "A killed node's slots start elsewhere once the node is noticed missing, about a minute later with the default settings")]
@@ -78,31 +81,5 @@ public class actor_docs_corrections_6950
 
         // Then it stops all of its slots before it is gone
         // And the leader starts device A's slot at its next health check, within about 10 seconds
-    }
-
-    [BobcatSpec(Pending = true, Rule = "An actor type kept in storage that cannot hold actors is refused when the application starts")]
-    public void an_actor_type_stored_in_ravendb_or_cosmosdb_is_refused_at_startup()
-    {
-        // Given an application that turns actors on
-        // And its device actor type is stored in RavenDB, or in CosmosDB
-
-        // When the application starts
-
-        // Then it fails to start, with an error that names the device actor type and says its storage cannot hold an actor
-    }
-
-    // Unverified: read from the code in a comment on GH-6953, not run. Confirm before making this real
-    [BobcatSpec(Pending = true, Rule = "On a message store with no actor tables, actors run today with no registry and no durable reminders, and nothing says so")]
-    public void actors_on_a_mysql_or_oracle_message_store_run_without_a_registry()
-    {
-        // Given an application whose message store is MySQL, or Oracle, and whose device actors are kept in lightweight saga tables
-        // And the application turns actors on
-
-        // When the application starts, and device A handles a reading of 20.5
-
-        // Then the application starts without an error
-        // And device A's reading is saved
-        // And device A is not in the registry
-        // And a reminder device A scheduled is not stored, and is gone when its slot next starts
     }
 }

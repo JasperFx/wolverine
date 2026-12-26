@@ -29,6 +29,7 @@ public class message_store_compliance : MessageStoreCompliance
         var host = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
+                opts.EnableActorStoreForCompliance();
                 opts.Durability.Mode = DurabilityMode.Solo;
 
                 opts.UseCosmosDbPersistence(AppFixture.DatabaseName);
