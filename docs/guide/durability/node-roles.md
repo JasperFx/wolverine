@@ -207,7 +207,10 @@ handlers it has. During a blue/green rollout that means the same build per color
   Expect that churn for the length of the upgrade
 * `opts.Durability.DurabilityAgentEnabled = false` is **not** a way to make a messaging node. It also turns off
   storage migration, the outbox batcher and inbox recovery loops on that node, and its node records are not persisted.
-  The first dropped node record logs one line at `Information` naming the setting (7.4.2). Use `Workloads` instead
+  The first dropped node record logs one line at `Information` naming the setting (7.4.2). In Solo mode, a node with it
+  off that finds no message storage skips its startup cleanup of node records and message ownership instead of failing
+  to start (7.5, see [Solo mode without the durability agent](/guide/durability/leadership-and-troubleshooting#solo-mode-without-the-durability-agent)).
+  Use `Workloads` instead
 * `opts.DisableAllExternalListeners = true` isn't one either. A node with it set doesn't listen on its control
   endpoint, so it never hears the leader's agent commands, yet on its own it can still be assigned agents and become
   the leader. A Balanced node that sets it without `RunAsHttpOnlyNode()` logs a warning at startup. Pair the two, as

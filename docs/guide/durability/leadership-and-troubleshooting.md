@@ -228,6 +228,21 @@ Running your Wolverine application like this means that Wolverine is able to mor
 and outbox at start up time, and also to immediately recover any persisted incoming or outgoing messages from the previous
 execution of the service on your local development box.
 
+### Solo Mode Without the Durability Agent <Badge type="tip" text="7.5" /> {#solo-mode-without-the-durability-agent}
+
+<!-- Jeremy to review -->
+At startup, a Solo node clears out the node records left by earlier runs and releases the ownership of every persisted
+incoming and outgoing message, since it's the only node there is. All of that lives in Wolverine's message storage.
+
+With `opts.Durability.DurabilityAgentEnabled = false`, Wolverine doesn't apply the message storage schema on startup.
+Before 7.5, a Solo node with the agent off failed to start against a database where nothing else had applied the
+schema yet, because it tried to clear a node table that wasn't there (`42P01` on PostgreSQL). Now that node checks
+for the message storage first. If it isn't there, the node skips that startup work, starts anyway, and logs one line
+at `Information` saying why. With the storage in place, Solo startup does exactly what it always did.
+
+The node still can't persist messages without the storage, so apply it with `resources setup` or
+`IHost.SetupResources()` before you use the durable inbox or outbox on that node.
+
 ## Capacity-Aware Agent Assignment <Badge type="tip" text="6.40" />
 
 Let's say you're running a multi-tenanted system with a database per tenant, and Wolverine is spreading a few thousand
