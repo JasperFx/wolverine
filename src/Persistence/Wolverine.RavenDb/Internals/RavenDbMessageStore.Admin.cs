@@ -135,7 +135,8 @@ public partial class RavenDbMessageStore : IMessageStoreAdmin, IReleaseOutgoingO
 from IncomingMessages as m
 update
 {{
-    m.OwnerId = 0
+    m.OwnerId = 0;
+    m.LastOwnershipAt = null;
 }}",
             WaitForNonStaleResults = true,
             WaitForNonStaleResultsTimeout = 10.Seconds()
@@ -166,7 +167,8 @@ from IncomingMessages as m
 where m.OwnerId = {ownerId}
 update
 {{
-    m.OwnerId = 0
+    m.OwnerId = 0;
+    m.LastOwnershipAt = null;
 }}";
 
         var op1 = await _store.Operations.SendAsync(new PatchByQueryOperation(new IndexQuery

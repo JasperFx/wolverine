@@ -6,6 +6,8 @@ hand a message back to the broker, so "Requeue" in this case becomes effectively
 message to its handlers again in memory after a one second pause, without committing its offset
 :::
 
+[Kafka on Dekaf in Wolverine 7](https://jasperfx.net/news/kafka-on-dekaf-in-wolverine-7) explains the change of client in Wolverine 7 and what to check before upgrading.
+
 ## Installing
 
 To use [Kafka](https://www.confluent.io/what-is-apache-kafka/) as a messaging transport with Wolverine, first install the `WolverineFx.Kafka` library via nuget to your project. Behind the scenes, this package uses the [Dekaf client library](https://thomhurst.github.io/Dekaf/) - a pure C# Kafka client with no native librdkafka dependency - for accessing Kafka brokers. Because Dekaf is fully managed .NET, the transport is also friendly to Native AOT deployments.

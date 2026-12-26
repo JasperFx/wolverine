@@ -12,6 +12,8 @@ option. To get started, add the `WolverineFx.MySql` dependency to your applicati
 dotnet add package WolverineFx.MySql
 ```
 
+The message storage tables are created and migrated by [Weasel](https://weasel.jasperfx.net/mysql/). Its [command line tools](https://weasel.jasperfx.net/cli/) can apply, check or script them for a deployment.
+
 ## Message Persistence
 
 To enable MySQL to serve as Wolverine's [transactional inbox and outbox](./), you just need to use the `WolverineOptions.PersistMessagesWithMySql()`

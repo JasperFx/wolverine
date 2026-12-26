@@ -61,6 +61,8 @@ Some other facts about this integration:
 * Wolverine is able to support blue/green deployment
 * This capability depends on Wolverine's built-in leadership election
 
+[Managed Projection Distribution with the Critter Stack](https://jasperfx.net/news/managed-projection-distribution) explains the reasoning, and [Rebuilding Projections Without Downtime](https://jasperfx.net/news/rebuilding-projections-without-downtime) covers blue/green deployments with warm-up nodes.
+
 ## Which databases does this node own? <Badge type="tip" text="7.0" />
 
 `runtime.LocallyOwnedDatabases()` works the same way with Polecat as it does with

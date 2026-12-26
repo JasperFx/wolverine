@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Raven.Client.Documents;
 using Raven.Client.Exceptions;
+using Raven.Client.Documents.Session;
 using Wolverine.Persistence;
 using Wolverine.Persistence.Durability;
 using Wolverine.RavenDb.Internals.Durability;
@@ -178,9 +179,10 @@ public partial class RavenDbMessageStore : IMessageStoreWithAgentSupport
     public async Task ReassignIncomingAsync(int ownerId, IReadOnlyList<Envelope> incoming)
     {
         using var session = _store.OpenAsyncSession();
-        foreach (var envelope in incoming)
+        var now = Clock.GetUtcNow();
+        foreach (var envelope in incoming.DistinctBy(_identity))
         {
-            session.Advanced.Patch<IncomingMessage, int>(_identity(envelope), x => x.OwnerId, ownerId);
+            session.Advanced.Defer(ownershipPatch(envelope, ownerId, now));
         }
 
         await session.SaveChangesAsync();
@@ -204,7 +206,7 @@ public partial class RavenDbMessageStore : IMessageStoreWithAgentSupport
         for (var attempt = 0; attempt < maxAttempts; attempt++)
         {
             var claimed = new List<Envelope>(incoming.Count);
-            using var session = _store.OpenAsyncSession();
+            using var session = _store.OpenAsyncSession(new SessionOptions { NoCaching = true });
             session.Advanced.UseOptimisticConcurrency = true;
 
             var messages = await session.LoadAsync<IncomingMessage>(ids);
@@ -213,13 +215,15 @@ public partial class RavenDbMessageStore : IMessageStoreWithAgentSupport
             {
                 messages.TryGetValue(id, out var message);
                 if (message == null || message.OwnerId != TransportConstants.AnyNode ||
-                    message.Status != EnvelopeStatus.Incoming)
+                    message.Status != EnvelopeStatus.Incoming || !matches(session, message, envelope))
                 {
                     continue;
                 }
 
-                message.OwnerId = ownerId;
-                claimed.Add(envelope);
+                message.Assign(ownerId, Clock.GetUtcNow());
+                var current = message.Read();
+                current.Store = this;
+                claimed.Add(current);
             }
 
             if (claimed.Count == 0) return Array.Empty<Envelope>();
@@ -234,7 +238,6 @@ public partial class RavenDbMessageStore : IMessageStoreWithAgentSupport
                 continue;
             }
 
-            foreach (var envelope in claimed) envelope.OwnerId = ownerId;
             return claimed;
         }
 

@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Raven.Client.Documents;
+using Raven.Client.Documents.Linq;
 using Raven.Client.Documents.Operations.CompareExchange;
 using Raven.Client.Documents.Session;
 using Wolverine.Persistence.Durability;
@@ -176,19 +177,23 @@ public partial class RavenDbMessageStore : IMessageStoreWithDurabilityPass, ISta
         return Math.Max(0, count - excluded.Length);
     }
 
-    // RavenDb keeps no inbox stale clock, so staleBefore makes no difference: only documents owned by any node
-    // are recovered, which never races a live request
+    // The database-wide pass lock serializes inline executions. No node is registered in this
+    // mode. Leave ownership alone so an unsettled row is eligible again in the next pass.
     public async Task<IReadOnlyList<Envelope>> LoadRecoverableIncomingAsync(DateTimeOffset? staleBefore,
         Guid[] excluded, int limit, CancellationToken token)
     {
-        if (HasDisposed) return [];
+        if (HasDisposed || limit <= 0) return [];
 
-        using var session = _store.OpenAsyncSession();
-        var incoming = await recoverableIncoming(session)
-            .OrderBy(x => x.EnvelopeId)
-            .Take(limit + excluded.Length)
-            .ToListAsync(token);
+        using var session = _store.OpenAsyncSession(new SessionOptions { NoCaching = true });
+        var ids = await recoverableIncoming(session, staleBefore, excluded)
+            .OrderBy(x => x.EnvelopeId).ThenBy(x => x.Id)
+            .Take(limit).Select(x => x.Id).ToListAsync(token);
+        if (ids.Count == 0) return [];
 
+        using var check = _store.OpenAsyncSession(new SessionOptions { NoCaching = true });
+        var current = await check.LoadAsync<IncomingMessage>(ids, token);
+        var incoming = current.Values.Where(x => x != null && x.Status == EnvelopeStatus.Incoming &&
+            (x.OwnerId == 0 || x.LastOwnershipAt <= staleBefore)).ToList();
         return readIncoming(incoming, excluded, limit);
     }
 
@@ -197,11 +202,8 @@ public partial class RavenDbMessageStore : IMessageStoreWithDurabilityPass, ISta
     {
         if (HasDisposed) return 0;
 
-        using var session = _store.OpenAsyncSession();
-        var count = await recoverableIncoming(session).CountAsync(token);
-
-        // Every excluded document failed in this pass and is still incoming and owned by any node
-        return Math.Max(0, count - excluded.Length);
+        using var session = _store.OpenAsyncSession(new SessionOptions { NoCaching = true });
+        return await recoverableIncoming(session, staleBefore, excluded).CountAsync(token);
     }
 
     private IReadOnlyList<Envelope> readIncoming(List<IncomingMessage> documents, Guid[] excluded, int limit)
@@ -223,11 +225,17 @@ public partial class RavenDbMessageStore : IMessageStoreWithDurabilityPass, ISta
             .Where(x => x.Status == EnvelopeStatus.Scheduled && x.ExecutionTime <= now);
     }
 
-    private static IQueryable<IncomingMessage> recoverableIncoming(IAsyncDocumentSession session)
+    private static IQueryable<IncomingMessage> recoverableIncoming(IAsyncDocumentSession session,
+        DateTimeOffset? staleBefore, Guid[] excluded)
     {
-        return session.Query<IncomingMessage>()
+        var query = session.Query<IncomingMessage>()
             .Customize(x => x.WaitForNonStaleResults())
-            .Where(x => x.Status == EnvelopeStatus.Incoming && x.OwnerId == TransportConstants.AnyNode);
+            .Where(x => x.Status == EnvelopeStatus.Incoming);
+        if (excluded.Length > 0) query = query.Where(x => !x.EnvelopeId.In(excluded));
+
+        return staleBefore.HasValue
+            ? query.Where(x => x.OwnerId == 0 || (x.LastOwnershipAt != null && x.LastOwnershipAt <= staleBefore))
+            : query.Where(x => x.OwnerId == 0);
     }
 
     // Handled documents written before GH-5036 have no KeepUntil, only the @expires that RavenDb's own

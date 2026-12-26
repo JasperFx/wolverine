@@ -32,6 +32,7 @@ public partial class RavenDbMessageStore : IMessageInbox, IDeadLetterFaultStorag
                     this.Status = $status;
                     this.Attempts = $attempts;
                     this.OwnerId = 0;
+                    this.LastOwnershipAt = null;
                     this.Body = $body;
                 }
             }
@@ -180,7 +181,7 @@ public partial class RavenDbMessageStore : IMessageInbox, IDeadLetterFaultStorag
     /// expiration feature removes it when that is turned on. A durability pass deletes it by
     /// <see cref="IncomingMessage.KeepUntil"/> either way
     /// </summary>
-    internal async Task StoreIncomingAsync(IAsyncDocumentSession session, Envelope envelope, bool mustNotExist = false)
+    internal async Task<IncomingMessage> StoreIncomingAsync(IAsyncDocumentSession session, Envelope envelope, bool mustNotExist = false)
     {
         var incoming = new IncomingMessage(envelope, this);
         if (mustNotExist)
@@ -198,6 +199,8 @@ public partial class RavenDbMessageStore : IMessageInbox, IDeadLetterFaultStorag
             session.Advanced.GetMetadataFor(incoming)[Constants.Documents.Metadata.Expires] =
                 incoming.KeepUntil.Value.UtcDateTime;
         }
+
+        return incoming;
     }
 
     private async Task<IReadOnlyList<Envelope>> findDuplicatesAsync(IReadOnlyList<Envelope> envelopes)
@@ -337,6 +340,7 @@ public partial class RavenDbMessageStore : IMessageInbox, IDeadLetterFaultStorag
 
                 this.Status = args.handled;
                 this.OwnerId = args.owner;
+                this.LastOwnershipAt = null;
                 this.KeepUntil = args.expires;
                 this["@metadata"]["@expires"] = args.expires;
                 """,
@@ -358,7 +362,8 @@ public partial class RavenDbMessageStore : IMessageInbox, IDeadLetterFaultStorag
             where m.OwnerId = $owner and m.ReceivedAt = $uri
             update
             {
-                m.OwnerId = 0
+                m.OwnerId = 0;
+                m.LastOwnershipAt = null;
             }
             """;
 

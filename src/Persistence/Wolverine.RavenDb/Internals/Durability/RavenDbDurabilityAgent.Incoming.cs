@@ -14,6 +14,15 @@ public partial class RavenDbDurabilityAgent
     {
         try
         {
+            await _parent.ReleaseStaleIncomingAsync(_combined.Token);
+        }
+        catch (Exception e) when (!_combined.IsCancellationRequested)
+        {
+            _logger.LogError(e, "Error releasing stale RavenDB inbox messages");
+        }
+
+        try
+        {
             var listeners = await findListenersWithRecoverableIncomingAsync();
 
             foreach (var receivedAt in listeners)

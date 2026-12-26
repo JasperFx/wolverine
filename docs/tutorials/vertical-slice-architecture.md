@@ -24,6 +24,10 @@ we feel that you'll achieve better results, more testable code, and far simpler 
 See [Wolverine for MediatR Users](/introduction/from-mediatr) for more information about moving from MediatR to Wolverine. 
 :::
 
+There is a live stream on this topic, with a [second part](https://www.youtube.com/watch?v=XQ4UbLgcshk) that adds test automation:
+
+@[youtube](wUABgP9e7-I)
+
 ## Vertical Slices and AI Coding Agents
 
 There's a newer reason to organize code by feature: it's also how AI coding agents work best. An agent can only reason about

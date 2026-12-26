@@ -60,3 +60,5 @@ named brokers. <!-- Jeremy to review -->
 
 Each named broker has its own [dead letter queue recovery](/guide/messaging/transports/rabbitmq/deadletterqueues#recovering-native-dead-letters-to-durable-storage)
 and its own [credential refresh](/guide/messaging/transports/rabbitmq/#rotating-credentials-oauth2-and-iam-tokens) settings. <!-- Jeremy to review -->
+
+[One Application, Many Brokers: Wolverine's Multi-Transport and Broker-per-Tenant Story](https://jasperfx.net/news/one-application-many-brokers-wolverine-multi-transport-multi-tenancy) covers this along with a broker per tenant.
