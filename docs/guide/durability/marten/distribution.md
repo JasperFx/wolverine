@@ -81,6 +81,8 @@ Some other facts about this integration:
   new versions of a projection or subscription on some application nodes in order to do try ["blue/green deployment."](https://en.wikipedia.org/wiki/Blue%E2%80%93green_deployment)
 * This capability does depend on Wolverine's built-in [leadership election](https://en.wikipedia.org/wiki/Leader_election) -- which fortunately got a _lot_ better in Wolverine 3.0
 
+[Managed Projection Distribution with the Critter Stack](https://jasperfx.net/news/managed-projection-distribution) explains the reasoning, and [Rebuilding Projections Without Downtime](https://jasperfx.net/news/rebuilding-projections-without-downtime) covers blue/green deployments with warm-up nodes.
+
 ## Database-Affine Distribution for Multi-Database Stores <Badge type="tip" text="6.x" />
 
 By default Wolverine spreads subscription and projection agents *evenly* across the cluster (with blue/green

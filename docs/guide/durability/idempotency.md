@@ -37,6 +37,8 @@ using var host = await Host.CreateDefaultBuilder()
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/PersistenceTests/Samples/DocumentationSamples.cs#L204-L214' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_configuring_keepaftermessagehandling' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+[Improving Wolverine through Chaos Testing](https://jasperfx.net/news/improving-wolverine-through-chaos-testing) describes how these guarantees are tested against killed processes and lost databases.
+
 ## Messages from producers that aren't Wolverine
 
 All of the above hinges on the incoming message having the same envelope id every time the broker hands it to

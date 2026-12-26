@@ -58,6 +58,8 @@ outbox, the broadcast messages aren't sent until the transaction commits, just l
 That's usually exactly what you want for something like cache invalidation.
 :::
 
+[Broadcasting to Every Node with Wolverine](https://jasperfx.net/news/wolverine-broadcast-to-every-node) explains when every node needs its own copy of a message.
+
 ## Solo Mode and Other Non-Clustered Modes
 
 Broadcasting to the other nodes only applies when Wolverine is running in the default `Balanced` durability
