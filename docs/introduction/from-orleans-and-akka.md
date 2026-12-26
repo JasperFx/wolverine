@@ -266,7 +266,15 @@ We'd rather be upfront about where Wolverine isn't the right tool:
   is where Orleans has been proven at scale, all the way back to Halo.
 * **Request/reply to an entity held in memory.** Wolverine can do request/reply, but it goes through a handler and the
   database, not straight to an object already sitting in memory, and `InvokeAsync()` on an actor's message runs
-  outside that actor's mailbox. <!-- Jeremy to review -->
+  outside that actor's mailbox. <!-- Jeremy to review --> An ask that goes through the actor's mailbox
+  ([#6939](https://github.com/JasperFx/wolverine/issues/6939)) and request-then-continue between actors
+  ([#6940](https://github.com/JasperFx/wolverine/issues/6940)) are planned. Reading an actor's saved state without a
+  message, `IActorRegistry.StateAsync()`, is [already there](/guide/durability/actors#reading-an-actor-s-state).
+
+<!-- Jeremy to review -->
+For the first two, the open questions are tracked, and none of them is promised yet: committing many messages for one
+hot actor in a single transaction ([#6956](https://github.com/JasperFx/wolverine/issues/6956)) and saving an actor's
+state behind its messages instead of with each one ([#6959](https://github.com/JasperFx/wolverine/issues/6959)).
 
 <!-- Jeremy to review -->
 And two things you'll go looking for next that Wolverine actors don't have, with what to use instead:
@@ -276,13 +284,16 @@ And two things you'll go looking for next that Wolverine actors don't have, with
   the world publishes a message, and whoever cares subscribes to it through ordinary [message routing](/guide/messaging/subscriptions).
   If the actor's state is an [event stream](/guide/durability/actors#event-sourced-actors), a Marten
   [event subscription](/guide/durability/marten/subscriptions) reads everything it appended, in order, and pushing
-  updates out to browsers is [SignalR through `WolverineFx.SignalR`](/guide/messaging/transports/signalr).
+  updates out to browsers is [SignalR through `WolverineFx.SignalR`](/guide/messaging/transports/signalr). <!-- Jeremy to review -->
+  Pushing from an actor to a client and callbacks are discussed in
+  [#6958](https://github.com/JasperFx/wolverine/issues/6958).
 * **Supervision.** There are no supervision trees, restart strategies or parent actors to escalate to. An actor that
   throws is handled by Wolverine's [error handling policies](/guide/handlers/error-handling) for that message: retry,
   retry with a cool-down, requeue, schedule a retry, or move it to the dead letter queue, and the actor's copy in memory
   is thrown away and loaded again from storage before the retry. That's a different way to design for failure. Rather
   than a parent deciding what to do with a crashed child, each message type says what to do when it fails, and an actor
-  that needs to react to another message failing handles `Fault<T>` like any saga.
+  that needs to react to another message failing handles `Fault<T>` like any saga. <!-- Jeremy to review --> Activation
+  hooks and timers that live only in memory are discussed in [#6957](https://github.com/JasperFx/wolverine/issues/6957).
 
 If those are your main use cases, use Orleans or Akka.NET for that part of the system. Wolverine and Marten work well
 next to an actor framework for everything around it: the durable workflows, the event store, and the messaging to and

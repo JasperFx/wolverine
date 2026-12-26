@@ -1193,6 +1193,42 @@ other. That's why Wolverine refuses an actor type at startup if its storage does
   saved at, and a CosmosDB actor <Badge type="tip" text="7.5" /> against its ETag. Neither needs anything on the actor
   type. See [Actors in RavenDB and CosmosDB](#actors-in-ravendb-and-cosmosdb) <!-- Jeremy to review -->
 
+<!-- Jeremy to review -->
+An event-sourced actor needs an event store, Marten, Polecat or Fisher, so one in an application without one is refused
+at startup too, whether or not it's also mapped in a `DbContext`: EF Core can't hold an event-sourced actor.
+
+<!-- spec: Actor types refused at startup -->
+**Rule: An actor type is refused at startup when its storage has no optimistic concurrency check: a Marten document actor must implement IRevisioned**
+
+*a marten document actor without a revision is refused*
+
+- **When** a service starts `with Ledger, an actor kept as a Marten document that does not implement IRevisioned`
+- **Then** the service refuses to start: `Add IRevisioned to the actor type so a stale copy of it cannot overwrite a newer one`
+
+**Rule: Actors are opt-in: an application with an actor type that never calls UseActors() is refused at startup**
+
+*an actor type without use actors is refused*
+
+- **When** a service starts `with Turnstile, an actor type, and no call to UseActors()`
+- **Then** the service refuses to start: `actors are not turned on. Call opts.UseActors(...)`
+
+**Rule: Actors are placed on slots that one node owns at a time, so a durability mode that runs no slot owners is refused at startup**
+
+*a durability mode that cannot own slots is refused*
+
+- **When** a service starts `in MediatorOnly mode with Turnstile, an actor type, and UseActors()`
+- **Then** the service refuses to start: `Durability.Mode MediatorOnly runs none. Run this host in Solo or Balanced mode`
+
+**Rule: An event-sourced actor needs an event store, so one with none, mapped in a DbContext or not, is refused at startup**
+
+*an event sourced actor through ef core is refused*
+
+- **When** a service starts `with Tally, an event-sourced actor mapped in a DbContext, and no event store`
+- **Then** the service refuses to start: `it is event sourced, and its storage`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actor_types_refused_at_startup.cs' title='Specification source'>actor_types_refused_at_startup.cs</a></sup>
+<!-- endSpec -->
+
 If a message for an actor fails for any reason, Wolverine throws away the copy in memory, and the retry (or the next
 message) loads the actor from the database again. If something outside the actor's mailbox changed the actor, the
 version check fails, the stale copy is thrown away, and Wolverine retries the message once against a fresh load.
@@ -3654,6 +3690,9 @@ because one series per actor would be unbounded; the id is on spans only.
   of the actor loaded from storage, as described in [How the State Is Kept](#how-the-state-is-kept), so it can't
   deadlock and it doesn't wait its turn either. When the calls form a cycle, though, the first actor's message fails
   its version check and ends up dead-lettered. Send messages between actors instead <!-- Jeremy to review -->
+* <!-- Jeremy to review --> Neither the application's execution timeout nor the timeout you pass to `InvokeAsync()` applies
+  to an invoked actor message: it runs right there, inline, to the end. The same is true of any inline invoke. Put a
+  timeout inside the handler, with a `CancellationToken`, if it needs one
 * There are no read-only handlers that run beside an actor's mailbox
 * A message type handled by an actor can't also be handled by anything else
 * There are no streams and no supervision trees. Publish messages (or use a Marten <!-- Jeremy to review -->
@@ -3727,6 +3766,30 @@ What `InvokeAsync()` does with an actor's message, as specifications:
 - **Then** both invokes succeed
 - **And** the RecordPressureSlowly handler of the gauge `#theGauge` ran `3` times
 - **And** the gauge `#theGauge` has stored the pressures `21.0, 21.5`, in either order
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/invoking_an_actors_message.cs' title='Specification source'>invoking_an_actors_message.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: An invoked message for an actor, and timeouts -->
+**Rule: The application's execution timeout does not apply to an invoked message for an actor**
+
+*an invoke outlasts the execution timeout*
+
+- **Given** `InstallGauge(GaugeId: #theGauge)` has already been received
+- **When** `RecordPressureAfter(GaugeId: #theGauge, Value: 21, Milliseconds: 2000)` is invoked
+- **Then** the invoke succeeds
+- **And** the invoke took at least `2 seconds`
+- **And** the gauge `#theGauge` has stored the pressures `21.0`
+
+**Rule: The timeout given to InvokeAsync() is ignored for an actor's message**
+
+*an invoke outlasts the timeout it was given*
+
+- **Given** `InstallGauge(GaugeId: #theGauge)` has already been received
+- **When** `RecordPressureAfter(GaugeId: #theGauge, Value: 21, Milliseconds: 2000)` is invoked with a timeout of `1 second`
+- **Then** the invoke succeeds
+- **And** the invoke took at least `2 seconds`
+- **And** the gauge `#theGauge` has stored the pressures `21.0`
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/invoking_an_actors_message.cs' title='Specification source'>invoking_an_actors_message.cs</a></sup>
 <!-- endSpec -->
