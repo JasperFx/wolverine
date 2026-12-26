@@ -16,7 +16,8 @@ namespace DurabilityChaosRig;
 /// Faults, weighted by CHAOS_FAULTS (default "kill:6,term:2,pause:2,dbdown:1,brokerdown:1"):
 /// kill = SIGKILL a process; term = SIGTERM (graceful stop); pause = SIGSTOP a worker past the stale node timeout,
 /// then SIGCONT (it wakes up after its agents moved); dbdown / brokerdown = docker pause the database or the broker
-/// container for a few seconds. With CHAOS_POISON set, a share of messages fails until the driver "ships the fix"
+/// container for a few seconds; refuse = the broker refuses every publish to the default exchange for a few seconds
+/// (RabbitMQ only), the ACCESS_REFUSED of GH-6931. With CHAOS_POISON set, a share of messages fails until the driver "ships the fix"
 /// part way through, and the driver keeps marking dead letters replayable from then on.
 /// </remarks>
 public class Driver
@@ -51,7 +52,7 @@ public class Driver
         _faults = spec.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(x => x.Split(':'))
             .Select(x => (x[0], int.Parse(x[1])))
             .Where(x => x.Item2 > 0)
-            .Where(x => x.Item1 != "brokerdown" || Node.Transport == "rabbit")
+            .Where(x => x.Item1 is not ("brokerdown" or "refuse") || Node.Transport == "rabbit")
             .Where(x => x.Item1 != "dbdown" || Db.Container != null)
             .Where(x => x.Item1 != "net" || Toxiproxy.Enabled)
             .ToList();
@@ -72,7 +73,7 @@ public class Driver
     {
         File.Delete(Path.Combine(_dir, "stop-producing"));
         File.Delete(Node.PoisonFixedFile);
-        schedule($"seed {_seed}, store {Node.Store}, transport {Node.Transport}, schema {Node.Schema}, {_workers} workers, " +
+        schedule($"seed {_seed}, store {Node.Store}, transport {Node.Transport}, listener {Node.Listener}, schema {Node.Schema}, {_workers} workers, " +
                  $"chaos for {_chaos}, faults [{string.Join(", ", _faults.Select(x => $"{x.fault}:{x.weight}"))}], " +
                  $"poison {Environment.GetEnvironmentVariable("CHAOS_POISON") ?? "off"}, short timeouts " +
                  $"{Environment.GetEnvironmentVariable("CHAOS_SHORT_TIMEOUTS") ?? "off"}, logs in {_dir}");
@@ -233,6 +234,27 @@ public class Driver
                 break;
             }
 
+            case "refuse":
+            {
+                // GH-6931. The reported case: a user without write permission on the default exchange, so every send
+                // to a queue fails with ACCESS_REFUSED while the broker stays up and consuming carries on. Only the
+                // rig's own user loses it, and binding a queue still works, because that needs write on the queue
+                var seconds = _random.Next(3, 12);
+                schedule($"RabbitMQ refuses publishes to the default exchange for {seconds}s");
+                try
+                {
+                    await setRabbitWritePermissionAsync(@"^(?!amq\.default$).*");
+                    await Task.Delay(TimeSpan.FromSeconds(seconds));
+                }
+                finally
+                {
+                    await setRabbitWritePermissionAsync(".*");
+                }
+
+                schedule("RabbitMQ accepts publishes again");
+                break;
+            }
+
             case "brokerdown":
             {
                 var seconds = _random.Next(3, 12);
@@ -274,6 +296,21 @@ public class Driver
     {
         if (_processes[name].HasExited) return;
         Process.Start("kill", $"-{signal} {_pids[name]}")!.WaitForExit();
+    }
+
+    private static async Task dockerAsync(params string[] args)
+    {
+        var info = new ProcessStartInfo("docker") { RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var arg in args) info.ArgumentList.Add(arg);
+
+        var docker = Process.Start(info)!;
+        await docker.WaitForExitAsync();
+    }
+
+    private static Task setRabbitWritePermissionAsync(string write)
+    {
+        return dockerAsync("exec", "wolverine-rabbitmq-1", "rabbitmqctl", "set_permissions", "-p", "/", Node.RabbitUser,
+            ".*", write, ".*");
     }
 
     private static async Task dockerAsync(string args)
@@ -350,6 +387,11 @@ public class Driver
             // Drop the work queue and empty the native dead letter queue, so a previous run cannot leak in
             await dockerAsync("exec wolverine-rabbitmq-1 rabbitmqctl delete_queue chaos-work");
             await dockerAsync("exec wolverine-rabbitmq-1 rabbitmqctl purge_queue wolverine-dead-letter-queue");
+
+            // The nodes' own user, with every permission, whatever a run that died in a refuse fault left behind.
+            // add_user fails harmlessly when the user is already there
+            await dockerAsync("exec", "wolverine-rabbitmq-1", "rabbitmqctl", "add_user", Node.RabbitUser, Node.RabbitUser);
+            await setRabbitWritePermissionAsync(".*");
         }
 
         log("reset the database schemas");
@@ -400,12 +442,21 @@ public class Report
     public string Latency { get; private set; } = "";
     public List<string> Details { get; } = new();
 
+    /// <summary>
+    /// A native-ack or inline listener is at-least-once by design: a kill between the handler's commit and the ack
+    /// redelivers the message, and it runs again. Those duplicates are reported but do not make the run unclean.
+    /// Losses always do
+    /// </summary>
+    public static bool DuplicatesExpected => Node.Listener != "durable";
+
     // GH-6436: a round that sent nothing tested nothing, so it is not clean
-    public bool Clean => Sent > 0 && LostWork == 0 && LostLocal == 0 && LostDelayed == 0 && Duplicates == 0 && Incoming == 0 &&
+    public bool Clean => Sent > 0 && LostWork == 0 && LostLocal == 0 && LostDelayed == 0 &&
+                         (Duplicates == 0 || DuplicatesExpected) && Incoming == 0 &&
                          Scheduled == 0 && Outgoing == 0 && DeadLetters == 0 && RabbitDeadLetters == 0;
 
     public string Summary =>
-        $"sent {Sent}, lost work {LostWork}, lost local {LostLocal}, lost delayed {LostDelayed}, duplicates {Duplicates}, " +
+        $"sent {Sent}, lost work {LostWork}, lost local {LostLocal}, lost delayed {LostDelayed}, duplicates {Duplicates}" +
+        (DuplicatesExpected ? " (at-least-once, not counted)" : "") + ", " +
         $"inbox incoming {Incoming}, inbox scheduled {Scheduled}, outbox {Outgoing}, dead letters {DeadLetters}" +
         (Node.Transport == "rabbit" ? $", rabbit DLQ {RabbitDeadLetters}" : "");
 
