@@ -403,23 +403,11 @@ public partial class WolverineRuntime : IAgentRuntime
         switch (Options.Durability.Mode)
         {
             case DurabilityMode.Balanced:
-                // GH-4569: every Balanced node polls the scheduled rows of its stores whether or not it was
-                // assigned anything, and executes what comes due on itself. A warm-up node must never run a
-                // production message, so it does not poll at all; the serving nodes keep doing it.
-                //
-                // GH-5601: nor does a node without the Messaging workload. Its scheduled sends are persisted rows that
-                // a messaging node's poller runs.
-                if (Options.Durability.NodeRole == NodeRole.Serving && Options.Durability.Runs(NodeWorkloads.Messaging))
-                {
-                    await startDurableScheduledJobs();
-                }
-
                 startNodeAgentController();
                 break;
 
 
             case DurabilityMode.Solo:
-                await startDurableScheduledJobs();
                 startNodeAgentController();
                 await NodeController!.StartSoloModeAsync();
                 break;
@@ -432,8 +420,34 @@ public partial class WolverineRuntime : IAgentRuntime
         }
     }
 
+    /// <summary>
+    /// GH-6931. Runs after the messaging transports have started, like startInMemoryScheduledJobs(). A scheduled retry
+    /// is parked at the address of the listener it came from, and one that is already due was promoted before that
+    /// listener existed. It then went to the endpoint's sending agent, and without an outbox behind that agent a send
+    /// that failed lost the message: its inbox row was already gone.
+    /// </summary>
     private async Task startDurableScheduledJobs()
     {
+        if (Storage is NullMessageStore) return;
+
+        // GH-6226. The running Solo application polls its own scheduled messages
+        if (Options.Durability.Mode == DurabilityMode.Solo && Options.Durability.StartedBesideTheRunningApplication)
+        {
+            return;
+        }
+
+        // GH-4569: every Balanced node polls the scheduled rows of its stores whether or not it was
+        // assigned anything, and executes what comes due on itself. A warm-up node must never run a
+        // production message, so it does not poll at all; the serving nodes keep doing it.
+        //
+        // GH-5601: nor does a node without the Messaging workload. Its scheduled sends are persisted rows that
+        // a messaging node's poller runs.
+        if (Options.Durability.Mode == DurabilityMode.Balanced &&
+            (Options.Durability.NodeRole != NodeRole.Serving || !Options.Durability.Runs(NodeWorkloads.Messaging)))
+        {
+            return;
+        }
+
         DurableScheduledJobs = await _stores.Value.StartScheduledJobProcessing(this);
     }
 
