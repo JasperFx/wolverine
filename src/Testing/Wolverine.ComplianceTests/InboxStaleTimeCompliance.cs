@@ -208,6 +208,9 @@ public abstract class InboxStaleTimeCompliance : IAsyncLifetime
     [Fact]
     public async Task the_heartbeat_restarts_the_clock_of_more_rows_than_one_command_can_name()
     {
+        // The host's own stale sweep would release the backdated rows before the heartbeat
+        await TestScheduledPoll.StopTheHostsScheduledJobPollingAsync(theHost);
+
         var envelopes = new Envelope[2500];
         for (var i = 0; i < envelopes.Length; i++)
         {
