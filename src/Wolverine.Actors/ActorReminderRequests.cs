@@ -68,6 +68,9 @@ internal sealed class ActorReminderRequests
         _requests.Add(request);
     }
 
+    /// <summary>GH-6949. What is asked for so far, without taking it</summary>
+    public IReadOnlyList<ActorReminderRequest> Peek() => _requests?.ToArray() ?? [];
+
     public List<ActorReminderRequest>? Take()
     {
         var requests = _requests;

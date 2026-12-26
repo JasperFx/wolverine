@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Hosting;
 using ImTools;
 using JasperFx;
 using JasperFx.Core;
@@ -530,7 +531,26 @@ internal sealed class ActorRuntime : IActorsRuntime
     };
 
     /// <inheritdoc />
-    public async Task CheckLayoutsAsync(CancellationToken token)
+    public async Task RunStartupChecksAsync(CancellationToken token)
+    {
+        warnAboutReloadingOutsideDevelopment();
+        await checkLayoutsAsync(token).ConfigureAwait(false);
+    }
+
+    // GH-6949. A testing switch, which makes every message load its actor
+    private void warnAboutReloadingOutsideDevelopment()
+    {
+        if (!Options.ReloadOnEveryMessage) return;
+
+        var environment = Runtime.Services.GetService(typeof(IHostEnvironment)) as IHostEnvironment;
+        if (environment == null || environment.IsDevelopment()) return;
+
+        Runtime.Logger.LogWarning(
+            "ActorOptions.ReloadOnEveryMessage is on in the {Environment} environment: every actor message loads its actor from storage, and no actor is kept in memory. It is meant for tests",
+            environment.EnvironmentName);
+    }
+
+    private async Task checkLayoutsAsync(CancellationToken token)
     {
         if (Runtime.Storage.Actors is not IActorLayoutStore layouts)
         {

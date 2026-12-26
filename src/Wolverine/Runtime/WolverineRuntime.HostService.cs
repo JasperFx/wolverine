@@ -372,7 +372,7 @@ public partial class WolverineRuntime
             if (Actors != null && !Options.LightweightMode &&
                 Options.Durability.Mode is DurabilityMode.Solo or DurabilityMode.Balanced)
             {
-                await Actors.CheckLayoutsAsync(Cancellation);
+                await Actors.RunStartupChecksAsync(Cancellation);
             }
 
             // Has to be done before initializing the storage

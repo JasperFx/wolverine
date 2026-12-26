@@ -754,6 +754,9 @@ internal sealed class ActorActivation : IActorActivation
 
             // GH-6945. A slot without its database lock keeps nothing in memory
             if (Slot.IsFencedOut) return false;
+
+            // GH-6949. Under ReloadOnEveryMessage nothing is kept between messages
+            if (Slot.Topology.ReloadOnEveryMessage) return false;
             if (_instance != null && _version > version) return false;
 
             _instance = saga;
@@ -761,6 +764,15 @@ internal sealed class ActorActivation : IActorActivation
             LastActivity = Slot.Clock.GetUtcNow();
             markResident();
             return true;
+        }
+    }
+
+    /// <summary>GH-6949. The copy kept in memory, without taking it, for the round-trip check</summary>
+    public Saga? PeekInstance()
+    {
+        lock (_locker)
+        {
+            return _instance;
         }
     }
 
@@ -775,8 +787,9 @@ internal sealed class ActorActivation : IActorActivation
             // nor one whose tenant was purged while this message ran
             if (_dropped || _purgedWhileRunning || Generation != Slot.Generation) return;
 
-            // GH-6945. A slot without its database lock keeps nothing in memory
-            if (Slot.IsFencedOut) return;
+            // GH-6945. A slot without its database lock keeps nothing in memory. GH-6949: nor one under
+            // ReloadOnEveryMessage, so the next message loads the actor from storage
+            if (Slot.IsFencedOut || Slot.Topology.ReloadOnEveryMessage) return;
             _instance = saga;
             LastActivity = Slot.Clock.GetUtcNow();
             markResident();
@@ -791,7 +804,8 @@ internal sealed class ActorActivation : IActorActivation
     {
         lock (_locker)
         {
-            if (_dropped || _instance != null || _running || Generation != Slot.Generation || Slot.IsFencedOut) return false;
+            if (_dropped || _instance != null || _running || Generation != Slot.Generation || Slot.IsFencedOut ||
+                Slot.Topology.ReloadOnEveryMessage) return false;
 
             // A message arrived after the load began, and may already have changed the actor
             if (Interlocked.Read(ref _stamp) != stamp) return false;

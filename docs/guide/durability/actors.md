@@ -1289,6 +1289,167 @@ needs in the state that gets saved.
 <!-- endSpec -->
 
 <!-- Jeremy to review -->
+### Testing Actors <Badge type="tip" text="7.5" /> {#testing-actors}
+
+`WolverineFx.Actors` has three things to help catch that mistake in a test, and to unit test a handler.
+
+**Reload for every message.** Turn on `ReloadOnEveryMessage` in a test host, and no actor is kept in memory between
+messages: every message runs against the actor freshly loaded from storage, or rebuilt from its stream for an
+event-sourced actor. A member that isn't saved is then lost by the very next message, as it would be with a plain
+saga. Every message pays for a load, so it's meant for tests, and Wolverine logs a warning at startup when it's on
+outside the `Development` environment:
+
+```cs
+opts.UseActors(actors =>
+{
+    actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues("actors", 4));
+    actors.ReloadOnEveryMessage = true;
+});
+```
+
+<!-- spec: Reloading an actor for every message -->
+**Rule: With the reload switch on, every message runs against the actor freshly loaded from storage**
+
+*no copy is kept in memory between messages*
+
+- **Given** `InstallGauge(GaugeId: #theGauge)` has already been received
+- **And** `RecordPressure(GaugeId: #theGauge, Value: 20.5)` has already been received
+- **When** `RecordPressure(GaugeId: #theGauge, Value: 21)` is received
+- **Then** the gauge `#theGauge` has stored the pressures `20.5, 21.0`
+- **And** the `Gauge` `#theGauge` is not held in memory
+
+*a member that is not saved is lost by the very next message*
+
+- **Given** `InstallGauge(GaugeId: #theGauge)` has already been received
+- **And** `RecordPressure(GaugeId: #theGauge, Value: 20.5)` has already been received
+- **When** `NoteLastSeen(GaugeId: #theGauge)` is received
+- **Then** the gauge `#theGauge` wrote down `nothing` as the pressure it last saw
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/testing_actors.cs' title='Specification source'>testing_actors.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Reloading an event-sourced actor for every message -->
+**Rule: With the reload switch on, an event-sourced actor is rebuilt from its stream for every message**
+
+*each message rebuilds the flight from its stream*
+
+- **Given** `ScheduleFlight(FlightId: #theFlight, Destination: "Oslo")` has already been received
+- **And** `BoardPassenger(FlightId: #theFlight, Name: "Ann")` has already been received
+- **When** `BoardPassenger(FlightId: #theFlight, Name: "Cy")` is received
+- **Then** `PassengerBoarded(Number: 2, Name: "Cy")` are emitted
+- **And** the flight `#theFlight` is bound for `Oslo` with `Ann, Cy` on board
+- **And** the `Flight` `#theFlight` is not held in memory
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/testing_actors.cs' title='Specification source'>testing_actors.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Reloading an actor for every message outside Development -->
+**Rule: The reload switch is meant for tests: outside the Development environment it logs a warning at startup**
+
+*the switch in production logs a warning*
+
+- **When** a host with the reload switch on starts in the `Production` environment
+- **Then** a warning naming `ReloadOnEveryMessage` and `Production` is logged
+
+*the switch in development logs nothing*
+
+- **When** a host with the reload switch on starts in the `Development` environment
+- **Then** no warning naming `ReloadOnEveryMessage` is logged
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/testing_actors.cs' title='Specification source'>testing_actors.cs</a></sup>
+<!-- endSpec -->
+
+**Check that an actor survives a reload.** `CheckActorRoundTripAsync<T>(id)` compares the copy of a document actor in
+memory on this node with the same actor freshly loaded from storage, member by member, and names every member that
+differs. It compares the public properties and fields the actor type declares, and leaves out the bookkeeping members
+of Wolverine's own base classes. Pass `ignoring` to leave out a member the actor rebuilds on its own. The actor has to be
+held in memory on this node:
+
+```cs
+var roundTrip = await host.CheckActorRoundTripAsync<Gauge>(gaugeId);
+
+// Throws, naming each member that differs, e.g.
+// "LastSeen is 20.5 in memory and null after the reload"
+roundTrip.AssertPassed();
+```
+
+The check doesn't cover event-sourced actors yet.
+
+**Read the reminders a handler asked for.** In a unit test that calls an actor's handler directly, with no host
+running, `RequestedReminders()` lists the reminders the handler scheduled or cancelled, with their due time, interval
+or cron, message and [policy](#reminder-policies):
+
+```cs
+var sensor = new Sensor { Id = sensorId };
+sensor.Handle(new WarnOwnerAt(sensorId, warnAt));
+
+var reminder = sensor.RequestedReminders().Single();
+reminder.Name.ShouldBe("warn");
+reminder.DueAt.ShouldBe(warnAt);
+reminder.IsCancelled.ShouldBeFalse();
+```
+
+<!-- spec: Checking that an actor survives a reload -->
+**Rule: Without the reload switch, a member that is not saved goes unnoticed while the actor stays in memory**
+
+*without the switch the same mistake goes unnoticed*
+
+- **Given** `InstallGauge(GaugeId: #theGauge)` has already been received
+- **And** `RecordPressure(GaugeId: #theGauge, Value: 20.5)` has already been received
+- **When** `NoteLastSeen(GaugeId: #theGauge)` is received
+- **Then** the gauge `#theGauge` wrote down `20.5` as the pressure it last saw
+
+**Rule: The round-trip check passes only when a saved and reloaded actor equals the one in memory**
+
+*an actor whose whole state is saved passes the check*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21)` has already been received
+- **When** the test checks that the device `#theDevice` survives a reload
+- **Then** the check passes
+
+*a lost member fails the check with a readable difference*
+
+- **Given** `InstallGauge(GaugeId: #theGauge)` has already been received
+- **And** `RecordPressure(GaugeId: #theGauge, Value: 20.5)` has already been received
+- **When** the test checks that the gauge `#theGauge` survives a reload
+- **Then** the check fails on `LastSeen`, which is `20.5` in memory and `null` after the reload
+
+*a member the check is told to ignore is not compared*
+
+- **Given** `InstallGauge(GaugeId: #theGauge)` has already been received
+- **And** `RecordPressure(GaugeId: #theGauge, Value: 20.5)` has already been received
+- **When** the test checks that the gauge `#theGauge` survives a reload, ignoring its `LastSeen`
+- **Then** the check passes
+
+**Rule: LATER: the round-trip check rebuilds an event-sourced actor from its stream and compares it**
+
+*an event sourced actor is rebuilt from its stream and compared* (planned, not built yet)
+
+- **Given** an event-sourced device A whose stream holds readings 20.5 and 21.0
+- **And** device A's copy in memory holds a reading count that none of its events record
+- **When** the test checks that device A survives a reload
+- **Then** the check fails, naming the reading count as the difference
+
+**Rule: A unit test of a handler can read the reminders the handler scheduled and cancelled**
+
+*a unit test reads the reminder a handler scheduled*
+
+- **Given** a sensor, with no host running
+- **When** the test calls the sensor's handler that warns its owner at `12:15`
+- **Then** the sensor asked for a `warn` reminder, due at `12:15`
+
+*a unit test reads the reminder a handler cancelled*
+
+- **Given** a subscription, with no host running
+- **When** the test calls the subscription's handler that stops billing
+- **Then** the subscription cancelled its `billing` reminder, and scheduled none
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/testing_actors.cs' title='Specification source'>testing_actors.cs</a></sup>
+<!-- endSpec -->
+
+<!-- Jeremy to review -->
 ::: tip
 `InvokeAsync()` on a message for an actor still works, but it runs right there and then, on whichever node you called
 it from, outside the actor's mailbox. It loads a copy of the actor of its own from storage and saves that, which
@@ -3287,6 +3448,7 @@ Everything else on `UseActors()` has a default you rarely need to change:
 | `MaxLoadedActorsPerSlot` <Badge type="tip" text="7.5" /> | none | How many actors one slot keeps in memory. See [the limit](#a-limit-on-the-actors-a-slot-keeps-in-memory) |
 | `EagerLoad` <Badge type="tip" text="7.5" /> | `true` | Whether a slot loads its registered actors into memory as it starts |
 | `RefuseLayoutMismatch` <Badge type="tip" text="7.5" /> | `false` | Whether a node that disagrees with the recorded topology layout, while another node is alive, refuses to start. See [the layout check](#nodes-agree-on-a-topologys-layout) |
+| `ReloadOnEveryMessage` <Badge type="tip" text="7.5" /> | `false` | A testing switch: keep no actor in memory between messages, so every message loads its actor from storage. Logs a warning outside `Development`. See [testing actors](#testing-actors) |
 | `ReminderPollingTime`        | 1 second   | How often a slot looks for reminders that have come due, which is also a reminder's resolution  |
 | `ReminderRetryDelay`         | 30 seconds | How long after a failed reminder message the reminder is delivered again                         |
 | `MaxRemindersPerPoll` <Badge type="tip" text="7.5" /> | none | How many due reminders one slot delivers at each poll, the earliest first. See [reminder policies](#reminder-policies) |

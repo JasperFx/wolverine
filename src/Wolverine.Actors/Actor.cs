@@ -71,6 +71,9 @@ public abstract class Actor : Saga, IActorReminderSource, IActorSaga
     public void CancelReminder(string name) => _reminders.Cancel(name);
 
     List<ActorReminderRequest>? IActorReminderSource.TakeReminderRequests() => _reminders.Take();
+
+    // GH-6949. For ActorTesting.RequestedReminders()
+    internal IReadOnlyList<ActorReminderRequest> PeekReminderRequests() => _reminders.Peek();
 }
 
 /// <summary>
@@ -113,4 +116,7 @@ public abstract class EventSourcedActor : EventSourcedSaga, IActorReminderSource
     public void CancelReminder(string name) => _reminders.Cancel(name);
 
     List<ActorReminderRequest>? IActorReminderSource.TakeReminderRequests() => _reminders.Take();
+
+    // GH-6949. For ActorTesting.RequestedReminders()
+    internal IReadOnlyList<ActorReminderRequest> PeekReminderRequests() => _reminders.Peek();
 }

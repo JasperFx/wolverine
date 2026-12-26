@@ -31,7 +31,7 @@ public class nodes_agree_on_a_topology_layout(ActorSpecHost app)
     private static readonly PostgresqlActors Backend = new();
 
     private readonly List<IHost> _nodes = [];
-    private readonly LayoutLog _log = new();
+    private readonly CapturedLog _log = new();
     private Exception? _failure;
 
     public async ValueTask InitializeAsync() => await Backend.DropSchemasAsync(Schema, Schema + "_queues");
@@ -329,35 +329,5 @@ public class nodes_agree_on_a_topology_layout(ActorSpecHost app)
         var recorded = await store.LoadLayoutAsync(TopologyName, CancellationToken.None);
         SpecAssert.Check("slots", recorded?.SlotCount ?? 0, slots);
         SpecAssert.Check("placement", recorded?.Placement ?? "none", placement);
-    }
-
-    // Keeps what the nodes log about actor layouts
-    private sealed class LayoutLog : ILoggerProvider
-    {
-        private readonly ConcurrentQueue<(LogLevel Level, string Message)> _messages = new();
-
-        public bool Has(LogLevel level, params string[] fragments) =>
-            _messages.Any(x => x.Level == level && fragments.All(f => x.Message.Contains(f)));
-
-        public void Clear() => _messages.Clear();
-
-        public ILogger CreateLogger(string categoryName) => new Logger(this);
-
-        public void Dispose()
-        {
-        }
-
-        private sealed class Logger(LayoutLog log) : ILogger
-        {
-            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-            public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Warning;
-
-            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
-                Func<TState, Exception?, string> formatter)
-            {
-                if (logLevel >= LogLevel.Warning) log._messages.Enqueue((logLevel, formatter(state, exception)));
-            }
-        }
     }
 }

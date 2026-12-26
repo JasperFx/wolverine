@@ -3,91 +3,14 @@ using Bobcat.Xunit;
 
 namespace ActorTests.Specs.Planned;
 
-// GH-6949. Planned, not built. A testing tool for actors: a switch that reloads an actor for every message, a check
-// that an actor's state survives a save and a load, a cluster of nodes inside one test, storage failures on demand,
-// and a way for a unit test to read the reminders a handler asked for.
-//
-// Open question (Jeremy's): does this ship with the actors package or in a separate testing package?
-// Open question (Jeremy's): is the cluster in a test something users get, or does it stay internal to these tests
-// while only the reload switch, the round-trip check and the reminder reader ship? The cluster and storage fault
-// specs below say what the tool does for whoever has it.
-// Open question (Jeremy's): should the reload switch be refused outside a development environment? Not specified.
+// GH-6949, parts 3 and 4. Planned, internal to these tests for now (12.2): a cluster of nodes inside one test and
+// storage failures on demand. Parts 1, 2 and 5 (the reload switch, the round-trip check and the reminder reader) ship in
+// WolverineFx.Actors: see testing_actors.cs.
 //
 // Not specified: the Bobcat steps for actors (a later pull request); the issue names them without saying what each does.
-[BobcatFeature("Planned: a test helper for actors (GH-6949)")]
+[BobcatFeature("Planned: a cluster and storage faults for actor tests (GH-6949, parts 3 and 4)")]
 public class actor_test_helper_6949
 {
-    [BobcatSpec(Pending = true, Rule = "With the reload switch on, every message runs against an actor freshly loaded from storage")]
-    public void no_copy_is_kept_in_memory_between_messages()
-    {
-        // Given a test host with the reload switch on
-        // And device A has handled a reading of 20.5
-
-        // When device A receives a reading of 21.0
-
-        // Then device A was loaded from storage for that reading
-        // And device A's saved readings are 20.5 and 21.0
-        // And device A is not held in memory afterwards
-    }
-
-    [BobcatSpec(Pending = true, Rule = "With the reload switch on, every message runs against an actor freshly loaded from storage")]
-    public void a_member_that_is_not_saved_is_lost_by_the_very_next_message()
-    {
-        // Given a test host with the reload switch on
-        // And the device actor keeps its last reading in a member that is not saved with its state
-        // And device A has handled a reading of 20.5
-
-        // When device A is asked for its last reading
-
-        // Then device A answers that it has no last reading
-    }
-
-    [BobcatSpec(Pending = true, Rule = "With the reload switch on, every message runs against an actor freshly loaded from storage")]
-    public void without_the_switch_the_same_mistake_goes_unnoticed()
-    {
-        // Given a test host with the reload switch off
-        // And the device actor keeps its last reading in a member that is not saved with its state
-        // And device A has handled a reading of 20.5
-
-        // When device A is asked for its last reading
-
-        // Then device A answers 20.5, from the copy still in memory
-    }
-
-    [BobcatSpec(Pending = true, Rule = "The round-trip check passes only when a saved and reloaded actor equals the one in memory")]
-    public void an_actor_whose_whole_state_is_saved_passes_the_check()
-    {
-        // Given device A holds readings 20.5 and 21.0, and all of its state is saved
-
-        // When the test checks that device A survives a reload
-
-        // Then the check passes
-    }
-
-    [BobcatSpec(Pending = true, Rule = "The round-trip check passes only when a saved and reloaded actor equals the one in memory")]
-    public void a_lost_member_fails_the_check_with_a_readable_difference()
-    {
-        // Given the device actor keeps its last reading in a member that is not saved with its state
-        // And device A has handled a reading of 20.5
-
-        // When the test checks that device A survives a reload
-
-        // Then the check fails
-        // And the failure names the last reading as the member that was lost, 20.5 in memory and nothing after the reload
-    }
-
-    [BobcatSpec(Pending = true, Rule = "The round-trip check passes only when a saved and reloaded actor equals the one in memory")]
-    public void an_event_sourced_actor_is_rebuilt_from_its_stream_and_compared()
-    {
-        // Given an event-sourced device A whose stream holds readings 20.5 and 21.0
-        // And device A's copy in memory holds a reading count that none of its events record
-
-        // When the test checks that device A survives a reload
-
-        // Then device A is rebuilt from its stream and compared with the copy in memory
-        // And the check fails, naming the reading count as the difference
-    }
-
     [BobcatSpec(Pending = true, Rule = "A test can start a cluster of nodes in one process and find the node that owns an actor")]
     public void a_started_cluster_has_an_owner_for_every_slot()
     {
@@ -173,28 +96,5 @@ public class actor_test_helper_6949
 
         // Then the first attempt fails at the load
         // And the reading is handled on the next attempt, and device A's saved readings are 20.5 and 21.0
-    }
-
-    [BobcatSpec(Pending = true, Rule = "A unit test of a handler can read the reminders the handler scheduled and cancelled")]
-    public void a_unit_test_reads_the_reminder_a_handler_scheduled()
-    {
-        // Given a unit test that holds a device actor, with no host running
-        // And the device's reading handler schedules a "went quiet" check 15 minutes later
-
-        // When the test calls the reading handler with a reading of 20.5
-
-        // Then the test can read that a "went quiet" reminder was scheduled, due 15 minutes later
-    }
-
-    [BobcatSpec(Pending = true, Rule = "A unit test of a handler can read the reminders the handler scheduled and cancelled")]
-    public void a_unit_test_reads_the_reminder_a_handler_cancelled()
-    {
-        // Given a unit test that holds a device actor, with no host running
-        // And the device's retire handler cancels its "went quiet" check
-
-        // When the test calls the retire handler
-
-        // Then the test can read that the "went quiet" reminder was cancelled
-        // And no reminder was scheduled
     }
 }

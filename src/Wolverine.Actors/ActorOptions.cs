@@ -50,6 +50,15 @@ public sealed class ActorOptions
     public bool RefuseLayoutMismatch { get; set; }
 
     /// <summary>
+    ///     GH-6949. A testing switch: keep no actor in memory between messages, so every message runs against the actor
+    ///     freshly loaded from storage, document and event-sourced actors alike. A member that is not saved with the
+    ///     actor's state is then lost by the very next message, in a test, instead of on the day a slot moves in
+    ///     production. Slower, since every message loads its actor; Wolverine logs a warning when it is on outside the
+    ///     Development environment. Off by default
+    /// </summary>
+    public bool ReloadOnEveryMessage { get; set; }
+
+    /// <summary>
     ///     Place actors on a global partitioned topology of their own. Configure it like any other global partitioned
     ///     topology, with any transport's sharded endpoints, for example <c>t.UseShardedPostgresqlQueues("actors", 8)</c>
     ///     or <c>t.UseShardedRabbitQueues("actors", 8)</c>. Wolverine adds every message type an actor handles to it.
@@ -353,6 +362,9 @@ internal sealed class ActorTopology
     public int? MaxLoadedActorsPerSlot => _maxLoadedActorsPerSlot() is { } limit and > 0 ? limit : null;
 
     public TimeSpan ReminderRetryDelay => _options.ReminderRetryDelay;
+
+    /// <summary>GH-6949</summary>
+    public bool ReloadOnEveryMessage => _options.ReloadOnEveryMessage;
 
     public ActorSlot SlotFor(string placementKey)
     {
