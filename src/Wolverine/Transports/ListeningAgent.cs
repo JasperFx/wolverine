@@ -1564,7 +1564,7 @@ internal class RetryOnInlineChannelCallback : IRecoveredEnvelopeListener
             _runtime.Logger.LogError(e, "Error trying to mark a message as handled in the transactional inbox");
         }
 
-        // GH-5363. A ParallelListener (ListenerCount > 1) forwards Complete/Defer to envelope.Listener, which is
+        // GH-5363. A ParallelListener (ListenerCount > 1) forwards Complete to envelope.Listener, which is
         // this callback, so forwarding would recurse forever. An envelope recovered from storage has no broker
         // delivery on a ParallelListener to settle anyway.
         if (_inner is ParallelListener) return;
@@ -1572,11 +1572,29 @@ internal class RetryOnInlineChannelCallback : IRecoveredEnvelopeListener
         await _inner.CompleteAsync(envelope);
     }
 
-    public ValueTask DeferAsync(Envelope envelope)
+    /// <summary>
+    /// GH-6933. An envelope recovered from storage has no broker delivery to hand back, so its inbox row goes back to any
+    /// node instead, for inbox recovery to pick up. Forwarding to the transport left the row Incoming and owned by this
+    /// live node, which no recovery touches before <see cref="DurabilitySettings.InboxStaleTime"/>, and a transport that
+    /// requeues by publishing a copy ran the message twice.
+    /// </summary>
+    public async ValueTask DeferAsync(Envelope envelope)
     {
-        if (_inner is ParallelListener) return ValueTask.CompletedTask;
+        try
+        {
+            var store = envelope.Store ?? _runtime.Storage;
 
-        return _inner.DeferAsync(envelope);
+            // The recovered copy resumes from the persisted attempts, so a requeue policy still runs out
+            await store.Inbox.IncrementIncomingEnvelopeAttemptsAsync(envelope);
+            await store.ReassignIncomingAsync(TransportConstants.AnyNode, [envelope]);
+        }
+        catch (Exception e)
+        {
+            // Not rethrown: the pipeline completes an envelope whose requeue throws, and that marks this row handled
+            _runtime.Logger.LogError(e,
+                "Error trying to release recovered envelope {EnvelopeId} ({MessageType}) back to any node. Its inbox row stays owned by this node until it is stale",
+                envelope.Id, envelope.MessageType);
+        }
     }
 
     public ValueTask DisposeAsync()
