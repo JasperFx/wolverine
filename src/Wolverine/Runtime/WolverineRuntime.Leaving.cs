@@ -30,14 +30,27 @@ public partial class WolverineRuntime
 
     /// <inheritdoc />
     public Task LeaveClusterAsync(CancellationToken cancellationToken = default)
-        => beginLeavingCluster().WaitAsync(cancellationToken);
+        => beginLeavingCluster(requestedByApplication: true).WaitAsync(cancellationToken);
 
     /// <summary>
     ///     GH-6925. Runs once, however it was started: by the application, by the stop signal, or by the shutdown itself
     ///     when neither came. Never throws.
+    ///
+    ///     <para>Opt-in: the stop signal and the shutdown only start it with
+    ///     <see cref="DurabilitySettings.HandOverAgentsOnShutdown" />. Without it a node stops exactly as before. An
+    ///     application that calls <see cref="LeaveClusterAsync" /> has asked for it in so many words, so that works either
+    ///     way, and the shutdown that follows waits for the leave it began.</para>
     /// </summary>
-    private Task beginLeavingCluster()
+    private Task beginLeavingCluster(bool requestedByApplication = false)
     {
+        // One that has begun is waited for whatever started it
+        lock (_leavingLock)
+        {
+            if (_leavingCluster != null) return _leavingCluster;
+        }
+
+        if (!requestedByApplication && !Options.Durability.HandOverAgentsOnShutdown) return Task.CompletedTask;
+
         var controller = NodeController;
         if (Options.Durability.Mode != DurabilityMode.Balanced || controller == null || StopMode != StopMode.Normal)
         {

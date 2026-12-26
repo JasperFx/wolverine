@@ -229,16 +229,20 @@ public class what_the_leader_does_with_a_leaving_node
     [Fact]
     public void a_leaving_node_that_falls_silent_is_given_up_on_sooner()
     {
-        _options.Durability.HealthCheckPollingTime = 10.Seconds();
         _options.Durability.StaleNodeTimeout = 1.Minutes();
         var now = DateTimeOffset.UtcNow;
 
         _leader.StaleCutoffFor(_leaving, now).ShouldBe(now.AddMinutes(-1));
         leaves(_leaving);
+
+        // DurabilitySettings.LeavingNodeStaleTimeout, 20 seconds by default
         _leader.StaleCutoffFor(_leaving, now).ShouldBe(now.AddSeconds(-20));
 
+        _options.Durability.LeavingNodeStaleTimeout = 5.Seconds();
+        _leader.StaleCutoffFor(_leaving, now).ShouldBe(now.AddSeconds(-5));
+
         // Never later than any other node
-        _options.Durability.HealthCheckPollingTime = 10.Minutes();
+        _options.Durability.LeavingNodeStaleTimeout = 10.Minutes();
         _leader.StaleCutoffFor(_leaving, now).ShouldBe(now.AddMinutes(-1));
     }
 }
@@ -493,8 +497,9 @@ public class handing_agents_over
 }
 
 /// <summary>
-///     GH-6925. In a rolling deploy the older nodes are the next to go, so the newest one takes over from a leader that leaves,
-///     whichever of them notices first.
+///     GH-6925. Who succeeds a leader that leaves is unchanged: whichever node takes the leadership lock first, as it
+///     always was. A leaving node only tells the oldest node that can lead first, so it does not wait for its next health
+///     check, and all of them when that did not produce a leader.
 /// </summary>
 public class who_succeeds_a_leaving_leader
 {
@@ -519,19 +524,19 @@ public class who_succeeds_a_leaving_leader
             CancellationToken.None) { TimeProvider = _clock };
     }
 
-    private async Task lookAsync(int ownNumber, int otherNumber, bool someoneLeaves, bool stillRecordedAsLeader = false)
+    private WolverineNode node(int number, Guid? id = null) => new()
     {
-        WolverineNode node(int number, Guid id) => new()
-        {
-            NodeId = id, AssignedNodeNumber = number, ControlUri = new Uri($"fake://{number}"), LastHealthCheck = _clock.GetUtcNow()
-        };
+        NodeId = id ?? Guid.NewGuid(), AssignedNodeNumber = number, ControlUri = new Uri($"fake://{number}"),
+        LastHealthCheck = _clock.GetUtcNow()
+    };
 
-        var gone = node(1, Guid.NewGuid());
+    private async Task lookAsync(int ownNumber, int otherNumber, bool someoneLeaves)
+    {
+        var gone = node(1);
         if (someoneLeaves) gone.Capabilities.AddRange(NodeAgentController.LeavingCapabilities());
-        if (stillRecordedAsLeader) gone.ActiveAgents.Add(NodeAgentController.LeaderUri);
 
         _persistence.LoadNodeAgentStateAsync(Arg.Any<CancellationToken>()).Returns(new NodeAgentState(
-            [gone, node(ownNumber, _options.UniqueNodeId), node(otherNumber, Guid.NewGuid())], new AgentRestrictions([])));
+            [gone, node(ownNumber, _options.UniqueNodeId), node(otherNumber)], new AgentRestrictions([])));
 
         _persistence.ClearReceivedCalls();
         await _controller.DoHealthChecksAsync();
@@ -539,41 +544,365 @@ public class who_succeeds_a_leaving_leader
 
     private Task triedToLead(int times) => _persistence.Received(times).TryAttainLeadershipLockAsync(Arg.Any<CancellationToken>());
 
-    [Fact]
-    public async Task the_newest_right_away()
+    [Theory]
+    [InlineData(2, 3)]
+    [InlineData(3, 2)]
+    public async Task any_node_that_stays_tries_to_lead_right_away_whatever_its_age(int own, int other)
     {
-        await lookAsync(3, 2, true);
+        await lookAsync(own, other, true);
         await triedToLead(1);
     }
 
     [Fact]
-    public async Task an_older_one_only_when_the_newest_does_not()
-    {
-        await lookAsync(2, 3, true);
-        await triedToLead(0);
-
-        _clock.Advance(_options.Durability.HealthCheckPollingTime);
-        await lookAsync(2, 3, true);
-        await triedToLead(1);
-    }
-
-    // It lets go of the lock before the other nodes see that it no longer leads
-    [Fact]
-    public async Task not_an_older_one_while_the_leaving_leader_is_still_recorded_as_such()
-    {
-        await lookAsync(2, 3, true, stillRecordedAsLeader: true);
-        await triedToLead(0);
-
-        _clock.Advance(_options.Durability.HealthCheckPollingTime);
-        await lookAsync(2, 3, true, stillRecordedAsLeader: true);
-        await triedToLead(1);
-    }
-
-    [Fact]
-    public async Task any_node_as_ever_when_nobody_is_leaving()
+    public async Task as_when_nobody_is_leaving()
     {
         await lookAsync(2, 3, false);
         await triedToLead(1);
+    }
+
+    [Fact]
+    public void the_leader_is_told_when_there_is_one()
+    {
+        var leader = node(3);
+        leader.ActiveAgents.Add(NodeAgentController.LeaderUri);
+
+        NodeAgentController.NodesToNudge([node(2), leader], false).ShouldBe([leader]);
+    }
+
+    [Fact]
+    public void without_one_the_oldest_that_can_lead_first_and_then_all_of_them()
+    {
+        var warmup = node(2);
+        warmup.Capabilities.Add(NodeAgentController.WarmupRoleUri);
+        var older = node(3);
+        var newer = node(4);
+
+        NodeAgentController.NodesToNudge([newer, warmup, older], false).ShouldBe([older]);
+        NodeAgentController.NodesToNudge([newer, warmup, older], true).ShouldBe([older, newer]);
+    }
+}
+
+/// <summary>
+///     GH-6925. Leaving is opt-in for 7.5: without configuration a node stops as it always did.
+/// </summary>
+public class leaving_the_cluster_is_opt_in
+{
+    [Fact]
+    public void off_by_default()
+    {
+        var settings = new DurabilitySettings();
+
+        settings.HandOverAgentsOnShutdown.ShouldBeFalse();
+        settings.NodeHandOverTimeout.ShouldBeNull();
+        settings.LeavingNodeStaleTimeout.ShouldBe(20.Seconds());
+    }
+}
+
+/// <summary>
+///     GH-6925, with GH-6929. A start that is still out when a node begins to leave reverts itself once it returns, and one
+///     the node has given up on holds nothing up.
+/// </summary>
+public class leaving_with_starts_in_flight
+{
+    private static readonly Uri Slow = new("fake://db1/slow");
+
+    private readonly FakeAgentFamily _family = new("fake", ["db1/slow"]);
+    private readonly WolverineOptions _options = new() { ApplicationAssembly = typeof(leaving_with_starts_in_flight).Assembly };
+    private readonly IWolverineRuntime _runtime = Substitute.For<IWolverineRuntime>();
+    private readonly INodeAgentPersistence _persistence = Substitute.For<INodeAgentPersistence>();
+    private readonly NodeAgentController _controller;
+
+    public leaving_with_starts_in_flight()
+    {
+        _options.Transports.NodeControlEndpoint = new FakeEndpoint("fake://self".ToUri(), EndpointRole.System);
+        _options.Durability.DurabilityAgentEnabled = false;
+
+        _runtime.Options.Returns(_options);
+        _runtime.DurabilitySettings.Returns(_options.Durability);
+        _runtime.Observer.Returns(Substitute.For<IWolverineObserver>());
+
+        _persistence.MarkHealthCheckAsync(Arg.Any<WolverineNode>(), Arg.Any<CancellationToken>()).Returns(true);
+
+        _controller = new NodeAgentController(_runtime, _persistence, [_family],
+            NullLogger<NodeAgentController>.Instance, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task a_start_under_way_when_the_node_begins_to_leave_reverts_itself()
+    {
+        _family.Agents[Slow].StartDelay = 500.Milliseconds();
+        var starting = _controller.StartAgentAsync(Slow);
+        await Task.Delay(100.Milliseconds(), TestContext.Current.CancellationToken);
+
+        // Before the node has joined, leaving only marks it and revokes what is on its way
+        await _controller.LeaveAsync(5.Seconds(), TestContext.Current.CancellationToken);
+        await starting;
+
+        _controller.Agents.ContainsKey(Slow).ShouldBeFalse();
+        _family.Agents[Slow].IsRunning.ShouldBeFalse();
+        await _persistence.DidNotReceive().AddAssignmentAsync(_options.UniqueNodeId, Slow, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task a_start_given_up_on_is_not_waited_for_and_reverts_when_it_returns()
+    {
+        _options.Durability.AgentProgressStallTimeout = 300.Milliseconds();
+        _family.Agents[Slow].StartDelay = 2.Seconds();
+        await Should.ThrowAsync<AgentStartingException>(() => _controller.StartAgentAsync(Slow));
+
+        // Another node could take it, so without GH-6929's exclusion the node would wait for it the whole time
+        var self = new WolverineNode { NodeId = _options.UniqueNodeId, LastHealthCheck = DateTimeOffset.UtcNow };
+        var staying = new WolverineNode
+        {
+            NodeId = Guid.NewGuid(), AssignedNodeNumber = 2, ControlUri = new Uri("fake://two"),
+            LastHealthCheck = DateTimeOffset.UtcNow.AddMinutes(1)
+        };
+        staying.Capabilities.AddRange(_family.AllAgentUris());
+        _persistence.LoadNodeAgentStateAsync(Arg.Any<CancellationToken>())
+            .Returns(new NodeAgentState([self, staying], new AgentRestrictions([])));
+        _controller.HasStartedLocalAgentWorkflowForBalancedMode = true;
+
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        await _controller.LeaveAsync(10.Seconds(), TestContext.Current.CancellationToken);
+        stopwatch.Elapsed.ShouldBeLessThan(3.Seconds());
+
+        // It returns after all, and does not stay
+        await Task.Delay(2500.Milliseconds(), TestContext.Current.CancellationToken);
+        _controller.Agents.ContainsKey(Slow).ShouldBeFalse();
+        await _controller.StopAsync(Substitute.For<IMessageBus>());
+    }
+}
+
+/// <summary>
+///     GH-6925. All of a leave fits in <see cref="DurabilitySettings.NodeHandOverTimeout" />, so the rest of the shutdown
+///     keeps its share: a leaving leader's quiesce, and the wait for the hand-overs under way at the end, included.
+/// </summary>
+public class a_leave_keeps_to_its_time
+{
+    private static readonly NodeDestination One = new(Guid.NewGuid(), new Uri("fake://one"));
+
+    private readonly FakeAgentFamily _family = new("fake", ["db1/a", "db2/a"]);
+    private readonly WolverineOptions _options = new() { ApplicationAssembly = typeof(a_leave_keeps_to_its_time).Assembly };
+    private readonly IWolverineRuntime _runtime = Substitute.For<IWolverineRuntime>();
+    private readonly INodeAgentPersistence _persistence = Substitute.For<INodeAgentPersistence>();
+    private readonly NodeAgentController _controller;
+    private readonly WolverineNode _self;
+    private readonly WolverineNode _staying;
+
+    public a_leave_keeps_to_its_time()
+    {
+        _options.Transports.NodeControlEndpoint = new FakeEndpoint("fake://self".ToUri(), EndpointRole.System);
+        _options.Durability.DurabilityAgentEnabled = false;
+
+        _runtime.Options.Returns(_options);
+        _runtime.DurabilitySettings.Returns(_options.Durability);
+        _runtime.Observer.Returns(Substitute.For<IWolverineObserver>());
+
+        _persistence.MarkHealthCheckAsync(Arg.Any<WolverineNode>(), Arg.Any<CancellationToken>()).Returns(true);
+
+        _self = new WolverineNode { NodeId = _options.UniqueNodeId, AssignedNodeNumber = 1, LastHealthCheck = DateTimeOffset.UtcNow };
+        _staying = new WolverineNode
+        {
+            NodeId = One.NodeId, AssignedNodeNumber = 2, ControlUri = One.ControlUri,
+            LastHealthCheck = DateTimeOffset.UtcNow.AddMinutes(1)
+        };
+        _staying.Capabilities.AddRange(_family.AllAgentUris());
+        _persistence.LoadNodeAgentStateAsync(Arg.Any<CancellationToken>())
+            .Returns(_ => new NodeAgentState([_self, _staying], new AgentRestrictions([])));
+
+        _controller = new NodeAgentController(_runtime, _persistence, [_family],
+            NullLogger<NodeAgentController>.Instance, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task with_a_group_whose_start_never_answers()
+    {
+        foreach (var uri in _family.AllAgentUris()) await _controller.StartAgentAsync(uri);
+        _controller.HasStartedLocalAgentWorkflowForBalancedMode = true;
+
+        _runtime.Agents.InvokeAsync<AgentPresenceReport>(One, Arg.Any<QueryAgentPresence>(), Arg.Any<TimeSpan?>())
+            .Returns(new AgentPresenceReport([]));
+        var noAnswer = new TaskCompletionSource<AgentsStarted>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _runtime.Agents.InvokeAsync<AgentsStarted>(One, Arg.Any<StartAgents>(), Arg.Any<TimeSpan?>())
+            .Returns(noAnswer.Task);
+
+        _controller.IsLeaving = true;
+        var handingOver = _controller.HandOverAsync(One, [[_family.AllAgentUris()[0]]], CancellationToken.None);
+
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        await _controller.LeaveAsync(2.Seconds(), TestContext.Current.CancellationToken);
+
+        // Not two seconds and the five the hand-overs under way used to get on top
+        stopwatch.Elapsed.ShouldBeLessThan(3500.Milliseconds());
+        stopwatch.Elapsed.ShouldBeGreaterThan(1500.Milliseconds());
+
+        // The reply window of the real thing
+        noAnswer.SetException(new TimeoutException());
+#pragma warning disable VSTHRD003 // Started by this test, and answered just above
+        (await handingOver).ShouldBeEmpty();
+#pragma warning restore VSTHRD003
+        await _controller.StopAsync(Substitute.For<IMessageBus>());
+    }
+
+    [Fact]
+    public async Task with_a_leader_that_leaves()
+    {
+        _persistence.TryAttainLeadershipLockAsync(Arg.Any<CancellationToken>()).Returns(true);
+        _persistence.HasLeadershipLockAsync(Arg.Any<CancellationToken>()).Returns(true);
+        await _controller.DoHealthChecksAsync();
+        _controller.IsLeader.ShouldBeTrue();
+
+        var quiesceTimes = new List<TimeSpan>();
+        _controller.QuiesceCommands = time =>
+        {
+            quiesceTimes.Add(time);
+            return Task.CompletedTask;
+        };
+        _controller.HasStartedLocalAgentWorkflowForBalancedMode = true;
+
+        await _controller.LeaveAsync(2.Seconds(), TestContext.Current.CancellationToken);
+
+        _controller.IsLeader.ShouldBeFalse();
+        quiesceTimes.ShouldNotBeEmpty();
+
+        // The first part of two seconds, where it used to be five seconds whatever the time to leave
+        quiesceTimes.ShouldAllBe(x => x <= 1500.Milliseconds());
+        await _controller.StopAsync(Substitute.For<IMessageBus>());
+    }
+}
+
+/// <summary>
+///     GH-6925. A leaving node that is alive but falls silent for longer than
+///     <see cref="DurabilitySettings.LeavingNodeStaleTimeout" /> (a paused process, a heartbeat stuck behind its database)
+///     is taken for gone, and the leader places its agents elsewhere while it still runs them. Once it comes back, no agent
+///     runs twice: it stops the copies another node took over, and the hand-over that was under way ends instead of
+///     starting them on a third node.
+/// </summary>
+public class a_leaving_node_that_falls_silent_but_lives
+{
+    private static readonly NodeDestination One = new(Guid.NewGuid(), new Uri("fake://one"));
+    private static readonly NodeDestination Two = new(Guid.NewGuid(), new Uri("fake://two"));
+
+    private readonly FakeAgentFamily _family = new("fake", ["db1/a", "db1/b", "db2/a"]);
+    private readonly WolverineOptions _options = new() { ApplicationAssembly = typeof(a_leaving_node_that_falls_silent_but_lives).Assembly };
+    private readonly IWolverineRuntime _runtime = Substitute.For<IWolverineRuntime>();
+    private readonly INodeAgentPersistence _persistence = Substitute.For<INodeAgentPersistence>();
+    private readonly NodeAgentController _leaving;
+    private readonly NodeAgentController _leader;
+    private readonly List<Uri> _sentToOne = [];
+
+    public a_leaving_node_that_falls_silent_but_lives()
+    {
+        _options.Transports.NodeControlEndpoint = new FakeEndpoint("fake://self".ToUri(), EndpointRole.System);
+        _options.Durability.DurabilityAgentEnabled = false;
+
+        _runtime.Options.Returns(_options);
+        _runtime.DurabilitySettings.Returns(_options.Durability);
+        _runtime.Observer.Returns(Substitute.For<IWolverineObserver>());
+
+        _leaving = new NodeAgentController(_runtime, _persistence, [_family],
+            NullLogger<NodeAgentController>.Instance, CancellationToken.None);
+
+        // The leader is another node, with a family of its own so it shares no agent objects with the leaving node
+        var leaderOptions = new WolverineOptions { ApplicationAssembly = GetType().Assembly };
+        leaderOptions.Transports.NodeControlEndpoint = new FakeEndpoint("fake://leader".ToUri(), EndpointRole.System);
+        leaderOptions.Durability.DurabilityAgentEnabled = false;
+        var leaderRuntime = Substitute.For<IWolverineRuntime>();
+        leaderRuntime.Options.Returns(leaderOptions);
+        leaderRuntime.DurabilitySettings.Returns(leaderOptions.Durability);
+        leaderRuntime.Observer.Returns(Substitute.For<IWolverineObserver>());
+        _leader = new NodeAgentController(leaderRuntime, Substitute.For<INodeAgentPersistence>(),
+            [new FakeAgentFamily("fake", ["db1/a", "db1/b", "db2/a"]) { Distribution = grid => grid.DistributeByGroupAffinity("fake", uri => uri.Host) }],
+            NullLogger<NodeAgentController>.Instance, CancellationToken.None);
+    }
+
+    private static WolverineNode node(NodeDestination destination, int number, DateTimeOffset lastHealthCheck,
+        params Uri[] agents)
+    {
+        var node = new WolverineNode
+        {
+            NodeId = destination.NodeId, AssignedNodeNumber = number, ControlUri = destination.ControlUri,
+            LastHealthCheck = lastHealthCheck
+        };
+        node.ActiveAgents.AddRange(agents);
+        return node;
+    }
+
+    [Fact]
+    public async Task no_agent_runs_twice_once_it_comes_back()
+    {
+        var all = _family.AllAgentUris();
+        var db1 = all.Where(x => x.Host == "db1").ToArray();
+        var db2 = all.Where(x => x.Host == "db2").ToArray();
+
+        foreach (var uri in all) await _leaving.StartAgentAsync(uri);
+        _leaving.HasStartedLocalAgentWorkflowForBalancedMode = true;
+        _leaving.IsLeaving = true;
+
+        // The leader decided to hand db1 and db2 over to node one, and then the leaving node fell silent
+        var now = DateTimeOffset.UtcNow;
+        var silentSince = now.AddSeconds(-25);
+        var leavingRow = node(new NodeDestination(_options.UniqueNodeId, new Uri("fake://self")), 3, silentSince, all);
+        leavingRow.Capabilities.AddRange(NodeAgentController.LeavingCapabilities());
+
+        // Twenty-five seconds is past LeavingNodeStaleTimeout, but nowhere near StaleNodeTimeout
+        _leader.StaleCutoffFor(leavingRow, now).ShouldBeGreaterThan(silentSince);
+        _options.Durability.StaleNodeTimeout.ShouldBeGreaterThan(25.Seconds());
+
+        // So the leader places its agents afresh, without the leaving node. db1 goes to node two
+        var leaderRow = node(new NodeDestination(Guid.NewGuid(), new Uri("fake://leader")), 1, now);
+        leaderRow.ActiveAgents.Add(NodeAgentController.LeaderUri);
+        var commands = await _leader.EvaluateAssignmentsAsync(
+            [leaderRow, node(One, 2, now), node(Two, 4, now)], new AgentRestrictions());
+        commands.ShouldNotBeEmpty();
+        commands.ShouldAllBe(x => x is AssignAgents || x is AssignAgent);
+
+        // The hand-over it had been told to do before it fell silent is still waiting for node one to answer
+        var oneAnswers = new TaskCompletionSource<AgentPresenceReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _runtime.Agents.InvokeAsync<AgentPresenceReport>(One, Arg.Any<QueryAgentPresence>(), Arg.Any<TimeSpan?>())
+            .Returns(_ => oneAnswers.Task);
+        _runtime.Agents.InvokeAsync<AgentsStarted>(One, Arg.Any<StartAgents>(), Arg.Any<TimeSpan?>())
+            .Returns(call =>
+            {
+                var uris = call.Arg<IAgentCommand>().ShouldBeOfType<StartAgents>().AgentUris;
+                lock (_sentToOne) _sentToOne.AddRange(uris);
+                return new AgentsStarted(uris);
+            });
+        var underWay = _leaving.HandOverAsync(One, [db1, db2], CancellationToken.None);
+
+        // Its peers ejected it meanwhile. It comes back: its row is gone, node two runs db1, and nobody took db2
+        var hasRow = false;
+        _persistence.MarkHealthCheckAsync(Arg.Any<WolverineNode>(), Arg.Any<CancellationToken>()).Returns(_ => hasRow);
+        _persistence.When(x => x.ReregisterNodeAsync(Arg.Any<WolverineNode>(), Arg.Any<CancellationToken>()))
+            .Do(_ => hasRow = true);
+        _persistence.TryClaimAssignmentAsync(_options.UniqueNodeId, Arg.Any<Uri>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<Uri>().Host == "db2");
+        _runtime.Agents.InvokeAsync<AgentPresenceReport>(Two, Arg.Any<QueryAgentPresence>(), Arg.Any<TimeSpan?>())
+            .Returns(new AgentPresenceReport(db1));
+        _persistence.LoadNodeAgentStateAsync(Arg.Any<CancellationToken>()).Returns(new NodeAgentState(
+        [
+            node(new NodeDestination(_options.UniqueNodeId, new Uri("fake://self")), 3, now, db2),
+            node(Two, 4, now, db1)
+        ], new AgentRestrictions([])));
+
+        await _leaving.DoHealthChecksAsync();
+
+        // The copies node two took over are stopped here
+        _leaving.Agents.Keys.ShouldBe(db2, ignoreOrder: true);
+
+        // And the hand-over the leader decided on before it took the node for gone hands nothing over to node one:
+        // not db1, which node two runs, nor db2, which the leader may have placed anywhere by then
+        oneAnswers.SetResult(new AgentPresenceReport([]));
+        (await underWay).ShouldBeEmpty();
+        _sentToOne.ShouldBeEmpty();
+
+        // Nothing runs on two nodes
+        db1.ShouldAllBe(x => !_leaving.Agents.ContainsKey(x));
+
+        // What nobody took is handed over afresh, by a hand-over the leader decides on after the node came back
+        await _leaving.HandOverAsync(One, [db2], CancellationToken.None);
+        _sentToOne.ShouldBe(db2, ignoreOrder: true);
+        _leaving.Agents.ShouldBeEmpty();
     }
 }
 

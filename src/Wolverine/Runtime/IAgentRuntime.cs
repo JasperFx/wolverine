@@ -41,8 +41,10 @@ public interface IAgentRuntime
     ///     done or <see cref="DurabilitySettings.NodeHandOverTimeout" /> has passed. The node goes on handling messages
     ///     and HTTP requests until the host stops.
     ///     <para>
-    ///     Wolverine does this by itself when the host stops. Call it for a head start, from a Kubernetes
-    ///     <c>preStop</c> hook for instance. There is no way back: the node takes agents again after a restart.
+    ///     With <see cref="DurabilitySettings.HandOverAgentsOnShutdown" /> Wolverine does this by itself when the host
+    ///     stops. Call it for a head start, from a Kubernetes <c>preStop</c> hook for instance. It works with or without
+    ///     that setting, because calling it is asking for exactly this, and the shutdown that follows waits for the leave
+    ///     it began. There is no way back: the node takes agents again after a restart.
     ///     </para>
     /// </summary>
     Task LeaveClusterAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;

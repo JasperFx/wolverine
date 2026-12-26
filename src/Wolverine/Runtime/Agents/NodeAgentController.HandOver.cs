@@ -24,6 +24,15 @@ public partial class NodeAgentController
     // GH-6925: raised when the time to hand over is up; what has not been stopped by then stays here
     private volatile bool _handOverClosed;
 
+    // GH-6925: how many times this node found its row deleted by its peers. A hand-over that began before the last of
+    // those ends: the leader placed this node's agents afresh when it took the node for gone, quite possibly on another
+    // node than the one the hand-over goes to, and starting them there as well would run them twice. What another node
+    // took over is stopped here by the reconciliation (settleAgentsOwnedByOthersAsync), and what nobody took is claimed
+    // again and handed over anew.
+    private int _ejections;
+
+    private void noteEjection() => Interlocked.Increment(ref _ejections);
+
     /// <summary>
     ///     GH-6925. Leaving node side of <see cref="HandOver" />: stop a group of agents here, start it on
     ///     <paramref name="destination" />, and go on to the next. Returns the agents the destination reported started.
@@ -31,6 +40,7 @@ public partial class NodeAgentController
     internal async Task<Uri[]> HandOverAsync(NodeDestination destination, Uri[][] groups, CancellationToken token)
     {
         var acceptedAt = CurrentCommandSequence;
+        var ejections = Volatile.Read(ref _ejections);
         var started = new ConcurrentBag<Uri>();
 
         // Nothing stops here before the destination has shown that it answers
@@ -54,9 +64,9 @@ public partial class NodeAgentController
             Interlocked.Increment(ref _groupsInHandOver);
             try
             {
-                if (_handOverClosed) return;
+                if (_handOverClosed || endedByEjection(ejections, destination)) return;
 
-                var (sent, confirmed) = await handOverGroupAsync(destination, group, acceptedAt, token);
+                var (sent, confirmed) = await handOverGroupAsync(destination, group, acceptedAt, ejections, token);
                 foreach (var uri in confirmed) started.Add(uri);
 
                 // A destination that starts nothing of what it was sent gets nothing more
@@ -86,8 +96,18 @@ public partial class NodeAgentController
         }
     }
 
+    private bool endedByEjection(int ejections, NodeDestination destination)
+    {
+        if (Volatile.Read(ref _ejections) == ejections) return false;
+
+        _logger.LogWarning(
+            "Node {NodeNumber} was taken for gone by its peers while it was handing agents over to node {Destination}, so that hand-over ends. What another node took over in the meantime is stopped here",
+            _runtime.Options.Durability.AssignedNodeNumber, destination.NodeId);
+        return true;
+    }
+
     private async Task<(int Sent, Uri[] Confirmed)> handOverGroupAsync(NodeDestination destination, Uri[] group,
-        long acceptedAt, CancellationToken token)
+        long acceptedAt, int ejections, CancellationToken token)
     {
         var claimed = group.Where(uri => _handedOver.GetOrAdd(uri, destination.NodeId) == destination.NodeId).ToArray();
         var stopped = new ConcurrentBag<Uri>();
@@ -100,8 +120,19 @@ public partial class NodeAgentController
             },
             async (uri, _) =>
             {
-                // A start that was under way when this node began to leave runs to its end first
-                while (_startingAgents.ContainsKey(uri)) await Task.Delay(50.Milliseconds(), token);
+                // A start that was under way when this node began to leave runs to its end first. It was revoked then,
+                // so it reverts itself once it returns, and the destination starts it. One given up on (GH-6929) is not
+                // waited for at all: it may never return, and the time to hand over is the whole node's
+                while (_startingAgents.ContainsKey(uri) && !_overdueStarts.ContainsKey(uri) && !_handOverClosed)
+                {
+                    await Task.Delay(50.Milliseconds(), token);
+                }
+
+                if (_startingAgents.ContainsKey(uri)) return;
+
+                // Only a copy that still runs here. One the reconciliation stopped, because another node took it over
+                // while this one was taken for gone, must not be started a second time elsewhere
+                if (!Agents.ContainsKey(uri) || Volatile.Read(ref _ejections) != ejections) return;
 
                 // Stopped here on purpose, a pause for instance, after the leader decided on this hand-over
                 if (isRevokedSince(uri, acceptedAt)) return;

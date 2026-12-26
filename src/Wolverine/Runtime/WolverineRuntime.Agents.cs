@@ -579,7 +579,7 @@ public partial class WolverineRuntime : IAgentRuntime
 
             // GH-6925
             var dispatcher = _dispatcher;
-            NodeController.QuiesceCommands = () => dispatcher.QuiesceAsync(5.Seconds());
+            NodeController.QuiesceCommands = dispatcher.QuiesceAsync;
 
             // GH-4734: registration itself moved ahead of the transports (see registerLocalNodeAsync), but
             // anything it asks to be PUBLISHED has to wait until there is a transport to publish over.

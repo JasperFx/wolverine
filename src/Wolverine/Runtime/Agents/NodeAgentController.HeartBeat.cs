@@ -136,6 +136,9 @@ public partial class NodeAgentController
             return;
         }
 
+        // GH-6925: a hand-over the leader decided on before this node was taken for gone ends here. See HandOverAsync
+        noteEjection();
+
         // GH-6863: a peer ejected this node while it was still alive, which released its outbox rows for recovery
         // elsewhere. Stop sending what it still holds in memory before anything else
         await fenceOutboxAfterEjectionAsync();
@@ -291,7 +294,8 @@ public partial class NodeAgentController
         {
             if (IsLeader)
             {
-                if (QuiesceCommands is { } quiesce) await quiesce();
+                // Within the leave's own time, so the rest of the shutdown keeps its share
+                if (QuiesceCommands is { } quiesce) await quiesce(quiesceTime());
                 await stepDownAsync("this node is leaving the cluster", LogLevel.Information);
             }
 
@@ -327,11 +331,6 @@ public partial class NodeAgentController
         if (IsLeader && !await _persistence.HasLeadershipLockAsync(_cancellation.Token))
         {
             await stepDownAsync("the leadership advisory lock was released server-side");
-        }
-
-        if (leavesTheLeadershipToANewerNode(nodes))
-        {
-            return AgentCommands.Empty;
         }
 
         // Always call TryAttainLeadershipLockAsync. If we're already leader it

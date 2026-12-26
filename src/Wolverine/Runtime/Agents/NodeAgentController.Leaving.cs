@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using JasperFx.Core;
 using Microsoft.Extensions.Logging;
 using Wolverine.Persistence;
@@ -27,10 +28,19 @@ public partial class NodeAgentController
     }
 
     /// <summary>
-    ///     GH-6925. Lets the commands the leader has already handed out finish before it steps down, and drops the moves
-    ///     it had not begun. The runtime points this at the command dispatcher.
+    ///     GH-6925. Lets the commands the leader has already handed out finish before it steps down, for at most the time
+    ///     it is given, and drops the moves it had not begun. The runtime points this at the command dispatcher.
     /// </summary>
-    internal Func<Task>? QuiesceCommands { get; set; }
+    internal Func<TimeSpan, Task>? QuiesceCommands { get; set; }
+
+    // GH-6925: the longest a leader that leaves waits for the commands it handed out before it steps down
+    private static readonly TimeSpan MaxQuiesceTime = 5.Seconds();
+
+    // GH-6925: the longest the hand-overs under way get to finish once the time to begin new ones is up
+    private static readonly TimeSpan MaxCloseTime = 5.Seconds();
+
+    // GH-6925: a Stopwatch timestamp. Until then the hand-over may begin new groups; 0 before a leave began
+    private long _handOverEndsAt;
 
     // The nodes this node saw on its last health check, stale ones left out
     private IReadOnlyList<WolverineNode> _liveNodes = [];
@@ -47,15 +57,17 @@ public partial class NodeAgentController
     /// <summary>
     ///     GH-6925. From when on a node that has not written a heartbeat counts as gone. A node that said it was leaving
     ///     and then fell silent most likely ran out of its grace period, so it is not given the benefit of the doubt a
-    ///     healthy node gets. It writes its heartbeat four times as often until its row is deleted.
+    ///     healthy node gets: <see cref="DurabilitySettings.LeavingNodeStaleTimeout" /> instead of
+    ///     <see cref="DurabilitySettings.StaleNodeTimeout" />, whichever is shorter. It writes its heartbeat several times
+    ///     as often until its row is deleted, see <see cref="leavingInterval" />.
     /// </summary>
     internal DateTimeOffset StaleCutoffFor(WolverineNode node, DateTimeOffset now)
     {
         var durability = _runtime.Options.Durability;
         var timeout = durability.StaleNodeTimeout;
-        var whenLeaving = durability.HealthCheckPollingTime * 2;
+        var whenLeaving = durability.LeavingNodeStaleTimeout;
 
-        return now.Subtract(node.IsLeaving && whenLeaving < timeout ? whenLeaving : timeout);
+        return now.Subtract(node.IsLeaving && whenLeaving > TimeSpan.Zero && whenLeaving < timeout ? whenLeaving : timeout);
     }
 
     // Refused before anything is marked as starting, and without the start retries
@@ -67,54 +79,106 @@ public partial class NodeAgentController
             $"Node {_runtime.Options.Durability.AssignedNodeNumber} is leaving the cluster, so it does not start agent {agentUri}.");
     }
 
+    // A quarter of the health check period, and at least four heartbeats within LeavingNodeStaleTimeout
     private TimeSpan leavingInterval()
-        => TimeSpan.FromTicks(Math.Clamp(_runtime.Options.Durability.HealthCheckPollingTime.Ticks / 4,
-            100.Milliseconds().Ticks, 5.Seconds().Ticks));
+    {
+        var durability = _runtime.Options.Durability;
+        var ticks = durability.HealthCheckPollingTime.Ticks / 4;
+        if (durability.LeavingNodeStaleTimeout > TimeSpan.Zero)
+        {
+            ticks = Math.Min(ticks, durability.LeavingNodeStaleTimeout.Ticks / 4);
+        }
+
+        return TimeSpan.FromTicks(Math.Clamp(ticks, 100.Milliseconds().Ticks, 5.Seconds().Ticks));
+    }
+
+    /// <summary>
+    ///     GH-6925. A start still in flight, or one given up on (GH-6929) that has not returned yet, is in no list the
+    ///     hand-over walks. Revoked here, it reverts itself whenever it returns instead of registering the agent and
+    ///     writing its assignment row on a node that is leaving (GH-5747's check at the end of startAgentAsync).
+    ///     The shutdown does the same in stopAllAgentsAsync on the GH-6929 follow-up; the two meet in this helper.
+    /// </summary>
+    private void revokeStartsInFlight()
+    {
+        foreach (var agentUri in _startingAgents.Keys.Concat(_overdueStarts.Keys).Distinct().ToArray())
+        {
+            _stopRevocations[agentUri] = Interlocked.Increment(ref _commandSequence);
+        }
+    }
+
+    // GH-6925: how long a leader that leaves still waits for the commands it handed out. Within the hand-over's own time
+    private TimeSpan quiesceTime()
+    {
+        var endsAt = Interlocked.Read(ref _handOverEndsAt);
+        if (endsAt == 0) return MaxQuiesceTime;
+
+        var remaining = TimeProvider.System.GetElapsedTime(TimeProvider.System.GetTimestamp(), endsAt);
+        return remaining <= TimeSpan.Zero ? TimeSpan.Zero : remaining < MaxQuiesceTime ? remaining : MaxQuiesceTime;
+    }
 
     /// <summary>
     ///     GH-6925. Leave the cluster while this node still runs: publish that it is leaving, give up the leadership, and
-    ///     wait until the other nodes have taken over its agents or <paramref name="timeout" /> has passed.
+    ///     wait until the other nodes have taken over its agents or <paramref name="timeout" /> has passed. All of it fits in
+    ///     <paramref name="timeout" />: a leader's quiesce, the hand-overs, and the wait for those under way at the end.
     /// </summary>
     internal async Task LeaveAsync(TimeSpan timeout, CancellationToken token)
     {
         _leaving = true;
+        revokeStartsInFlight();
 
         // Stopped while it was still starting: it registers as leaving, and never gets an agent
         if (!HasStartedLocalAgentWorkflowForBalancedMode) return;
 
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _cancellation.Token);
-        token = linked.Token;
-
         // Real elapsed time, not the application's clock: a shutdown window is real time
         var began = TimeProvider.System.GetTimestamp();
+
+        // New groups are begun for the first part of the time. The rest is for the groups under way, which have been
+        // stopped here and must still be started where they go
+        var closing = timeout / 4 < MaxCloseTime ? timeout / 4 : MaxCloseTime;
+        var handOverTime = timeout - closing;
+        Interlocked.Exchange(ref _handOverEndsAt, began + (long)(handOverTime.TotalSeconds * Stopwatch.Frequency));
+
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _cancellation.Token);
+        linked.CancelAfter(timeout);
+        token = linked.Token;
+
         var hadAgents = countAgentsToHandOver(null);
         var wasLeader = IsLeader;
         var nudged = false;
 
-        // First, because a node whose row was deleted by its peers has to claim what it still runs. Without those rows the
-        // leader would start it all elsewhere, next to the copies here
-        await ensureLocalNodeRegisteredAsync(token);
-        await _persistence.ReregisterNodeAsync(buildLocalNode(), token);
-
-        var heartbeat = new CancellationTokenSource();
-        _leavingHeartbeat = heartbeat;
-        _leavingHeartbeatLoop = DetachedTask.Run(() => heartbeatUntilGoneAsync(heartbeat.Token));
-
-        while (await lookAtTheClusterAsync(began, timeout, token))
+        try
         {
-            var staying = _liveNodes.Where(x => x.NodeId != _runtime.Options.UniqueNodeId && !x.IsLeaving).ToArray();
-            var done = countAgentsToHandOver(staying) == 0;
+            // First, because a node whose row was deleted by its peers has to claim what it still runs. Without those rows
+            // the leader would start it all elsewhere, next to the copies here
+            await ensureLocalNodeRegisteredAsync(token);
+            await _persistence.ReregisterNodeAsync(buildLocalNode(), token);
 
-            if (!done || wasLeader && !nudged)
+            var heartbeat = new CancellationTokenSource();
+            _leavingHeartbeat = heartbeat;
+            _leavingHeartbeatLoop = DetachedTask.Run(() => heartbeatUntilGoneAsync(heartbeat.Token));
+
+            while (await lookAtTheClusterAsync(began, handOverTime, token))
             {
-                await nudgeTheLeaderAsync(staying, nudged);
-                nudged = true;
+                var staying = _liveNodes.Where(x => x.NodeId != _runtime.Options.UniqueNodeId && !x.IsLeaving).ToArray();
+                var done = countAgentsToHandOver(staying) == 0;
+
+                if (!done || wasLeader && !nudged)
+                {
+                    await nudgeTheLeaderAsync(staying, nudged);
+                    nudged = true;
+                }
+
+                if (done || !await waitForHandOversAsync(staying, began, handOverTime, token)) break;
             }
-
-            if (done || !await waitForHandOversAsync(staying, began, timeout, token)) break;
         }
-
-        await closeHandOversAsync(token);
+        catch (OperationCanceledException) when (linked.IsCancellationRequested && !_cancellation.IsCancellationRequested)
+        {
+            // The time is up, or the shutdown went ahead. What has not been handed over goes today's way
+        }
+        finally
+        {
+            await closeHandOversAsync(began, timeout, token);
+        }
 
         if (hadAgents > 0)
         {
@@ -135,14 +199,18 @@ public partial class NodeAgentController
             await Task.Delay(10.Milliseconds(), token);
         }
 
+        // Not waited for past the leave's own time, so one stuck on its database can't hold up the rest of the shutdown.
+        // The guard is released once the health check itself is done, not when the leave stops waiting for it
+        var check = DoHealthChecksInternalAsync();
         try
         {
-            await DoHealthChecksInternalAsync();
+            await check.WaitAsync(token);
             return true;
         }
         finally
         {
-            Interlocked.Exchange(ref _healthCheckGuard, 0);
+            _ = check.ContinueWith(_ => Interlocked.Exchange(ref _healthCheckGuard, 0), CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         }
     }
 
@@ -183,16 +251,22 @@ public partial class NodeAgentController
         return true;
     }
 
-    // A group that has been stopped here must still be sent to where it goes. Bounded: past this, today's path places it
-    private async Task closeHandOversAsync(CancellationToken token)
+    // A group that has been stopped here must still be sent to where it goes. Bounded by what is left of the leave's
+    // time: past it, today's path places it
+    private async Task closeHandOversAsync(long began, TimeSpan timeout, CancellationToken token)
     {
         _handOverClosed = true;
 
-        var waiting = TimeProvider.System.GetTimestamp();
-        while (Volatile.Read(ref _groupsInHandOver) > 0 &&
-               TimeProvider.System.GetElapsedTime(waiting) < 5.Seconds())
+        try
         {
-            await Task.Delay(50.Milliseconds(), token);
+            while (Volatile.Read(ref _groupsInHandOver) > 0 && TimeProvider.System.GetElapsedTime(began) < timeout)
+            {
+                await Task.Delay(50.Milliseconds(), token);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The time is up, or the shutdown went ahead
         }
     }
 
@@ -203,8 +277,10 @@ public partial class NodeAgentController
     /// </summary>
     private int countAgentsToHandOver(WolverineNode[]? staying)
     {
+        // A start given up on (GH-6929) is neither waited for nor handed over. It was revoked when the leave began, so it
+        // reverts itself whenever it returns, and the leader places the agent once this node is gone
         var candidates = Agents.Keys.Concat(_startingAgents.Keys)
-            .Where(x => x != LeaderUri && x.Scheme != PersistenceConstants.AgentScheme)
+            .Where(x => x != LeaderUri && x.Scheme != PersistenceConstants.AgentScheme && !_overdueStarts.ContainsKey(x))
             .Distinct()
             .ToArray();
 
@@ -230,18 +306,27 @@ public partial class NodeAgentController
     }
 
     /// <summary>
-    ///     GH-6925. Have the leader evaluate now. Without a leader, ask the newest node to become one: in a rolling
-    ///     deploy the older ones are next in line to be replaced. When that did not produce a leader by the next round,
-    ///     ask all of them.
+    ///     GH-6925. The nodes to tell that this one is leaving, so they look at the cluster now instead of at their next
+    ///     health check: the leader, or without one the oldest node that can lead, and all of them when that did not
+    ///     produce a leader by the next round. Who succeeds a leader is unchanged: whichever node takes the leadership
+    ///     lock first leads, as it always did, and the oldest is asked first.
     /// </summary>
-    private async Task nudgeTheLeaderAsync(WolverineNode[] staying, bool nudgedBefore)
+    internal static WolverineNode[] NodesToNudge(IReadOnlyList<WolverineNode> staying, bool nudgedBefore)
     {
         var leader = staying.FirstOrDefault(x => x.IsLeader());
-        var eligible = newestThatCanLead(staying).ToArray();
+        if (leader != null) return [leader];
 
-        var nudge = leader != null ? [leader] : nudgedBefore ? eligible : eligible.Take(1).ToArray();
+        var eligible = staying
+            .Where(x => x.Workloads.HasFlag(NodeWorkloads.Messaging) && !x.Capabilities.Contains(WarmupRoleUri))
+            .OrderBy(x => x.AssignedNodeNumber).ThenBy(x => x.NodeId)
+            .ToArray();
 
-        foreach (var node in nudge.Where(x => x.ControlUri != null))
+        return nudgedBefore ? eligible : eligible.Take(1).ToArray();
+    }
+
+    private async Task nudgeTheLeaderAsync(WolverineNode[] staying, bool nudgedBefore)
+    {
+        foreach (var node in NodesToNudge(staying, nudgedBefore).Where(x => x.ControlUri != null))
         {
             try
             {
@@ -254,37 +339,6 @@ public partial class NodeAgentController
         }
     }
 
-    /// <summary>
-    ///     GH-6925. Whether this node lets a newer one succeed a leader that is leaving, even when it is the first to notice
-    ///     that there is none: in a rolling deploy this node may well be the next to go, and then the leadership moves again.
-    ///     A leaving node that is still recorded as the leader counts as none, it may have let go of the lock already.
-    ///     For one health check period at most, in case the newer node cannot lead, but long enough for the message that asks
-    ///     it to: a database control queue that has been quiet is read every five seconds.
-    /// </summary>
-    private bool leavesTheLeadershipToANewerNode(IReadOnlyList<WolverineNode> nodes)
-    {
-        var self = _runtime.Options.UniqueNodeId;
-        if (IsLeader || !nodes.Any(x => x.IsLeaving) || nodes.Any(x => x.IsLeader() && !x.IsLeaving) ||
-            newestThatCanLead(nodes.Where(x => !x.IsLeaving)).FirstOrDefault() is not { } newest || newest.NodeId == self)
-        {
-            _leaderlessSince = null;
-            return false;
-        }
-
-        var now = TimeProvider.GetUtcNow();
-        _leaderlessSince ??= now;
-
-        var period = _runtime.Options.Durability.HealthCheckPollingTime;
-        return now - _leaderlessSince < (period > 5.Seconds() ? period : 5.Seconds());
-    }
-
-    // Only touched from the serialized health-check path
-    private DateTimeOffset? _leaderlessSince;
-
-    private static IEnumerable<WolverineNode> newestThatCanLead(IEnumerable<WolverineNode> nodes) => nodes
-        .Where(x => x.Workloads.HasFlag(NodeWorkloads.Messaging) && !x.Capabilities.Contains(WarmupRoleUri))
-        .OrderByDescending(x => x.AssignedNodeNumber).ThenBy(x => x.NodeId);
-
     // GH-6925. The ordinary heartbeat ends as soon as the shutdown starts, long before the last agent has stopped. That
     // is too early for a node its peers give up on sooner than the others
     private async Task heartbeatUntilGoneAsync(CancellationToken token)
@@ -295,7 +349,9 @@ public partial class NodeAgentController
             {
                 var node = WolverineNode.For(_runtime.Options);
                 node.LoadFactor = sampleLoad();
-                await _persistence.MarkHealthCheckAsync(node, token);
+
+                // Its peers deleted the row: the health check puts it back, and what was handed over until now ends
+                if (!await _persistence.MarkHealthCheckAsync(node, token)) noteEjection();
                 await Task.Delay(leavingInterval(), token);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)

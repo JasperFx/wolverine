@@ -68,17 +68,27 @@ its sessions are waiting for.
 
 ## Shutting Down a Node <Badge type="tip" text="7.5" /> {#shutting-down-a-node}
 
-A node in a cluster (`DurabilityMode.Balanced`) that gets its stop signal first leaves the cluster while it still runs: it
-gives up the leadership and hands its agents over to the other nodes. Then it stops its listeners and waits for the
-messages it is handling (`opts.Durability.DrainTimeout`), releases what it owns in the message stores, stops the agents
-it still has, and deletes its node row.
+<!-- Jeremy to review -->
+A node in a cluster (`DurabilityMode.Balanced`) that gets its stop signal stops its listeners and waits for the messages
+it is handling (`opts.Durability.DrainTimeout`), releases what it owns in the message stores, stops its agents, releases
+the leadership if it had it, and deletes its node row. Its agents are placed on the other nodes once it is gone.
+
+From 7.5 you can opt in to having the node **leave the cluster first**, while it still runs: it gives up the leadership
+and hands its agents over to the other nodes, one shard database at a time, before the rest of the shutdown goes on:
+
+```csharp
+opts.Durability.HandOverAgentsOnShutdown = true;
+```
+
+Without that setting a node stops exactly as it did before 7.5. Who succeeds a leader that stops doesn't change either
+way: whichever of the remaining nodes takes the leadership lock first.
 
 All of that has to fit in the time your platform gives a process to stop. On Kubernetes that is
 `terminationGracePeriodSeconds`, 30 seconds by default, and after it the process is killed. A node that is killed leaves
 its row behind, and its agents run nowhere until the other nodes notice. If you see that in your logs as
 `Ejected stale node`, raise the grace period.
 
-See [A Node That Stops Hands Its Agents Over](/guide/durability/marten/distribution#a-node-that-stops-hands-its-agents-over)
+See [A Node That Stops Can Hand Its Agents Over](/guide/durability/marten/distribution#a-node-that-stops-hands-its-agents-over)
 for how the hand-over works, how long it may take, and how to start it from a `preStop` hook.
 
 ## Node Health Checks and Hosts That Pause

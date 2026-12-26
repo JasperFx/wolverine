@@ -67,6 +67,9 @@ public class node_leaves_the_cluster_6925 : IAsyncLifetime
         opts.Durability.HealthCheckPollingTime = 1.Seconds();
         opts.Durability.CheckAssignmentPeriod = 1.Seconds();
 
+        // Opt-in for 7.5. See with_no_configuration_a_node_stops_as_it_always_did for a node without it
+        opts.Durability.HandOverAgentsOnShutdown = true;
+
         opts.PersistMessagesWithPostgresql(connectionString ?? Servers.PostgresConnectionString, SchemaName);
 
         opts.Services.AddSingleton<IAgentFamily>(family);
@@ -99,7 +102,7 @@ public class node_leaves_the_cluster_6925 : IAsyncLifetime
     /// <summary>
     ///     A node with a database user of its own, so that it can be cut off
     /// </summary>
-    private async Task<IHost> startMortalAsync()
+    private async Task<IHost> startMortalAsync(Action<WolverineOptions>? configure = null)
     {
         await executeAsync($"""
             do $$ begin
@@ -110,7 +113,7 @@ public class node_leaves_the_cluster_6925 : IAsyncLifetime
             alter role {MortalUser} login;
             """);
 
-        return await startAsync(connectionString: new NpgsqlConnectionStringBuilder(Servers.PostgresConnectionString)
+        return await startAsync(configure, new NpgsqlConnectionStringBuilder(Servers.PostgresConnectionString)
         {
             Username = MortalUser, Password = MortalUser
         }.ConnectionString);
@@ -187,8 +190,10 @@ public class node_leaves_the_cluster_6925 : IAsyncLifetime
             var elapsed = await stopAsync(node);
             _output.WriteLine($"The node stopped in {elapsed.TotalSeconds:N1}s");
 
-            // The first node leads. Its successor is not one that is about to be replaced as well
-            if (node == old[0]) replacement.GetRuntime().IsLeader().ShouldBeTrue();
+            // Who succeeds a leader that leaves is unchanged: one of the nodes that stay, most likely the oldest, which
+            // in a rolling deploy is the next to go. The hand-over must not suffer for it
+            _output.WriteLine("Leader now: node " + _hosts.Where(x => x.GetRuntime().IsLeader())
+                .Select(x => x.GetRuntime().Options.Durability.AssignedNodeNumber.ToString()).Join(", "));
         }
 
         await settleAsync(_hosts.ToArray());
@@ -203,8 +208,9 @@ public class node_leaves_the_cluster_6925 : IAsyncLifetime
     [Fact]
     public async Task a_node_that_dies_while_it_is_leaving_only_costs_what_it_still_had()
     {
-        var staying = await startAsync();
-        var second = await startAsync();
+        // DurabilitySettings.LeavingNodeStaleTimeout is what its peers go by, 20 seconds by default
+        var staying = await startAsync(opts => opts.Durability.LeavingNodeStaleTimeout = 3.Seconds());
+        var second = await startAsync(opts => opts.Durability.LeavingNodeStaleTimeout = 3.Seconds());
         var leaving = await startMortalAsync();
         await settleAsync(staying, second, leaving);
 
@@ -268,7 +274,7 @@ public class node_leaves_the_cluster_6925 : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_leader_that_leaves_is_succeeded_by_the_newest_node()
+    public async Task a_leader_that_leaves_hands_over_to_whichever_node_succeeds_it()
     {
         fewAgents();
         var leader = await startAsync();
@@ -277,19 +283,76 @@ public class node_leaves_the_cluster_6925 : IAsyncLifetime
         var newest = await startAsync();
         await settleAsync(leader, older, newest);
 
+        var since = Stopwatch.GetTimestamp();
         await leader.GetRuntime().Agents.LeaveClusterAsync(TestContext.Current.CancellationToken);
 
+        // One leader, never the one that leaves. Which of the others is up to the leadership lock, as it always was: the
+        // oldest is told first, so it is usually that one
         leader.GetRuntime().IsLeader().ShouldBeFalse();
-        newest.GetRuntime().IsLeader().ShouldBeTrue();
-        older.GetRuntime().IsLeader().ShouldBeFalse();
+        await waitUntilAsync(() => older.GetRuntime().IsLeader() ^ newest.GetRuntime().IsLeader(), 10.Seconds(),
+            () => "No single leader among the nodes that stay");
+        _output.WriteLine(older.GetRuntime().IsLeader() ? "The older node leads" : "The newest node leads");
+
+        // And everything it had went over while it still ran
+        agentsOn(leader).ShouldBe(0);
+        (agentsOn(older) + agentsOn(newest)).ShouldBe(agents.Length);
+        report("Leader leaves", since)[0].Length.ShouldBeLessThan(5.Seconds());
+        _ledger.TwoCopiesOf.ShouldBeEmpty();
     }
 
     [Fact]
-    public async Task the_application_can_empty_a_node_before_it_stops()
+    public async Task with_no_configuration_a_node_stops_as_it_always_did()
     {
         fewAgents();
         var staying = await startAsync();
-        var leaving = await startAsync(opts => opts.Discovery.IncludeType(typeof(StillServingHandler)));
+        var stopping = await startAsync(opts => opts.Durability.HandOverAgentsOnShutdown = false);
+        await settleAsync(staying, stopping);
+        agentsOn(stopping).ShouldBeGreaterThan(0);
+
+        // Watch its row for as long as it stops
+        var nodeId = stopping.GetRuntime().Options.UniqueNodeId;
+        var sawLeaving = false;
+        using var watching = new CancellationTokenSource();
+        var watcher = Task.Run(async () =>
+        {
+            while (!watching.IsCancellationRequested)
+            {
+                var nodes = await staying.GetRuntime().Storage.Nodes.LoadAllNodesAsync(CancellationToken.None);
+                if (nodes.Any(x => x.NodeId == nodeId && x.IsLeaving)) sawLeaving = true;
+                await Task.Delay(20.Milliseconds(), CancellationToken.None);
+            }
+        }, CancellationToken.None);
+
+        var since = Stopwatch.GetTimestamp();
+        var controller = stopping.GetRuntime().NodeController!;
+        await stopAsync(stopping);
+        await watching.CancelAsync();
+        await watcher;
+
+        // It never said it was leaving, nor handed anything over: its agents stopped with it, and were placed again once
+        // it was gone, the way they always were
+        sawLeaving.ShouldBeFalse();
+        controller.IsLeaving.ShouldBeFalse();
+
+        await settleAsync(staying);
+        _ledger.TwoCopiesOf.ShouldBeEmpty();
+        report("Without configuration", since);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task the_application_can_empty_a_node_before_it_stops(bool handOverAgentsOnShutdown)
+    {
+        fewAgents();
+        var staying = await startAsync();
+
+        // LeaveClusterAsync is asked for in so many words, so it works with or without the opt-in for the shutdown
+        var leaving = await startAsync(opts =>
+        {
+            opts.Discovery.IncludeType(typeof(StillServingHandler));
+            opts.Durability.HandOverAgentsOnShutdown = handOverAgentsOnShutdown;
+        });
         await settleAsync(staying, leaving);
 
         var since = Stopwatch.GetTimestamp();

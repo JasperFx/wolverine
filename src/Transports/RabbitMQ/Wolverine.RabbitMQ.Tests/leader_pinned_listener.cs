@@ -108,14 +108,13 @@ public class leader_pinned_listener : IAsyncDisposable
         host.Dispose();
         _hosts.Remove(host);
 
-        // GH-6925: the newest node succeeds a leader that stops
-        await host4.WaitUntilAssumesLeadershipAsync(30.Seconds());
-        await host4.WaitUntilAssignmentsChangeTo(w =>
+        await host2.WaitUntilAssumesLeadershipAsync(30.Seconds());
+        await host2.WaitUntilAssignmentsChangeTo(w =>
         {
             w.AgentScheme = LeaderPinnedListenerFamily.SchemeName;
-            w.ExpectRunningAgents(host4, 2);
-            w.ExpectRunningAgents(host2, 0);
+            w.ExpectRunningAgents(host2, 2);
             w.ExpectRunningAgents(host3, 0);
+            w.ExpectRunningAgents(host4, 0);
         }, 5.Seconds());
     }
 }
