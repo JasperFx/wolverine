@@ -20,6 +20,7 @@
     "SqliteTests": 166,
     "FisherTests": 127,
     "InMemoryTests": 2,
+    "ExtendingWolverine.Tests": 146,
     "CosmosDbTests": 275,
     "CosmosDbTests.LeaderElection": 214,
     "RavenDbTests": 324,

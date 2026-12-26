@@ -18,6 +18,15 @@
   color: var(--vp-c-brand)!important;
 }
 
+/*
+ * Mermaid measures its labels outside of the page content, where the theme's paragraph styles don't apply. Without this
+ * they are taller once they are on the page, and the last line of a wrapped label is cut off
+ */
+.vp-doc .mermaid foreignObject p {
+  margin: 0;
+  line-height: 1.5;
+}
+
 /* The embed plugin writes a fixed 640px player, which overflows on phones */
 .block-embed iframe {
   width: 100%;
