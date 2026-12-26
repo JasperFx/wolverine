@@ -176,6 +176,14 @@ opts.ListenToAzureEventHub("orders")
 
 Each partition is read in order, and different partitions are read at the same time. That includes `ProcessInline()` endpoints.
 
+Read in order does not mean handled in order. A buffered listener, the default, hands the events of a partition to as many as
+`MaxDegreeOfParallelism` handlers at once, so two events with the same partition key can finish in either order. To handle them in order, use
+one of these:
+
+* `ProcessInline()`, which handles each event of a partition before it reads the next one
+* `Sequential()`, which handles one event at a time
+* [`ProcessConcurrentlyByKey()`](#concurrency-within-a-partition), which keeps each key in order and handles different keys at the same time
+
 Delivery is *at least once*: after a crash, or when a partition moves to another node, some events are handled again. Use the
 [durable inbox](/guide/durability/) to discard those repeats. This also works for events from applications that do not use Wolverine, which get an
 id [derived from their place in the hub](/guide/durability/idempotency).
@@ -509,7 +517,8 @@ The emulator is not the same as Azure in every way. It refuses a consumer group 
 * **Creating event hubs or consumer groups.** Use the Azure portal, the Azure CLI, Bicep or Terraform.
 * **Native scheduled delivery.** Wolverine [schedules messages](/guide/messaging/message-bus#scheduling-message-delivery-or-execution) itself instead.
 * **Requeue in the broker.** An event cannot be put back. The "Requeue" [error handling](/guide/handlers/error-handling) policy offers the message to its handler
-  again in memory after a second, without moving the checkpoint past it.
+  again in memory after a second, without moving the checkpoint past it. The partition is read on meanwhile, so the message is handled after events
+  that came behind it, even on a `ProcessInline()` listener.
 * **`ProcessInParallelWithNativeAcks()`.** A checkpoint cannot leave gaps, so events cannot be acknowledged one by one.
 * **Replies to one node.** Every node of an application shares its event hubs, so another node could read the reply. Use a different transport for
   [request/reply](/guide/messaging/message-bus#request-reply).
