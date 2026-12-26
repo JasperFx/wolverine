@@ -8,6 +8,8 @@ using Shouldly;
 using Weasel.Postgresql;
 using Wolverine.ErrorHandling;
 using Wolverine.Postgresql;
+using Wolverine.Tracking;
+using Wolverine.Transports;
 using Xunit;
 
 namespace Wolverine.RabbitMQ.Tests.Bugs;
@@ -70,6 +72,9 @@ public class Bug_6932_failed_deliveries_survive_a_message_store_outage : IAsyncL
         await channel.QueueDeleteAsync(_queueName);
     }
 
+    private IListeningAgent theListener =>
+        _host!.GetRuntime().Endpoints.FindListeningAgent(new Uri("rabbitmq://queue/" + _queueName))!;
+
     [Fact]
     public async Task messages_that_fail_during_the_outage_are_retried_or_dead_lettered_after_it()
     {
@@ -81,14 +86,25 @@ public class Bug_6932_failed_deliveries_survive_a_message_store_outage : IAsyncL
         foreach (var message in retried) await _host!.MessageBus().PublishAsync(message);
         foreach (var message in poison) await _host!.MessageBus().PublishAsync(message);
 
-        await waitUntilAsync(() => Task.FromResult(Gh6932Handler.Attempts.Count == 2 * MessageCount),
-            "not every message was attempted");
+        // The first failure whose retry or dead letter cannot be stored pauses the listener, so the rest wait in the
+        // queue rather than each holding a handler while it waits for the database. That wait was what made this test
+        // time out: ~18 s per failing message, a few at a time, against 30 s of patience
+        await waitUntilAsync(() => Task.FromResult(theListener.Status == ListeningStatus.Paused),
+            "the listener never paused");
+        Gh6932Handler.Attempts.Count.ShouldBeGreaterThan(0);
+
         await Task.Delay(1.Seconds(), TestContext.Current.CancellationToken);
+        theListener.Status.ShouldBe(ListeningStatus.Paused);
 
         await executeAsync($"alter table {SchemaName}.incoming_away rename to wolverine_incoming_envelopes");
         await executeAsync($"alter table {SchemaName}.dead_letters_away rename to wolverine_dead_letters");
 
-        await waitUntilAsync(() => Task.FromResult(retried.All(x => Gh6932Handler.Attempts[x.Id] >= 2)),
+        await waitUntilAsync(() => Task.FromResult(theListener.Status == ListeningStatus.Accepting),
+            "the listener never resumed");
+
+        // Nothing was lost: every message either ran again or was dead lettered once the database was back
+        await waitUntilAsync(
+            () => Task.FromResult(retried.All(x => Gh6932Handler.Attempts.TryGetValue(x.Id, out var count) && count >= 2)),
             "some messages were never retried");
         await waitUntilAsync(async () => await countDeadLettersAsync() == MessageCount,
             "some messages were never dead lettered");

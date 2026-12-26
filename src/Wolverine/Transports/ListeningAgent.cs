@@ -161,6 +161,15 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         _backPressureAgent?.SafeDispose();
         stopInboxRecovery();
 
+        // GH-6932. Nothing restarts a disposed listener. Rows still waiting to be released stay owned by this node
+        // until they are stale, or until this node starts again and recovers its own rows
+        Volatile.Write(ref _pausedForStoreOutage, 0);
+        lock (_storeRecoveryGate)
+        {
+            _storeRecovery?.SafeDispose();
+            _storeRecovery = null;
+        }
+
         if (Listener != null)
         {
             await Listener.DisposeAsync();
@@ -421,6 +430,10 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         if (latchBeforeDrain)
         {
             await waitForDetachedStopAsync();
+
+            // GH-6932. A real stop ends a store outage pause: the store's recovery must not start this listener again.
+            // The probe itself keeps going for any rows still waiting to be released
+            Volatile.Write(ref _pausedForStoreOutage, 0);
         }
 
         if (Status is ListeningStatus.Stopped or ListeningStatus.GloballyLatched or ListeningStatus.Paused)
@@ -745,6 +758,9 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         // breaker's reset pending for whichever start does get there.
         if (Status == ListeningStatus.Accepting)
         {
+            // GH-6932. Whoever started it, a listener the store outage paused is receiving again
+            endStoreOutagePause();
+
             if (_circuitBreaker != null)
             {
                 await _circuitBreaker.ListenerResumedAsync(reason, _logger);
@@ -1358,6 +1374,178 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         }
     }
 
+    // GH-6932. 1 while this listener is paused because the message store could not take the writes that settle its
+    // failed deliveries, until the start that ends the pause
+    private int _pausedForStoreOutage;
+
+    // GH-6932. Guards _storeRecovery and _unreleased
+    private readonly object _storeRecoveryGate = new();
+    private StoreRecoveryProbe? _storeRecovery;
+
+    // GH-6932 / GH-6933. Recovered envelopes this listener handed back while the store could not release their inbox
+    // rows, released in one batch once the store answers again
+    private List<UnreleasedEnvelope> _unreleased = [];
+
+    /// <summary>GH-6932. Is this listener paused until the message store comes back?</summary>
+    internal bool IsPausedForStoreOutage => Volatile.Read(ref _pausedForStoreOutage) == 1;
+
+    /// <summary>GH-6932. Test seam: the recovered envelopes waiting for the store to release their inbox rows</summary>
+    internal int UnreleasedCount
+    {
+        get
+        {
+            lock (_storeRecoveryGate) return _unreleased.Count;
+        }
+    }
+
+    /// <summary>
+    /// GH-6932. The message store could not take the write that settles a failed delivery (a scheduled retry or a dead
+    /// letter), and does not answer a probe either. The delivery was handed back to the broker; pause this listener
+    /// rather than receive more messages whose failures cannot be stored, and start it again once the store answers.
+    /// Only the first call of an outage pauses and logs; the rest find the pause already in place. Reached from inside
+    /// the handler pipeline, so the stop is detached from the caller as an error policy's pause is (GH-5964).
+    /// </summary>
+    internal async ValueTask PauseForStoreOutageAsync(IMessageStore store, Exception cause)
+    {
+        if (Interlocked.CompareExchange(ref _pausedForStoreOutage, 1, 0) != 0) return;
+
+        if (_disposed || Status != ListeningStatus.Accepting)
+        {
+            // Stopping, latched or already paused for something else: nothing here to pause
+            Volatile.Write(ref _pausedForStoreOutage, 0);
+            return;
+        }
+
+        _circuitBreaker?.PauseSuperseded();
+        _errorPolicyPause.Superseded();
+
+        _logger.LogWarning(cause,
+            "Pausing the listener at {Uri} because the message store is unavailable and cannot store the retries or dead letters of failed messages. Those messages are handed back to the broker, and the listener starts again once the store answers",
+            Uri);
+
+        try
+        {
+            await StopAndDrainCoreAsync(latchBeforeDrain: false, detachFromCaller: true);
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e, "Unable to drain outstanding messages in the listener for {Uri}", Uri);
+        }
+
+        _circuitBreaker?.Reset();
+
+        Status = ListeningStatus.Paused;
+        _runtime.Tracker.Publish(new ListenerState(Uri, Endpoint.EndpointName, ListeningStatus.Paused));
+
+        // The store's recovery is what ends this pause, not a timer
+        _restarter?.SafeDispose();
+        _restarter = null;
+
+        ensureStoreRecoveryProbe(store);
+    }
+
+    /// <summary>
+    /// GH-6932 / GH-6933. A recovered envelope whose inbox row could not be released back to any node when it was
+    /// handed back. Released with the others once the store answers again, rather than left owned by this live node
+    /// until <see cref="DurabilitySettings.InboxStaleTime" />.
+    /// </summary>
+    internal void RememberUnreleased(Envelope envelope, IMessageStore store, bool attemptsIncremented)
+    {
+        lock (_storeRecoveryGate)
+        {
+            _unreleased.Add(new UnreleasedEnvelope(envelope, store, attemptsIncremented));
+        }
+
+        if (!_disposed) ensureStoreRecoveryProbe(store);
+    }
+
+    private void ensureStoreRecoveryProbe(IMessageStore store)
+    {
+        lock (_storeRecoveryGate)
+        {
+            if (_disposed || _storeRecovery != null) return;
+            _storeRecovery = new StoreRecoveryProbe(store, recoverFromStoreOutageAsync, _runtime.DurabilitySettings,
+                _logger, Uri);
+        }
+    }
+
+    private async Task recoverFromStoreOutageAsync()
+    {
+        lock (_storeRecoveryGate)
+        {
+            // This probe has finished; anything that fails from here on starts a new one
+            _storeRecovery = null;
+        }
+
+        await releaseUnreleasedAsync();
+
+        if (IsPausedForStoreOutage && Status == ListeningStatus.Paused && !_disposed)
+        {
+            await startAsync(CircuitBreakerResetReason.ExplicitStart);
+        }
+    }
+
+    private async Task releaseUnreleasedAsync()
+    {
+        List<UnreleasedEnvelope> unreleased;
+        lock (_storeRecoveryGate)
+        {
+            if (_unreleased.Count == 0) return;
+            unreleased = _unreleased;
+            _unreleased = [];
+        }
+
+        foreach (var group in unreleased.GroupBy(x => x.Store, ReferenceEqualityComparer.Instance))
+        {
+            var store = (IMessageStore)group.Key!;
+            var items = group.ToArray();
+
+            try
+            {
+                foreach (var item in items.Where(x => !x.AttemptsIncremented))
+                {
+                    await store.Inbox.IncrementIncomingEnvelopeAttemptsAsync(item.Envelope);
+                    item.AttemptsIncremented = true;
+                }
+
+                // One batch, so the store's own chunking applies
+                await store.ReassignIncomingAsync(TransportConstants.AnyNode, items.Select(x => x.Envelope).ToArray());
+
+                _logger.LogInformation(
+                    "Released the inbox rows of {Count} recovered envelope(s) handed back at {Uri} while the message store was unavailable",
+                    items.Length, Uri);
+            }
+            catch (Exception e)
+            {
+                _logger.LogError(e,
+                    "Could not release the inbox rows of {Count} recovered envelope(s) handed back at {Uri}. Trying again once the message store answers",
+                    items.Length, Uri);
+
+                lock (_storeRecoveryGate)
+                {
+                    _unreleased.AddRange(items);
+                }
+
+                ensureStoreRecoveryProbe(store);
+            }
+        }
+    }
+
+    private void endStoreOutagePause()
+    {
+        if (Interlocked.Exchange(ref _pausedForStoreOutage, 0) == 1)
+        {
+            _logger.LogWarning("Resumed the listener at {Uri}: the message store is available again", Uri);
+        }
+    }
+
+    private sealed class UnreleasedEnvelope(Envelope envelope, IMessageStore store, bool attemptsIncremented)
+    {
+        public Envelope Envelope { get; } = envelope;
+        public IMessageStore Store { get; } = store;
+        public bool AttemptsIncremented { get; set; } = attemptsIncremented;
+    }
+
     public async ValueTask MarkAsTooBusyAndStopReceivingAsync()
     {
         if (Status != ListeningStatus.Accepting || Listener == null)
@@ -1557,7 +1745,8 @@ internal class RetryOnInlineChannelCallback : IRecoveredEnvelopeListener
     {
         try
         {
-            await _runtime.Storage.Inbox.MarkIncomingEnvelopeAsHandledAsync(envelope);
+            // GH-6932. The store that holds the row, as DeferAsync releases it from
+            await (envelope.Store ?? _runtime.Storage).Inbox.MarkIncomingEnvelopeAsHandledAsync(envelope);
         }
         catch (Exception e)
         {
@@ -1580,21 +1769,40 @@ internal class RetryOnInlineChannelCallback : IRecoveredEnvelopeListener
     /// </summary>
     public async ValueTask DeferAsync(Envelope envelope)
     {
+        var store = envelope.Store ?? _runtime.Storage;
+        var incremented = false;
         try
         {
-            var store = envelope.Store ?? _runtime.Storage;
-
             // The recovered copy resumes from the persisted attempts, so a requeue policy still runs out
             await store.Inbox.IncrementIncomingEnvelopeAttemptsAsync(envelope);
+            incremented = true;
             await store.ReassignIncomingAsync(TransportConstants.AnyNode, [envelope]);
         }
         catch (Exception e)
         {
-            // Not rethrown: the pipeline completes an envelope whose requeue throws, and that marks this row handled
-            _runtime.Logger.LogError(e,
-                "Error trying to release recovered envelope {EnvelopeId} ({MessageType}) back to any node. Its inbox row stays owned by this node until it is stale",
-                envelope.Id, envelope.MessageType);
+            // Not rethrown: the pipeline completes an envelope whose requeue throws, and that marks this row handled.
+            // GH-6932. The listener releases it once the store answers again, which is the common case now that a
+            // store outage pauses the listener and hands back what it had queued exactly when the store is away
+            if (findListeningAgent() is { } agent)
+            {
+                agent.RememberUnreleased(envelope, store, incremented);
+                _runtime.Logger.LogWarning(e,
+                    "Could not release recovered envelope {EnvelopeId} ({MessageType}) back to any node. It is released once the message store answers again",
+                    envelope.Id, envelope.MessageType);
+            }
+            else
+            {
+                _runtime.Logger.LogError(e,
+                    "Error trying to release recovered envelope {EnvelopeId} ({MessageType}) back to any node. Its inbox row stays owned by this node until it is stale",
+                    envelope.Id, envelope.MessageType);
+            }
         }
+    }
+
+    private ListeningAgent? findListeningAgent()
+    {
+        var address = _inner?.Address;
+        return address == null ? null : _runtime.Endpoints.FindListeningAgent(address) as ListeningAgent;
     }
 
     public ValueTask DisposeAsync()

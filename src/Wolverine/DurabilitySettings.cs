@@ -454,6 +454,23 @@ public class DurabilitySettings : IDescribeMyself
         [50.Milliseconds(), 250.Milliseconds(), 1.Seconds(), 2.Seconds(), 5.Seconds(), 10.Seconds()];
 
     /// <summary>
+    /// GH-6932. How long the probe that decides whether a failed settling write means the message store is down waits
+    /// for the store to answer. A probe that does not answer in time counts as the store being down.
+    /// </summary>
+    internal TimeSpan StoreOutageProbeTimeout { get; set; } = 5.Seconds();
+
+    /// <summary>
+    /// GH-6932. The first wait before probing a message store whose outage paused a listener. Each failed probe waits
+    /// half as long again, up to <see cref="StoreRecoveryProbeMaxDelay" />.
+    /// </summary>
+    internal TimeSpan StoreRecoveryProbeFirstDelay { get; set; } = 1.Seconds();
+
+    /// <summary>
+    /// GH-6932. The longest wait between probes of a message store whose outage paused a listener
+    /// </summary>
+    internal TimeSpan StoreRecoveryProbeMaxDelay { get; set; } = 30.Seconds();
+
+    /// <summary>
     /// Whether the relational stores create the incoming envelope table's <c>timestamp</c> column
     /// </summary>
     internal bool ProvisionsIncomingTimestamp => AlwaysProvisionOptionalSchemaObjects || InboxStaleTime.HasValue;

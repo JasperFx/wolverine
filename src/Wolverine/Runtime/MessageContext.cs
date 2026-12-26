@@ -6,6 +6,7 @@ using ImTools;
 using JasperFx.Core;
 using JasperFx.Core.Reflection;
 using Microsoft.Extensions.Logging;
+using Wolverine.Configuration;
 using Wolverine.ErrorHandling;
 using Wolverine.Logging;
 using Wolverine.Runtime.WorkerQueues;
@@ -58,8 +59,10 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
     // complete it. See CompleteAsync
     private bool _rescheduled;
 
-    // GH-6932: the store refused the retry this execution tried to schedule, so nothing has settled the envelope yet
-    private bool _rescheduleFailed;
+    // GH-6932: the message store could not take the write that settles this failed delivery (a scheduled retry or a
+    // dead letter), so this execution handed the delivery back to the broker instead. Nothing may complete it now:
+    // that would settle, and so lose, the only copy. See CompleteAsync and HandlerPipeline.InvokeAsync
+    private bool _handedBack;
 
     // R2/E1: the eager idempotency check put a Handled row into the handler's own transaction and stamped the
     // envelope as if it were already persisted. Both stand only if that transaction commits, so a failed attempt
@@ -910,6 +913,10 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
         // identity alone -- and the rescheduled run was lost. The reschedule IS this execution's settlement
         if (_rescheduled && _channel is DurableReceiver) return;
 
+        // GH-6932. Handed back to the broker because the store could not settle it. Completing it as well deletes the
+        // message on a transport that does not guard an ack after a requeue (SQS, for one)
+        if (_handedBack) return;
+
         await _channel.CompleteAsync(Envelope).ConfigureAwait(false);
         Envelope.HasBeenAcked = true;
     }
@@ -921,6 +928,9 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
             throw new InvalidOperationException("No Envelope is active for this context");
         }
 
+        // GH-6932. Already handed back by this execution: a second requeue would put a second copy on some transports
+        if (_handedBack) return;
+
         Runtime.MessageTracking.Requeued(Envelope);
         await _channel.DeferAsync(Envelope).ConfigureAwait(false);
     }
@@ -930,6 +940,12 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
         if (_channel == null || Envelope == null)
         {
             throw new InvalidOperationException("No Envelope is active for this context");
+        }
+
+        if (_handedBack)
+        {
+            throw new InvalidOperationException(
+                $"Envelope {Envelope.Id} was already handed back to the broker because the message store could not settle it");
         }
 
         Runtime.MessageTracking.Requeued(Envelope);
@@ -943,14 +959,17 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
         else
         {
             Runtime.Logger.LogDebug("Rescheduling envelope {EnvelopeId} ({MessageType}) via durable inbox to {ScheduledTime}", Envelope.Id, Envelope.MessageType, scheduledTime);
-            var failure = await tryWriteSettlementAsync(() => Storage.Inbox.RescheduleExistingEnvelopeForRetryAsync(Envelope))
+            var (failure, storeIsDown) = await tryWriteSettlementAsync(
+                    () => Storage.Inbox.RescheduleExistingEnvelopeForRetryAsync(Envelope))
                 .ConfigureAwait(false);
 
-            _rescheduleFailed = failure != null;
             if (failure != null)
             {
                 // Not scheduled after all, and a transport that hands a delivery back as a copy would send it as scheduled
                 (Envelope.ScheduledTime, Envelope.Status, Envelope.OwnerId) = (previousTime, previousStatus, previousOwner);
+                await handBackUnsettledAsync(failure, storeIsDown).ConfigureAwait(false);
+
+                // The caller sees the store's own failure. Whoever catches it last, the delivery is with the broker
                 ExceptionDispatchInfo.Throw(failure);
             }
 
@@ -970,37 +989,105 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
     }
 
     /// <summary>
-    ///     GH-6932. True when the store could not take the retry this execution tried to schedule and nothing else has
-    ///     settled the envelope since. Its broker delivery is the only copy, so it must not be completed
+    ///     GH-6932. True when the message store could not take the write that settles this failed delivery, and this
+    ///     execution handed the delivery back to the broker instead. Its broker delivery is the only copy, so it must not
+    ///     be completed
     /// </summary>
-    internal bool HasUnstoredRetry => _rescheduleFailed && Envelope is { HasBeenAcked: false };
+    internal bool HasHandedBackDelivery => _handedBack;
 
     /// <summary>
-    ///     GH-6932. The store write that settles a failed message. The delivery stays unacknowledged while a store that is
-    ///     briefly away is retried, unless the listener or the host is stopping
+    ///     GH-6932. The store write that settles a failed message. On an inline or native-ack listener whose store is
+    ///     one database, a failed write followed by a store that does not answer a probe means the store is down: the
+    ///     caller hands the delivery back and pauses the listener until the store is back. Otherwise the delivery stays
+    ///     unacknowledged while a store that is briefly away is retried, unless the listener or the host is stopping
     /// </summary>
-    /// <returns>Null if the write was made, or the last failure if it could not be</returns>
-    private async Task<Exception?> tryWriteSettlementAsync(Func<Task> write)
+    /// <returns>
+    ///     No failure if the write was made. Otherwise the last failure, and whether the store was found to be down
+    /// </returns>
+    private async Task<(Exception? Failure, bool StoreIsDown)> tryWriteSettlementAsync(Func<Task> write)
     {
         var pauses = Runtime.DurabilitySettings.SettlementWritePauses;
+        var pausable = listenerToPauseForStoreOutage();
+
         for (var attempt = 0;; attempt++)
         {
             try
             {
                 await write().ConfigureAwait(false);
-                return null;
+                return (null, false);
             }
             catch (Exception e) when (e is not ObjectDisposedException)
             {
-                if (attempt >= pauses.Length) return e;
+                if (pausable != null && await storeIsDownAsync(pausable).ConfigureAwait(false)) return (e, true);
+
+                if (attempt >= pauses.Length) return (e, false);
 
                 Runtime.Logger.LogWarning(e,
                     "The message store could not settle failed envelope {EnvelopeId} ({MessageType}) on attempt {Attempt}. Trying again in {Pause}",
                     Envelope!.Id, Envelope.MessageType, attempt + 1, pauses[attempt]);
 
                 if (!await RetryInlineContinuation.WaitOutCooldownAsync(pauses[attempt], this, Runtime)
-                        .ConfigureAwait(false)) return e;
+                        .ConfigureAwait(false)) return (e, false);
             }
+        }
+    }
+
+    /// <summary>
+    ///     GH-6932. The listener to pause while the store is down, or null where the failure takes the bounded
+    ///     retry-then-defer path instead: anything but a broker delivery settled against its own inline or native-ack
+    ///     listener, and a multi-tenanted store with more than one database, where one tenant database being down
+    ///     must not stop the listener for every tenant
+    /// </summary>
+    private ListeningAgent? listenerToPauseForStoreOutage()
+    {
+        if (Envelope?.Listener is not { } listener || !ReferenceEquals(_channel, listener)) return null;
+        if (Storage is NullMessageStore || !MessageStoreOutage.IsSingleDatabase(Storage)) return null;
+
+        return Runtime.Endpoints.FindListeningAgent(listener.Address) is ListeningAgent
+        {
+            Endpoint.Mode: EndpointMode.Inline or EndpointMode.NativeAck
+        } agent
+            ? agent
+            : null;
+    }
+
+    private async Task<bool> storeIsDownAsync(ListeningAgent listener)
+    {
+        // Another delivery already found it down, and the listener is paused until a probe finds it back
+        if (listener.IsPausedForStoreOutage) return true;
+
+        var runtimeStopping = Runtime is WolverineRuntime r ? r.Stopping : CancellationToken.None;
+        var listenerStopping = Envelope?.Listener?.Pipeline is HandlerPipeline pipeline
+            ? pipeline.Stopping
+            : CancellationToken.None;
+        using var stopping = CancellationTokenSource.CreateLinkedTokenSource(runtimeStopping, listenerStopping);
+
+        return !await MessageStoreOutage.IsReachableAsync(Storage, Runtime.DurabilitySettings.StoreOutageProbeTimeout,
+            stopping.Token).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    ///     GH-6932. Nothing settled the failed delivery, so it goes back to the broker rather than being acknowledged,
+    ///     and nothing in this execution may complete it afterwards. When the store is down, the listener pauses too
+    /// </summary>
+    private async Task handBackUnsettledAsync(Exception failure, bool storeIsDown)
+    {
+        _handedBack = true;
+
+        try
+        {
+            await _channel!.DeferAsync(Envelope!).ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            // Still unsettled, so the broker delivers it again once the listener lets go of it
+            Runtime.Logger.LogError(e, "Could not hand envelope {EnvelopeId} ({MessageType}) back to the broker",
+                Envelope!.Id, Envelope.MessageType);
+        }
+
+        if (storeIsDown && listenerToPauseForStoreOutage() is { } listener)
+        {
+            await listener.PauseForStoreOutageAsync(Storage, failure).ConfigureAwait(false);
         }
     }
 
@@ -1064,6 +1151,14 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
             throw new InvalidOperationException("No Envelope is active for this context");
         }
 
+        if (_handedBack)
+        {
+            // GH-6932. An earlier action of the same failure already handed the delivery back to the broker
+            throw new DeadLetterMoveFailedException(
+                $"Envelope {Envelope.Id} was already handed back to the broker because the message store could not settle it",
+                null);
+        }
+
         if (Envelope.Batch != null)
         {
             await moveBatchToDeadLetterQueueAsync(Envelope, exception).ConfigureAwait(false);
@@ -1089,7 +1184,8 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
         var originalMessage = Envelope.Message;
         var originalData = Envelope.SerializedDataIfAny;
         var intercepted = await interceptDeadLetterAsync(Envelope, exception).ConfigureAwait(false);
-        var failure = await tryWriteSettlementAsync(() => Storage.Inbox.MoveToDeadLetterStorageAsync(Envelope, intercepted))
+        var (failure, storeIsDown) = await tryWriteSettlementAsync(
+                () => Storage.Inbox.MoveToDeadLetterStorageAsync(Envelope, intercepted))
             .ConfigureAwait(false);
 
         if (failure != null)
@@ -1097,15 +1193,17 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
             // GH-6932. Nothing was dead lettered, so the delivery goes back rather than being acknowledged, as the
             // message that failed and not as the redacted copy an interceptor made for dead letter storage
             DurableReceiver.RestoreAfterInterception(Envelope, originalMessage, originalData);
-            await _channel.DeferAsync(Envelope).ConfigureAwait(false);
+            await handBackUnsettledAsync(failure, storeIsDown).ConfigureAwait(false);
 
             throw new DeadLetterMoveFailedException(
                 $"Envelope {Envelope.Id} could not be moved to dead letter storage; it was handed back to be executed again",
                 failure);
         }
 
-        // If this is Inline
+        // If this is Inline. GH-6932: recorded as settled, so the caller's own CompleteAsync does not complete the
+        // delivery a second time on a listener that does not set HasBeenAcked itself
         await _channel.CompleteAsync(Envelope).ConfigureAwait(false);
+        Envelope.HasBeenAcked = true;
     }
 
     /// <summary>
@@ -1736,7 +1834,7 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
         SupersededSagaTimeouts = null;
         _scheduledChangesAfterCommit = null;
         _rescheduled = false;
-        _rescheduleFailed = false;
+        _handedBack = false;
         _eagerIdempotencyStamped = false;
         Tracker = null;
         PendingActorReminders = null;
@@ -1794,7 +1892,7 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
         _channel = channel;
         _sagaId = originalEnvelope.SagaId;
         _rescheduled = false;
-        _rescheduleFailed = false;
+        _handedBack = false;
         _eagerIdempotencyStamped = false;
         TenantId = originalEnvelope.TenantId;
 
