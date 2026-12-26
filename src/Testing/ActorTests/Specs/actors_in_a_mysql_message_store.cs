@@ -17,7 +17,7 @@ namespace ActorTests.Specs;
 /// </summary>
 public class MySqlSpecHost : ActorSpecHost
 {
-    protected override string Schema => "actor_specs_mysql";
+    protected override string Schema => RunScope.MySqlDatabase("actor_specs_mysql");
 
     protected override IActorBackend Backend { get; } = new MySqlActors();
 

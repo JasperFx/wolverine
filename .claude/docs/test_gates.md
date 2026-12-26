@@ -349,7 +349,12 @@ For Stoat's resource declarations (JasperFx/stoat#101):
   session of its own (Postgres advisory lock in `postgres`, `sp_getapplock` in `master`, MySQL `GET_LOCK`, Oracle
   `DBMS_LOCK`), so a second run of the **same suite** against the same server waits for the first (up to an hour,
   then fails) and says so on stderr. SqlServerTests locks per catalog instead (`wolverine-tests:SqlServerTests:<catalog>`),
-  because its lanes share one server. LocalGate and CI never wait on it: their lanes and units already get a server
+  because its lanes share one server. ActorTests locks per database too (GH-6983): every name it uses outside its own
+  PostgreSQL database (tenant databases beside it, MySQL databases, slot queues and topics on every broker) is derived
+  from that database by `ActorTests.RunScope`, unchanged on the default `postgres` database, so a gate unit and a run
+  from an IDE no longer wait for each other, and the gate runs ActorTests on three lanes. In a gate, every worker is
+  also told a file (`WOLVERINE_RUN_GUARD_LOG`) to copy its guard's waiting and finished lines to, and the gate prints
+  them as `[run guard]` lines (`build/RunGuardLog.cs`): the supervisor shows none of a worker's own output. LocalGate and CI never wait on it: their lanes and units already get a server
   or database of their own. It does **not** keep two *different* suites apart, so the rule above still applies across
   suites, and to every suite not in that list (the transport suites, the claim-check and leader-election suites,
   Wolverine.Http.Tests, CIBobcat).

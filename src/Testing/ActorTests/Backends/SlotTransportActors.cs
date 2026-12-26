@@ -15,7 +15,7 @@ namespace ActorTests.Backends;
 // topology's slots on another broker. Each runs the specifications that run on RabbitMQ slots (slot_transports_6938.cs),
 // with a trait per transport (ActorBackends) so each transport's gate needs only its own broker and PostgreSQL. A broker's names
 // belong to the broker, not to a database schema, so each specification's schema gets slots of its own, named as
-// RabbitMqActors names them
+// RabbitMqActors names them. GH-6983: on any database but the default, those names start with the run's tag (RunScope)
 
 /// <summary>
 ///     The trait that marks a specification class whose backend needs a service CIActors does not start: another
@@ -43,7 +43,7 @@ public abstract class BrokerSlotActors : PostgresqlActors
     public override string SchemaFor(string baseSchema) => $"{baseSchema}_{Suffix}";
 
     public override string SlotTopologyName(string schema, string name) =>
-        $"actors-{schema.Replace('_', '-')}-{name}";
+        RunScope.BrokerName($"actors-{schema.Replace('_', '-')}-{name}");
 }
 
 /// <summary>Actors in PostgreSQL, with their slots on Kafka topics (one topic per slot)</summary>
@@ -54,7 +54,8 @@ public class KafkaActors : BrokerSlotActors
     public override GlobalPartitionedMessageTopology UseSlots(WolverineOptions opts,
         GlobalPartitionedMessageTopology topology, string schema, string name, int slots)
     {
-        opts.UseKafka("localhost:9092").AutoProvision();
+        var kafka = opts.UseKafka("localhost:9092").AutoProvision();
+        if (RunScope.KafkaConsumerGroup is { } group) kafka.ConfigureConsumers(c => c.GroupId = group);
         return topology.UseShardedKafkaTopics(SlotTopologyName(schema, name), slots);
     }
 

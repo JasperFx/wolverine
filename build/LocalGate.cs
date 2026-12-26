@@ -254,11 +254,14 @@ partial class Build
             Postgres = ServerUse.LaneServers, SqlServer = ServerUse.OwnDatabase
         },
         // GH-6260: actor state in the database each connection string names, slot queues named per schema on the broker.
-        // GH-6938: the same on six more brokers' slots, each named per schema too, so it shares every broker it uses
+        // GH-6938: the same on six more brokers' slots, each named per schema too, so it shares every broker it uses.
+        // GH-6983: every name it uses outside its own database (sibling databases, MySQL databases, broker names) is
+        // derived from its PostgreSQL database (ActorTests.RunScope) and its run guard is per database, so its lanes run
+        // side by side, each on databases of its own
         new("src/Testing/ActorTests/ActorTests.csproj",
             "CIActors, CIActorsKafka, CIActorsAmazonSqs, CIActorsNats, CIActorsRedis, CIActorsPulsar, CIActorsPubsub, CIActorsMySql")
         {
-            Postgres = ServerUse.OwnDatabase, SqlServer = ServerUse.OwnDatabase,
+            Postgres = ServerUse.DatabasePerLane, SqlServer = ServerUse.DatabasePerLane, Workers = 3,
             Services = ["rabbitmq", "kafka", "localstack", "nats", "redis-server", "pulsar", "gcp-pubsub", "mysql"],
             SharesServices = ["rabbitmq", "kafka", "localstack", "nats", "redis-server", "pulsar", "gcp-pubsub", "mysql"],
             Frameworks = ["net10.0"]
@@ -603,6 +606,9 @@ partial class Build
         foreach (var track in suites.SelectMany(tracksOf).Distinct(StringComparer.OrdinalIgnoreCase))
             gate.Tracks.Add(new Track(track));
 
+        // GH-6983: where the suites' run guards say they are waiting, printed as it arrives
+        await using var runGuardLog = RunGuardLog.Start(RootDirectory / "artifacts" / "local-gate", run.Name);
+
         // GH-5958: filled once the units are known, read as each unit starts
         var laneServers = new Dictionary<string, GateLaneServer[]>(StringComparer.OrdinalIgnoreCase);
 
@@ -652,8 +658,9 @@ partial class Build
                             b => b.Servers[context.Lane].ConnectionString);
                     }
 
+                    // GH-6983: a run guard's waiting and finished lines reach the gate's log (build/RunGuardLog.cs)
                     return workerFactoryFor(unit.Executable, gateConnectionStrings(suite, unit, laneServers),
-                        suite.Environment.Count > 0 ? suite.Environment : null, brokersFor);
+                        runGuardLog.EnvironmentFor(suite.Environment), brokersFor);
                 });
 
             if (tracks.Length > 0) project.On(tracks);
