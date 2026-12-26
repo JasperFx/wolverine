@@ -34,6 +34,8 @@ bucket.
 dotnet add package WolverineFx.AmazonS3
 ```
 
+[Wolverine 6.32: Expanded AWS S3, Azure Blob Storage, and Redis Support](https://jasperfx.net/news/wolverine-6-32-object-storage-redis-from-attributes) introduces this storage alongside Azure Blob Storage and Redis.
+
 ## Registering documents
 
 ```csharp

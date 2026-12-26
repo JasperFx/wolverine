@@ -11,6 +11,12 @@ message broker queues. The database half of that -- the envelope tables, the nod
 database-backed transport, and any EF Core `DbContext` Wolverine manages -- is defined and migrated through
 [Weasel](https://weasel.jasperfx.net/core/schema-migrations.html), the same schema library Marten, Polecat and Fisher use for their own tables.
 
+For an overview of how this works across the Critter Stack, see [Clone n' Go with Stateful Resources and Weasel](https://jasperfx.net/news/stateful-resources-and-database-migrations) and [The F5 Experience, Even with Rabbit MQ, AWS SQS, or Azure Service Bus](https://jasperfx.net/news/f5-experience-with-wolverine-messaging).
+
+This video introduces the stateful resource model behind these commands:
+
+@[youtube](hHCEX7dxMJI)
+
 ## Choosing an Approach
 
 Weasel always computes the migration the same way: compare the tables Wolverine's configuration describes against the live database,

@@ -1,5 +1,7 @@
 # Migration Guide
 
+[Upgrading to Wolverine 7](https://jasperfx.net/news/upgrading-to-wolverine-7) gives a recommended path through the 7.0 upgrade. If you would like help with yours, see the [JasperFx support plans](https://jasperfx.net/support-plans/).
+
 ## Key Changes in 7.4
 
 * **A new inbox index under `ServerlessWithOutbox`.** The first start after the upgrade of an application in

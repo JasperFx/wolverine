@@ -18,6 +18,8 @@ At this point, Wolverine supports this feature for:
    specific support for this feature
 3. "Partitioning" the processing of messages received from any external transport within a single process
 
+[Ordered Messaging Without the Locks: Wolverine's Global Partitioning and Re-Sequencer](https://jasperfx.net/news/ordered-messaging-without-the-locks-wolverine-global-partitioning-and-re-sequencer) introduces the model, and [Yes, You Can Have Ordered Messaging in a Cluster](https://jasperfx.net/news/wolverine-ordered-messaging-across-the-cluster) compares it with Wolverine's other ordering options.
+
 ## How It Works
 
 Let's jump right to a concrete example. Let's say your building an order management system, so you're processing 

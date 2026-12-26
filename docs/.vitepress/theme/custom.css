@@ -26,3 +26,10 @@
   margin: 0;
   line-height: 1.5;
 }
+
+/* The embed plugin writes a fixed 640px player, which overflows on phones */
+.block-embed iframe {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+}
