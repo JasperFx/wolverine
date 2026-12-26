@@ -41,6 +41,13 @@
         <ProjectReference Include="..\..\Persistence\Wolverine.Marten\Wolverine.Marten.csproj"/>
         <ProjectReference Include="..\..\Persistence\Wolverine.EntityFrameworkCore\Wolverine.EntityFrameworkCore.csproj"/>
         <ProjectReference Include="..\..\Transports\RabbitMQ\Wolverine.RabbitMQ\Wolverine.RabbitMQ.csproj" />
+        <!-- GH-6938. The other broker slot transports, see Backends/SlotTransportActors.cs -->
+        <ProjectReference Include="..\..\Transports\Kafka\Wolverine.Kafka\Wolverine.Kafka.csproj" />
+        <ProjectReference Include="..\..\Transports\AWS\Wolverine.AmazonSqs\Wolverine.AmazonSqs.csproj" />
+        <ProjectReference Include="..\..\Transports\NATS\Wolverine.Nats\Wolverine.Nats.csproj" />
+        <ProjectReference Include="..\..\Transports\Redis\Wolverine.Redis\Wolverine.Redis.csproj" />
+        <ProjectReference Include="..\..\Transports\Pulsar\Wolverine.Pulsar\Wolverine.Pulsar.csproj" />
+        <ProjectReference Include="..\..\Transports\GCP\Wolverine.Pubsub\Wolverine.Pubsub.csproj" />
         <ProjectReference Include="..\..\Http\Wolverine.Http\Wolverine.Http.csproj" />
         <ProjectReference Include="..\..\Bobcat\Wolverine.Bobcat\Wolverine.Bobcat.csproj" />
     </ItemGroup>

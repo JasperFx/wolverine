@@ -83,12 +83,178 @@ own `UseSharded...()` methods. Wolverine adds every message type your actors han
 applications use SQLite queues, see [Actors on Polecat and Fisher](#actors-on-polecat-and-fisher).
 
 <!-- Jeremy to review -->
+Wolverine's own actor tests run on these slot transports <Badge type="tip" text="7.0" />:
+
+| Slot transport | `UseSharded...()` | Actor tests |
+|----------------|-------------------|-------------|
+| PostgreSQL queues | `UseShardedPostgresqlQueues()` | every actor specification |
+| SQL Server queues | `UseShardedSqlServerQueues()` | every actor specification |
+| Rabbit MQ queues | `UseShardedRabbitQueues()` | slots and mailboxes, the registry, reminders, failover, handover, completed actors, long-running work, pausing |
+| Kafka topics | `UseShardedKafkaTopics()` | the same as Rabbit MQ |
+| Amazon SQS queues | `UseShardedAmazonSqsQueues()` | the same as Rabbit MQ |
+| NATS subjects | `UseShardedNatsSubjects()` | the same as Rabbit MQ |
+| Redis streams | `UseShardedRedisStreams()` | the same as Rabbit MQ, except a node that stops in the middle of a stepped run, which finishes the run before its slot moves ([#6986](https://github.com/JasperFx/wolverine/issues/6986)) |
+| Pulsar topics | `UseShardedPulsarTopics()` | the same as Rabbit MQ |
+| GCP Pub/Sub topics | `UseShardedPubsubTopics()` | the same as Rabbit MQ |
+| SQLite queues | `UseShardedSqliteQueues()` | Fisher's single node |
+
+<!-- Jeremy to review -->
 ::: warning
-Wolverine's own actor tests run on PostgreSQL queues, SQL Server queues and Rabbit MQ queues, and on SQLite queues for
-Fisher's single node. The other `UseSharded...()` transports -- Kafka, Amazon SQS, Azure Service Bus, NATS, Pulsar,
-Redis streams and GCP Pub/Sub -- configure as actor slots just the same, but we haven't run the actor tests against
-them yet ([#6938](https://github.com/JasperFx/wolverine/issues/6938)). Try your actors out on one of those before
-you depend on it.
+Azure Service Bus queues (`UseShardedAzureServiceBusQueues()`) configure as actor slots just the same, but we haven't
+run the actor tests against them yet ([#6938](https://github.com/JasperFx/wolverine/issues/6938)). Try your actors out
+on Azure Service Bus before you depend on it.
+:::
+
+::: details The specifications that run on each broker
+<!-- spec: Actors on Kafka topics -->
+**Rule: On every slot transport, an actor handles its own messages one at a time, in order, on the node that owns its slot**
+
+*readings are handled in order on kafka slots*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` is received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21)` is received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21.5)` is received
+- **Then** the device `#theDevice` has stored the readings `20.5, 21.0, 21.5`
+- **And** the `Device` `#theDevice` is held in memory
+
+**Rule: On every slot transport, a reminder fires in the actor's own mailbox on the node that owns the actor**
+
+*a reminder fires on kafka slots*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **When** `15 minutes` passes
+- **Then** the device `#theDevice` is marked offline
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Actors on Amazon SQS queues -->
+**Rule: On every slot transport, an actor handles its own messages one at a time, in order, on the node that owns its slot**
+
+*readings are handled in order on sqs slots*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` is received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21)` is received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21.5)` is received
+- **Then** the device `#theDevice` has stored the readings `20.5, 21.0, 21.5`
+- **And** the `Device` `#theDevice` is held in memory
+
+**Rule: On every slot transport, a reminder fires in the actor's own mailbox on the node that owns the actor**
+
+*a reminder fires on sqs slots*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **When** `15 minutes` passes
+- **Then** the device `#theDevice` is marked offline
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Actors on NATS subjects -->
+**Rule: On every slot transport, an actor handles its own messages one at a time, in order, on the node that owns its slot**
+
+*readings are handled in order on nats slots*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` is received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21)` is received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21.5)` is received
+- **Then** the device `#theDevice` has stored the readings `20.5, 21.0, 21.5`
+- **And** the `Device` `#theDevice` is held in memory
+
+**Rule: On every slot transport, a reminder fires in the actor's own mailbox on the node that owns the actor**
+
+*a reminder fires on nats slots*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **When** `15 minutes` passes
+- **Then** the device `#theDevice` is marked offline
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Actors on Redis streams -->
+**Rule: On every slot transport, an actor handles its own messages one at a time, in order, on the node that owns its slot**
+
+*readings are handled in order on redis slots*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` is received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21)` is received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21.5)` is received
+- **Then** the device `#theDevice` has stored the readings `20.5, 21.0, 21.5`
+- **And** the `Device` `#theDevice` is held in memory
+
+**Rule: On every slot transport, a reminder fires in the actor's own mailbox on the node that owns the actor**
+
+*a reminder fires on redis slots*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **When** `15 minutes` passes
+- **Then** the device `#theDevice` is marked offline
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Actors on Pulsar topics -->
+**Rule: On every slot transport, an actor handles its own messages one at a time, in order, on the node that owns its slot**
+
+*readings are handled in order on pulsar slots*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` is received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21)` is received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21.5)` is received
+- **Then** the device `#theDevice` has stored the readings `20.5, 21.0, 21.5`
+- **And** the `Device` `#theDevice` is held in memory
+
+**Rule: On every slot transport, a reminder fires in the actor's own mailbox on the node that owns the actor**
+
+*a reminder fires on pulsar slots*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **When** `15 minutes` passes
+- **Then** the device `#theDevice` is marked offline
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Actors on GCP Pub/Sub topics -->
+**Rule: On every slot transport, an actor handles its own messages one at a time, in order, on the node that owns its slot**
+
+*readings are handled in order on pubsub slots*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` is received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21)` is received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21.5)` is received
+- **Then** the device `#theDevice` has stored the readings `20.5, 21.0, 21.5`
+- **And** the `Device` `#theDevice` is held in memory
+
+**Rule: On every slot transport, a reminder fires in the actor's own mailbox on the node that owns the actor**
+
+*a reminder fires on pubsub slots*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **When** `15 minutes` passes
+- **Then** the device `#theDevice` is marked offline
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
+<!-- endSpec -->
 :::
 
 The node that owns a slot keeps the slot's actors in memory and runs each actor's messages one at a time, in order, in
