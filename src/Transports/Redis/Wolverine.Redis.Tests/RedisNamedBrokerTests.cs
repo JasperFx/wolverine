@@ -56,6 +56,22 @@ public class RedisNamedBrokerRegistrationTests
         Should.Throw<InvalidOperationException>(() =>
             options.ListenToRedisStreamOnNamedBroker(theName, "orders", "g1"));
     }
+
+    [Theory]
+    [InlineData("Internal")]
+    [InlineData("internal")]
+    public void a_mixed_case_broker_name_is_found_in_any_casing(string name)
+    {
+        var options = new WolverineOptions();
+        options.AddNamedRedisBroker(new BrokerName("Internal"), "localhost:6399");
+
+        options.PublishAllMessages().ToRedisStreamOnNamedBroker(new BrokerName(name), "outgoing");
+        options.ListenToRedisStreamOnNamedBroker(new BrokerName(name), "incoming", "g1");
+
+        var named = options.Transports.OfType<RedisTransport>().Single(x => x.Protocol == "internal");
+        named.StreamEndpoint("outgoing").Subscriptions.ShouldHaveSingleItem();
+        named.StreamEndpoint("incoming").IsListener.ShouldBeTrue();
+    }
 }
 
 /// <summary>
