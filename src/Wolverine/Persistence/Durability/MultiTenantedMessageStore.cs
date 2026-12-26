@@ -1,6 +1,5 @@
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
-using System.Runtime.CompilerServices;
 using ImTools;
 using JasperFx;
 using JasperFx.Blocks;
@@ -42,8 +41,10 @@ public partial class MultiTenantedMessageStore : IMessageStore, IMessageInbox, I
     private ImmutableArray<Action<string>> _evictionListeners = ImmutableArray<Action<string>>.Empty;
 
     // The schema check of each tenant database that a lookup came by. It belongs to the database and not to the
-    // tenant or the caller: it takes a lock and many queries, and the callers can be a queue full of messages
-    private readonly ConditionalWeakTable<IMessageStore, Task> _schemaChecks = new();
+    // tenant or the caller: it takes a lock and many queries, and the callers can be a queue full of messages.
+    // Written under _cacheLock; EvictTenant() forgets an orphaned store's check, so a store handed out again is
+    // checked again
+    private ImHashMap<IMessageStore, Task> _schemaChecks = ImHashMap<IMessageStore, Task>.Empty;
     private bool _initialized;
 
     // GH-4902. Tenant databases come from the same provider as the main one
@@ -1428,6 +1429,7 @@ public partial class MultiTenantedMessageStore : IMessageStore, IMessageInbox, I
                 }
 
                 _brakes = _brakes.Remove(store);
+                _schemaChecks = _schemaChecks.Remove(store);
                 _evictedStores = _evictedStores.AddOrUpdate(store, true);
             }
         }
@@ -1506,11 +1508,11 @@ public partial class MultiTenantedMessageStore : IMessageStore, IMessageInbox, I
         Task? check;
         lock (_cacheLock)
         {
-            if (!_schemaChecks.TryGetValue(store, out check))
+            if (!_schemaChecks.TryFind(store, out check))
             {
                 // Not started under the lock
                 check = Task.Run(() => store.Admin.MigrateAsync());
-                _schemaChecks.Add(store, check);
+                _schemaChecks = _schemaChecks.AddOrUpdate(store, check);
             }
         }
 
@@ -1523,9 +1525,9 @@ public partial class MultiTenantedMessageStore : IMessageStore, IMessageInbox, I
             // The next lookup tries again, and everyone who waited for this one hears why it failed
             lock (_cacheLock)
             {
-                if (_schemaChecks.TryGetValue(store, out var current) && ReferenceEquals(current, check))
+                if (_schemaChecks.TryFind(store, out var current) && ReferenceEquals(current, check))
                 {
-                    _schemaChecks.Remove(store);
+                    _schemaChecks = _schemaChecks.Remove(store);
                 }
             }
 
