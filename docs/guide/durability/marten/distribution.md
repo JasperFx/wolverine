@@ -149,6 +149,9 @@ For an example from the tests: `event-subscriptions://marten/main/localhost.post
 * "postgres" is the name of the database
 * "day/all" refers to a projection with the `ShardName` of "Day:All"
 
+To pause one version of a projection in every database and for every tenant at once, rather than one agent `Uri` at a
+time, see [Pausing a Projection Version Everywhere](/guide/durability/leadership-and-troubleshooting#pausing-a-projection-version-everywhere) <Badge type="tip" text="7.5" />.
+
 ## Requirements
 
 This functionality requires Wolverine to both track running nodes and to send messages between running nodes within your

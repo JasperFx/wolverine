@@ -574,7 +574,46 @@ public sealed class LeadershipSteps : IAsyncDisposable
 
         var runtime = subject.Host.GetRuntime();
         SpecAssert.Check("still running", runtime.Agents.AllRunningAgentUris().Contains(agentUri), false);
-        SpecAssert.Check("known paused", runtime.Restrictions.FindPausedAgentUris().Contains(agentUri), true);
+        SpecAssert.Check("known paused", runtime.Restrictions.IsPaused(agentUri), true);
+    }
+
+    /// <summary>
+    ///     A pattern restriction (<see cref="IAgentFamilyPatterns" />): one Paused row that covers every fake agent
+    ///     whose name starts with <paramref name="prefix" />, the way a version-wide pause covers a projection version
+    ///     in every database.
+    /// </summary>
+    [When("every agent whose name starts with {prefix} is paused with one pattern through node {node}")]
+    public async Task APatternIsPaused(string prefix, int node)
+    {
+        var subject = nodeNumbered(node);
+        var pattern = FakeAgentFamily.PatternCovering(prefix);
+
+        Telemetry.AttachToScenario();
+        Telemetry.Note(subject.Number, $"pause {pattern} through {subject}");
+
+        var restrictions = new AgentRestrictions([]);
+        restrictions.PauseAgent(pattern);
+        await subject.Host.GetRuntime().Agents.ApplyRestrictionsAsync(restrictions, CancellationToken.None);
+    }
+
+    [When("the pattern for {prefix} is resumed through node {node}")]
+    public async Task APatternIsResumed(string prefix, int node)
+    {
+        var subject = nodeNumbered(node);
+        var pattern = FakeAgentFamily.PatternCovering(prefix);
+
+        Telemetry.AttachToScenario();
+        Telemetry.Note(subject.Number, $"resume {pattern} through {subject}");
+
+        var restrictions = new AgentRestrictions([new AgentRestriction(Guid.NewGuid(), pattern, AgentRestrictionType.None, 0)]);
+        await subject.Host.GetRuntime().Agents.ApplyRestrictionsAsync(restrictions, CancellationToken.None);
+    }
+
+    [Then("every agent whose name does not start with {prefix} runs exactly once, and the rest run nowhere")]
+    public Task EveryAgentOutsideThePatternRunsExactlyOnce(string prefix)
+    {
+        var covered = AllFakeAgents.Where(x => x.Host.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToArray();
+        return expectExactlyOneCopyOfEachAsync(AllFakeAgents.Except(covered).ToArray(), covered);
     }
 
     // ---------------------------------------------------------------------------------------------------------

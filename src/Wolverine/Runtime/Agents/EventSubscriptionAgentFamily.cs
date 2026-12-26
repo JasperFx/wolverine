@@ -7,9 +7,17 @@ using Wolverine.Runtime;
 
 namespace Wolverine.Runtime.Agents;
 
-public class EventSubscriptionAgentFamily : IStaticAgentFamily, IEventSubscriptionAgentFamily, IAsyncDisposable
+public class EventSubscriptionAgentFamily : IStaticAgentFamily, IEventSubscriptionAgentFamily, IAgentFamilyPatterns,
+    IAsyncDisposable
 {
     public const string SchemeName = "event-subscriptions";
+
+    /// <summary>
+    ///     The scheme of a version-wide pause: one <see cref="AgentRestrictionType.Paused" /> restriction that covers
+    ///     every agent of one version of one projection shard in one event store, across every database and every
+    ///     tenant, including databases and tenants added after the pause. See <see cref="VersionPatternUriFor(EventStoreIdentity, string, string, uint)" />.
+    /// </summary>
+    public const string VersionPatternSchemeName = "event-subscriptions-version";
     private ImHashMap<string, EventStoreAgents> _stores = ImHashMap<string, EventStoreAgents>.Empty;
     private readonly IObserver<ShardState>[] _observers;
     private readonly CancellationTokenSource _cancellation = new();
@@ -18,6 +26,119 @@ public class EventSubscriptionAgentFamily : IStaticAgentFamily, IEventSubscripti
     {
         return new Uri($"{SchemeName}://{storeIdentity.Type}/{storeIdentity.Name}/{databaseId}/{name.RelativeUrl}");
     }
+
+    /// <summary>
+    ///     The pattern restriction URI that pauses version <paramref name="version" /> of the
+    ///     <paramref name="projectionName" /> / <paramref name="shardKey" /> shard in the event store
+    ///     <paramref name="storeIdentity" /> everywhere:
+    ///     <c>event-subscriptions-version://{storeType}/{storeName}/{projection}/{shardKey}/v{version}</c>. Pass it to
+    ///     <see cref="AgentRestrictions.PauseAgent" /> like any agent URI. It covers every database and every tenant of
+    ///     that store (<see cref="CoversVersion" />), so a tenant database added while the pause stands stays paused.
+    /// </summary>
+    /// <param name="storeIdentity">The event store, as <c>IEventStore.Identity</c> gives it</param>
+    /// <param name="projectionName">The projection or subscription name, as <c>ShardName.Name</c> gives it</param>
+    /// <param name="shardKey">The shard key, <c>"All"</c> for a projection with a single shard</param>
+    /// <param name="version">The projection version; 1 for an unversioned projection</param>
+    public static Uri VersionPatternUriFor(EventStoreIdentity storeIdentity, string projectionName, string shardKey = "All",
+        uint version = 1)
+    {
+        if (string.IsNullOrWhiteSpace(projectionName))
+        {
+            throw new ArgumentOutOfRangeException(nameof(projectionName), "A projection name is required");
+        }
+
+        if (string.IsNullOrWhiteSpace(shardKey))
+        {
+            throw new ArgumentOutOfRangeException(nameof(shardKey), "A shard key is required");
+        }
+
+        var effective = version == 0 ? 1u : version;
+        return new Uri(
+            $"{VersionPatternSchemeName}://{storeIdentity.Type}/{storeIdentity.Name}/{projectionName.ToLowerInvariant()}/{shardKey.ToLowerInvariant()}/v{effective}");
+    }
+
+    /// <summary>
+    ///     The version pattern for the version of <paramref name="shard" /> in <paramref name="storeIdentity" />. The
+    ///     shard's tenant, if any, is ignored: the pattern covers every tenant.
+    /// </summary>
+    public static Uri VersionPatternUriFor(EventStoreIdentity storeIdentity, ShardName shard)
+        => VersionPatternUriFor(storeIdentity, shard.Name, shard.ShardKey, shard.Version);
+
+    /// <summary>
+    ///     Whether <paramref name="uri" /> is a version pattern (<see cref="VersionPatternSchemeName" />) rather than an
+    ///     agent URI.
+    /// </summary>
+    public static bool IsVersionPattern(Uri uri)
+        => uri.Scheme.Equals(VersionPatternSchemeName, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    ///     Whether the version pattern <paramref name="pattern" /> covers the event-subscription agent
+    ///     <paramref name="agentUri" />: same store, projection, shard key and version, in any database and for any
+    ///     tenant. False when either URI does not parse as its grammar.
+    /// </summary>
+    public static bool CoversVersion(Uri pattern, Uri agentUri)
+    {
+        if (!IsVersionPattern(pattern) || !agentUri.Scheme.Equals(SchemeName, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var patternKey = VersionKeyOfPattern(pattern);
+        return patternKey != null && patternKey == VersionKeyOf(agentUri);
+    }
+
+    /// <summary>
+    ///     The database- and tenant-neutral key of an event-subscription agent URI: store type, store name, projection,
+    ///     shard key and version, lowercased. Two agents share it exactly when they run the same version of the same
+    ///     shard of the same store, in whichever database and for whichever tenant. Null for a URI of another scheme or
+    ///     one that does not parse as this scheme's grammar.
+    /// </summary>
+    public static string? VersionKeyOf(Uri agentUri)
+    {
+        if (!agentUri.Scheme.Equals(SchemeName, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        // {type}/{store}/{database}/{projection}/{shardKey}/v{n}, see TenantNeutralKeyOf
+        var neutral = TenantNeutralKeyOf(agentUri);
+        if (neutral == null)
+        {
+            return null;
+        }
+
+        var parts = neutral.Split('/');
+        return parts.Length == 6 ? $"{parts[0]}/{parts[1]}/{parts[3]}/{parts[4]}/{parts[5]}" : null;
+    }
+
+    private static string? VersionKeyOfPattern(Uri pattern)
+    {
+        // Segments: "/", {storeName}, {projection}, {shardKey}, v{n} (a bare number is read as the version too)
+        var segments = pattern.Segments.Skip(1).Select(x => x.Trim('/')).Where(x => x.Length > 0).ToArray();
+        if (segments.Length != 4 || pattern.Host.Length == 0)
+        {
+            return null;
+        }
+
+        var version = segments[3];
+        if (version.Length > 0 && version.All(char.IsAsciiDigit))
+        {
+            version = "v" + version;
+        }
+
+        if (!IsVersionSegment(version))
+        {
+            return null;
+        }
+
+        return $"{pattern.Host}/{segments[0]}/{segments[1]}/{segments[2]}/{version}".ToLowerInvariant();
+    }
+
+    /// <inheritdoc />
+    string IAgentFamilyPatterns.PatternScheme => VersionPatternSchemeName;
+
+    /// <inheritdoc />
+    bool IAgentFamilyPatterns.Covers(Uri pattern, Uri agentUri) => CoversVersion(pattern, agentUri);
 
     // The store Type rides in the agent URI's authority (host), and System.Uri lowercases the authority
     // while EventStoreIdentity.ToString() preserves the original casing. Normalize both the stored key

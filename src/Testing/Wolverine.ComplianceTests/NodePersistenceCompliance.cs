@@ -428,6 +428,85 @@ public abstract class NodePersistenceCompliance : IAsyncLifetime
         resurrected.ActiveAgents.OrderBy(x => x.ToString()).ShouldBe([agent2, agent1]);
     }
 
+    private static readonly Uri VersionTwoPause = new("event-subscriptions-version://marten/main/trips/all/v2");
+
+    private static Uri tripsVersionTwoIn(string database, string? tenant = null)
+        => new($"event-subscriptions://marten/main/localhost.{database}/trips/all/v2{(tenant == null ? "" : "/" + tenant)}");
+
+    private async Task<WolverineNode> persistNodeAsync(bool understandsPatterns, params Uri[] agents)
+    {
+        var id = Guid.NewGuid();
+        var node = new WolverineNode { NodeId = id, ControlUri = new Uri($"dbcontrol://{id}") };
+        node.Capabilities.AddRange(agents);
+        if (understandsPatterns) node.Capabilities.Add(NodeAgentController.PatternRestrictionsCapabilityUri);
+
+        node.AssignedNodeNumber = await _database.Nodes.PersistAsync(node, CancellationToken.None);
+        return node;
+    }
+
+    private Task<RestrictionWrite> writeAsync(Uri uri, AgentRestrictionType type)
+    {
+        var incoming = new AgentRestrictions([new AgentRestriction(Guid.NewGuid(), uri, type, 0)]);
+        return AgentRestrictionPatternCompatibility.MergeAndPersistAsync(_database.Nodes, incoming, r => r, [], null,
+            CancellationToken.None);
+    }
+
+    /// <summary>
+    ///     A version-wide pause is one ordinary Paused row whose URI is a pattern. It reads back byte-identical, and the
+    ///     loaded restrictions pause every agent of that version, in any database and for any tenant.
+    /// </summary>
+    [Fact]
+    public async Task a_version_wide_pause_round_trips_as_one_row()
+    {
+        await persistNodeAsync(true, tripsVersionTwoIn("tenant_a"));
+
+        await writeAsync(VersionTwoPause, AgentRestrictionType.Paused);
+
+        var state = await _database.Nodes.LoadNodeAgentStateAsync(CancellationToken.None);
+        var row = state.Restrictions.Current.ShouldHaveSingleItem();
+        row.AgentUri.ToString().ShouldBe(VersionTwoPause.ToString());
+        row.Type.ShouldBe(AgentRestrictionType.Paused);
+
+        state.Restrictions.IsPaused(tripsVersionTwoIn("tenant_a")).ShouldBeTrue();
+        state.Restrictions.IsPaused(tripsVersionTwoIn("tenant_b", "added_later")).ShouldBeTrue();
+        state.Restrictions.IsPaused(new Uri("event-subscriptions://marten/main/localhost.tenant_a/trips/all"))
+            .ShouldBeFalse();
+
+        // The node's capability marker round-trips too: it is what tells the writer no exact rows are needed
+        NodeAgentController.SupportsPatternRestrictions(state.Nodes.Single()).ShouldBeTrue();
+    }
+
+    /// <summary>
+    ///     With a live node that predates patterns, the pause also stores an exact row per agent that exists, and
+    ///     resuming deletes them along with the pattern row. No schema change: they are all ordinary rows.
+    /// </summary>
+    [Fact]
+    public async Task a_version_wide_pause_stores_and_clears_exact_rows_for_an_older_node()
+    {
+        Uri[] agents = [tripsVersionTwoIn("tenant_a"), tripsVersionTwoIn("tenant_b")];
+        await persistNodeAsync(true, agents);
+        await persistNodeAsync(false, agents);
+
+        await writeAsync(VersionTwoPause, AgentRestrictionType.Paused);
+
+        var paused = await _database.Nodes.LoadNodeAgentStateAsync(CancellationToken.None);
+        paused.Restrictions.Current.Count.ShouldBe(3);
+        foreach (var agent in agents)
+        {
+            var exact = paused.Restrictions.Current.Single(x => x.AgentUri == agent);
+            exact.Type.ShouldBe(AgentRestrictionType.Paused);
+            exact.Id.ShouldBe(AgentRestrictions.CompatibilityIdFor(VersionTwoPause, agent));
+
+            // What an older leader reads: exact rows only
+            paused.Restrictions.AsReadByOlderNodes().IsPaused(agent).ShouldBeTrue();
+        }
+
+        await writeAsync(VersionTwoPause, AgentRestrictionType.None);
+
+        var resumed = await _database.Nodes.LoadNodeAgentStateAsync(CancellationToken.None);
+        resumed.Restrictions.Current.ShouldBeEmpty();
+    }
+
     [Fact]
     public async Task clear_all_wipes_node_records_and_their_assignments()
     {
