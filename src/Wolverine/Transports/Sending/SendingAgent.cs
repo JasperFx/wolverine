@@ -21,6 +21,7 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
     protected readonly DurabilitySettings _settings;
     private CircuitWatcher? _circuitWatcher;
     private int _failureCount;
+    private volatile bool _disposed;
 
     // GH-6708. The timer of a pause a PauseSending rule started, so resuming early can stop it from resuming again
     // later, in the middle of whatever happens next
@@ -133,6 +134,8 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
 
     public virtual async ValueTask DisposeAsync()
     {
+        _disposed = true;
+
         // Stop the circuit-breaker ping loop before tearing down the sender it pings through --
         // otherwise it keeps running against a disposed/unreachable destination indefinitely.
         _circuitWatcher?.SafeDispose();
@@ -240,9 +243,24 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
         using var activity = WolverineTracing.ActivitySource.StartActivity(WolverineTracing.SendingResumed);
         activity?.SetTag(WolverineTracing.EndpointAddress, Endpoint.Uri);
 
-        await MarkSuccessAsync();
+        await closeCircuitAsync();
 
-        await executeWithRetriesAsync(() => afterRestartingAsync(_sender));
+        await replaySetAsideAsync();
+    }
+
+    // Send again what was set aside for retry while the agent was latched. Each envelope is taken out of what is set
+    // aside before it is sent, so replays that overlap never send one twice
+    private Task replaySetAsideAsync()
+    {
+        // Nothing is left to send through once disposed, and the retries would otherwise never end
+        return executeWithRetriesAsync(() => _disposed ? Task.CompletedTask : afterRestartingAsync(_sender));
+    }
+
+    // For a caller that may be running inside the sender's own block, like the callbacks of a BatchedSender. The blocks
+    // of a sender are bounded, so posting to them from inside one, and waiting for room, could wait forever
+    private void replaySetAsideInBackground()
+    {
+        _ = Task.Run(replaySetAsideAsync);
     }
 
     public Endpoint Endpoint { get; }
@@ -681,7 +699,7 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
         // If it's already latched, just enqueue again
         if (Latched)
         {
-            await EnqueueForRetryAsync(batch);
+            await setAsideForRetryAsync(batch);
             return;
         }
 
@@ -710,7 +728,7 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
                 _failureCountLock.Release();
             }
 
-            await EnqueueForRetryAsync(batch);
+            await setAsideForRetryAsync(batch);
             return;
         }
 
@@ -719,25 +737,51 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
 
     public abstract Task EnqueueForRetryAsync(OutgoingMessageBatch batch);
 
+    // Sending may have resumed between the caller seeing the agent latched and the batch being set aside, in which case
+    // the replay has already run and nothing else would send this batch until the next outage. Resuming unlatches first
+    // and then takes what is set aside, so either that replay took this batch or the agent reads as unlatched here
+    private async Task setAsideForRetryAsync(OutgoingMessageBatch batch)
+    {
+        await EnqueueForRetryAsync(batch);
+
+        if (!Latched) replaySetAsideInBackground();
+    }
+
+    /// <summary>
+    ///     A send got through: forget the failures before it and, if the circuit is open, close it and send again what
+    ///     was set aside while it was open. A <see cref="BatchedSender" /> goes on sending the batches it already holds
+    ///     while this agent is latched, so one of those can close the circuit before the circuit watcher's next ping. That
+    ///     stops the watcher, so it falls to this method to do what the watcher would have done
+    /// </summary>
     public async Task MarkSuccessAsync()
+    {
+        if (await closeCircuitAsync())
+        {
+            replaySetAsideInBackground();
+        }
+    }
+
+    // True when there was an open circuit to close
+    private async Task<bool> closeCircuitAsync()
     {
         Interlocked.Exchange(ref _failureCount, 0);
 
         // Only take the lock if there's circuit breaker state to clean up
-        if (Latched || _circuitWatcher != null)
+        if (!Latched && _circuitWatcher == null) return false;
+
+        await _failureCountLock.WaitAsync();
+        try
         {
-            await _failureCountLock.WaitAsync();
-            try
-            {
-                Unlatch();
-                _circuitWatcher?.SafeDispose();
-                _circuitWatcher = null;
-            }
-            finally
-            {
-                _failureCountLock.Release();
-            }
+            Unlatch();
+            _circuitWatcher?.SafeDispose();
+            _circuitWatcher = null;
         }
+        finally
+        {
+            _failureCountLock.Release();
+        }
+
+        return true;
     }
 
     public Task MarkProcessingFailureAsync(Envelope outgoing, Exception? exception)
