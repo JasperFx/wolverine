@@ -29,11 +29,16 @@ namespace ActorTests.Specs.Planned;
 //   - A node that stops cleanly: "A node of the cluster stops" says its slots, actors and reminders carry on on the
 //     surviving node. It makes no claim about how long that takes.
 //
+//   - One hot actor and its slot's back pressure: "One hot actor and its slot". CHANGED: the slot can take in more
+//     than its maximum before it stops, because the limit is checked on a timer.
+//   - An event-sourced actor through EF Core: "Actor types refused at startup". CHANGED: EF Core's own refusal is never
+//     reached, because the message store's lightweight saga tables take the actor first. The application started, and
+//     every message of the actor failed; it is now refused at startup for having no event store.
+//
 // Still Pending below, and why:
 //   - How long a killed or a stopped node's slots have no owner with the default settings: the times are a minute
 //     and more of real time, and a node cannot be killed from inside its own process.
-//   - Back pressure from one hot actor, and the storage refusals (RavenDB, CosmosDB, event sourcing through EF
-//     Core): not attempted yet.
+//   - The storage refusals of RavenDB and CosmosDB: ActorTests references neither store.
 //   - The last spec (a message store with no actor tables) is from a comment on GH-6953 that says it was read from
 //     the code and not verified by running it. Confirm it before making it real.
 //
@@ -75,18 +80,6 @@ public class actor_docs_corrections_6950
         // And the leader starts device A's slot at its next health check, within about 10 seconds
     }
 
-    [BobcatSpec(Pending = true, Rule = "An actor that receives faster than it handles fills its slot's buffers, and back pressure then holds up the whole slot")]
-    public void one_hot_actor_applies_back_pressure_to_its_slot()
-    {
-        // Given devices A and B are in the same slot
-        // And device A takes 1 second to handle each reading
-
-        // When readings arrive for device A faster than one a second, until the slot's buffering limit is reached
-
-        // Then the slot stops taking in new messages until device A has worked some off
-        // And a reading for device B waits with them, though device B itself is idle
-    }
-
     [BobcatSpec(Pending = true, Rule = "An actor type kept in storage that cannot hold actors is refused when the application starts")]
     public void an_actor_type_stored_in_ravendb_or_cosmosdb_is_refused_at_startup()
     {
@@ -96,17 +89,6 @@ public class actor_docs_corrections_6950
         // When the application starts
 
         // Then it fails to start, with an error that names the device actor type and says its storage cannot hold an actor
-    }
-
-    [BobcatSpec(Pending = true, Rule = "An actor type kept in storage that cannot hold actors is refused when the application starts")]
-    public void an_event_sourced_actor_through_ef_core_is_refused_at_startup()
-    {
-        // Given an application that turns actors on
-        // And its device actor type is event-sourced and stored through EF Core
-
-        // When the application starts
-
-        // Then it fails to start, with an error that names the device actor type
     }
 
     // Unverified: read from the code in a comment on GH-6953, not run. Confirm before making this real

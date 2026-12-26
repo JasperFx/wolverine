@@ -4,10 +4,12 @@ using Bobcat;
 using Bobcat.Xunit;
 using IntegrationTests;
 using Marten;
+using Microsoft.EntityFrameworkCore;
 using Wolverine;
 using Wolverine.Actors;
 using Wolverine.Attributes;
 using Wolverine.Bobcat;
+using Wolverine.EntityFrameworkCore;
 using Wolverine.Marten;
 using Wolverine.Persistence.Sagas;
 using Wolverine.RDBMS;
@@ -38,6 +40,37 @@ namespace ActorTests.Specs.Refused
         public Guid Id { get; set; }
 
         public static Turnstile Start(OpenTurnstile command) => new() { Id = command.TurnstileId };
+    }
+
+    public record OpenTally([property: SagaIdentity] Guid TallyId);
+
+    public record TallyOpened(Guid TallyId);
+
+    /// <summary>An event-sourced actor, which only an event store can keep</summary>
+    [WolverineIgnore]
+    [Actor("tally")]
+    public class Tally : EventSourcedActor
+    {
+        public Guid Id { get; set; }
+
+        public static TallyOpened Start(OpenTally command) => new(command.TallyId);
+
+        public void Apply(TallyOpened e) => Id = e.TallyId;
+    }
+
+    /// <summary>Maps the tally as an entity, with a concurrency token, as a document actor kept through EF Core would be</summary>
+    public class TallyDbContext(DbContextOptions<TallyDbContext> options) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.HasDefaultSchema("actor_specs_refused");
+            modelBuilder.Entity<Tally>(map =>
+            {
+                map.ToTable("tallies");
+                map.HasKey(x => x.Id);
+                map.Property(x => x.Version).IsConcurrencyToken();
+            });
+        }
     }
 }
 
@@ -106,6 +139,28 @@ namespace ActorTests.Specs
             // This refusal names the mode and not the actor type: no actor type could run
             ThenTheServiceRefusedToStart("Durability.Mode MediatorOnly runs none. Run this host in Solo or Balanced mode",
                 typeof(InvalidActorException));
+        }
+
+        // CHANGED from GH-6950's wording: EF Core's own refusal is never reached. The lightweight saga tables of the
+        // message store take the actor, and until this check the application started and failed every message
+        [BobcatSpec(Rule = "An event-sourced actor needs an event store, so one with none, mapped in a DbContext or not, is refused at startup")]
+        public async Task an_event_sourced_actor_through_ef_core_is_refused()
+        {
+            await WhenAServiceStarts("with Tally, an event-sourced actor mapped in a DbContext, and no event store", opts =>
+            {
+                opts.Durability.Mode = DurabilityMode.Solo;
+                opts.Discovery.DisableConventionalDiscovery().IncludeType<Tally>();
+
+                Backend.PersistMessages(opts, Schema);
+                opts.Services.AddDbContextWithWolverineIntegration<TallyDbContext>(
+                    x => x.UseNpgsql(Servers.PostgresConnectionString), Schema);
+                opts.UseEntityFrameworkCoreTransactions();
+
+                opts.UseActors(actors => actors.GlobalPartitioned(t => Backend.UseSlots(opts, t, Schema, "refused", 1)));
+            });
+
+            ThenTheServiceRefusedToStart("it is event sourced, and its storage",
+                typeof(InvalidActorException), typeof(Tally));
         }
     }
 }

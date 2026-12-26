@@ -22,7 +22,13 @@ namespace ActorTests.Specs;
 /// </summary>
 public class ActorSpecHost : IAsyncLifetime
 {
-    private static readonly PostgresqlActors Backend = new();
+    private static readonly PostgresqlActors PostgresqlBackend = new();
+
+    /// <summary>
+    ///     Where this application keeps its messages, registry and actor state, and puts its slots: PostgreSQL, unless a
+    ///     host says otherwise (GH-6953: MySqlSpecHost)
+    /// </summary>
+    protected virtual IActorBackend Backend => PostgresqlBackend;
 
     /// <summary>The database schema of this application. A host with its own configuration takes its own schema</summary>
     protected virtual string Schema => "actor_specs";

@@ -82,6 +82,11 @@ jobs:
             CISmallSuites: CIAmazonS3 CIAzureBlobStorage CIClaimCheck CIExtensions CIGrpc CIOtel
             # GH-6260: every actor specification on PostgreSQL, SQL Server and Rabbit MQ slots
             CIActors
+            # GH-6938: the actor specifications of RabbitMQ slots on six more brokers' slots, one target per broker,
+            # in one job: each builds nothing new after the first, and runs ~1-2 minutes of tests
+            CIActorSlotTransports: CIActorsKafka CIActorsAmazonSqs CIActorsNats CIActorsRedis CIActorsPulsar CIActorsPubsub
+            # GH-6953: the actor specifications of RabbitMQ slots, with a MySQL message store
+            CIActorsMySql
             # AWS is split three ways: the SQS project is far and away the heavier of the two, so it is further
             # split into its compliance batteries and everything else. See #3350.
             CIAWSSqs

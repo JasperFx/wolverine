@@ -815,7 +815,8 @@ partial class Build
 
     /// <summary>
     /// GH-6260. Every actor specification on every actor backend: PostgreSQL, SQL Server, and Rabbit MQ slots over
-    /// PostgreSQL. One serial suite (the actor types keep static records), ~9 minutes.
+    /// PostgreSQL. One serial suite (the actor types keep static records), ~9 minutes. GH-6938: the classes whose slots
+    /// are on another broker are left to their own targets below.
     /// </summary>
     Target CIActors => _ => _
         .ProceedAfterFailure()
@@ -825,8 +826,37 @@ partial class Build
             BuildTestProjects(ActorTests);
             AwaitDockerServices("postgresql", "sqlserver", "rabbitmq");
 
-            RunTestProject(ActorTests);
+            RunTestProject(ActorTests, testFilter: t => !onActorBackend(t, null));
         });
+
+    // GH-6938. Whether a test's class carries the trait ActorTests puts on a specification class whose backend needs a
+    // service CIActors does not start (ActorTests.Backends.ActorBackends): that backend's, or any (null)
+    static bool onActorBackend(WorkerTest test, string backend)
+        => test.Traits.TryGetValue("ActorBackend", out var value) && (backend is null || value.Contains(backend));
+
+    /// <summary>
+    /// GH-6938. The actor specifications that run on RabbitMQ slots, on one other broker's slots: only that broker and
+    /// PostgreSQL (SQL Server for ActorTests' one-run-at-a-time guard)
+    /// </summary>
+    void runActorSlotTransport(string transport, params string[] services)
+    {
+        string[] all = ["postgresql", "sqlserver", .. services];
+        LaunchDockerServices(all);
+        BuildTestProjects(ActorTests);
+        AwaitDockerServices(all);
+
+        RunTestProject(ActorTests, testFilter: t => onActorBackend(t, transport));
+    }
+
+    Target CIActorsKafka => _ => _.ProceedAfterFailure().Executes(() => runActorSlotTransport("Kafka", "kafka"));
+    Target CIActorsAmazonSqs => _ => _.ProceedAfterFailure().Executes(() => runActorSlotTransport("AmazonSqs", "localstack"));
+    Target CIActorsNats => _ => _.ProceedAfterFailure().Executes(() => runActorSlotTransport("Nats", "nats"));
+    Target CIActorsRedis => _ => _.ProceedAfterFailure().Executes(() => runActorSlotTransport("Redis", "redis-server"));
+    Target CIActorsPulsar => _ => _.ProceedAfterFailure().Executes(() => runActorSlotTransport("Pulsar", "pulsar"));
+    Target CIActorsPubsub => _ => _.ProceedAfterFailure().Executes(() => runActorSlotTransport("Pubsub", "gcp-pubsub"));
+
+    // GH-6953. Actors in a MySQL message store, with their slots on RabbitMQ
+    Target CIActorsMySql => _ => _.ProceedAfterFailure().Executes(() => runActorSlotTransport("MySql", "mysql", "rabbitmq"));
 
     /// <summary>
     /// PostgresqlTests shard: the agent, bug regression, durability, multi-tenancy and saga namespaces,

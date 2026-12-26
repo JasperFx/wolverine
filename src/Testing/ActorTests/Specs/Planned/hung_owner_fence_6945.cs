@@ -16,6 +16,15 @@ namespace ActorTests.Specs.Planned;
 // and visible" enough? Proposed: do not build the lease.
 // Not settled in the issue: how a RabbitMQ slot queue that already exists would gain a single active consumer
 // (a migration or an opt-in), since a queue cannot be declared again with a new argument.
+//
+// Made real, in the folder above:
+//   - A slot whose lock is lost: "The hung-owner fence of a database queue slot". CHANGED: the slot does not forget
+//     its mailboxes. It holds them where they are, keeps no actor in memory, and goes on with them, in order, when it
+//     has the lock back; if the slot moves instead, the held messages go back to the inbox for the next owner, as a
+//     paused actor's do. A message already running finishes, and its copy of the actor is not kept. The health part
+//     was already true (a lost lock is unhealthy) and the specification reads the fence status.
+//   - Two nodes listening to one RabbitMQ slot: "A RabbitMQ slot read by two nodes". Both nodes handle some of the
+//     slot's messages: the broker does nothing to keep a second reader off a slot.
 [BobcatFeature("Planned: the hung-owner story for actor slots (GH-6945)")]
 public class hung_owner_fence_6945
 {
@@ -61,19 +70,6 @@ public class hung_owner_fence_6945
         // And the device has the reading 20.5 and each of the two new readings exactly once
     }
 
-    [BobcatSpec(Pending = true, Rule = "A slot that loses its fence stops at once, without waiting to be told")]
-    public void a_slot_whose_lock_is_lost_stops_its_mailboxes_and_forgets_its_actors()
-    {
-        // Given a node that owns a slot on database queues, with the fence on
-        // And devices A and B of that slot are held in memory, with readings waiting in their mailboxes
-
-        // When the connection that holds the slot's lock fails
-
-        // Then the slot stops handling the readings waiting in its mailboxes, at once
-        // And devices A and B are no longer held in memory on that node
-        // And the slot's health is reported as unhealthy, with the lock lost
-    }
-
     [BobcatSpec(Pending = true, Rule = "A frozen owner keeps its lock, so its slot stands still but is never read twice")]
     public void the_new_owner_waits_for_a_frozen_owner_and_says_who_holds_the_lock()
     {
@@ -109,18 +105,6 @@ public class hung_owner_fence_6945
 
         // Then its slots hold no lock on the database
         // And the application starts without a warning about the fence
-    }
-
-    [BobcatSpec(Pending = true, Rule = "It is established by a specification whether two nodes can both read one RabbitMQ slot")]
-    public void two_nodes_listening_to_one_rabbitmq_slot_are_observed()
-    {
-        // Given two nodes, with slots on RabbitMQ queues
-        // And both nodes are listening to the same slot's queue
-
-        // When 100 numbered readings are sent to devices in that slot
-
-        // Then it is recorded how many of the readings each node received
-        // And that finding goes into the per-transport table of what keeps a second reader off a slot
     }
 
     [BobcatSpec(Pending = true, Rule = "IF DECIDED: the fence is on by default for actor slots on database queues")]

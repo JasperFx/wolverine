@@ -15,32 +15,18 @@ namespace ActorTests.Specs.Planned;
 // Open question (Jeremy's), from the comment on this issue: until a message store can hold the registry, should
 // turning actors on fail at startup? It turns a silent gap into a startup failure for anyone already running that
 // way. One "IF DECIDED" spec below; it applies to GH-6951, GH-6952 and GH-6954 as well.
+//
+// Made real, in the folder above ("Actors in a MySQL message store", on RabbitMQ slots): turning actors on, an actor
+// registered after its first message and found by a query, paging (CHANGED: 3 trucks, 2 to a page, rather than 25
+// devices), the application's time read back as the same moment, counts by type and status, and an interval and a
+// one-time reminder. The backend tests that run on RabbitMQ slots also run on MySQL (mysql_message_store_6953.cs).
+//
+// Still Pending below: a second registration updating the row, a slot reading only its own actors, a reminder across
+// a restart, the commit-failure cases (nothing in ActorTests makes a MySQL commit fail yet), EF Core on MySQL (no EF
+// Core MySQL provider is referenced), and the IF DECIDED refusal.
 [BobcatFeature("Planned: the actor registry and reminders in a MySQL message store (GH-6953)")]
 public class registry_and_reminders_on_mysql_6953
 {
-    [BobcatSpec(Pending = true, Rule = "An application whose message store is MySQL can turn actors on")]
-    public void turning_actors_on_adds_the_registry_and_reminder_tables()
-    {
-        // Given an application whose message store is MySQL, and whose device actors are kept in lightweight saga tables
-        // And the application turns actors on
-
-        // When the application starts
-
-        // Then it starts without an error
-        // And the MySQL message store has a table for the actor registry and a table for reminders
-    }
-
-    [BobcatSpec(Pending = true, Rule = "The registry in a MySQL message store does everything the registry does elsewhere")]
-    public void an_actor_is_registered_after_its_first_message_and_can_be_found()
-    {
-        // Given an application with a MySQL message store
-
-        // When device A handles its first message
-
-        // Then device A is in the registry as Active
-        // And it can be found by its identity, and by a query for Active devices
-    }
-
     [BobcatSpec(Pending = true, Rule = "The registry in a MySQL message store does everything the registry does elsewhere")]
     public void registering_an_actor_again_updates_its_row()
     {
@@ -50,29 +36,6 @@ public class registry_and_reminders_on_mysql_6953
         // When device A handles its next message
 
         // Then the registry has one row for device A, and it is Active
-    }
-
-    [BobcatSpec(Pending = true, Rule = "The registry in a MySQL message store does everything the registry does elsewhere")]
-    public void a_query_pages_through_the_actors()
-    {
-        // Given an application with a MySQL message store
-        // And 25 devices are registered
-
-        // When the Active devices are queried 10 at a time
-
-        // Then the pages hold 10, 10 and 5 devices
-        // And every one of the 25 devices is in exactly one page
-    }
-
-    [BobcatSpec(Pending = true, Rule = "The registry in a MySQL message store does everything the registry does elsewhere")]
-    public void times_are_stored_and_read_back_as_the_same_moment()
-    {
-        // Given an application with a MySQL message store
-        // And the application's clock reads 12:00 UTC on 1 January 2030
-
-        // When device A handles a reading of 20.5
-
-        // Then the registry shows device A's last activity as 12:00 UTC on 1 January 2030
     }
 
     [BobcatSpec(Pending = true, Rule = "A starting slot loads only its own actors from the registry")]

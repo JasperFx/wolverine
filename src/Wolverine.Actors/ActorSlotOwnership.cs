@@ -1,6 +1,7 @@
 using JasperFx.Core;
 using Microsoft.Extensions.Logging;
 using Wolverine.Runtime;
+using Wolverine.Transports;
 
 namespace Wolverine.Actors;
 
@@ -15,6 +16,17 @@ internal sealed class ActorSlotOwnership
     private readonly WolverineRuntime _runtime;
     private readonly CancellationTokenSource _cancellation;
     private readonly Task _background;
+    private readonly Task _fenceWatch;
+
+    // GH-6945. Completes the first time the slot's listener may do the owner's work: at once with the fence off, and
+    // once the listener holds its database lock with the fence on
+    private readonly TaskCompletionSource _fenceAllows = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>
+    ///     GH-6945. How often a slot reads its listener's database fence, with
+    ///     <c>DurabilitySettings.FenceExclusiveDatabaseQueueListeners</c> on
+    /// </summary>
+    internal static readonly TimeSpan FencePollingTime = 100.Milliseconds();
 
     private ActorSlotOwnership(ActorSlot slot, WolverineRuntime runtime)
     {
@@ -22,6 +34,17 @@ internal sealed class ActorSlotOwnership
         _runtime = runtime;
         _cancellation = CancellationTokenSource.CreateLinkedTokenSource(runtime.Cancellation);
         var token = _cancellation.Token;
+
+        // GH-6945. Only with the fence on: with it off, nothing here changes how a slot behaves
+        if (runtime.Options.Durability.FenceExclusiveDatabaseQueueListeners)
+        {
+            _fenceWatch = Task.Run(() => watchFenceAsync(token), CancellationToken.None);
+        }
+        else
+        {
+            _fenceAllows.TrySetResult();
+            _fenceWatch = Task.CompletedTask;
+        }
 
         // GH-6256 / E2. Eager load in the background; a message for an actor not loaded yet loads it on the spot
         var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -35,6 +58,9 @@ internal sealed class ActorSlotOwnership
                 // GH-6339. First, and quickly: the mailboxes wait for it
                 try
                 {
+                    // GH-6945. Not before the slot's listener holds its database lock: until then another node may
+                    // still own the slot as far as the database is concerned
+                    await _fenceAllows.Task.WaitAsync(token);
                     await loadPausedActorsAsync(token);
                 }
                 finally
@@ -96,9 +122,71 @@ internal sealed class ActorSlotOwnership
 
     private ActorRuntime actors => ((ActorRuntime)_runtime.Actors!);
 
+    /// <summary>
+    ///     GH-6945. Follows the slot listener's database fence. While the listener is without its lock (lost, or not
+    ///     taken yet) another session may hold it, and with it the slot, so the slot holds its mailboxes and keeps no
+    ///     actor in memory until it has the lock again. Read on a short timer: the fence has no event to wait on
+    /// </summary>
+    private async Task watchFenceAsync(CancellationToken token)
+    {
+        var fencedOut = false;
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                var status = _runtime.Endpoints.FindListeningAgent(_slot.External.Uri)?.FenceStatus
+                             ?? ListenerFenceStatus.NotFenced;
+
+                if (status.AllowsExclusiveWork())
+                {
+                    if (fencedOut)
+                    {
+                        fencedOut = false;
+                        _slot.FenceRegained();
+                        _runtime.Logger.LogInformation(
+                            "Actor slot {Slot} holds its database lock again. Its mailboxes go on", _slot.External.Uri);
+                    }
+
+                    _fenceAllows.TrySetResult();
+                }
+                else if (!fencedOut)
+                {
+                    fencedOut = true;
+                    _slot.FenceLost();
+
+                    if (status == ListenerFenceStatus.Lost)
+                    {
+                        _runtime.Logger.LogWarning(
+                            "Actor slot {Slot} lost its database lock. It holds its mailboxes and keeps no actor in memory until it gets the lock back",
+                            _slot.External.Uri);
+                    }
+                }
+
+                await Task.Delay(FencePollingTime, token);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // The slot moved on
+        }
+        catch (Exception e)
+        {
+            _runtime.Logger.LogError(e, "Error following the database fence of actor slot {Slot}", _slot.External.Uri);
+        }
+    }
+
     public async Task StopAsync()
     {
         await _cancellation.CancelAsync();
+
+        try
+        {
+            await _fenceWatch.WaitAsync(5.Seconds());
+        }
+        catch (Exception)
+        {
+            // Cancelled
+        }
 
         try
         {

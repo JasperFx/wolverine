@@ -83,12 +83,178 @@ own `UseSharded...()` methods. Wolverine adds every message type your actors han
 applications use SQLite queues, see [Actors on Polecat and Fisher](#actors-on-polecat-and-fisher).
 
 <!-- Jeremy to review -->
+Wolverine's own actor tests run on these slot transports <Badge type="tip" text="7.0" />:
+
+| Slot transport | `UseSharded...()` | Actor tests |
+|----------------|-------------------|-------------|
+| PostgreSQL queues | `UseShardedPostgresqlQueues()` | every actor specification |
+| SQL Server queues | `UseShardedSqlServerQueues()` | every actor specification |
+| Rabbit MQ queues | `UseShardedRabbitQueues()` | slots and mailboxes, the registry, reminders, failover, handover, completed actors, long-running work, pausing |
+| Kafka topics | `UseShardedKafkaTopics()` | the same as Rabbit MQ |
+| Amazon SQS queues | `UseShardedAmazonSqsQueues()` | the same as Rabbit MQ |
+| NATS subjects | `UseShardedNatsSubjects()` | the same as Rabbit MQ |
+| Redis streams | `UseShardedRedisStreams()` | the same as Rabbit MQ, except a node that stops in the middle of a stepped run, which finishes the run before its slot moves ([#6986](https://github.com/JasperFx/wolverine/issues/6986)) |
+| Pulsar topics | `UseShardedPulsarTopics()` | the same as Rabbit MQ |
+| GCP Pub/Sub topics | `UseShardedPubsubTopics()` | the same as Rabbit MQ |
+| SQLite queues | `UseShardedSqliteQueues()` | Fisher's single node |
+
+<!-- Jeremy to review -->
 ::: warning
-Wolverine's own actor tests run on PostgreSQL queues, SQL Server queues and Rabbit MQ queues, and on SQLite queues for
-Fisher's single node. The other `UseSharded...()` transports -- Kafka, Amazon SQS, Azure Service Bus, NATS, Pulsar,
-Redis streams and GCP Pub/Sub -- configure as actor slots just the same, but we haven't run the actor tests against
-them yet ([#6938](https://github.com/JasperFx/wolverine/issues/6938)). Try your actors out on one of those before
-you depend on it.
+Azure Service Bus queues (`UseShardedAzureServiceBusQueues()`) configure as actor slots just the same, but we haven't
+run the actor tests against them yet ([#6938](https://github.com/JasperFx/wolverine/issues/6938)). Try your actors out
+on Azure Service Bus before you depend on it.
+:::
+
+::: details The specifications that run on each broker
+<!-- spec: Actors on Kafka topics -->
+**Rule: On every slot transport, an actor handles its own messages one at a time, in order, on the node that owns its slot**
+
+*readings are handled in order on kafka slots*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` is received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21)` is received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21.5)` is received
+- **Then** the device `#theDevice` has stored the readings `20.5, 21.0, 21.5`
+- **And** the `Device` `#theDevice` is held in memory
+
+**Rule: On every slot transport, a reminder fires in the actor's own mailbox on the node that owns the actor**
+
+*a reminder fires on kafka slots*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **When** `15 minutes` passes
+- **Then** the device `#theDevice` is marked offline
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Actors on Amazon SQS queues -->
+**Rule: On every slot transport, an actor handles its own messages one at a time, in order, on the node that owns its slot**
+
+*readings are handled in order on sqs slots*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` is received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21)` is received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21.5)` is received
+- **Then** the device `#theDevice` has stored the readings `20.5, 21.0, 21.5`
+- **And** the `Device` `#theDevice` is held in memory
+
+**Rule: On every slot transport, a reminder fires in the actor's own mailbox on the node that owns the actor**
+
+*a reminder fires on sqs slots*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **When** `15 minutes` passes
+- **Then** the device `#theDevice` is marked offline
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Actors on NATS subjects -->
+**Rule: On every slot transport, an actor handles its own messages one at a time, in order, on the node that owns its slot**
+
+*readings are handled in order on nats slots*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` is received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21)` is received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21.5)` is received
+- **Then** the device `#theDevice` has stored the readings `20.5, 21.0, 21.5`
+- **And** the `Device` `#theDevice` is held in memory
+
+**Rule: On every slot transport, a reminder fires in the actor's own mailbox on the node that owns the actor**
+
+*a reminder fires on nats slots*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **When** `15 minutes` passes
+- **Then** the device `#theDevice` is marked offline
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Actors on Redis streams -->
+**Rule: On every slot transport, an actor handles its own messages one at a time, in order, on the node that owns its slot**
+
+*readings are handled in order on redis slots*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` is received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21)` is received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21.5)` is received
+- **Then** the device `#theDevice` has stored the readings `20.5, 21.0, 21.5`
+- **And** the `Device` `#theDevice` is held in memory
+
+**Rule: On every slot transport, a reminder fires in the actor's own mailbox on the node that owns the actor**
+
+*a reminder fires on redis slots*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **When** `15 minutes` passes
+- **Then** the device `#theDevice` is marked offline
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Actors on Pulsar topics -->
+**Rule: On every slot transport, an actor handles its own messages one at a time, in order, on the node that owns its slot**
+
+*readings are handled in order on pulsar slots*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` is received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21)` is received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21.5)` is received
+- **Then** the device `#theDevice` has stored the readings `20.5, 21.0, 21.5`
+- **And** the `Device` `#theDevice` is held in memory
+
+**Rule: On every slot transport, a reminder fires in the actor's own mailbox on the node that owns the actor**
+
+*a reminder fires on pulsar slots*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **When** `15 minutes` passes
+- **Then** the device `#theDevice` is marked offline
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Actors on GCP Pub/Sub topics -->
+**Rule: On every slot transport, an actor handles its own messages one at a time, in order, on the node that owns its slot**
+
+*readings are handled in order on pubsub slots*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` is received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21)` is received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21.5)` is received
+- **Then** the device `#theDevice` has stored the readings `20.5, 21.0, 21.5`
+- **And** the `Device` `#theDevice` is held in memory
+
+**Rule: On every slot transport, a reminder fires in the actor's own mailbox on the node that owns the actor**
+
+*a reminder fires on pubsub slots*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **When** `15 minutes` passes
+- **Then** the device `#theDevice` is marked offline
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
+<!-- endSpec -->
 :::
 
 The node that owns a slot keeps the slot's actors in memory and runs each actor's messages one at a time, in order, in
@@ -110,7 +276,11 @@ A few things to know:
 * The actor topology has to be durable, and can't use `ProcessInParallelWithNativeAcks()`, which takes away the local
   queues the actors' mailboxes run on
 * `UseActors()` adds two tables to your main message store, `wolverine_actors` and `wolverine_actor_reminders`, on
-  PostgreSQL, SQL Server and SQLite. Applications that don't use actors get no schema change at all
+  PostgreSQL, SQL Server, MySQL <Badge type="tip" text="7.0" /> and SQLite. Applications that don't use actors get no
+  schema change at all <!-- Jeremy to review -->
+* A MySQL message store has no sharded MySQL queues, so its actors' slots go on a message broker, such as Rabbit MQ
+  ([#6953](https://github.com/JasperFx/wolverine/issues/6953)). An Oracle message store has no actor tables yet
+  ([#6954](https://github.com/JasperFx/wolverine/issues/6954)) <!-- Jeremy to review -->
 * Wolverine checks your actor types and their topology at startup, and refuses anything it can't run as an actor with
   an [InvalidActorException](/errors/invalid-actor-exception) that names the type and the rule it broke <!-- Jeremy to review -->
 
@@ -382,7 +552,7 @@ always has the latest state.
 The saga storage's optimistic concurrency check is what keeps two copies of one actor from ever overwriting each
 other. That's why Wolverine refuses an actor type at startup if its storage doesn't have one:
 
-* The lightweight saga tables for PostgreSQL and SQL Server always check the saga's version
+* The lightweight saga tables for PostgreSQL, SQL Server and MySQL always check the saga's version <!-- Jeremy to review -->
 * A Marten, Polecat or Fisher document actor must implement `JasperFx.IRevisioned`
 * An [actor stored through EF Core](#actors-in-ef-core) must have a concurrency token mapped on its entity type, such as
   `Version` with `.IsConcurrencyToken()` <Badge type="tip" text="7.0" />
@@ -554,6 +724,77 @@ new owner waits until the old one is really gone. It costs one more database con
 and it's off by default. See
 [Fencing Exclusive Database Queues](/guide/messaging/exclusive-node-processing#fencing-exclusive-database-queues).
 
+<!-- Jeremy to review -->
+With the fence on, a slot also stops on its own the moment its listener loses that lock -- when the connection
+holding it fails, say -- without waiting for the leader to tell it anything. Until it has the lock back the slot
+hands nothing more from its actors' mailboxes to a handler, and keeps none of its actors in memory. A message that was
+already running finishes, but its copy of the actor isn't kept. The messages waiting in the mailboxes are held where
+they are: when the slot gets its lock back they carry on, in order, loading their actors from storage, and if the slot
+moves to another node instead, they go back to the inbox for the new owner, just as a paused actor's do. A slot whose
+listener hasn't taken its lock yet, right after it starts on a node, waits the same way before it loads its actors.
+
+The fence only exists for database queues. On a message broker the only thing keeping a second node off a slot is the
+leader's assignment. Wolverine's RabbitMQ slot queues, for one, don't ask the broker for a single active consumer, so
+a node that wakes up still listening to a slot gets some of that slot's messages next to the new owner
+([#6945](https://github.com/JasperFx/wolverine/issues/6945)).
+
+<!-- spec: The hung-owner fence of a database queue slot -->
+**Rule: By default no database lock fences the owner of a slot**
+
+*by default a slots owner holds no database lock*
+
+- **Then** this node owns `2` slots, and the database fence of each slot's listener is `NotFenced`
+
+**Rule: With FenceExclusiveDatabaseQueueListeners on, the owner of a slot holds the slot's database lock**
+
+*with the fence on a slots owner holds its database lock*
+
+- **Then** this node owns `2` slots, and the database fence of each slot's listener is `Held`
+
+**Rule: An actor handles its messages with the fence on**
+
+*actors handle their messages with the fence on*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` is received
+- **Then** the device `#theDevice` has stored the readings `20.5`
+- **And** this node owns `2` slots, and the database fence of each slot's listener is `Held`
+
+**Rule: A slot that loses its database lock stops at once, without waiting to be told**
+
+*a slot whose lock is lost holds its mailboxes and forgets its actors*
+
+- **Given** `InstallGauge(GaugeId: #theGauge)` has already been received
+- **And** `InstallGauge(GaugeId: #theOtherGauge)` has already been received
+- **And** `RecordPressure(GaugeId: #theOtherGauge, Value: 5)` has already been received
+- **And** the gauges `#theGauge` and `#theOtherGauge` live in the same slot
+- **And** the gauge `#theGauge` is in the middle of a RecordPressureSlowly of `7` from its mailbox
+- **And** `RecordPressure(GaugeId: #theGauge, Value: 8)` is waiting in its gauge's mailbox
+- **When** the connection that holds the database lock of the gauge `#theGauge`'s slot fails, and another session takes the lock
+- **Then** the database fence of the gauge `#theGauge`'s slot is `Lost`
+- **And** the gauge `#theOtherGauge` is soon not held in memory
+- **When** the gauge `#theGauge`'s RecordPressureSlowly is let through, and `2 seconds` passes
+- **Then** the gauge `#theGauge` has stored the pressures `7.0`
+- **And** the `Gauge` `#theGauge` is not held in memory
+- **When** the other session lets the lock go
+- **Then** the database fence of the gauge `#theGauge`'s slot is `Held`
+- **And** the gauge `#theGauge` goes on to store the pressures `7.0, 8.0`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/the_hung_owner_fence.cs' title='Specification source'>the_hung_owner_fence.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: A RabbitMQ slot read by two nodes -->
+**Rule: On RabbitMQ only the leader's assignment keeps a second node off a slot: the broker lets both read it**
+
+*two nodes listening to one rabbitmq slot both receive its messages*
+
+- **Given** two nodes, each listening to every slot queue of one actor topology on RabbitMQ
+- **When** `100` devices are registered through the first slot's queue
+- **Then** both nodes handled some of the `100` registrations, `100` in all
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_rabbitmq_slot_read_by_two_nodes.cs' title='Specification source'>a_rabbitmq_slot_read_by_two_nodes.cs</a></sup>
+<!-- endSpec -->
+
 ## The Registry
 
 Wolverine records every actor in the `wolverine_actors` table right after its first successful message. When a slot
@@ -717,12 +958,35 @@ A few choices worth knowing about:
 * A paused actor's messages count toward its slot's buffering limits like any other messages, so a flood of messages to
   a paused actor eventually applies back pressure to its whole slot. Pause for an incident, not as a place to park
   traffic for days. The same goes for any actor that gets messages faster than it handles them: a mailbox has no
-  limit of its own, only its slot does <!-- Jeremy to review -->
+  limit of its own, only its slot does <!-- Jeremy to review -->. The limit is checked on a timer, so a slot can take
+  in more than its maximum before it stops, and while it's stopped a message for an idle actor in the same slot waits
+  too. The specification below shows it <!-- Jeremy to review -->
 * Controls that go through the actor's mailbox, like `StopAsync()`, `PassivateAsync()` and the reminder controls, wait
   behind the pause like everything else. Resume an actor before you stop it
 * An actor type can opt out with `[Actor("payments", Pausable = false)]` where holding its messages isn't safe, and
   `PauseAsync()` answers `Refused` for its actors. `ActorDescriptor.Pausable` says which types can be paused
 * `UseActors()` adds a nullable `paused_reason` column to the `wolverine_actors` table
+
+<!-- spec: One hot actor and its slot -->
+**Rule: An actor that receives faster than it handles fills its slot's buffers, and back pressure then holds up the whole slot**
+
+*one hot actor applies back pressure to its slot*
+
+- **Given** `InstallGauge(GaugeId: #theGauge)` has already been received
+- **And** `InstallGauge(GaugeId: #theIdleGauge)` has already been received
+- **And** the gauges `#theGauge` and `#theIdleGauge` live in the same slot
+- **And** the gauge `#theGauge` is in the middle of a RecordPressureSlowly of `1` from its mailbox
+- **When** `12` RecordPressure messages, of `2` upwards, are sent to the gauge `#theGauge`, and nobody waits for them
+- **Then** the listener of the gauge `#theGauge`'s slot reports `TooBusy`
+- **When** `RecordPressure(GaugeId: #theIdleGauge, Value: 50)` is sent, nobody waits for it, and `2 seconds` passes
+- **Then** the gauge `#theIdleGauge` has stored no pressures
+- **When** the gauge `#theGauge`'s RecordPressureSlowly is let through
+- **Then** the listener of the gauge `#theGauge`'s slot reports `Accepting`
+- **And** the gauge `#theIdleGauge` goes on to store the pressures `50.0`
+- **And** the gauge `#theGauge` goes on to store the pressures `1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/one_hot_actor_and_its_slot.cs' title='Specification source'>one_hot_actor_and_its_slot.cs</a></sup>
+<!-- endSpec -->
 
 By default every registered actor stays in memory. An idle timeout (`ForActor<T>(x => x.IdleTimeout = ...)`, above)
 passivates actors of that type after they've sat idle that long. A passivated actor stays registered, its reminders keep
@@ -1785,7 +2049,9 @@ How it works:
   store's database, which is where the reminder table is. For a tenant's database, or a `DbContext` enrolled in an
   ancillary store, they are written right after the commit instead. That's also what happens with
   `TransactionMiddlewareMode.Lightweight`, which has no transaction of its own to write them into
-* An event-sourced actor can't be stored through EF Core, because EF Core has no event store
+* An event-sourced actor can't be stored through EF Core, because EF Core has no event store. An application with an
+  event-sourced actor and no event store is refused at startup, mapped in a `DbContext` or not
+  <!-- Jeremy to review -->
 
 ## Keeping Completed Actors
 
