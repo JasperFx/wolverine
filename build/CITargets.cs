@@ -1012,10 +1012,16 @@ partial class Build
             // in seconds, so it rides this job rather than paying for a runner of its own.
             var inMemoryTests = RootDirectory / "src" / "Persistence" / "InMemoryTests" / "InMemoryTests.csproj";
 
-            BuildTestProjects(fisherTests, inMemoryTests);
+            // The transport and message store samples in docs/guide/extending, run through the compliance
+            // suites. They only need a folder on disk.
+            var extendingTests = RootDirectory / "src" / "Samples" / "ExtendingWolverine" /
+                                 "ExtendingWolverine.Tests" / "ExtendingWolverine.Tests.csproj";
+
+            BuildTestProjects(fisherTests, inMemoryTests, extendingTests);
 
             RunTestProject(fisherTests);
             RunTestProject(inMemoryTests);
+            RunTestProject(extendingTests);
         });
 
     // SqlServerTests outgrew one job. Profiled 2026-08-01 it was 931s of test time; by 2026-10-22 it was 658
