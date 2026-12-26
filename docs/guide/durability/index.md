@@ -541,8 +541,68 @@ recovered.
 | The main store is down | A `Warning` that the listener paused, then nothing until the probe succeeds |
 | A tenant is down and you're using the brake | The same warnings, but one connection attempt per store per cycle instead of hundreds per second |
 
-If you see a listener paused and the tenant databases look healthy, check the main store. That's the only
-thing that pauses a listener.
+If you see a durable listener paused and the tenant databases look healthy, check the main store. That's the only
+thing that pauses a durable listener. An inline or native-ack listener pauses when the store can't take its failed
+messages' retries or dead letters, described next.
+
+## When the Store Can't Settle a Failed Message <Badge type="tip" text="7.5" /> {#store-cant-settle-a-failed-message}
+
+<!-- Jeremy to review -->
+An inline listener (`ProcessInline()`) or a native-ack listener (`ProcessInParallelWithNativeAcks()`) doesn't
+write a message to the inbox when it arrives. The broker delivery is the only copy until the message is
+settled. When a handler fails, some error actions settle the message by writing it to the message store:
+
+* `ScheduleRetry()` on a transport without native scheduling, which stores the retry in the inbox
+* `MoveToErrorQueue()` when dead letters go to Wolverine's own storage (`DeadLetterQueueMode.WolverineStorage`)
+
+Before 7.5, if that write failed because the database was down, the delivery was acknowledged anyway, and the
+message was gone: not in the broker, not in the inbox, not in the dead letter table. A database outage of a few
+seconds could drain a whole queue.
+
+Now the delivery is never acknowledged until its retry or dead letter is stored. What happens instead depends on
+whether the store looks down:
+
+* **The store is down.** The write failed, and a probe of the store (the same database round trip the inbox
+  health probe uses) fails too. The delivery goes back to the broker straight away, and the listener pauses. It
+  doesn't keep pulling messages whose failures it can't store. A probe then checks the store, starting after 1
+  second and backing off by half each time to a 30 second ceiling. When the store answers, the listener starts
+  again. You get one warning when the listener pauses and one when it resumes, not one per message:
+
+```
+warn: Pausing the listener at rabbitmq://queue/incoming because the message store is unavailable and cannot
+      store the retries or dead letters of failed messages. Those messages are handed back to the broker, and
+      the listener starts again once the store answers
+warn: Resumed the listener at rabbitmq://queue/incoming: the message store is available again
+```
+
+* **The store answers, but the write still fails.** That's something about this write rather than an outage,
+  like a full disk. The listener keeps running. Wolverine tries the write again a few times over about 18
+  seconds while the delivery stays unacknowledged, and if it still can't be stored, the delivery goes back to the
+  broker to be delivered again.
+
+* **The store has more than one database.** With [separate tenant databases](/guide/handlers/multi-tenancy),
+  including Marten or Polecat database-per-tenant, one tenant database being down must not stop the listener for
+  every other tenant. The listener never pauses for these stores. A failed write gets the same retries and is
+  then handed back to the broker.
+
+Messages that were already running when the listener paused finish normally. If one of them fails and its retry
+or dead letter can't be stored either, it goes back to the broker too. A message the listener had already
+taken out of the inbox (a scheduled retry that came due, or a dead letter being replayed) has no broker delivery
+to go back to. Its inbox row is released so any node can pick it up. If the store can't take that release
+because it's down, the listener keeps the message and releases it once the store is back, so it runs again in
+seconds rather than after `InboxStaleTime`.
+
+::: warning
+While the database is down, a message whose retry or dead letter can't be stored keeps coming back from the
+broker. That's deliberate: being redelivered is better than being lost. It does mean `Attempts` and your
+broker's redelivery counters go up during an outage, and an error policy that counts attempts may reach its
+last step sooner than it otherwise would.
+:::
+
+The error action that failed is the only thing that changes here. If an error action throws for any other
+reason, for example a bug in a custom action, the message is still acknowledged and logged as before. A
+custom action that calls `MoveToDeadLetterQueueAsync()` and doesn't catch the `DeadLetterMoveFailedException`
+it throws is safe as well. Wolverine knows the delivery went back to the broker and won't complete it afterwards.
 
 ## Local Queues
 

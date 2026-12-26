@@ -15,6 +15,8 @@ If you're choosing to use Wolverine HTTP endpoints or message handling as part o
 3. If you are using `ServerlessWithOutbox`, set up something outside of your function to periodically trigger a "durability pass"
 4. If you need to receive messages from a broker, have the broker push them to your function over HTTP instead of trying to listen
 
+[Serverless Wolverine, Outbox Included](https://jasperfx.net/news/wolverine-serverless-with-outbox) explains the problem that led to the `ServerlessWithOutbox` mode.
+
 ## Which Mode Do I Want?
 
 You've got two choices:

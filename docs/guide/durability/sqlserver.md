@@ -7,6 +7,8 @@ option. To get started, add the `WolverineFx.SqlServer` dependency to your appli
 dotnet add package WolverineFx.SqlServer
 ```
 
+The message storage tables are created and migrated by [Weasel](https://weasel.jasperfx.net/sqlserver/). Its [command line tools](https://weasel.jasperfx.net/cli/) can apply, check or script them for a deployment.
+
 ## Message Persistence
 
 To enable Sql Server to serve as Wolverine's [transactional inbox and outbox](./), you just need to use the `WolverineOptions.PersistMessagesWithSqlServer()`

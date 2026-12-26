@@ -31,6 +31,7 @@ need to [write your own](#writing-a-custom-envelope-mapper):
 | [Amazon SQS](/guide/messaging/transports/sqs/)                    | [ISqsEnvelopeMapper](/guide/messaging/transports/sqs/interoperability)                         | MassTransit, NServiceBus, CloudEvents, Raw Json |        
 | [Amazon SNS](/guide/messaging/transports/sns) | [ISnsEnvelopeMapper](/guide/messaging/transports/sns#interoperability)                    | MassTransit, NServiceBus, CloudEvents, Raw Json |
 | [Kafka](/guide/messaging/transports/kafka) | [IKafkaEnvelopeMapper](/guide/messaging/transports/kafka#interoperability)                | CloudEvents, Raw Json                           |
+| [Azure Event Hubs](/guide/messaging/transports/azureeventhubs/) | [IEventHubEnvelopeMapper](/guide/messaging/transports/azureeventhubs/#interoperability) | CloudEvents, Raw Json                           |
 | [Apache Pulsar](/guide/messaging/transports/pulsar) | [IPulsarEnvelopeMapper](/guide/messaging/transports/pulsar#interoperability)              | CloudEvents                                     | 
 | [MQTT](/guide/messaging/transports/mqtt) | [IMqttEnvelopeMapper](/guide/messaging/transports/mqtt#interoperability)                 | CloudEvents                                     |
 | [Redis](/guide/messaging/transports/redis) | [IRedisEnvelopeMapper](/guide/messaging/transports/redis#interoperability) | CloudEvents                                     |

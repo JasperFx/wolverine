@@ -52,6 +52,8 @@ tenants, but there are a couple of behaviors there that are much easier to under
 during an outage.
 :::
 
+[Wolverine's End to End Multi-Tenancy](https://jasperfx.net/news/multi-tenancy-end-to-end-with-wolverine) follows a tenant id from the HTTP request to the database and the outbox.
+
 ## Cascading Messages
 
 As a convenience, you can embed tenant id information into outgoing cascading messages with these helpers:

@@ -23,6 +23,8 @@ using Wolverine.Attributes;
 [assembly: InternalsVisibleTo("Wolverine.AI.Tests")]
 [assembly: InternalsVisibleTo("Wolverine.RabbitMq")]
 [assembly: InternalsVisibleTo("Wolverine.RabbitMq.Tests")]
+[assembly: InternalsVisibleTo("Wolverine.AzureEventHubs")]
+[assembly: InternalsVisibleTo("Wolverine.AzureEventHubs.Tests")]
 [assembly: InternalsVisibleTo("Wolverine.AzureServiceBus")]
 [assembly: InternalsVisibleTo("Wolverine.AmazonSqs")]
 [assembly: InternalsVisibleTo("Wolverine.AmazonSns")]

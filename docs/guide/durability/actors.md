@@ -20,6 +20,12 @@ What you get:
 * A registry of every actor, with a runtime API to start, find, query, stop and passivate them
 * Long-running work like file imports and backfills, with progress reporting and cancellation from outside
 
+[Actors in Wolverine 7](https://jasperfx.net/news/actors-in-wolverine-7) introduces the feature and what it is built on.
+
+Not sure whether you need a saga or an actor? This eight minute video compares them:
+
+@[youtube](pWOnJZJrK-Q)
+
 ## Turning Actors On
 
 <!-- Jeremy to review -->
