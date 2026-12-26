@@ -1072,6 +1072,9 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
     /// </summary>
     private async Task handBackUnsettledAsync(Exception failure, bool storeIsDown)
     {
+        // Settled with the broker already (a receiver that acks on receipt): there is no delivery to hand back
+        if (Envelope!.HasBeenAcked) return;
+
         _handedBack = true;
 
         try
