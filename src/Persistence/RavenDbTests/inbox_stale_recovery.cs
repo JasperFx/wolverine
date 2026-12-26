@@ -26,18 +26,28 @@ public class inbox_stale_recovery(DatabaseFixture fixture)
         MessageType = "probe", Data = [1, 2, 3], Attempts = 3
     };
 
+    // The ownership clocks are the RavenDB server's. The embedded server runs on this machine, so its clock is this
+    // process's real clock, and its stamps are whole milliseconds
+    private static DateTimeOffset serverNow() => DateTimeOffset.UtcNow.AddMilliseconds(-1);
+
+    private static Task backdate(IDocumentStore store, IEnumerable<string> ids, TimeSpan age) =>
+        inbox_stale_recovery_server_clock.backdate(store, ids, age);
+
+    private static Task settle(IDocumentStore store) => inbox_stale_recovery_server_clock.settle(store);
+
     [Theory]
     [InlineData(MessageIdentity.IdOnly)]
     [InlineData(MessageIdentity.IdAndDestination)]
     public async Task release_and_claim_recheck_live_state_across_pages(MessageIdentity identity)
     {
         using var store = fixture.StartRavenStore();
-        var clock = new InboxProbe();
         var options = new WolverineOptions();
         options.Durability.MessageIdentity = identity;
-        options.Durability.Clock = clock;
+        // Hours ahead, and it makes no difference: every clock here is the server's
+        options.Durability.Clock = new SkewedClock(TimeSpan.FromHours(5));
         options.Durability.RecoveryBatchSize = 35;
         var inbox = new RavenDbMessageStore(store, options);
+        await inbox.Admin.MigrateAsync();
         var page = Enumerable.Range(0, 76).Select(_ => owned()).ToArray();
         if (identity == MessageIdentity.IdAndDestination)
         {
@@ -53,20 +63,21 @@ public class inbox_stale_recovery(DatabaseFixture fixture)
             await session.SaveChangesAsync(Token);
         }
 
-        clock.Now = clock.Now.AddHours(1);
+        await backdate(store, ids, TimeSpan.FromHours(1));
+        var heartbeat = serverNow();
         await inbox.RestartStaleClockAsync(42, [page[1], page[1]]);
         await inbox.RestartStaleClockAsync(43, [page[0]]);
         await inbox.MarkIncomingEnvelopeAsHandledAsync(page[3]);
-        page[4].ScheduledTime = clock.Now.AddDays(1);
+        page[4].ScheduledTime = DateTimeOffset.UtcNow.AddDays(1);
         await inbox.ScheduleExecutionAsync(page[4]);
-        // Wait for this exact auto index before the agent's non-blocking query.
-        await InboxProbe.WaitForStaleIndex(store, clock.Now.AddHours(-1));
+        await settle(store);
         await inbox.ReleaseStaleIncomingAsync(Token);
         using (var session = store.OpenAsyncSession())
         {
             var rows = await session.LoadAsync<IncomingMessage>(ids, Token);
             rows[ids[0]].OwnerId.ShouldBe(0);
-            rows[ids[1]].LastOwnershipAt.ShouldBe(clock.Now);
+            rows[ids[1]].OwnerId.ShouldBe(42);
+            rows[ids[1]].LastOwnershipAt!.Value.ShouldBeInRange(heartbeat, DateTimeOffset.UtcNow);
             rows[ids[2]].OwnerId.ShouldBe(42);
             rows[ids[2]].LastOwnershipAt.ShouldBeNull();
             rows[ids[3]].Status.ShouldBe(EnvelopeStatus.Handled);
@@ -75,15 +86,18 @@ public class inbox_stale_recovery(DatabaseFixture fixture)
             rows.Values.Count(x => x.Status == EnvelopeStatus.Incoming && x.OwnerId == 0).ShouldBe(72);
         }
 
+        var claiming = serverNow();
         await inbox.RestartStaleClockAsync(42, [page[2]]);
         var other = new RavenDbMessageStore(store, options);
         var claims = await Task.WhenAll(inbox.TryClaimIncomingAsync(5, page), other.TryClaimIncomingAsync(6, page));
         var claimed = claims.SelectMany(x => x).ToList();
         claimed.Count.ShouldBe(72);
-        claimed.ShouldAllBe(x => x.Attempts == 3 && x.Store != null);
+        claimed.ShouldAllBe(x => x.Attempts == 3 && x.Store != null && (x.OwnerId == 5 || x.OwnerId == 6));
         using var check = store.OpenAsyncSession();
-        (await check.LoadAsync<IncomingMessage>(ids[2], Token)).LastOwnershipAt.ShouldBe(clock.Now);
-        (await check.LoadAsync<IncomingMessage>(ids[0], Token)).LastOwnershipAt.ShouldBe(clock.Now);
+        (await check.LoadAsync<IncomingMessage>(ids[2], Token)).LastOwnershipAt!.Value
+            .ShouldBeInRange(claiming, DateTimeOffset.UtcNow);
+        (await check.LoadAsync<IncomingMessage>(ids[0], Token)).LastOwnershipAt!.Value
+            .ShouldBeInRange(claiming, DateTimeOffset.UtcNow);
     }
 
     [Fact]
@@ -94,23 +108,26 @@ public class inbox_stale_recovery(DatabaseFixture fixture)
         options.Durability.Mode = DurabilityMode.ServerlessWithOutbox;
         options.Durability.InboxStaleTime = null;
         options.Durability.InboxStaleTime.ShouldBe(TimeSpan.FromMinutes(5));
-        var clock = new InboxProbe();
-        options.Durability.Clock = clock;
+        // Hours ahead. As with the relational stores (GH-6823), staleBefore only says to apply InboxStaleTime
+        options.Durability.Clock = new SkewedClock(TimeSpan.FromHours(3));
         var inbox = new RavenDbMessageStore(store, options);
+        await inbox.Admin.MigrateAsync();
         var old = owned();
         var free = owned(0);
-        await inbox.StoreIncomingAsync([old, free]);
-        var cutoff = clock.Now;
-        clock.Now = clock.Now.AddSeconds(1);
         var fresh = owned();
-        await inbox.StoreIncomingAsync(fresh);
-        await inbox.RestartStaleClockAsync(42, [old]);
-        (await inbox.CountRecoverableIncomingAsync(cutoff, [], Token)).ShouldBe(1);
-        cutoff = clock.Now;
+        await inbox.StoreIncomingAsync([old, free, fresh]);
+        var staleBefore = options.Durability.Clock.GetUtcNow();
+        (await inbox.CountRecoverableIncomingAsync(staleBefore, [], Token)).ShouldBe(1);
+
+        await backdate(store, [inbox.IdentityFor(old)], TimeSpan.FromMinutes(6));
+        (await inbox.CountRecoverableIncomingAsync(staleBefore, [], Token)).ShouldBe(2);
         (await inbox.CountRecoverableIncomingAsync(null, [], Token)).ShouldBe(1);
-        (await inbox.CountRecoverableIncomingAsync(cutoff, [fresh.Id, Guid.NewGuid()], Token)).ShouldBe(2);
-        (await inbox.LoadRecoverableIncomingAsync(cutoff, [fresh.Id], 1, Token)).Count.ShouldBe(1);
-        (await inbox.LoadRecoverableIncomingAsync(cutoff, [free.Id, fresh.Id], 10, Token)).Single().Id.ShouldBe(old.Id);
+        (await inbox.CountRecoverableIncomingAsync(staleBefore, [fresh.Id, Guid.NewGuid()], Token)).ShouldBe(2);
+        (await inbox.LoadRecoverableIncomingAsync(staleBefore, [fresh.Id], 1, Token)).Count.ShouldBe(1);
+        (await inbox.LoadRecoverableIncomingAsync(staleBefore, [free.Id, fresh.Id], 10, Token)).Single().Id.ShouldBe(old.Id);
+
+        await inbox.RestartStaleClockAsync(42, [old]);
+        (await inbox.CountRecoverableIncomingAsync(staleBefore, [], Token)).ShouldBe(1);
     }
 
     [Fact]
@@ -119,13 +136,13 @@ public class inbox_stale_recovery(DatabaseFixture fixture)
         using var database = fixture.StartRavenStore();
         using var store = new DocumentStore { Urls = database.Urls, Database = database.Database };
         var options = new WolverineOptions();
-        var clock = new InboxProbe();
-        options.Durability.Clock = clock;
         var writer = new RavenDbMessageStore(database, options);
+        await writer.Admin.MigrateAsync();
         var page = new[] { owned(), owned(), owned() };
         await writer.StoreIncomingAsync(page);
-        await InboxProbe.WaitForStaleIndex(database, clock.Now);
-        clock.Now = clock.Now.AddHours(2);
+        var ids = page.Select(writer.IdentityFor).ToArray();
+        await backdate(database, ids, TimeSpan.FromHours(2));
+        await settle(database);
         var raced = false;
         store.OnBeforeRequest += (_, args) =>
         {
@@ -138,7 +155,6 @@ public class inbox_stale_recovery(DatabaseFixture fixture)
         await new RavenDbMessageStore(store, options).ReleaseStaleIncomingAsync(Token);
         raced.ShouldBeTrue();
         using var session = database.OpenAsyncSession();
-        var ids = page.Select(writer.IdentityFor).ToArray();
         var current = await session.LoadAsync<IncomingMessage>(ids, Token);
         current[ids[0]].OwnerId.ShouldBe(42);
         current[ids[1]].Status.ShouldBe(EnvelopeStatus.Handled);
@@ -149,29 +165,34 @@ public class inbox_stale_recovery(DatabaseFixture fixture)
     public async Task receiver_refreshes_running_and_waiting_children()
     {
         using var store = fixture.StartRavenStore();
+        // The application's clock is hours behind, and the heartbeats still keep both children
         var probe = new InboxProbe { Block = true };
-        using var host = await probe.Start(store, opts => opts.Durability.InboxStaleTime = TimeSpan.FromSeconds(3));
+        probe.Now = probe.Now.AddHours(-5);
+        using var host = await probe.Start(store, opts => opts.Durability.InboxStaleTime = TimeSpan.FromSeconds(6));
         try
         {
             await host.MessageBus().SendAsync(new LocalChild());
             await host.MessageBus().SendAsync(new LocalChild());
             await probe.Started.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
+            var held = serverNow();
+
+            // Held well past the stale time, in real time, which is the server's
             for (var i = 0; i < 3; i++)
             {
-                probe.Now = probe.Now.AddSeconds(2);
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                while (true)
-                {
-                    using var read = store.OpenAsyncSession();
-                    var rows = await read.Query<IncomingMessage>().Customize(x => x.WaitForNonStaleResults())
-                        .Where(x => x.Status == EnvelopeStatus.Incoming).ToListAsync(Token);
-                    if (rows.Count == 2 && rows.All(x => x.LastOwnershipAt == probe.Now)) break;
-                    await Task.Delay(50, timeout.Token);
-                }
-
+                await Task.Delay(TimeSpan.FromSeconds(3), Token);
                 await probe.Poll(store);
                 probe.Runs.Count.ShouldBe(1);
             }
+
+            using (var read = store.OpenAsyncSession())
+            {
+                var rows = await read.Query<IncomingMessage>().Customize(x => x.WaitForNonStaleResults())
+                    .Where(x => x.Status == EnvelopeStatus.Incoming).ToListAsync(Token);
+                rows.Count.ShouldBe(2);
+                rows.ShouldAllBe(x => x.OwnerId == probe.Runtime.DurabilitySettings.AssignedNodeNumber &&
+                                      x.LastOwnershipAt > held.AddSeconds(3));
+            }
+
             probe.Release.TrySetResult();
             await probe.Finished.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
             probe.Runs.Distinct().Count().ShouldBe(2);
@@ -208,7 +229,9 @@ public class inbox_stale_recovery(DatabaseFixture fixture)
     public async Task staging_time_is_not_charged_to_the_receiver_or_restarted_by_another_save()
     {
         using var store = fixture.StartRavenStore();
+        // Hours ahead: a placeholder from the application's clock would show
         var probe = new InboxProbe();
+        probe.Now = probe.Now.AddHours(5);
         using var host = await probe.Start(store);
         try
         {
@@ -217,21 +240,34 @@ public class inbox_stale_recovery(DatabaseFixture fixture)
             var first = owned();
             var inbox = (RavenDbMessageStore)probe.Runtime.Storage;
             await outbox.Transaction!.PersistIncomingAsync(first);
-            probe.Now = probe.Now.AddHours(2);
-            var committed = probe.Now;
+            await Task.Delay(TimeSpan.FromSeconds(1), Token);
+            var saving = serverNow();
             await outbox.SaveChangesAsync(Token);
-            // Force OnBeforeStore to run again for the same document in the reused session.
+            DateTimeOffset committed;
+            using (var read = store.OpenAsyncSession())
+            {
+                committed = (await read.LoadAsync<IncomingMessage>(inbox.IdentityFor(first), Token)).LastOwnershipAt!.Value;
+                committed.ShouldBeInRange(saving, DateTimeOffset.UtcNow);
+            }
+
+            // Force OnBeforeStore to run again for the same document in the reused session, which holds the
+            // server's clock rather than the placeholder
             var tracked = await session.LoadAsync<IncomingMessage>(inbox.IdentityFor(first), Token);
+            tracked.LastOwnershipAt.ShouldBe(committed);
             tracked.Attempts++;
             var second = owned();
             await outbox.Transaction!.PersistIncomingAsync(second);
-            probe.Now = probe.Now.AddHours(1);
+            await Task.Delay(TimeSpan.FromSeconds(1), Token);
+            saving = serverNow();
             await outbox.SaveChangesAsync(Token);
-            using var read = store.OpenAsyncSession();
-            var row = await read.LoadAsync<IncomingMessage>(inbox.IdentityFor(first), Token);
-            row.Attempts.ShouldBe(first.Attempts + 1);
-            row.LastOwnershipAt.ShouldBe(committed);
-            (await read.LoadAsync<IncomingMessage>(inbox.IdentityFor(second), Token)).LastOwnershipAt.ShouldBe(probe.Now);
+            using (var read = store.OpenAsyncSession())
+            {
+                var row = await read.LoadAsync<IncomingMessage>(inbox.IdentityFor(first), Token);
+                row.Attempts.ShouldBe(first.Attempts + 1);
+                row.LastOwnershipAt.ShouldBe(committed);
+                (await read.LoadAsync<IncomingMessage>(inbox.IdentityFor(second), Token)).LastOwnershipAt!.Value
+                    .ShouldBeInRange(saving, DateTimeOffset.UtcNow);
+            }
         }
         finally
         {
@@ -257,7 +293,7 @@ public class inbox_stale_recovery(DatabaseFixture fixture)
                 ContentType = "application/json", Data = "{}"u8.ToArray()
             };
             await inbox.StoreIncomingAsync(envelope);
-            first.Now = second.Now = first.Now.AddHours(2);
+            await backdate(store, [inbox.IdentityFor(envelope)], TimeSpan.FromHours(2));
             for (var i = 0; i < 3; i++)
                 await Task.WhenAll(first.Poll(store), second.Poll(store));
 
@@ -298,7 +334,10 @@ public class inbox_stale_recovery(DatabaseFixture fixture)
             await probe.Poll(store);
             await probe.Poll(store);
             probe.Runs.ShouldBeEmpty();
+
+            // Due on the application's clock, which scheduled it (GH-6181), and stale on the server's
             probe.Now = probe.Now.AddHours(1);
+            await backdate(store, [probe.Key], TimeSpan.FromHours(1));
             await probe.Poll(store, scheduled);
             await probe.Poll(store);
             await probe.AssertDelivered(store);
@@ -368,21 +407,11 @@ public class InboxProbe : TimeProvider
         await session.Query<IncomingMessage>().Customize(x => x.WaitForNonStaleResults())
             .Where(x => x.OwnerId == 0 && x.Status == EnvelopeStatus.Incoming)
             .Select(x => new { x.ReceivedAt }).Distinct().ToListAsync(Token);
-        if (Runtime.DurabilitySettings.InboxStaleTime is { } threshold)
-            await WaitForStaleIndex(store, Now - threshold);
+        await inbox_stale_recovery_server_clock.settle(store);
         var method = typeof(RavenDbDurabilityAgent).GetMethod(scheduled ? "runScheduledJobs" : "tryRecoverIncomingMessages",
             BindingFlags.Instance | BindingFlags.NonPublic)!;
         await ((Task)method.Invoke(_agent, null)!).WaitAsync(TimeSpan.FromSeconds(15), Token);
         await _agent.WaitForRecoveryLanesAsync().WaitAsync(TimeSpan.FromSeconds(15), Token);
-    }
-
-    public static async Task WaitForStaleIndex(IDocumentStore store, DateTimeOffset cutoff)
-    {
-        using var session = store.OpenAsyncSession();
-        await session.Query<IncomingMessage>().Customize(x => x.WaitForNonStaleResults())
-            .Where(x => x.Status == EnvelopeStatus.Incoming && x.OwnerId != 0 &&
-                        x.LastOwnershipAt != null && x.LastOwnershipAt <= cutoff)
-            .OrderBy(x => x.LastOwnershipAt).ThenBy(x => x.Id).ToListAsync(Token);
     }
 
     public async Task AssertDelivered(IDocumentStore store)

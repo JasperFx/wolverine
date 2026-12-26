@@ -252,6 +252,8 @@ Since 7.4, PostgreSQL, SQL Server and SQLite create a small index for it under `
 That's only the messages being handled right now, so it stays small however big the inbox gets. The pass reads the
 unowned rows through the existing recovery index and the stale rows through this one. MySQL and Oracle don't have
 partial indexes, so they don't get a new index. They read both halves through their existing recovery index instead.
+RavenDb reads both halves through its [inbox ownership index](/guide/durability/ravendb#the-inbox-ownership-index), which it
+deploys in every mode. <!-- Jeremy to review -->
 
 The index is opt-in everywhere else, and you can turn it off under `ServerlessWithOutbox` too:
 
