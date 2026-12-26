@@ -29,7 +29,14 @@ public static class CosmosSagaStorage
     ///     Upsert a saga document into the partition keyed by its id. Pass the ETag captured when the saga was
     ///     read to make the write a compare-and-swap, or null for a saga being inserted for the first time.
     /// </summary>
-    public static async Task UpsertAsync<T>(Container container, T saga, string? etag,
+    public static Task UpsertAsync<T>(Container container, T saga, string? etag,
+        CancellationToken cancellationToken)
+    {
+        return UpsertReturningETagAsync(container, saga, etag, cancellationToken);
+    }
+
+    /// <summary>GH-6951. <see cref="UpsertAsync{T}" />, answering the ETag the document was written at</summary>
+    internal static async Task<string?> UpsertReturningETagAsync<T>(Container container, T saga, string? etag,
         CancellationToken cancellationToken)
     {
         using var body = partitionedBody(container, saga, out var id);
@@ -44,6 +51,7 @@ public static class CosmosSagaStorage
         // CosmosException the typed API would have raised, so that a 412 still reaches the saga frames'
         // catch block and becomes a SagaConcurrencyException
         response.EnsureSuccessStatusCode();
+        return response.Headers.ETag;
     }
 
     /// <summary>
@@ -51,7 +59,14 @@ public static class CosmosSagaStorage
     ///     <see cref="CosmosException" /> carrying 409 Conflict if a saga with that id already exists, so that a
     ///     duplicate start cannot overwrite a running saga.
     /// </summary>
-    public static async Task CreateAsync<T>(Container container, T saga, CancellationToken cancellationToken)
+    public static Task CreateAsync<T>(Container container, T saga, CancellationToken cancellationToken)
+    {
+        return CreateReturningETagAsync(container, saga, cancellationToken);
+    }
+
+    /// <summary>GH-6951. <see cref="CreateAsync{T}" />, answering the ETag the document was written at</summary>
+    internal static async Task<string?> CreateReturningETagAsync<T>(Container container, T saga,
+        CancellationToken cancellationToken)
     {
         using var body = partitionedBody(container, saga, out var id);
 
@@ -61,6 +76,7 @@ public static class CosmosSagaStorage
 
         // Same as the upsert: a 409 has to reach the saga frame's catch block as a CosmosException
         response.EnsureSuccessStatusCode();
+        return response.Headers.ETag;
     }
 
     /// <summary>

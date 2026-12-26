@@ -166,6 +166,7 @@ public class actors_in_a_ravendb_message_store(RavenDbActorHost app)
 
         await WhenReceived(new RecordTemperature(theThermostat, 21.5));
 
+        ThenReadOnceByTheRetry(theThermostat);
         await ThenReadings(theThermostat, "20.5, 21, 21.5");
         await ThenHeldInMemory(theThermostat);
     }
@@ -279,6 +280,7 @@ public class actors_in_a_ravendb_message_store(RavenDbActorHost app)
         var thermostat = await session.LoadAsync<Thermostat>(id);
         thermostat.Readings.Add(degrees);
         await session.SaveChangesAsync();
+        app.DocumentReads[id] = 0;
     }
 
     [When("the first copy saves a reading of {firstDegrees}, and then the second copy saves a reading of {secondDegrees}")]
@@ -340,6 +342,9 @@ public class actors_in_a_ravendb_message_store(RavenDbActorHost app)
 
     [Then("the reading ran against the copy in memory: RavenDB was not asked for the thermostat {id}")]
     public void ThenNotLoadedAgain(string id) => SpecAssert.Check("reads of the thermostat", app.DocumentReads[id], 0);
+
+    [Then("the refused copy was thrown away, and the retry read the thermostat {id} from RavenDB once")]
+    public void ThenReadOnceByTheRetry(string id) => SpecAssert.Check("reads of the thermostat", app.DocumentReads[id], 1);
 
     [Then("the thermostat {id} is registered as {status}")]
     public async Task ThenRegisteredAs(string id, ActorStatus status)

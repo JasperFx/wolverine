@@ -190,8 +190,8 @@ own projects.
 | `CIEfCore` / `CIEfCoreMultiTenancy` | EfCoreTests; EfCoreTests.MultiTenancy (net10.0, own job) | postgresql, sqlserver, rabbitmq | |
 | `CIMartenDistribution` / `CIMartenNaturalKeys` / `CIMartenTenancy` / `CIMarten` | MartenTests shards (+ MartenSubscriptionTests in `CIMarten`) | postgresql | |
 | `CIPolecat` / `CIPolecatWorkflow` / `CIPolecatSagas` | PolecatTests shards (+ PolecatIncidentService.Tests in `CIPolecat`) | sqlserver | net10.0 |
-| `CICosmosDb` | CosmosDbTests, CosmosDbTests.LeaderElection | none from compose | starts its own emulator through Testcontainers (Docker required, dynamic ports) |
-| `CIRavenDb` | RavenDbTests, RavenDbTests.LeaderElection | none | embedded RavenDB server; net10.0 |
+| `CICosmosDb` | CosmosDbTests, CosmosDbTests.LeaderElection | rabbitmq (GH-6951: the actor specifications' slots) | starts its own emulator through Testcontainers (Docker required, dynamic ports) |
+| `CIRavenDb` | RavenDbTests, RavenDbTests.LeaderElection | rabbitmq (GH-6952: the actor specifications' slots) | embedded RavenDB server; net10.0 |
 | `CIClaimCheck` | Wolverine.ClaimCheck.*.Tests | postgresql, sqlserver, fake-gcs-server, nats | |
 | `CIAmazonS3` | Wolverine.AmazonS3.Tests | localstack | |
 | `CIAzureBlobStorage` | Wolverine.AzureBlobStorage.Tests | azurite | |
@@ -362,7 +362,7 @@ For Stoat's resource declarations (JasperFx/stoat#101):
 - **The per-lane databases are shared too.** `CISqlServer` runs four workers against `wolverine_w0..3`
   on SQL Server (the Postgres equivalent, `postgresDatabasePerLane`, is not used by any target today),
   so two runs that use lanes collide on those names.
-- **Suites with no service** (`CoreTests`, `CISqlite`, `CIFisher`, `CIRavenDb`, `CIGrpc`,
+- **Suites with no service** (`CoreTests`, `CISqlite`, `CIFisher`, `CIGrpc`,
   `CIHttpAspVersioning`, `CIHttpCompat`, `CIExtensions`) only compete for CPU and memory. `CICosmosDb` starts its own
   emulator on dynamic ports, so it does not collide either, but the emulator is heavy. `CIAspireHosting` is the
   same: Aspire starts each broker and emulator itself, on random host ports.

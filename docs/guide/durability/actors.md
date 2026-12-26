@@ -321,11 +321,13 @@ A few things to know:
 * The actor topology has to be durable, and can't use `ProcessInParallelWithNativeAcks()`, which takes away the local
   queues the actors' mailboxes run on
 * `UseActors()` adds two tables to your main message store, `wolverine_actors` and `wolverine_actor_reminders`, on
-  PostgreSQL, SQL Server, MySQL <Badge type="tip" text="7.0" /> and SQLite. Applications that don't use actors get no
-  schema change at all <!-- Jeremy to review -->
-* A MySQL message store has no sharded MySQL queues, so its actors' slots go on a message broker, such as Rabbit MQ
-  ([#6953](https://github.com/JasperFx/wolverine/issues/6953)). An Oracle message store has no actor tables yet
-  ([#6954](https://github.com/JasperFx/wolverine/issues/6954)) <!-- Jeremy to review -->
+  PostgreSQL, SQL Server, MySQL <Badge type="tip" text="7.0" />, SQLite and Oracle <Badge type="tip" text="7.5" />
+  (`WOLVERINE_ACTORS` and `WOLVERINE_ACTOR_REMINDERS`). A RavenDB or CosmosDB message store <Badge type="tip" text="7.5" />
+  keeps the registry and the reminders as documents instead. Applications that don't use actors get no schema change
+  at all <!-- Jeremy to review -->
+* A MySQL or Oracle message store has no sharded queues of its own, and RavenDB and CosmosDB have no queues at all, so
+  their actors' slots go on a message broker, such as Rabbit MQ ([#6953](https://github.com/JasperFx/wolverine/issues/6953),
+  [#6954](https://github.com/JasperFx/wolverine/issues/6954)) <!-- Jeremy to review -->
 * Wolverine checks your actor types and their topology at startup, and refuses anything it can't run as an actor with
   an [InvalidActorException](/errors/invalid-actor-exception) that names the type and the rule it broke <!-- Jeremy to review -->
 
@@ -353,6 +355,323 @@ opts.UseActors(actors =>
     actors.GlobalPartitioned(t => t.UseShardedSqliteQueues("actors", 4));
 });
 ```
+
+
+### Actors in RavenDB and CosmosDB <Badge type="tip" text="7.5" /> {#actors-in-ravendb-and-cosmosdb}
+
+<!-- Jeremy to review -->
+An actor can be kept as a RavenDB or CosmosDB document, with the registry and its reminders as documents of the same
+store. CosmosDB documents are known by strings, so a CosmosDB actor needs a `string` identity.
+
+Neither database has a version on the document itself, so Wolverine keeps the one the database gave the actor's last
+save beside the copy its slot holds in memory: RavenDB's change vector, or CosmosDB's ETag. The next save from that
+copy is refused if anything else saved the actor since, and Wolverine throws the stale copy away and retries the
+message once against a fresh read, as it does on every other store. A copy whose version Wolverine doesn't know is
+never used, so that message reads the actor from the database first.
+
+The two differ in how a reminder change is saved:
+
+* In RavenDB, a reminder change commits in the same `SaveChangesAsync()` as the actor's state when both are in the
+  message store's database. When the actor's state is kept in another database, the reminder change is written right
+  after the state is saved
+* In CosmosDB, an actor's reminders are kept in a partition of their own, and a CosmosDB transaction can't span two
+  partitions, so a reminder change is always written right after the actor's state is saved
+
+Neither has queues, so the actors' slots go on a message broker:
+
+```cs
+builder.UseWolverine(opts =>
+{
+    opts.UseRavenDbPersistence(); // or opts.UseCosmosDbPersistence("databaseName")
+
+    opts.UseRabbitMq().AutoProvision();
+    opts.UseActors(actors =>
+    {
+        actors.GlobalPartitioned(t => t.UseShardedRabbitQueues("actors", 8));
+    });
+});
+```
+
+::: details The specifications for RavenDB
+<!-- spec: Actors in a RavenDB message store -->
+**Rule: An actor type stored in RavenDB is accepted when the application starts**
+
+*an application with a ravendb actor starts*
+
+- **Given** `InstallThermostat(ThermostatId: #theThermostat)` has already been received
+- **When** `RecordTemperature(ThermostatId: #theThermostat, Degrees: 20.5)` is received
+- **Then** the thermostat `#theThermostat` has saved the readings `20.5`, in that order
+- **And** the thermostat `#theThermostat` is held in memory
+
+**Rule: An actor served from memory saves against the document version it was last saved at, without loading it again**
+
+*the copy in memory saves without being loaded again*
+
+- **Given** `InstallThermostat(ThermostatId: #theThermostat)` has already been received
+- **And** `RecordTemperature(ThermostatId: #theThermostat, Degrees: 20.5)` has already been received
+- **And** the thermostat `#theThermostat` is held in memory
+- **When** `RecordTemperature(ThermostatId: #theThermostat, Degrees: 21)` is received
+- **Then** the reading ran against the copy in memory: RavenDB was not asked for the thermostat `#theThermostat`
+- **And** the thermostat `#theThermostat` has saved the readings `20.5, 21`, in that order
+
+**Rule: A save from a stale copy of an actor is refused as a concurrency failure**
+
+*two copies of one actor never both save*
+
+- **Given** `InstallThermostat(ThermostatId: #theThermostat)` has already been received
+- **And** `RecordTemperature(ThermostatId: #theThermostat, Degrees: 20.5)` has already been received
+- **And** two copies of the thermostat `#theThermostat`, each loaded from RavenDB with the change vector it was saved at
+- **When** the first copy saves a reading of `21`, and then the second copy saves a reading of `21.5`
+- **Then** the second save is refused as a concurrency failure
+- **And** the thermostat `#theThermostat` has saved the readings `20.5, 21`, in that order
+
+*a stale copy in memory is thrown away and its message retried*
+
+- **Given** `InstallThermostat(ThermostatId: #theThermostat)` has already been received
+- **And** `RecordTemperature(ThermostatId: #theThermostat, Degrees: 20.5)` has already been received
+- **And** something outside the thermostat `#theThermostat`'s mailbox saves a reading of `21` to it
+- **When** `RecordTemperature(ThermostatId: #theThermostat, Degrees: 21.5)` is received
+- **Then** the refused copy was thrown away, and the retry read the thermostat `#theThermostat` from RavenDB once
+- **And** the thermostat `#theThermostat` has saved the readings `20.5, 21, 21.5`, in that order
+- **And** the thermostat `#theThermostat` is held in memory
+
+**Rule: The registry in a RavenDB message store does everything the registry does elsewhere**
+
+*an actor is registered after its first message and can be found*
+
+- **When** `InstallThermostat(ThermostatId: #theThermostat)` is received
+- **Then** the thermostat `#theThermostat` is registered as `Active`
+- **And** a query for `Active` thermostats finds the thermostat `#theThermostat`
+
+**Rule: A reminder change commits with the actor's state when both are kept in the same RavenDB database**
+
+*a reminder change and the state commit together in one database*
+
+- **Given** the application's clock reads `09:00`
+- **And** `InstallThermostat(ThermostatId: #theThermostat)` has already been received
+- **When** `RecordTemperature(ThermostatId: #theThermostat, Degrees: 20.5)` is received
+- **Then** the thermostat `#theThermostat` has saved the readings `20.5`, in that order
+- **And** the thermostat `#theThermostat` has a `went-quiet` reminder due in `15 minutes`
+
+**Rule: Reminders in a RavenDB message store fire in the actor's own mailbox, on the application's clock**
+
+*a one time reminder fires once and is gone*
+
+- **Given** the application's clock reads `09:00`
+- **And** `InstallThermostat(ThermostatId: #theThermostat)` has already been received
+- **And** `RecordTemperature(ThermostatId: #theThermostat, Degrees: 20.5)` has already been received
+- **When** `15 minutes` passes
+- **Then** the thermostat `#theThermostat` has gone quiet
+- **And** the thermostat `#theThermostat` has no reminders
+
+**Rule: The registry in a RavenDB message store does everything the registry does elsewhere**
+
+*a pause is kept in the registry and survives a handover* (planned, not built yet)
+
+- **Given** device A is paused with the reason "INC-4211"
+- **When** device A's slot moves to another node
+- **Then** the registry still shows device A as Paused, with the reason "INC-4211"
+- **And** the new owner holds device A's messages
+
+**Rule: A declared actor is started once, however many nodes start at the same time**
+
+*two nodes racing to register a declared actor start it once* (planned, not built yet)
+
+- **Given** an application that declares a backfill of orders, which has never run
+- **When** two nodes start at the same moment
+- **Then** the backfill of orders is registered once, and started once
+
+**Rule: A reminder change is written right after the commit when the message store and the actor's state are in different databases**
+
+*a reminder change is written after the commit across two databases* (planned, not built yet)
+
+- **Given** the message store is kept in one RavenDB database and the thermostats in another
+- **When** a thermostat handles a reading that schedules a "went quiet" check 15 minutes later
+- **Then** the reading is saved first, and the reminder right after
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/RavenDbTests/Actors/actors_in_a_ravendb_message_store.cs' title='Specification source'>actors_in_a_ravendb_message_store.cs</a></sup>
+<!-- endSpec -->
+:::
+
+::: details The specifications for CosmosDB
+<!-- spec: Actors in a CosmosDB message store -->
+**Rule: An actor type stored in CosmosDB is accepted when the application starts**
+
+*an application with a cosmosdb actor starts*
+
+- **Given** `InstallThermostat(ThermostatId: #theThermostat)` has already been received
+- **When** `RecordTemperature(ThermostatId: #theThermostat, Degrees: 20.5)` is received
+- **Then** the thermostat `#theThermostat` has saved the readings `20.5`, in that order
+- **And** the thermostat `#theThermostat` is held in memory
+
+**Rule: An actor served from memory saves against the ETag it was last saved at, without reading it again**
+
+*the copy in memory saves without being read again*
+
+- **Given** `InstallThermostat(ThermostatId: #theThermostat)` has already been received
+- **And** `RecordTemperature(ThermostatId: #theThermostat, Degrees: 20.5)` has already been received
+- **And** the thermostat `#theThermostat` is held in memory
+- **When** `RecordTemperature(ThermostatId: #theThermostat, Degrees: 21)` is received
+- **Then** the reading ran against the copy in memory: CosmosDB was not asked for the thermostat `#theThermostat`
+- **And** the thermostat `#theThermostat` has saved the readings `20.5, 21`, in that order
+
+**Rule: A save from a stale copy of an actor is refused as a concurrency failure**
+
+*two copies of one actor never both save*
+
+- **Given** `InstallThermostat(ThermostatId: #theThermostat)` has already been received
+- **And** `RecordTemperature(ThermostatId: #theThermostat, Degrees: 20.5)` has already been received
+- **And** two copies of the thermostat `#theThermostat`, each read from CosmosDB with the ETag it was saved at
+- **When** the first copy saves a reading of `21`, and then the second copy saves a reading of `21.5`
+- **Then** the second save is refused as a concurrency failure
+- **And** the thermostat `#theThermostat` has saved the readings `20.5, 21`, in that order
+
+*a stale copy in memory is thrown away and its message retried*
+
+- **Given** `InstallThermostat(ThermostatId: #theThermostat)` has already been received
+- **And** `RecordTemperature(ThermostatId: #theThermostat, Degrees: 20.5)` has already been received
+- **And** something outside the thermostat `#theThermostat`'s mailbox saves a reading of `21` to it
+- **When** `RecordTemperature(ThermostatId: #theThermostat, Degrees: 21.5)` is received
+- **Then** the refused copy was thrown away, and the retry read the thermostat `#theThermostat` from CosmosDB once
+- **And** the thermostat `#theThermostat` has saved the readings `20.5, 21, 21.5`, in that order
+- **And** the thermostat `#theThermostat` is held in memory
+
+**Rule: An actor is created only if it does not exist yet**
+
+*a second create of the same actor is refused*
+
+- **Given** `InstallThermostat(ThermostatId: #theThermostat)` has already been received
+- **When** a second thermostat `#theThermostat` is created
+- **Then** the second save is refused as a concurrency failure
+- **And** the thermostat `#theThermostat` has saved the readings , in that order
+
+**Rule: The registry in a CosmosDB message store does everything the registry does elsewhere**
+
+*an actor is registered after its first message and can be found*
+
+- **When** `InstallThermostat(ThermostatId: #theThermostat)` is received
+- **Then** the thermostat `#theThermostat` is registered as `Active`
+- **And** a query for `Active` thermostats finds the thermostat `#theThermostat`
+
+**Rule: A reminder change is written right after the actor's state is saved: CosmosDB keeps them in different partitions, which cannot share a transaction**
+
+*a reminder change is written right after the state*
+
+- **Given** the application's clock reads `09:00`
+- **And** `InstallThermostat(ThermostatId: #theThermostat)` has already been received
+- **When** `RecordTemperature(ThermostatId: #theThermostat, Degrees: 20.5)` is received
+- **Then** the thermostat `#theThermostat` has saved the readings `20.5`, in that order
+- **And** the thermostat `#theThermostat` has a `went-quiet` reminder due in `15 minutes`
+
+**Rule: Reminders in a CosmosDB message store fire in the actor's own mailbox, on the application's clock**
+
+*a one time reminder fires once and is gone*
+
+- **Given** the application's clock reads `09:00`
+- **And** `InstallThermostat(ThermostatId: #theThermostat)` has already been received
+- **And** `RecordTemperature(ThermostatId: #theThermostat, Degrees: 20.5)` has already been received
+- **When** `15 minutes` passes
+- **Then** the thermostat `#theThermostat` has gone quiet
+- **And** the thermostat `#theThermostat` has no reminders
+
+**Rule: Reminders in a CosmosDB message store are durable and fire on the node that owns the actor**
+
+*a reminder survives a restart and fires once* (planned, not built yet)
+
+- **Given** device A has a "went quiet" reminder due at 09:15
+- **When** the application restarts at 09:05, and the clock reaches 09:15
+- **Then** device A handles "went quiet" once
+
+**Rule: The registry in a CosmosDB message store does everything the registry does elsewhere**
+
+*a pause is kept in the registry and survives a handover* (planned, not built yet)
+
+- **Given** device A is paused with the reason "INC-4211"
+- **When** device A's slot moves to another node
+- **Then** the registry still shows device A as Paused, with the reason "INC-4211"
+- **And** the new owner holds device A's messages
+
+**Rule: A declared actor is started once, however many nodes start at the same time**
+
+*two nodes racing to register a declared actor start it once* (planned, not built yet)
+
+- **Given** an application that declares a backfill of orders, which has never run
+- **When** two nodes start at the same moment
+- **Then** the backfill of orders is registered once, and started once
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/CosmosDbTests/Actors/actors_in_a_cosmosdb_message_store.cs' title='Specification source'>actors_in_a_cosmosdb_message_store.cs</a></sup>
+<!-- endSpec -->
+:::
+
+::: details The specifications for Oracle
+<!-- spec: Actors in an Oracle message store -->
+**Rule: An application whose message store is Oracle turns actors on, and records every actor right after its first successful message**
+
+*an actor is registered after its first message and can be found*
+
+- **When** `RegisterTruck(Plate: "TX-100")` is received
+- **Then** the truck `TX-100` is registered as `Active`
+- **And** a query for the `truck` actors lists `"TX-100"`, in the order of their identities
+
+**Rule: A query of an Oracle registry reads a page at a time**
+
+*a query pages through the actors*
+
+- **Given** `RegisterTruck(Plate: "TX-100")` has already been received
+- **And** `RegisterTruck(Plate: "TX-200")` has already been received
+- **When** `RegisterTruck(Plate: "TX-300")` is received
+- **Then** page `1` of the `truck` actors, `2` to a page, lists `"TX-100", "TX-200"` out of `3` in all
+- **And** page `2` of the `truck` actors, `2` to a page, lists `"TX-300"` out of `3` in all
+
+**Rule: A Oracle registry stores and reads back the application's time as the same moment**
+
+*times are stored and read back as the same moment*
+
+- **Given** the application's clock reads `12:00`
+- **When** `ShipParcel(ParcelId: #theParcel, Destination: "Austin")` is received
+- **Then** the registry shows the last activity of the `Parcel` `#theParcel` at `12:00`
+
+**Rule: A Oracle registry counts actors by type and status**
+
+*the registry counts actors by type and status*
+
+- **Given** `RegisterTruck(Plate: "TX-100")` has already been received
+- **And** `RegisterTruck(Plate: "TX-200")` has already been received
+- **When** `RetireTruck(Plate: "TX-200")` is received
+- **Then** the registry counts `1` `Active` `truck` actor(s)
+- **And** the registry counts `1` `Completed` `truck` actor(s)
+
+**Rule: Reminders in an Oracle message store fire in the actor's own mailbox, on the application's clock**
+
+*an interval reminder fires once a minute*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** `5 minutes` passes
+- **Then** the device `#theDevice` has run `5` health check(s)
+- **And** the `Device` `#theDevice` has a `health-check` reminder that is next due in `1 minute`
+
+*a one time reminder fires once and is gone*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **When** `15 minutes` passes
+- **Then** the device `#theDevice` is marked offline
+- **And** the `Device` `#theDevice` has no `went-quiet` reminder
+
+**Rule: On Oracle a reminder change commits in the same transaction as the actor's state**
+
+*a reminder change commits with state in lightweight saga tables* (planned, not built yet)
+
+- **Given** device actors kept in lightweight saga tables in the Oracle message store's database
+- **And** device A's reading handler schedules a "went quiet" check 15 minutes later
+- **When** device A handles a reading of 20.5, and the transaction fails to commit
+- **Then** neither the reading nor the "went quiet" reminder is stored
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_in_an_oracle_message_store.cs' title='Specification source'>actors_in_an_oracle_message_store.cs</a></sup>
+<!-- endSpec -->
+:::
 
 ## Writing an Actor
 
@@ -602,9 +921,10 @@ other. That's why Wolverine refuses an actor type at startup if its storage does
 * An [actor stored through EF Core](#actors-in-ef-core) must have a concurrency token mapped on its entity type, such as
   `Version` with `.IsConcurrencyToken()` <Badge type="tip" text="7.0" />
 * An [event-sourced actor](#event-sourced-actors) always checks its stream version
-* RavenDB and CosmosDB saga storage can't hold actors yet, so an actor type stored in either one is refused the same
-  way ([#6952](https://github.com/JasperFx/wolverine/issues/6952),
-  [#6951](https://github.com/JasperFx/wolverine/issues/6951)) <!-- Jeremy to review -->
+* The lightweight saga tables for Oracle <Badge type="tip" text="7.5" /> check the saga's version just the same <!-- Jeremy to review -->
+* A RavenDB actor <Badge type="tip" text="7.5" /> saves against the change vector of the document it was last read or
+  saved at, and a CosmosDB actor <Badge type="tip" text="7.5" /> against its ETag. Neither needs anything on the actor
+  type. See [Actors in RavenDB and CosmosDB](#actors-in-ravendb-and-cosmosdb) <!-- Jeremy to review -->
 
 If a message for an actor fails for any reason, Wolverine throws away the copy in memory, and the retry (or the next
 message) loads the actor from the database again. If something outside the actor's mailbox changed the actor, the

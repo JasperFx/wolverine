@@ -104,7 +104,7 @@
     {
       "name": "ActorTests",
       "path": "src/Testing/ActorTests/ActorTests.csproj",
-      "ciTargets": "CIActors, CIActorsKafka, CIActorsAmazonSqs, CIActorsNats, CIActorsRedis, CIActorsPulsar, CIActorsPubsub, CIActorsMySql, CIActorsAzureServiceBus",
+      "ciTargets": "CIActors, CIActorsKafka, CIActorsAmazonSqs, CIActorsNats, CIActorsRedis, CIActorsPulsar, CIActorsPubsub, CIActorsMySql, CIActorsOracle, CIActorsAzureServiceBus",
       "workers": 3,
       "frameworks": [
         "net10.0"
@@ -121,9 +121,12 @@
         "redis-server",
         "pulsar",
         "gcp-pubsub",
-        "mysql"
+        "mysql",
+        "oracle"
       ],
-      "tracks": []
+      "tracks": [
+        "oracle"
+      ]
     },
     {
       "name": "SqlServerTests",
@@ -235,7 +238,9 @@
       "path": "src/Persistence/CosmosDbTests/CosmosDbTests.csproj",
       "ciTargets": "CICosmosDb",
       "workers": 1,
-      "services": [],
+      "services": [
+        "rabbitmq"
+      ],
       "tracks": [
         "cosmos-emulator"
       ]
@@ -258,7 +263,9 @@
       "frameworks": [
         "net10.0"
       ],
-      "services": [],
+      "services": [
+        "rabbitmq"
+      ],
       "tracks": [
         "ravendb"
       ]

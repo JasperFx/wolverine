@@ -266,15 +266,17 @@ partial class Build
         // GH-6983: every name it uses outside its own database (sibling databases, MySQL databases, broker names) is
         // derived from its PostgreSQL database (ActorTests.RunScope) and its run guard is per database, so its lanes run
         // side by side, each on databases of its own
+        // GH-6954: its Oracle classes use the one WOLVERINE schema OracleTests uses, whose compliance tests empty the actor
+        // tables, so it holds Oracle's track
         // GH-6938: its Azure Service Bus slot classes are opt-in, like the Azure Service Bus suite: they run only with
         // --gate-with AzureServiceBus, and then the unit holds the emulator's track, because the emulator caps a namespace
         // at 50 entities and those classes empty it as they start
         new("src/Testing/ActorTests/ActorTests.csproj",
-            "CIActors, CIActorsKafka, CIActorsAmazonSqs, CIActorsNats, CIActorsRedis, CIActorsPulsar, CIActorsPubsub, CIActorsMySql, " +
+            "CIActors, CIActorsKafka, CIActorsAmazonSqs, CIActorsNats, CIActorsRedis, CIActorsPulsar, CIActorsPubsub, CIActorsMySql, CIActorsOracle, " +
             "CIActorsAzureServiceBus")
         {
             Postgres = ServerUse.DatabasePerLane, SqlServer = ServerUse.DatabasePerLane, Workers = 3,
-            Services = ["rabbitmq", "kafka", "localstack", "nats", "redis-server", "pulsar", "gcp-pubsub", "mysql"],
+            Services = ["rabbitmq", "kafka", "localstack", "nats", "redis-server", "pulsar", "gcp-pubsub", "mysql", "oracle"],
             SharesServices = ["rabbitmq", "kafka", "localstack", "nats", "redis-server", "pulsar", "gcp-pubsub", "mysql"],
             OptInTests = [new OptInTestGroup("ActorBackend", "AzureServiceBus", "AzureServiceBus", ["asb-emulator"])],
             Frameworks = ["net10.0"]
@@ -305,12 +307,20 @@ partial class Build
         new("src/Persistence/SqliteTests/SqliteTests.csproj", "CISqlite"),
         new("src/Persistence/FisherTests/FisherTests.csproj", "CIFisher"),
         new("src/Persistence/InMemoryTests/InMemoryTests.csproj", "CIFisher"),
-        new("src/Persistence/CosmosDbTests/CosmosDbTests.csproj", "CICosmosDb") { Holds = ["cosmos-emulator"] },
+        // GH-6951. Its actor specifications put their slots on RabbitMQ queues of their own names
+        new("src/Persistence/CosmosDbTests/CosmosDbTests.csproj", "CICosmosDb")
+        {
+            Holds = ["cosmos-emulator"], Services = ["rabbitmq"], SharesServices = ["rabbitmq"]
+        },
         new("src/Persistence/LeaderElection/CosmosDbTests.LeaderElection/CosmosDbTests.LeaderElection.csproj", "CICosmosDb")
         {
             Holds = ["cosmos-emulator"]
         },
-        new("src/Persistence/RavenDbTests/RavenDbTests.csproj", "CIRavenDb") { Holds = ["ravendb"], Frameworks = ["net10.0"] },
+        // GH-6952. Its actor specifications put their slots on RabbitMQ queues of their own names
+        new("src/Persistence/RavenDbTests/RavenDbTests.csproj", "CIRavenDb")
+        {
+            Holds = ["ravendb"], Frameworks = ["net10.0"], Services = ["rabbitmq"], SharesServices = ["rabbitmq"]
+        },
         new("src/Persistence/LeaderElection/RavenDbTests.LeaderElection/RavenDbTests.LeaderElection.csproj", "CIRavenDb")
         {
             Holds = ["ravendb"], Frameworks = ["net10.0"]
