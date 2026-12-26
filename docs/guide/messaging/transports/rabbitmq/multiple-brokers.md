@@ -46,6 +46,15 @@ The `Uri` values for endpoints to the additional broker follows the same rules a
 transport, but the `Uri.Scheme` is the name of the additional broker. For example, connecting to a queue named
 "incoming" at a broker named by `new BrokerName("external")` would be `external://queue/incoming`.
 
+::: tip Broker names are not case sensitive <Badge type="tip" text="7.5" />
+Because a broker's name becomes the `Uri` scheme of its endpoints, and `System.Uri` always lower cases a scheme,
+`BrokerName` lower cases the name too. `new BrokerName("External")` and `new BrokerName("external")` are the same
+broker, `BrokerName.Name` returns `"external"` for both, and the endpoint above is `external://queue/incoming`
+either way. Before 7.5, a name with an upper case letter was kept as written, so its endpoints never matched it:
+publishing to it failed with "Unknown Transport scheme", and its listeners didn't resolve back to their endpoints.
+This applies to the named brokers of every transport, not only Rabbit MQ. <!-- Jeremy to review -->
+:::
+
 The sharded queues of [partitioned messaging](/guide/messaging/partitioning) can live on a named broker too, through
 `PublishToShardedRabbitQueuesOnNamedBroker()` and, for [global partitioning](/guide/messaging/transports/rabbitmq/#global-partitioning),
 `UseShardedRabbitQueuesOnNamedBroker()`.
