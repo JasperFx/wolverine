@@ -198,6 +198,48 @@ public sealed class ActorTypeOptions
     internal ActorTopology? Topology { get; private set; }
 
     /// <summary>
+    ///     GH-6947. Place each actor of this type by a key worked out from its id, instead of by its whole identity, so
+    ///     related actors share a slot: every actor of any type placed under the same <paramref name="name" /> with the
+    ///     same key lands in the same slot. The key is worked out on every node from the id alone, so a message is still
+    ///     routed without a lookup. The name is recorded in the topology's layout, so every node has to agree on it, and
+    ///     changing it, like changing the key, is a change that needs every node stopped. For example
+    ///     <c>x.PlaceBy("order", id => id.Split('/')[0])</c> puts the lines <c>order-123/line-4</c> and
+    ///     <c>order-123/line-7</c> in one slot
+    /// </summary>
+    public ActorTypeOptions PlaceBy(string name, Func<string, string> keyFromId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(keyFromId);
+        assertPlacementNotSet();
+        Placement = new ActorPlacementRule($"key:{name}", null, keyFromId, name);
+        return this;
+    }
+
+    /// <summary>
+    ///     GH-6947. Place each actor of this type in the slot of an actor of type <typeparamref name="TActor" />, whose id
+    ///     is worked out from this actor's id: an order line in its order's slot, with
+    ///     <c>x.PlaceWith&lt;Order&gt;(id => id.Split('/')[0])</c>. Both types have to be on the same topology. A message
+    ///     between the two never leaves the node
+    /// </summary>
+    public ActorTypeOptions PlaceWith<TActor>(Func<string, string> otherIdFromId) where TActor : Saga
+    {
+        ArgumentNullException.ThrowIfNull(otherIdFromId);
+        assertPlacementNotSet();
+        Placement = new ActorPlacementRule(null, typeof(TActor), otherIdFromId, null);
+        return this;
+    }
+
+    private void assertPlacementNotSet()
+    {
+        if (Placement != null)
+        {
+            throw new InvalidOperationException("This actor type's placement has already been configured");
+        }
+    }
+
+    internal ActorPlacementRule? Placement { get; private set; }
+
+    /// <summary>
     ///     GH-5632. Keep the registry rows of completed actors of this type for this long, say for a history of runs, and
     ///     purge them afterwards. By default a completed actor's row is deleted right away, unless the actor type keeps
     ///     its completed saga state (<c>[RetainWhenCompleted]</c>, <c>RetainCompletedSagas()</c> or the retention its
@@ -317,3 +359,9 @@ internal sealed class ActorTopology
         return Slots[ActorIdentity.SlotFor(ActorIdentity.PlacementHash(placementKey), Slots.Length)];
     }
 }
+
+/// <summary>
+///     GH-6947. How one actor type is placed when it is not placed by its whole identity or its tenant: by a named key, or
+///     with an actor of another type
+/// </summary>
+internal sealed record ActorPlacementRule(string? Description, Type? WithType, Func<string, string> FromId, string? Name);

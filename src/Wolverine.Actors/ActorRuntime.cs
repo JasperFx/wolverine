@@ -150,6 +150,12 @@ internal sealed class ActorRuntime : IActorsRuntime
             chain.OnException<ConcurrencyException>().RetryOnce();
         }
 
+        // GH-6947. Once every actor type is known, since an actor type may be placed with another
+        foreach (var type in types.Values)
+        {
+            if (actorOptions.OptionsFor(type.Type).Placement is { } placement) type.UsePlacement(placement, types);
+        }
+
         foreach (var type in types.Values)
         {
             type.AssertDeclaredRemindersAreValid();
@@ -219,6 +225,7 @@ internal sealed class ActorRuntime : IActorsRuntime
         {
             Alias = type.Alias,
             TenantPlacement = type.TenantPlacement,
+            Placement = type.PlacementDescription,
             IsEventSourced = actorType.CanBeCastTo<EventSourcedActor>(),
             Pausable = type.Pausable,
             IdleTimeout = type.IdleTimeout,

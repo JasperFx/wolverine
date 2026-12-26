@@ -20,6 +20,12 @@ public class ActorDescriptor
     /// <summary>Whether every actor of this type in one tenant is placed in the same slot</summary>
     public bool TenantPlacement { get; set; }
 
+    /// <summary>
+    ///     GH-6947. How actors of this type are placed: <c>identity</c>, <c>tenant</c>, <c>key:{name}</c> for
+    ///     <c>PlaceBy()</c>, or <c>with:{alias}</c> for <c>PlaceWith&lt;T&gt;()</c>
+    /// </summary>
+    public string? Placement { get; set; }
+
     /// <summary>Whether this is an <c>EventSourcedActor</c>, whose state is its own event stream</summary>
     public bool IsEventSourced { get; set; }
 

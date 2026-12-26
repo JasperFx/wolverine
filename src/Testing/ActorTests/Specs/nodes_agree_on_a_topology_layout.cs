@@ -122,6 +122,16 @@ public class nodes_agree_on_a_topology_layout(ActorSpecHost app)
         ThenRefused("'layout'", "actor type 'sensor' placed on topology 'sensors'");
     }
 
+    [BobcatSpec(Rule = "With RefuseLayoutMismatch, a node that disagrees with the recorded layout while another node is alive does not start")]
+    public async Task a_node_that_places_a_type_by_a_key_when_the_others_do_not_refuses()
+    {
+        await GivenARunningNode(8);
+
+        await WhenANodePlacingSensorsByAKeyStarts();
+
+        ThenRefused("'layout'", "actor type 'sensor' placed by key:site where placement by identity is recorded");
+    }
+
     [BobcatSpec(Rule = "A node that disagrees with the recorded layout while no other node is alive records its own, and logs a warning")]
     public async Task a_node_with_a_new_layout_records_it_when_every_other_node_is_stopped()
     {
@@ -171,7 +181,7 @@ public class nodes_agree_on_a_topology_layout(ActorSpecHost app)
     // ---- steps -----------------------------------------------------------------------------
 
     private async Task<IHost> startAsync(int slots, bool withSensors = true, bool refuse = false,
-        bool sensorsOnSlotsOfTheirOwn = false)
+        bool sensorsOnSlotsOfTheirOwn = false, bool sensorsByKey = false)
     {
         var host = await Microsoft.Extensions.Hosting.Host.CreateDefaultBuilder()
             .ConfigureLogging(x => x.AddProvider(_log))
@@ -194,6 +204,11 @@ public class nodes_agree_on_a_topology_layout(ActorSpecHost app)
                     actors.GlobalPartitioned(t => Backend.UseSlots(opts, t, Schema, TopologyName, slots));
                     actors.ReminderPollingTime = 1.Hours();
                     actors.RefuseLayoutMismatch = refuse;
+
+                    if (sensorsByKey)
+                    {
+                        actors.ForActor<Sensor>(x => x.PlaceBy("site", id => id[..2]));
+                    }
 
                     if (sensorsOnSlotsOfTheirOwn)
                     {
@@ -257,6 +272,20 @@ public class nodes_agree_on_a_topology_layout(ActorSpecHost app)
         try
         {
             await startAsync(8, refuse: true, sensorsOnSlotsOfTheirOwn: true);
+        }
+        catch (Exception e)
+        {
+            _failure = e;
+        }
+    }
+
+    [When("a node that refuses a layout it disagrees with starts with the sensors placed by the key 'site'")]
+    public async Task WhenANodePlacingSensorsByAKeyStarts()
+    {
+        _log.Clear();
+        try
+        {
+            await startAsync(8, refuse: true, sensorsByKey: true);
         }
         catch (Exception e)
         {

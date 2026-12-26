@@ -878,6 +878,110 @@ rather keep all of a tenant's actors on the same node (each one still in its own
 `[Actor("device", TenantPlacement = true)]`.
 
 <!-- Jeremy to review -->
+### Placing Related Actors Together <Badge type="tip" text="7.5" /> {#placing-related-actors-together}
+
+An actor type can be placed by a key worked out from its id instead of by its whole identity, so related actors share a
+slot, and a message from one to another is handled on the same node:
+
+```cs
+opts.UseActors(actors =>
+{
+    actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues("actors", 16));
+
+    // An order line, "order-123/line-4", lives in the slot of its order, "order-123"
+    actors.ForActor<OrderLine>(x => x.PlaceWith<PurchaseOrder>(id => id.Split('/')[0]));
+
+    // Every actor of any type placed by the key "order" with the same key shares a slot
+    actors.ForActor<Shipment>(x => x.PlaceBy("order", id => id.Split('/')[0]));
+});
+```
+
+* `PlaceWith<T>(id => ...)` works out the id of an actor of type `T` and places the actor wherever that one is placed.
+  Both types have to be on the same topology, and `T` can't itself be placed with another type. The host refuses to
+  start otherwise
+* `PlaceBy(name, id => ...)` places the actor by a key under that name. Two actor types placed by the same name and key
+  share a slot
+* The key is worked out from the id on every node, so a message is still routed without a lookup, and the registry
+  finds each actor in its slot as before. Each actor still has a mailbox of its own
+* An actor type can't be placed both by its tenant and by a key
+* The placement, `with:purchase-order` or `key:order`, is part of [the topology's layout](#nodes-agree-on-a-topologys-layout),
+  and is shown by `saga-flow` and the service capabilities. Changing it needs every node stopped
+
+Keeping a topology's slots on chosen nodes, pins that outlast a node, and preferring the newest nodes during a rolling
+deploy aren't offered yet.
+
+<!-- spec: Placing actors by a key -->
+**Rule: An actor placed with an actor of another type lives in that actor's slot**
+
+*the lines of an order live in the slot of the order*
+
+- **Given** `OpenPurchaseOrder(OrderId: "order-123")` has already been received
+- **When** `AddOrderLine(LineId: "order-123/line-4")` is received
+- **And** `AddOrderLine(LineId: "order-123/line-7")` is received
+- **And** `AddOrderLine(LineId: "order-123/line-9")` is received
+- **Then** the `purchase-order order-123, order-line order-123/line-4, order-line order-123/line-7, order-line order-123/line-9` are held in memory in one slot
+
+**Rule: Actors placed by the same key always share a slot**
+
+*shipments placed by the order key share a slot*
+
+- **When** `PlanShipment(ShipmentId: "order-555/ship-1")` is received
+- **And** `PlanShipment(ShipmentId: "order-555/ship-2")` is received
+- **And** `PlanShipment(ShipmentId: "order-555/ship-3")` is received
+- **Then** the `shipment order-555/ship-1, shipment order-555/ship-2, shipment order-555/ship-3` are held in memory in one slot
+
+*actors of different orders are spread over the slots*
+
+- **Given** a shipment is planned for each of the orders order-1 to order-12
+- **Then** the shipments of the twelve orders are spread over more than one slot
+
+**Rule: The registry still finds actors that are placed by a key**
+
+*the registry finds each line in the slot of its order*
+
+- **Given** `OpenPurchaseOrder(OrderId: "order-321")` has already been received
+- **And** `AddOrderLine(LineId: "order-321/line-1")` has already been received
+- **And** `AddOrderLine(LineId: "order-321/line-2")` has already been received
+- **Then** the registry names one slot for the `purchase-order order-321, order-line order-321/line-1, order-line order-321/line-2`
+
+**Rule: Every node agrees on how an actor type is placed: its placement is recorded in the topology's layout**
+
+*the placement is described and recorded in the layout*
+
+- **Then** the `OrderLine` actor type is described as placed by `with:purchase-order`
+- **And** the `Shipment` actor type is described as placed by `key:order`
+- **And** the topology's layout records `order-line=with:purchase-order` and `shipment=key:order`
+
+**Rule: An actor type can only be placed with an actor type on the same topology**
+
+*placing a type with one on another topology is refused at startup*
+
+- **When** a service starts in which order lines have slots of their own, and are placed with their orders
+- **Then** the service is refused at startup because the type it is placed with `is on another topology`
+
+**Rule: A message between actors that share a slot never leaves the node**
+
+*an order line reaches its order without leaving the node* (planned, not built yet)
+
+- **Given** two nodes that share the slots between them
+- **And** order "order-123" and its line "order-123/line-4" are placed by the same key
+- **When** the line, while handling a message, sends a message to its order
+- **Then** the order handles the message on the same node as the line
+- **And** the message was never sent through the slot's queue on the transport
+
+**Rule: The slot of an actor is still worked out from its identity alone, on every node**
+
+*every sender works out the same slot without a lookup* (planned, not built yet)
+
+- **Given** two nodes that share the slots between them
+- **And** an order line is placed with its order
+- **When** a message for line "order-123/line-4" is sent from each of the two nodes
+- **Then** both messages arrive in the same slot, in the line's one mailbox
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/placing_actors_by_a_key.cs' title='Specification source'>placing_actors_by_a_key.cs</a></sup>
+<!-- endSpec -->
+
+<!-- Jeremy to review -->
 ### Changes That Need Every Node Stopped {#changes-that-need-every-node-stopped}
 
 Every node works out an actor's slot by itself, from the actor's identity and the number of slots. That means a few
@@ -886,7 +990,7 @@ old and new nodes run side by side, they'd send the same actor's messages to dif
 load that actor:
 
 * The number of slots in an actor topology
-* `TenantPlacement` on an actor type
+* `TenantPlacement` on an actor type, or its `PlaceBy()` or `PlaceWith<T>()` placement
 * Moving an actor type onto slots of its own with `ForActor<T>(x => x.GlobalPartitioned(...))`, or back again
 * The alias in `[Actor("...")]`. The alias is part of every actor's identity, so on top of the above, the registry rows
   and reminders already stored under the old alias are left behind
@@ -980,6 +1084,12 @@ Changing a layout while keeping the messages waiting in the old slots (a "relayo
 - **Given** a node runs with `8` slots on the topology
 - **When** a node that refuses a layout it disagrees with starts with the sensors on 4 slots of their own
 - **Then** the node did not start, and its failure names `'layout'` and says `actor type 'sensor' placed on topology 'sensors'`
+
+*a node that places a type by a key when the others do not refuses*
+
+- **Given** a node runs with `8` slots on the topology
+- **When** a node that refuses a layout it disagrees with starts with the sensors placed by the key 'site'
+- **Then** the node did not start, and its failure names `'layout'` and says `actor type 'sensor' placed by key:site where placement by identity is recorded`
 
 **Rule: A node that disagrees with the recorded layout while no other node is alive records its own, and logs a warning**
 
