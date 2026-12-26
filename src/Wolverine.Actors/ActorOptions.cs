@@ -43,6 +43,13 @@ public sealed class ActorOptions
     public bool EagerLoad { get; set; } = true;
 
     /// <summary>
+    ///     GH-6946. Whether a node whose actor topology layout (slot count, hashing, placement of its actor types)
+    ///     disagrees with the recorded one, while another node is alive, refuses to start. Off by default: the node starts
+    ///     and logs an error that names the topology and what differs
+    /// </summary>
+    public bool RefuseLayoutMismatch { get; set; }
+
+    /// <summary>
     ///     Place actors on a global partitioned topology of their own. Configure it like any other global partitioned
     ///     topology, with any transport's sharded endpoints, for example <c>t.UseShardedPostgresqlQueues("actors", 8)</c>
     ///     or <c>t.UseShardedRabbitQueues("actors", 8)</c>. Wolverine adds every message type an actor handles to it.

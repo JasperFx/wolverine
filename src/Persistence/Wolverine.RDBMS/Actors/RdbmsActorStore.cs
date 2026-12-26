@@ -10,11 +10,12 @@ namespace Wolverine.RDBMS.Actors;
 ///     SQLite (GH-6359) accept, like the recurring message store: no provider-specific upsert, and the provider's duplicate-key
 ///     classifier settles the one real race, two nodes inserting the same row.
 /// </summary>
-internal sealed partial class RdbmsActorStore : IActorStore
+internal sealed partial class RdbmsActorStore : IActorStore, IActorLayoutStore
 {
     private readonly DbDataSource _dataSource;
     private readonly string _table;
     private readonly string _reminders;
+    private readonly string? _layouts;
     private readonly Func<Exception, bool> _isUniqueConstraintViolation;
     private readonly ActorSqlDialect _dialect;
 
@@ -25,9 +26,9 @@ internal sealed partial class RdbmsActorStore : IActorStore
         $"{DatabaseConstants.KeepUntil}, {DatabaseConstants.PausedReason}";
 
     public RdbmsActorStore(DbDataSource dataSource, string actorsTable, string remindersTable,
-        Func<Exception, bool> isUniqueConstraintViolation, bool pageWithLimit = false)
+        Func<Exception, bool> isUniqueConstraintViolation, bool pageWithLimit = false, string? layoutsTable = null)
         : this(dataSource, actorsTable, remindersTable, isUniqueConstraintViolation,
-            pageWithLimit ? new ActorSqlDialect { PageWithLimit = true } : ActorSqlDialect.Default)
+            pageWithLimit ? new ActorSqlDialect { PageWithLimit = true } : ActorSqlDialect.Default, layoutsTable)
     {
     }
 
@@ -35,11 +36,12 @@ internal sealed partial class RdbmsActorStore : IActorStore
     ///     GH-6954. A store over a database that reads some SQL differently, such as Oracle
     /// </summary>
     public RdbmsActorStore(DbDataSource dataSource, string actorsTable, string remindersTable,
-        Func<Exception, bool> isUniqueConstraintViolation, ActorSqlDialect dialect)
+        Func<Exception, bool> isUniqueConstraintViolation, ActorSqlDialect dialect, string? layoutsTable = null)
     {
         _dataSource = dataSource;
         _table = actorsTable;
         _reminders = remindersTable;
+        _layouts = layoutsTable;
         _isUniqueConstraintViolation = isUniqueConstraintViolation;
         _dialect = dialect;
     }

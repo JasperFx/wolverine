@@ -368,6 +368,13 @@ public partial class WolverineRuntime
 
             await tryMigrateStorage();
 
+            // GH-6946. Every node has to agree on where an actor lives. After the storage exists, before any slot starts
+            if (Actors != null && !Options.LightweightMode &&
+                Options.Durability.Mode is DurabilityMode.Solo or DurabilityMode.Balanced)
+            {
+                await Actors.CheckLayoutsAsync(Cancellation);
+            }
+
             // Has to be done before initializing the storage
             Handlers.AddMessageHandler(typeof(IAgentCommand), new AgentCommandHandler(this));
             

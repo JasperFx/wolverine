@@ -63,6 +63,11 @@ public sealed partial class ActorType
     public bool TenantPlacement { get; }
 
     /// <summary>
+    ///     GH-6946. How actors of this type are placed, for the topology's layout: <c>identity</c> or <c>tenant</c>
+    /// </summary>
+    public string PlacementDescription => TenantPlacement ? "tenant" : "identity";
+
+    /// <summary>
     ///     GH-6339. Whether actors of this type may be paused with <c>IActorRegistry.PauseAsync()</c>
     /// </summary>
     public bool Pausable { get; }

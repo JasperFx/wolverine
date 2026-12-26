@@ -88,6 +88,12 @@ internal interface IActorsRuntime
 
     Task DeclareWellKnownActorsAsync(CancellationToken token);
 
+    /// <summary>
+    ///     GH-6946. Check the layout of every actor topology against the recorded one, and record it when none is or when
+    ///     no other node is alive. Before any slot can start
+    /// </summary>
+    Task CheckLayoutsAsync(CancellationToken token);
+
     Task<int> PurgeTenantAsync(string tenantId, CancellationToken token);
 
     /// <summary>

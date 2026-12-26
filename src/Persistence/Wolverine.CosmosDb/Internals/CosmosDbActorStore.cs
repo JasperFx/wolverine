@@ -133,7 +133,38 @@ public class ActorReminderDocument
 ///     shared with its reminders. A slot's actors are found by a cross-partition query that computes the slot with
 ///     <c>%</c>, so nothing about the topology is stored on the documents
 /// </summary>
-internal sealed class CosmosDbActorStore : IActorStore
+/// <summary>
+///     GH-6946. The recorded layout of one actor topology, as a CosmosDB document in a partition of its own
+/// </summary>
+public class ActorLayoutDocument
+{
+    [JsonProperty("id")] [JsonPropertyName("id")] public string Id { get; set; } = string.Empty;
+    [JsonProperty("docType")] [JsonPropertyName("docType")] public string DocType { get; set; } = DocumentTypes.ActorLayout;
+    [JsonProperty("partitionKey")] [JsonPropertyName("partitionKey")] public string PartitionKey { get; set; } = string.Empty;
+    [JsonProperty("topology")] [JsonPropertyName("topology")] public string Topology { get; set; } = string.Empty;
+    [JsonProperty("slotCount")] [JsonPropertyName("slotCount")] public int SlotCount { get; set; }
+    [JsonProperty("hashing")] [JsonPropertyName("hashing")] public int Hashing { get; set; }
+    [JsonProperty("placement")] [JsonPropertyName("placement")] public string Placement { get; set; } = string.Empty;
+    [JsonProperty("recorded")] [JsonPropertyName("recorded")] public DateTimeOffset Recorded { get; set; }
+
+    internal static ActorLayoutDocument From(ActorLayout layout, string id) => new()
+    {
+        Id = id,
+        PartitionKey = id,
+        Topology = layout.Topology,
+        SlotCount = layout.SlotCount,
+        Hashing = layout.Hashing,
+        Placement = layout.Placement,
+        Recorded = layout.Recorded
+    };
+
+    internal ActorLayout ToLayout() => new()
+    {
+        Topology = Topology, SlotCount = SlotCount, Hashing = Hashing, Placement = Placement, Recorded = Recorded
+    };
+}
+
+internal sealed class CosmosDbActorStore : IActorStore, IActorLayoutStore
 {
     private const int MaxAttempts = 10;
 
@@ -414,6 +445,31 @@ internal sealed class CosmosDbActorStore : IActorStore
         catch (CosmosException e) when (e.StatusCode == HttpStatusCode.NotFound)
         {
         }
+    }
+
+    // GH-6946. One document per topology, in a partition of its own
+    internal static string LayoutDocumentId(string topology) => $"{DocumentTypes.ActorLayout}|{Escape(topology)}";
+
+    public async Task<ActorLayout?> LoadLayoutAsync(string topology, CancellationToken token)
+    {
+        var id = LayoutDocumentId(topology);
+        try
+        {
+            var response = await _container.ReadItemAsync<ActorLayoutDocument>(id, new PartitionKey(id),
+                cancellationToken: token).ConfigureAwait(false);
+            return response.Resource.ToLayout();
+        }
+        catch (CosmosException e) when (e.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+    }
+
+    public async Task SaveLayoutAsync(ActorLayout layout, CancellationToken token)
+    {
+        var doc = ActorLayoutDocument.From(layout, LayoutDocumentId(layout.Topology));
+        await _container.UpsertItemAsync(doc, new PartitionKey(doc.PartitionKey), cancellationToken: token)
+            .ConfigureAwait(false);
     }
 
     public async Task<ActorRecord?> FindAsync(string uri, CancellationToken token)

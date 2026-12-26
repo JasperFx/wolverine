@@ -102,7 +102,8 @@ internal partial class OracleMessageStore : IMessageDatabase, IMessageInbox, IMe
                 Actors = new RdbmsActorStore(_dataSource,
                     $"{_schemaName}.{DatabaseConstants.ActorsTableName.ToUpperInvariant()}",
                     $"{_schemaName}.{DatabaseConstants.ActorRemindersTableName.ToUpperInvariant()}",
-                    IsUniqueConstraintViolation, OracleActorDialect);
+                    IsUniqueConstraintViolation, OracleActorDialect,
+                    $"{_schemaName}.{DatabaseConstants.ActorLayoutsTableName.ToUpperInvariant()}");
             }
         }
 

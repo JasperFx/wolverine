@@ -16,6 +16,7 @@ internal static class ActorTables
     {
         yield return new ActorsTable(schemaName);
         yield return new ActorRemindersTable(schemaName);
+        yield return new ActorLayoutsTable(schemaName); // GH-6946
     }
 }
 
@@ -65,5 +66,22 @@ internal class ActorRemindersTable : Table
         AddColumn(DatabaseConstants.ReminderCron, "VARCHAR2(250)").AllowNulls();
         // GH-6948
         AddColumn(DatabaseConstants.ReminderPolicy, "CLOB").AllowNulls();
+    }
+}
+
+/// <summary>
+/// GH-6946. The <c>wolverine_actor_layouts</c> table: the recorded layout of each actor topology, which every node checks
+/// itself against as it starts
+/// </summary>
+internal class ActorLayoutsTable : Table
+{
+    public ActorLayoutsTable(string schemaName) : base(
+        new OracleObjectName(schemaName.ToUpperInvariant(), DatabaseConstants.ActorLayoutsTableName.ToUpperInvariant()))
+    {
+        AddColumn(DatabaseConstants.LayoutTopology, "VARCHAR2(250)").NotNull().AsPrimaryKey();
+        AddColumn(DatabaseConstants.LayoutSlotCount, "NUMBER(19)").NotNull();
+        AddColumn(DatabaseConstants.LayoutHashing, "NUMBER(19)").NotNull();
+        AddColumn(DatabaseConstants.LayoutPlacement, "CLOB").NotNull();
+        AddColumn<DateTimeOffset>(DatabaseConstants.LayoutRecorded).NotNull();
     }
 }

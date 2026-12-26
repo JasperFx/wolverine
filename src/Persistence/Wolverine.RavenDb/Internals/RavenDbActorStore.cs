@@ -116,10 +116,39 @@ public class WolverineActorReminderDocument
 ///     the documents of the slot's aliases with the wanted status are read through an index and the slot is picked out
 ///     here. That reads a topology's actors of one status once per slot start, not once per message
 /// </summary>
-internal sealed class RavenDbActorStore : IActorStore
+/// <summary>
+///     GH-6946. The recorded layout of one actor topology, as a RavenDB document
+/// </summary>
+public class WolverineActorLayoutDocument
+{
+    public string Id { get; set; } = string.Empty;
+    public string Topology { get; set; } = string.Empty;
+    public int SlotCount { get; set; }
+    public int Hashing { get; set; }
+    public string Placement { get; set; } = string.Empty;
+    public DateTimeOffset Recorded { get; set; }
+
+    internal static WolverineActorLayoutDocument From(ActorLayout layout) => new()
+    {
+        Id = RavenDbActorStore.LayoutPrefix + layout.Topology,
+        Topology = layout.Topology,
+        SlotCount = layout.SlotCount,
+        Hashing = layout.Hashing,
+        Placement = layout.Placement,
+        Recorded = layout.Recorded
+    };
+
+    internal ActorLayout ToLayout() => new()
+    {
+        Topology = Topology, SlotCount = SlotCount, Hashing = Hashing, Placement = Placement, Recorded = Recorded
+    };
+}
+
+internal sealed class RavenDbActorStore : IActorStore, IActorLayoutStore
 {
     internal const string ActorPrefix = "wolverine-actors/";
     internal const string ReminderPrefix = "wolverine-actor-reminders/";
+    internal const string LayoutPrefix = "wolverine-actor-layouts/";
 
     private const int MaxAttempts = 10;
 
@@ -328,6 +357,23 @@ internal sealed class RavenDbActorStore : IActorStore
             .ToListAsync(token).ConfigureAwait(false);
 
         foreach (var id in ids) session.Delete(id);
+    }
+
+    // GH-6946
+    public async Task<ActorLayout?> LoadLayoutAsync(string topology, CancellationToken token)
+    {
+        using var session = openSession();
+        var doc = await session.LoadAsync<WolverineActorLayoutDocument>(LayoutPrefix + topology, token).ConfigureAwait(false);
+        return doc?.ToLayout();
+    }
+
+    // GH-6946
+    public async Task SaveLayoutAsync(ActorLayout layout, CancellationToken token)
+    {
+        using var session = openSession();
+        await session.StoreAsync(WolverineActorLayoutDocument.From(layout), LayoutPrefix + layout.Topology, token)
+            .ConfigureAwait(false);
+        await session.SaveChangesAsync(token).ConfigureAwait(false);
     }
 
     public async Task<ActorRecord?> FindAsync(string uri, CancellationToken token)

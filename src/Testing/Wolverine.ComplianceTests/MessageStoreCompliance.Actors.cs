@@ -499,6 +499,31 @@ public abstract partial class MessageStoreCompliance
         (await theActors.CountBySlotAsync([], 4, null, CancellationToken.None)).ShouldBeEmpty();
     }
 
+    // GH-6946
+    [Fact]
+    public async Task actors_the_layout_of_a_topology_is_recorded_and_replaced()
+    {
+        theActors.ShouldBeAssignableTo<IActorLayoutStore>("every message store keeps the layout of its actor topologies");
+        var layouts = (IActorLayoutStore)theActors;
+        var topology = newAlias("topology");
+
+        (await layouts.LoadLayoutAsync(topology, CancellationToken.None)).ShouldBeNull();
+
+        var eight = new ActorLayout
+        {
+            Topology = topology, SlotCount = 8, Placement = "device=identity;meter=tenant", Recorded = Nine
+        };
+        await layouts.SaveLayoutAsync(eight, CancellationToken.None);
+        (await layouts.LoadLayoutAsync(topology, CancellationToken.None)).ShouldBe(eight);
+
+        var twelve = eight with { SlotCount = 12, Placement = "device=identity", Recorded = Nine.AddHours(1) };
+        await layouts.SaveLayoutAsync(twelve, CancellationToken.None);
+        (await layouts.LoadLayoutAsync(topology, CancellationToken.None)).ShouldBe(twelve);
+
+        // Another topology is apart
+        (await layouts.LoadLayoutAsync(newAlias("topology"), CancellationToken.None)).ShouldBeNull();
+    }
+
     // GH-6948
     [Fact]
     public async Task actors_a_reminder_keeps_its_policy_and_how_many_times_it_fired()

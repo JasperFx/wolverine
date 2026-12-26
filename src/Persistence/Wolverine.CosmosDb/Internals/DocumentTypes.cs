@@ -19,6 +19,9 @@ public static class DocumentTypes
     public const string Actor = "actor";
     public const string ActorReminder = "actor-reminder";
 
+    // GH-6946: the recorded layout of each actor topology
+    public const string ActorLayout = "actor-layout";
+
     public const string ContainerName = "wolverine";
     public const string PartitionKeyPath = "/partitionKey";
     public const string PartitionKeyProperty = "partitionKey";

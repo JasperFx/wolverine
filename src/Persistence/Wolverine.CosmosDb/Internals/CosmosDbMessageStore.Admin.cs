@@ -65,6 +65,7 @@ public partial class CosmosDbMessageStore : IMessageStoreAdmin, IReleaseOutgoing
         {
             await DeleteByDocTypeAsync(DocumentTypes.ActorReminder);
             await DeleteByDocTypeAsync(DocumentTypes.Actor);
+            await DeleteByDocTypeAsync(DocumentTypes.ActorLayout); // GH-6946
         }
     }
 

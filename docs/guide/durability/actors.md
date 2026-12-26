@@ -880,8 +880,8 @@ rather keep all of a tenant's actors on the same node (each one still in its own
 <!-- Jeremy to review -->
 ### Changes That Need Every Node Stopped {#changes-that-need-every-node-stopped}
 
-Every node works out an actor's slot by itself, from the actor's identity and the number of slots, and nothing checks
-that the nodes agree with each other. That means a few changes can't be rolled out one node at a time. For as long as
+Every node works out an actor's slot by itself, from the actor's identity and the number of slots. That means a few
+changes can't be rolled out one node at a time. For as long as
 old and new nodes run side by side, they'd send the same actor's messages to different slots, and two nodes could each
 load that actor:
 
@@ -894,7 +894,133 @@ load that actor:
 For any of these, let the slot queues empty out, stop every node, deploy, and start again. A message still sitting in
 a slot's queue was put there by the old layout. If you do get it wrong, the optimistic concurrency check still keeps
 two copies of an actor from overwriting each other's state, but that actor's messages are no longer handled in one
-place, in order. A startup check for this is on the list ([#6946](https://github.com/JasperFx/wolverine/issues/6946)).
+place, in order. Since Wolverine 7.5 a starting node checks itself against the layout the other nodes use, see below.
+
+<!-- Jeremy to review -->
+### Nodes Agree on a Topology's Layout <Badge type="tip" text="7.5" /> {#nodes-agree-on-a-topologys-layout}
+
+Wolverine records the layout of every actor topology in the message store: its slot count, the version of the hashing
+that places an identity in a slot, and how each actor type on it is placed (by its whole identity, or by its tenant). The
+first node to start records it. Every node after that checks itself against the record as it starts, before any of its
+slots can start:
+
+* A node that agrees starts as usual. A node that adds an actor type agrees too, since a new type moves no actor, and the
+  type is added to the record
+* A node that disagrees while another node is alive starts anyway and logs an error that names the topology and what
+  differs, such as "12 slots where 8 are recorded". The record isn't changed
+* With `actors.RefuseLayoutMismatch = true`, that node doesn't start at all: its startup fails with the same message
+* A node that disagrees while no other node is alive is the deliberate change described above. It records its own layout
+  and logs a warning. A node in Solo mode is the only node there is, so it always does this
+
+A node counts as alive while its last health check is newer than `Durability.StaleNodeTimeout`, so a node that crashed
+within that time still counts. Renaming an actor type's alias isn't caught: the old and the new alias are simply two
+different actor types. The check reads and writes a `wolverine_actor_layouts` table on the relational stores, and a
+document of its own on RavenDB and CosmosDB. If the record can't be read, the node logs a warning and starts without the
+check.
+
+Changing a layout while keeping the messages waiting in the old slots (a "relayout" step) isn't offered yet.
+
+<!-- spec: Nodes agree on an actor topology's layout -->
+**Rule: The first node to start with a layout records it**
+
+*the first node records the layout of the topology*
+
+- **When** a node starts with `8` slots on the topology
+- **Then** the node has started
+- **And** the recorded layout is `8` slots, with the placement `device=identity;sensor=identity`
+
+**Rule: A node that agrees with the recorded layout starts as usual**
+
+*a single node restarting with the same layout is unaffected*
+
+- **Given** a node started with `8` slots on the topology, and has stopped
+- **When** a node starts with `8` slots on the topology
+- **Then** the node has started
+- **And** nothing is logged about the layout
+- **And** the recorded layout is `8` slots, with the placement `device=identity;sensor=identity`
+
+*a second node with the same layout joins*
+
+- **Given** a node runs with `8` slots on the topology
+- **When** a node starts with `8` slots on the topology
+- **Then** the node has started
+- **And** nothing is logged about the layout
+
+**Rule: A node that adds an actor type agrees with the recorded layout, and the type is added to it**
+
+*a node that adds an actor type joins*
+
+- **Given** a node runs with `8` slots on the topology, and devices but no sensors
+- **When** a node starts with `8` slots on the topology
+- **Then** the node has started
+- **And** nothing is logged about the layout
+- **And** the recorded layout is `8` slots, with the placement `device=identity;sensor=identity`
+
+**Rule: A node that disagrees with the recorded layout while another node is alive starts, and logs an error**
+
+*a node with a different slot count starts and logs an error*
+
+- **Given** a node runs with `8` slots on the topology
+- **When** a node starts with `12` slots on the topology
+- **Then** the node has started
+- **And** an error is logged that names `'layout'` and says `12 slots where 8 are recorded`
+- **And** the recorded layout is `8` slots, with the placement `device=identity;sensor=identity`
+
+**Rule: With RefuseLayoutMismatch, a node that disagrees with the recorded layout while another node is alive does not start**
+
+*a node with a different slot count refuses*
+
+- **Given** a node runs with `8` slots on the topology
+- **When** a node that refuses a layout it disagrees with starts with `12` slots on the topology
+- **Then** the node did not start, and its failure names `'layout'` and says `12 slots where 8 are recorded`
+- **And** the recorded layout is `8` slots, with the placement `device=identity;sensor=identity`
+
+*a node that moves a type onto slots of its own refuses*
+
+- **Given** a node runs with `8` slots on the topology
+- **When** a node that refuses a layout it disagrees with starts with the sensors on 4 slots of their own
+- **Then** the node did not start, and its failure names `'layout'` and says `actor type 'sensor' placed on topology 'sensors'`
+
+**Rule: A node that disagrees with the recorded layout while no other node is alive records its own, and logs a warning**
+
+*a node with a new layout records it when every other node is stopped*
+
+- **Given** a node started with `8` slots on the topology, and has stopped
+- **When** a node starts with `12` slots on the topology
+- **Then** the node has started
+- **And** a warning is logged that names `'layout'` and says `12 slots where 8 are recorded`
+- **And** the recorded layout is `12` slots, with the placement `device=identity;sensor=identity`
+
+**Rule: LATER (9.4): the layout is changed deliberately, with every other node stopped**
+
+*the change of layout is refused while another node is alive* (planned, not built yet)
+
+- **Given** two running nodes whose actors live on a topology of 8 slots, recorded as 8 slots
+- **When** the deliberate change of that topology to 12 slots is asked for
+- **Then** the change is refused, because another node is alive
+- **And** the recorded layout is still 8 slots
+
+**Rule: LATER (9.4): a deliberate change of layout loses no actor and no reminder**
+
+*every actor and reminder is found by its new slot after the change* (planned, not built yet)
+
+- **Given** every node is stopped
+- **And** 100 devices are registered on a topology recorded as 8 slots, each with a reminder due in 15 minutes
+- **When** the topology is deliberately changed to 12 slots, a node starts, and 15 minutes pass
+- **Then** each device is held in memory in the slot its identity gives among 12
+- **And** each device handles its reminder once
+
+**Rule: LATER (9.4): a deliberate change of layout loses no message waiting in the old slots**
+
+*messages waiting in the old slots are not lost* (planned, not built yet)
+
+- **Given** every node is stopped
+- **And** 50 numbered readings for devices are still waiting, unhandled, in the slots of a topology recorded as 8 slots
+- **When** the topology is deliberately changed to 12 slots, and a node starts
+- **Then** every one of the 50 readings is handled exactly once, by the device it was sent to
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/nodes_agree_on_a_topology_layout.cs' title='Specification source'>nodes_agree_on_a_topology_layout.cs</a></sup>
+<!-- endSpec -->
 
 <!-- Jeremy to review -->
 ### Pinning and Pausing a Slot <Badge type="tip" text="7.0" /> {#pinning-and-pausing-a-slot}
@@ -3050,6 +3176,7 @@ Everything else on `UseActors()` has a default you rarely need to change:
 | `LoadBatchSize`              | 100        | How many registered actors a slot loads into memory at a time when it starts                    |
 | `MaxLoadedActorsPerSlot` <Badge type="tip" text="7.5" /> | none | How many actors one slot keeps in memory. See [the limit](#a-limit-on-the-actors-a-slot-keeps-in-memory) |
 | `EagerLoad` <Badge type="tip" text="7.5" /> | `true` | Whether a slot loads its registered actors into memory as it starts |
+| `RefuseLayoutMismatch` <Badge type="tip" text="7.5" /> | `false` | Whether a node that disagrees with the recorded topology layout, while another node is alive, refuses to start. See [the layout check](#nodes-agree-on-a-topologys-layout) |
 | `ReminderPollingTime`        | 1 second   | How often a slot looks for reminders that have come due, which is also a reminder's resolution  |
 | `ReminderRetryDelay`         | 30 seconds | How long after a failed reminder message the reminder is delivered again                         |
 | `MaxRemindersPerPoll` <Badge type="tip" text="7.5" /> | none | How many due reminders one slot delivers at each poll, the earliest first. See [reminder policies](#reminder-policies) |

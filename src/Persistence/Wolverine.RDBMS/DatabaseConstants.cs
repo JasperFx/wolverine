@@ -235,6 +235,14 @@ public class DatabaseConstants
     /// </summary>
     public const string ActorRemindersTableName = "wolverine_actor_reminders";
 
+    // GH-6946. The recorded layout of each actor topology
+    public const string ActorLayoutsTableName = "wolverine_actor_layouts";
+    public const string LayoutTopology = "topology";
+    public const string LayoutSlotCount = "slot_count";
+    public const string LayoutHashing = "hashing";
+    public const string LayoutPlacement = "placement";
+    public const string LayoutRecorded = "recorded";
+
     public const string ActorUri = "uri";
     public const string ActorAlias = "alias";
     public const string ActorId = "actor_id";

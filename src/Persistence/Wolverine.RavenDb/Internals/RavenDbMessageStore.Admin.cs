@@ -42,6 +42,7 @@ public partial class RavenDbMessageStore : IMessageStoreAdmin, IReleaseOutgoingO
         {
             await _store.DeleteAllAsync<WolverineActorReminderDocument>();
             await _store.DeleteAllAsync<WolverineActorDocument>();
+            await _store.DeleteAllAsync<WolverineActorLayoutDocument>(); // GH-6946
         }
     }
 

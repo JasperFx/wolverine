@@ -38,6 +38,7 @@ internal partial class OracleMessageStore
             {
                 tables.Add(DatabaseConstants.ActorRemindersTableName);
                 tables.Add(DatabaseConstants.ActorsTableName);
+                tables.Add(DatabaseConstants.ActorLayoutsTableName); // GH-6946
             }
         }
 

@@ -508,6 +508,135 @@ internal sealed class ActorRuntime : IActorsRuntime
     ///     GH-6256. Start the declared, well-known actors whose registry row is absent. Several nodes starting at once
     ///     is safe: only the node that inserts the row sends the start message
     /// </summary>
+    /// <summary>
+    ///     GH-6946. The layout of one topology as this node is configured: its slot count, the hashing, and how each
+    ///     actor type placed on it is placed, in the order of their aliases
+    /// </summary>
+    internal ActorLayout LayoutOf(ActorTopology topology) => new()
+    {
+        Topology = topology.Name,
+        SlotCount = topology.Slots.Length,
+        Hashing = ActorLayout.CurrentHashing,
+        Placement = ActorLayout.WritePlacement(_types.Where(x => ReferenceEquals(x.Topology, topology))
+            .Select(x => new KeyValuePair<string, string>(x.Alias, x.PlacementDescription))),
+        Recorded = Clock.GetUtcNow()
+    };
+
+    /// <inheritdoc />
+    public async Task CheckLayoutsAsync(CancellationToken token)
+    {
+        if (Runtime.Storage.Actors is not IActorLayoutStore layouts)
+        {
+            Runtime.Logger.LogDebug("The actor store {Store} keeps no topology layouts, so the layout check is skipped",
+                Runtime.Storage.Actors.GetType().Name);
+            return;
+        }
+
+        foreach (var topology in _types.Select(x => x.Topology).Distinct())
+        {
+            var mine = LayoutOf(topology);
+
+            ActorLayout? recorded;
+            try
+            {
+                recorded = await layouts.LoadLayoutAsync(topology.Name, token).ConfigureAwait(false);
+            }
+            catch (Exception e) when (!token.IsCancellationRequested)
+            {
+                // The check must never be why a node cannot start, say when its tables are not built yet
+                Runtime.Logger.LogWarning(e, "Could not read the recorded layout of actor topology {Topology}; it is not checked",
+                    topology.Name);
+                continue;
+            }
+
+            if (recorded == null)
+            {
+                await saveLayoutAsync(layouts, mine, token).ConfigureAwait(false);
+                Runtime.Logger.LogInformation("Recorded the layout of actor topology {Layout}", mine);
+                continue;
+            }
+
+            // An actor type recorded on this topology that this node places on slots of its own moves every actor of it
+            var differences = mine.DifferencesFrom(recorded).ToList();
+            var elsewhere = _types.Where(x => !ReferenceEquals(x.Topology, topology)).ToDictionary(x => x.Alias, x => x.Topology.Name);
+            foreach (var alias in recorded.PlacementByAlias().Keys.Where(elsewhere.ContainsKey).Order(StringComparer.Ordinal))
+            {
+                differences.Add($"actor type '{alias}' placed on topology '{elsewhere[alias]}' where this topology is recorded");
+            }
+
+            if (differences.Count == 0)
+            {
+                // The node may add an actor type the record does not have yet
+                var merged = mine.MergedWith(recorded, elsewhere.Keys);
+                if (merged.Placement != recorded.Placement)
+                {
+                    await saveLayoutAsync(layouts, merged, token).ConfigureAwait(false);
+                }
+
+                continue;
+            }
+
+            var others = await otherLiveNodesAsync(token).ConfigureAwait(false);
+            var described = string.Join(", and ", differences);
+
+            if (others.Count == 0)
+            {
+                // Nothing else places actors by the old layout, so this one becomes the layout
+                await saveLayoutAsync(layouts, mine, token).ConfigureAwait(false);
+                Runtime.Logger.LogWarning(
+                    "The layout of actor topology '{Topology}' changed: this node has {Differences}. No other node is alive, so the new layout is recorded. Actors and reminders are found by the new layout; messages still waiting in a slot are handled by whichever node owns that slot now",
+                    topology.Name, described);
+                continue;
+            }
+
+            var message =
+                $"This node disagrees with the recorded layout of actor topology '{topology.Name}' while {others.Count} other node(s) ({string.Join(", ", others)}) are alive: it has {described}. Nodes that disagree place the same actor in different slots, so two nodes can each hold a copy of it. Give every node the same configuration, or stop every node to change the layout";
+
+            if (Options.RefuseLayoutMismatch)
+            {
+                throw new InvalidActorException(message + ". Refused because ActorOptions.RefuseLayoutMismatch is on");
+            }
+
+            Runtime.Logger.LogError(message);
+        }
+    }
+
+    private async Task saveLayoutAsync(IActorLayoutStore layouts, ActorLayout layout, CancellationToken token)
+    {
+        try
+        {
+            await layouts.SaveLayoutAsync(layout, token).ConfigureAwait(false);
+        }
+        catch (Exception e) when (!token.IsCancellationRequested)
+        {
+            Runtime.Logger.LogWarning(e, "Could not record the layout of actor topology {Layout}", layout);
+        }
+    }
+
+    // Nodes whose last health check is recent enough that they may still own slots. A Solo node is the only node
+    // there is, and registers no node row for others to see
+    private async Task<IReadOnlyList<string>> otherLiveNodesAsync(CancellationToken token)
+    {
+        if (Runtime.Options.Durability.Mode == DurabilityMode.Solo) return [];
+
+        try
+        {
+            var nodes = await Runtime.Storage.Nodes.LoadAllNodesAsync(token).ConfigureAwait(false);
+            var now = Clock.GetUtcNow();
+            var stale = Runtime.Options.Durability.StaleNodeTimeout;
+            return nodes
+                .Where(x => x.NodeId != Runtime.Options.UniqueNodeId && now - x.LastHealthCheck < stale)
+                .Select(x => $"node {x.AssignedNodeNumber} on {x.Description}")
+                .ToArray();
+        }
+        catch (Exception e) when (!token.IsCancellationRequested)
+        {
+            // Unknown: treat other nodes as alive, so a disagreeing node never quietly rewrites the layout
+            Runtime.Logger.LogWarning(e, "Could not read which nodes are alive for the actor layout check");
+            return ["nodes that could not be read"];
+        }
+    }
+
     public async Task DeclareWellKnownActorsAsync(CancellationToken token)
     {
         foreach (var message in Options.Declared)
