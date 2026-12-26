@@ -2,7 +2,8 @@ namespace Wolverine.AzureEventHubs;
 
 /// <summary>
 /// Controls when a listener saves its position in each partition. Whatever the mode, a checkpoint never passes an event
-/// that is still queued or running, so a restart handles events again rather than losing them
+/// that is still queued or running, so a restart handles events again rather than losing them. A save that fails is tried
+/// again, also when no more events arrive
 /// </summary>
 public enum CheckpointMode
 {

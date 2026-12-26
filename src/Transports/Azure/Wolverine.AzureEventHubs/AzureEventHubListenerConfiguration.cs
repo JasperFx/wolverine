@@ -120,7 +120,10 @@ public class AzureEventHubListenerConfiguration : InteroperableListenerConfigura
 
     /// <summary>
     /// Handle messages of the same partition at the same time, as long as their keys differ. Messages with the same key
-    /// stay in order. Those without a key are spread out, in no particular order.
+    /// stay in order while their partition stays on one node. Those without a key are spread out, in no particular order.
+    ///
+    /// When a partition moves to another node, that node can handle later messages with a key before this one has
+    /// finished the earlier ones that wait in its inbox.
     ///
     /// Adding partitions and nodes is the first way to handle more at once. This helps when a few partitions are busy, or
     /// when the hub cannot have more partitions. Turns on the durable inbox, so a partition's position moves on as soon

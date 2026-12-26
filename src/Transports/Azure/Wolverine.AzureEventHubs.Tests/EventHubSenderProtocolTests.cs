@@ -137,7 +137,7 @@ public class EventHubSenderProtocolTests
     }
 
     [Fact]
-    public async Task several_failed_keys_are_one_report()
+    public async Task several_keys_that_fail_alike_are_one_report()
     {
         theProducer.FailWhen = _ => true;
 
@@ -145,6 +145,35 @@ public class EventHubSenderProtocolTests
 
         theCallback.Successful.ShouldBeEmpty();
         theCallback.Failures.ShouldHaveSingleItem().Numbers.ShouldBe([1, 2, 3]);
+    }
+
+    // A sending failure policy picks its action from the exception, so a key must not be reported with another's
+    [Fact]
+    public async Task unlike_failures_are_reported_apart()
+    {
+        theProducer.FailWith = sent => sent.Key switch
+        {
+            "a" or "c" => new EventHubsException(true, "orders", "down",
+                EventHubsException.FailureReason.ServiceCommunicationProblem),
+            "b" => new EventHubsException(false, "orders", "full", EventHubsException.FailureReason.QuotaExceeded),
+            "d" => new UnauthorizedAccessException("refused"),
+            _ => null
+        };
+
+        await sendAsync(envelope(1, "a"), envelope(2, "b"), envelope(3, "c"), envelope(4, "d"), envelope(5, "e"));
+
+        theCallback.Successful.ShouldBe([5]);
+        theCallback.Failures.Count.ShouldBe(3);
+
+        var failures = theCallback.Failures.ToDictionary(x => x.Numbers[0], x => x);
+        failures[1].Numbers.ShouldBe([1, 3]);
+        failures[1].Exception.ShouldBeOfType<EventHubsException>().Reason
+            .ShouldBe(EventHubsException.FailureReason.ServiceCommunicationProblem);
+        failures[2].Numbers.ShouldBe([2]);
+        failures[2].Exception.ShouldBeOfType<EventHubsException>().Reason
+            .ShouldBe(EventHubsException.FailureReason.QuotaExceeded);
+        failures[4].Numbers.ShouldBe([4]);
+        failures[4].Exception.ShouldBeOfType<UnauthorizedAccessException>();
     }
 
     [Fact]
@@ -195,6 +224,7 @@ public class EventHubSenderProtocolTests
 
         public ConcurrentQueue<SentBatch> Sent { get; } = new();
         public Func<SentBatch, bool> FailWhen { get; set; } = _ => false;
+        public Func<SentBatch, Exception?> FailWith { get; set; } = _ => null;
         public TimeSpan Delay { get; set; }
         public int MostAtOnce { get; private set; }
         public Exception? PropertiesFailure { get; set; }
@@ -221,6 +251,7 @@ public class EventHubSenderProtocolTests
             var (key, events) = _batches[eventBatch];
             var sent = new SentBatch(key, events.Select(x => x.EventBody.ToArray()[0]).ToArray());
             if (FailWhen(sent)) throw new EventHubsException(true, "orders");
+            if (FailWith(sent) is { } failure) throw failure;
             Sent.Enqueue(sent);
         }
 

@@ -100,11 +100,19 @@ public class listening_to_the_emulator : IAsyncLifetime
         await theProducer.SendAsync(batch, TestContext.Current.CancellationToken);
     }
 
+    // A partition gets its first checkpoint when a node takes it, which is shortly after that node has started
     private async Task<EventPosition> checkpointAsync(string partitionId)
     {
-        var checkpoint = await new BlobCheckpointStore(theCheckpoints).GetCheckpointAsync(
-            theProducer.FullyQualifiedNamespace, "hub7", "$Default", partitionId, TestContext.Current.CancellationToken);
-        return checkpoint.StartingPosition;
+        var store = new BlobCheckpointStore(theCheckpoints);
+        EventProcessorCheckpoint? checkpoint = null;
+        for (var i = 0; i < 300 && checkpoint == null; i++)
+        {
+            if (i > 0) await Task.Delay(100, TestContext.Current.CancellationToken);
+            checkpoint = await store.GetCheckpointAsync(theProducer.FullyQualifiedNamespace, "hub7", "$Default",
+                partitionId, TestContext.Current.CancellationToken);
+        }
+
+        return checkpoint.ShouldNotBeNull().StartingPosition;
     }
 
     private async Task stopAsync(IHost host)

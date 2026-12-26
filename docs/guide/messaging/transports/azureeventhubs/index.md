@@ -146,6 +146,8 @@ await bus.PublishAsync(message, new DeliveryOptions { PartitionKey = message.Ord
 If a message has a [group id](/guide/messaging/partitioning), Wolverine uses that as the partition key instead. Events with neither are spread over the
 partitions by Azure, in no particular order.
 
+A send that fails and is retried can arrive after later events with the same key.
+
 An event that is larger than your tier allows fails with a [MessageTooLargeException](/errors/message-too-large-exception). The limit is 256 KB on
 Basic, 1 MB on Standard and Premium, and 20 MB on Dedicated. For larger messages, use a [claim check](/guide/durability/claim-checks).
 
@@ -301,8 +303,11 @@ opts.ListenToAzureEventHub("orders")
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/Azure/Wolverine.AzureEventHubs.Tests/DocumentationSamples.cs#L159-L164' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_azure_event_hubs_process_concurrently_by_key' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-Messages with the same key stay in order. Those without a key are spread over the slots, in no particular order. This turns on the durable inbox, so it
-needs a [message store](/guide/durability/).
+Messages with the same key are handled in order while their partition stays on one node. Those without a key are spread over the slots, in no particular
+order. This turns on the durable inbox, so it needs a [message store](/guide/durability/).
+
+When a partition moves to another node, the first node may still have messages from it waiting in its inbox. The new node can then handle later messages
+with the same key before the first node has finished the earlier ones.
 
 ## Dead Letter Hub
 

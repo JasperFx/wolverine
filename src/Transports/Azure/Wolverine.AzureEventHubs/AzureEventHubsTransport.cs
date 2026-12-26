@@ -266,6 +266,20 @@ public class AzureEventHubsTransport : BrokerTransport<AzureEventHub>, IAsyncDis
         return options;
     }
 
+    /// <summary>
+    /// For a client that asks about a hub on a listener's behalf. It connects the way the listener does, a proxy
+    /// included: an application that only listens may have configured nothing for its producers
+    /// </summary>
+    internal EventHubProducerClientOptions ListenerClientOptions()
+    {
+        var processor = buildProcessorOptions();
+        return new EventHubProducerClientOptions
+        {
+            ConnectionOptions = processor.ConnectionOptions,
+            RetryOptions = processor.RetryOptions
+        };
+    }
+
     internal EventHubProcessor CreateProcessor(AzureEventHub hub, CheckpointStore store)
     {
         var options = buildProcessorOptions();
@@ -274,8 +288,9 @@ public class AzureEventHubsTransport : BrokerTransport<AzureEventHub>, IAsyncDis
         // does not hold back events: whatever has arrived is delivered at once
         options.MaximumWaitTime ??= IdleReportInterval;
 
-        // For Latest, the listener has saved a checkpoint for every partition it found. One without a checkpoint was
-        // added to the hub since, so all of its events are new
+        // For Latest, the listener saves where a partition ended at startup as its first checkpoint, before the
+        // processor looks one up. A partition that still has none was added to the hub since, so all of its events are
+        // new
         options.DefaultStartingPosition =
             hub.StartingPosition == EventPosition.Latest ? EventPosition.Earliest : hub.StartingPosition;
 

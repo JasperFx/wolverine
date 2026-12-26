@@ -28,6 +28,9 @@ internal sealed class EventHubCheckpointer : IAsyncDisposable
     private readonly EventHubProblems _problems;
 
     private readonly ConcurrentDictionary<string, PartitionProgress> _partitions = new();
+
+    // Where each partition ended when this listener started. Kept until the partition has a checkpoint
+    private readonly ConcurrentDictionary<string, CheckpointPosition> _startingPositions = new();
     private readonly CancellationTokenSource _cancellation = new();
     private Task _timer = Task.CompletedTask;
 
@@ -44,17 +47,20 @@ internal sealed class EventHubCheckpointer : IAsyncDisposable
         _problems = problems;
     }
 
+    /// <summary>
+    /// Starts the timer. In <see cref="CheckpointMode.BatchInterval" /> it saves whatever advanced. In the other modes
+    /// it only repeats a save that failed, so a partition that went quiet after the failure is not left behind
+    /// </summary>
     public void Start()
     {
-        if (_mode == CheckpointMode.BatchInterval) _timer = Task.Run(saveOnIntervalAsync);
+        _timer = Task.Run(saveOnIntervalAsync);
     }
 
     /// <summary>
-    /// Saves the end of each partition as its first checkpoint, for partitions that have none. A listener that begins at
-    /// the latest event then misses nothing: neither what arrives before the SDK opens a partition, which on Azure can be
-    /// seconds after the start, nor what arrives in a partition that stayed empty until this application went down
+    /// Remembers where each partition ends now, for a listener that begins at the latest event. Nothing is saved yet:
+    /// see <see cref="SaveStartingPositionIfMissingAsync" />
     /// </summary>
-    public async Task SaveMissingStartingPositionsAsync(EventHubProducerClient client, CancellationToken token)
+    public async Task ReadStartingPositionsAsync(EventHubProducerClient client, CancellationToken token)
     {
         var partitionIds = await client.GetPartitionIdsAsync(token);
 
@@ -62,15 +68,32 @@ internal sealed class EventHubCheckpointer : IAsyncDisposable
             new ParallelOptions { MaxDegreeOfParallelism = MaximumParallelPartitions, CancellationToken = token },
             async (partitionId, t) =>
             {
-                var existing = await _store.GetCheckpointAsync(_subscription.FullyQualifiedNamespace,
-                    _subscription.HubName, _subscription.ConsumerGroup, partitionId, t);
-                if (existing != null) return;
-
                 // An empty partition reports -1 for both, which reads back as the beginning
                 var partition = await client.GetPartitionPropertiesAsync(partitionId, t);
-                await writeAsync(partitionId,
-                    new CheckpointPosition(partition.LastEnqueuedOffsetString, partition.LastEnqueuedSequenceNumber), t);
+                _startingPositions[partitionId] =
+                    new CheckpointPosition(partition.LastEnqueuedOffsetString, partition.LastEnqueuedSequenceNumber);
             });
+    }
+
+    /// <summary>
+    /// Saves where the partition ended at startup as its first checkpoint, when it has none. A listener that begins at
+    /// the latest event then misses nothing: neither what arrives before the SDK opens the partition, which on Azure can
+    /// be seconds after the start, nor what arrives in a partition that stayed empty until this application went down.
+    ///
+    /// <para>Call this once the node owns the partition and before anything is read from it. Only the owner writes, so a
+    /// node that starts later cannot move the checkpoint past events the owner is still handling. Throws when the
+    /// position cannot be saved: reading on would begin at the first event the partition holds.</para>
+    /// </summary>
+    public async Task SaveStartingPositionIfMissingAsync(string partitionId, CancellationToken token)
+    {
+        if (!_startingPositions.TryGetValue(partitionId, out var position)) return;
+
+        var existing = await _store.GetCheckpointAsync(_subscription.FullyQualifiedNamespace, _subscription.HubName,
+            _subscription.ConsumerGroup, partitionId, token);
+        if (existing == null) await writeAsync(partitionId, position, token);
+
+        // From here on the checkpoint in the store is what counts
+        _startingPositions.TryRemove(partitionId, out _);
     }
 
     public void PartitionAssigned(string partitionId)
@@ -106,9 +129,11 @@ internal sealed class EventHubCheckpointer : IAsyncDisposable
         }
     }
 
-    public Task SaveAllAsync()
+    public Task SaveAllAsync() => saveAsync(_partitions.Values);
+
+    private Task saveAsync(IEnumerable<PartitionProgress> partitions)
     {
-        return Parallel.ForEachAsync(_partitions.Values,
+        return Parallel.ForEachAsync(partitions,
             new ParallelOptions { MaxDegreeOfParallelism = MaximumParallelPartitions },
             async (progress, _) => await saveAsync(progress));
     }
@@ -118,7 +143,17 @@ internal sealed class EventHubCheckpointer : IAsyncDisposable
         using var timer = new PeriodicTimer(_interval);
         try
         {
-            while (await timer.WaitForNextTickAsync(_cancellation.Token)) await SaveAllAsync();
+            while (await timer.WaitForNextTickAsync(_cancellation.Token))
+            {
+                if (_mode == CheckpointMode.BatchInterval)
+                {
+                    await SaveAllAsync();
+                }
+                else
+                {
+                    await saveAsync(_partitions.Values.Where(x => x.SaveFailed));
+                }
+            }
         }
         catch (OperationCanceledException)
         {
@@ -152,6 +187,7 @@ internal sealed class EventHubCheckpointer : IAsyncDisposable
         }
         catch (Exception e)
         {
+            progress.MarkSaveFailed();
             _problems.Failed(EventHubActivity.SaveCheckpoint, progress.PartitionId, e);
             _logger.LogWarning(e,
                 "Could not save the checkpoint of partition {PartitionId} of event hub {HubName} for consumer group {ConsumerGroup}",

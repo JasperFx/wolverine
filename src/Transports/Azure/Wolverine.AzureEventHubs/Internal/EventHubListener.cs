@@ -118,9 +118,10 @@ public class EventHubListener : IListener, ISettlesAfterHandlingListener, IPause
         {
             if (_hub.StartingPosition == EventPosition.Latest)
             {
-                // A producer, because it can read a partition's end over the same credentials as everything else
-                await using var client = _hub.Parent.CreateProducer(_hub.HubName, _hub.Parent.ProducerOptions);
-                await _checkpointer.SaveMissingStartingPositionsAsync(client, token);
+                // A producer, because it can read a partition's end over the same credentials as everything else. It
+                // connects the way the processor will
+                await using var client = _hub.Parent.CreateProducer(_hub.HubName, _hub.Parent.ListenerClientOptions());
+                await _checkpointer.ReadStartingPositionsAsync(client, token);
             }
 
             await _processor.StartProcessingAsync(token);
@@ -146,9 +147,12 @@ public class EventHubListener : IListener, ISettlesAfterHandlingListener, IPause
             _hub.EffectiveConsumerGroup);
     }
 
-    void IEventHubProcessorHandler.PartitionAssigned(string partitionId)
+    async Task IEventHubProcessorHandler.PartitionAssignedAsync(string partitionId, CancellationToken token)
     {
         _logger.LogDebug("Partition {PartitionId} was assigned to the listener at {Uri}", partitionId, Address);
+
+        // This node owns the partition now, and the SDK looks up its checkpoint right after this returns
+        await _checkpointer.SaveStartingPositionIfMissingAsync(partitionId, token);
         _checkpointer.PartitionAssigned(partitionId);
     }
 
@@ -295,16 +299,27 @@ public class EventHubListener : IListener, ISettlesAfterHandlingListener, IPause
     }
 
     /// <summary>
-    /// Event Hubs cannot take an event back, so the receiver gets it again after a pause. Once this listener stops, the
-    /// event is left alone: no checkpoint has passed it, so whoever reads the partition next gets it
+    /// Event Hubs cannot take an event back, so the receiver gets it again after a pause. Once this listener stops, or
+    /// loses the event's partition, the event is left alone: no checkpoint has passed it, so whoever reads the partition
+    /// next gets it
     /// </summary>
     public ValueTask DeferAsync(Envelope envelope) => deferAsync(envelope, DeferralDelay);
 
     private ValueTask deferAsync(Envelope envelope, TimeSpan delay)
     {
         // On a task of its own. A receiver that defers whatever it gets would otherwise recurse until the stack ran out
-        if (!_stoppingToken.IsCancellationRequested) _ = Task.Run(() => redeliverAsync(envelope, delay), CancellationToken.None);
+        if (!_stoppingToken.IsCancellationRequested && !wasReadUnderALostAssignment(envelope))
+        {
+            _ = Task.Run(() => redeliverAsync(envelope, delay), CancellationToken.None);
+        }
+
         return ValueTask.CompletedTask;
+    }
+
+    // The partition's next owner reads the event again, so handling this copy as well would only repeat it
+    private static bool wasReadUnderALostAssignment(Envelope envelope)
+    {
+        return envelope is EventHubEnvelope { Delivery.Progress.IsReleased: true };
     }
 
     private async Task redeliverAsync(Envelope envelope, TimeSpan delay)
@@ -313,6 +328,7 @@ public class EventHubListener : IListener, ISettlesAfterHandlingListener, IPause
         {
             await Task.Delay(delay, _stoppingToken);
             await waitWhilePausedAsync(_stoppingToken);
+            if (wasReadUnderALostAssignment(envelope)) return;
             if (!tryBeginHandingOver()) return;
 
             try

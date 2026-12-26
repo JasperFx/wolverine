@@ -12,7 +12,8 @@ namespace Wolverine.AzureEventHubs.Internal;
 public class EventHubSenderProtocol : ISenderProtocolWithPing
 {
     /// <summary>
-    /// How many partition keys are sent at once. Batches with the same key always go one after another
+    /// How many partition keys are sent at once. Within one outgoing batch, events with the same key always go one
+    /// after another
     /// </summary>
     internal const int MaximumParallelKeys = 10;
 
@@ -136,12 +137,13 @@ public class EventHubSenderProtocol : ISenderProtocolWithPing
             await callback.MarkProcessingFailureAsync(new OutgoingMessageBatch(batch.Destination, [envelope]), exception);
         }
 
-        // One report for the lot, however many keys failed: each report counts as a failure against the circuit
-        var failure = groups.FirstOrDefault(x => x.Failure != null)?.Failure;
-        if (failure != null)
+        // One report for each kind of failure, however many keys it hit: each report counts as a failure against the
+        // circuit, and an outage fails every key the same way. Unlike failures are kept apart, because the sending
+        // failure policies choose what to do with an envelope from the exception it is reported with
+        foreach (var alike in groups.Where(x => x.Failure != null).GroupBy(x => kindOf(x.Failure!)))
         {
-            var failed = groups.SelectMany(x => x.Pending.Select(p => p.Envelope)).ToHashSet();
-            await callback.MarkProcessingFailureAsync(subset(failed.Contains), failure);
+            var failed = alike.SelectMany(x => x.Pending.Select(p => p.Envelope)).ToHashSet();
+            await callback.MarkProcessingFailureAsync(subset(failed.Contains), alike.First().Failure);
         }
 
         // In the order they were handed over
@@ -149,6 +151,11 @@ public class EventHubSenderProtocol : ISenderProtocolWithPing
         {
             return new OutgoingMessageBatch(batch.Destination, batch.Messages.Where(filter).ToList());
         }
+    }
+
+    private static (Type, EventHubsException.FailureReason?) kindOf(Exception exception)
+    {
+        return (exception.GetType(), (exception as EventHubsException)?.Reason);
     }
 
     private class KeyGroup(string? partitionKey)

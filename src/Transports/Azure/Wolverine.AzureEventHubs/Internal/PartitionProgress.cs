@@ -6,13 +6,20 @@ namespace Wolverine.AzureEventHubs.Internal;
 /// <summary>
 /// One event handed to the receiver, and the partition assignment it was read under
 /// </summary>
-internal sealed class EventHubDelivery(PartitionProgress progress, CheckpointPosition position)
+internal sealed class EventHubDelivery(PartitionProgress progress, CheckpointPosition position, CheckpointPosition? previous)
 {
     public PartitionProgress Progress { get; } = progress;
     public CheckpointPosition Position { get; } = position;
 
+    /// <summary>
+    /// The event read just before this one under the same assignment. While this is the oldest unfinished event, that
+    /// is the position to save
+    /// </summary>
+    public CheckpointPosition? Previous { get; } = previous;
+
     // Guarded by the progress's lock
     public bool IsFinished { get; set; }
+    public LinkedListNode<EventHubDelivery>? Unfinished { get; set; }
 }
 
 /// <summary>
@@ -26,12 +33,15 @@ internal sealed class PartitionProgress(string partitionId)
 {
     private readonly object _lock = new();
 
-    // In the order they were read. Finished ones leave from the front only
-    private readonly Queue<EventHubDelivery> _deliveries = new();
+    // Only the events still in flight, in the order they were read. A finished one is let go at once, so an event that
+    // stays unfinished for long holds on to nothing that came after it
+    private readonly LinkedList<EventHubDelivery> _unfinished = new();
 
+    private CheckpointPosition? _lastTracked;
     private CheckpointPosition? _finished;
     private CheckpointPosition? _saved;
     private int _finishedSinceSave;
+    private bool _saveFailed;
     private bool _released;
 
     public string PartitionId { get; } = partitionId;
@@ -40,6 +50,17 @@ internal sealed class PartitionProgress(string partitionId)
     /// Held while a checkpoint is written, so writes for one partition cannot overtake each other
     /// </summary>
     public SemaphoreSlim Writing { get; } = new(1, 1);
+
+    /// <summary>
+    /// True once this node no longer owns the partition under this assignment
+    /// </summary>
+    public bool IsReleased
+    {
+        get
+        {
+            lock (_lock) return _released;
+        }
+    }
 
     /// <summary>
     /// How many events have finished since the position to save was last taken
@@ -52,11 +73,38 @@ internal sealed class PartitionProgress(string partitionId)
         }
     }
 
+    /// <summary>
+    /// How many events are still in flight
+    /// </summary>
+    public int UnfinishedCount
+    {
+        get
+        {
+            lock (_lock) return _unfinished.Count;
+        }
+    }
+
+    /// <summary>
+    /// True while the last attempt to save this partition's position failed
+    /// </summary>
+    public bool SaveFailed
+    {
+        get
+        {
+            lock (_lock) return _saveFailed;
+        }
+    }
+
     public EventHubDelivery Track(EventData data)
     {
-        var delivery = new EventHubDelivery(this, CheckpointPosition.FromEvent(data));
-        lock (_lock) _deliveries.Enqueue(delivery);
-        return delivery;
+        var position = CheckpointPosition.FromEvent(data);
+        lock (_lock)
+        {
+            var delivery = new EventHubDelivery(this, position, _lastTracked);
+            delivery.Unfinished = _unfinished.AddLast(delivery);
+            _lastTracked = position;
+            return delivery;
+        }
     }
 
     /// <summary>
@@ -71,15 +119,15 @@ internal sealed class PartitionProgress(string partitionId)
             delivery.IsFinished = true;
             _finishedSinceSave++;
 
-            var advanced = false;
-            while (_deliveries.TryPeek(out var first) && first.IsFinished)
-            {
-                _finished = first.Position;
-                _deliveries.Dequeue();
-                advanced = true;
-            }
+            var node = delivery.Unfinished!;
+            var wasOldest = node == _unfinished.First;
+            _unfinished.Remove(node);
+            delivery.Unfinished = null;
+            if (!wasOldest) return false;
 
-            return advanced;
+            // Everything read before the oldest unfinished event is finished
+            _finished = _unfinished.First is { } oldest ? oldest.Value.Previous : _lastTracked;
+            return true;
         }
     }
 
@@ -98,7 +146,16 @@ internal sealed class PartitionProgress(string partitionId)
 
     public void MarkSaved(CheckpointPosition position)
     {
-        lock (_lock) _saved = position;
+        lock (_lock)
+        {
+            _saved = position;
+            _saveFailed = false;
+        }
+    }
+
+    public void MarkSaveFailed()
+    {
+        lock (_lock) _saveFailed = true;
     }
 
     /// <summary>
@@ -109,7 +166,7 @@ internal sealed class PartitionProgress(string partitionId)
         lock (_lock)
         {
             _released = true;
-            _deliveries.Clear();
+            _unfinished.Clear();
         }
     }
 }

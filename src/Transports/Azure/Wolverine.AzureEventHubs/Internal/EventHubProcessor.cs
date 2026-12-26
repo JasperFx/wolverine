@@ -8,7 +8,11 @@ namespace Wolverine.AzureEventHubs.Internal;
 
 internal interface IEventHubProcessorHandler
 {
-    void PartitionAssigned(string partitionId);
+    /// <summary>
+    /// Called while this node owns the partition, before the SDK looks up its checkpoint. When this throws, the SDK
+    /// reports the failure, reads nothing, and tries the partition again later
+    /// </summary>
+    Task PartitionAssignedAsync(string partitionId, CancellationToken token);
     void PartitionLost(string partitionId, ProcessingStoppedReason reason);
 
     /// <summary>
@@ -98,8 +102,7 @@ internal sealed class EventHubProcessor : PluggableCheckpointStoreEventProcessor
     protected override Task OnInitializingPartitionAsync(EventProcessorPartition partition,
         CancellationToken cancellationToken)
     {
-        Handler.PartitionAssigned(partition.PartitionId);
-        return Task.CompletedTask;
+        return Handler.PartitionAssignedAsync(partition.PartitionId, cancellationToken);
     }
 
     protected override Task OnPartitionProcessingStoppedAsync(EventProcessorPartition partition,

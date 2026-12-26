@@ -1,6 +1,7 @@
 using Azure;
 using Azure.Core;
 using Azure.Identity;
+using Azure.Messaging.EventHubs;
 using Azure.Messaging.EventHubs.Consumer;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
@@ -82,6 +83,28 @@ public class AzureEventHubsTransportTests
             producer.EventHubName.ShouldBe("orders");
             transport.ProducerFor("orders").ShouldBeSameAs(producer);
         }
+    }
+
+    // An application that only listens configures its processor, and nothing for producers
+    [Fact]
+    public void a_listener_asks_about_its_hub_the_way_its_processor_connects()
+    {
+        var proxy = new System.Net.WebProxy("http://proxy.example:8080");
+        var options = new WolverineOptions();
+        options.UseAzureEventHubs(ConnectionString).ConfigureProcessor(x =>
+        {
+            x.ConnectionOptions.TransportType = EventHubsTransportType.AmqpWebSockets;
+            x.ConnectionOptions.Proxy = proxy;
+            x.RetryOptions.MaximumRetries = 7;
+        });
+
+        var transport = options.AzureEventHubsTransport();
+        var client = transport.ListenerClientOptions();
+
+        client.ConnectionOptions.TransportType.ShouldBe(EventHubsTransportType.AmqpWebSockets);
+        client.ConnectionOptions.Proxy.ShouldBeSameAs(proxy);
+        client.RetryOptions.MaximumRetries.ShouldBe(7);
+        transport.ProducerOptions.ConnectionOptions.TransportType.ShouldBe(EventHubsTransportType.AmqpTcp);
     }
 
     [Fact]
