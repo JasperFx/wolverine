@@ -178,6 +178,18 @@ public interface IActorRegistry
     Task<IReadOnlyList<ActorReminder>> RemindersAsync(Uri actor, CancellationToken token = default);
 
     /// <summary>
+    ///     GH-6941. The last saved state of one actor, read from its storage on this node without going through its
+    ///     mailbox, or null when no state is stored for it. The answer is a copy of its own: it is never the actor its slot
+    ///     holds in memory, changing it changes nothing, and reading it neither loads the actor into memory nor registers
+    ///     it. It is behind the actor by at most the message the actor is handling right now. An event-sourced actor has
+    ///     no saved state to read: read its stream from the event store instead
+    /// </summary>
+    /// <param name="id">The actor's identity, as its messages carry it</param>
+    /// <param name="tenantId">The tenant the actor belongs to, if any</param>
+    Task<TActor?> StateAsync<TActor>(object id, string? tenantId = null, CancellationToken token = default)
+        where TActor : Saga;
+
+    /// <summary>
     ///     GH-6259. Cancel the actor's running long-running step (<see cref="ActorStep.Cancellation" />), outside its
     ///     mailbox, because a message would queue behind the step it is trying to stop. Asks every node when the step does
     ///     not run on this one, and answers once the node that runs it has cancelled it (GH-6412): Refused when no node
@@ -416,6 +428,31 @@ internal sealed class ActorRegistry : IActorRegistry
         await bus.SendAsync(startMessage, options);
 
         return new Uri(type.IdentityFor(id, options?.TenantId));
+    }
+
+    public async Task<TActor?> StateAsync<TActor>(object id, string? tenantId = null, CancellationToken token = default)
+        where TActor : Saga
+    {
+        ArgumentNullException.ThrowIfNull(id);
+
+        var type = actors.TypeFor(typeof(TActor)) ?? throw new InvalidActorException(
+            $"{typeof(TActor).FullNameInCode()} is not an actor type of this application");
+
+        if (typeof(TActor).IsAssignableTo(typeof(EventSourcedActor)))
+        {
+            throw new InvalidActorException(
+                $"{typeof(TActor).FullNameInCode()} is an event-sourced actor, whose state is its event stream. Read the stream from the event store instead of StateAsync()");
+        }
+
+        var persistence = type.Persistence ?? throw new InvalidActorException(
+            $"The storage of {typeof(TActor).FullNameInCode()} cannot read an actor's saved state");
+
+        // An identity given as text, such as one taken from a URL, is read as the actor type's own identity type
+        var typedId = id is string text ? type.ParseId(text) ?? id : id;
+
+        // A read of its own: a fresh copy from storage, never the copy the actor's slot holds in memory
+        return await persistence.LoadActorAsync(_runtime, typeof(TActor), typedId, tenantId, token).ConfigureAwait(false)
+            as TActor;
     }
 
     public async Task<ActorSnapshot?> FindAsync(Uri actor, CancellationToken token = default)

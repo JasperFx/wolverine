@@ -1303,6 +1303,113 @@ that isn't assigned to any node right now, and for every slot outside of `Balanc
 the actor types your application has today, so registry rows left behind by an actor type you've since removed show up
 in `CountAsync()` but not in the counts by slot.
 
+### Reading an Actor's State <Badge type="tip" text="7.5" />
+
+<!-- Jeremy to review -->
+`StateAsync<TActor>(id)` reads an actor's last saved state from its storage, on any node, without going through the
+actor's mailbox. It doesn't wait for the messages queued for the actor, or for a long-running step, so a dashboard or a
+query endpoint can read an actor that's busy:
+
+```cs
+var registry = host.Services.GetRequiredService<IActorRegistry>();
+
+// null when no state is stored for the device
+var device = await registry.StateAsync<Device>(deviceId);
+
+// An actor that belongs to a tenant is read from that tenant's storage
+var other = await registry.StateAsync<Device>(deviceId, tenantId: "red");
+```
+
+* The answer is a copy of its own. It's never the actor its slot holds in memory, and changing it changes nothing
+* Reading an actor doesn't load it into memory or register it, so a passivated actor stays passivated
+* The answer is behind the actor by at most the message it's handling right now, which hasn't been saved yet
+* An event-sourced actor's state is its event stream, so `StateAsync()` refuses it with an
+  [InvalidActorException](/errors/invalid-actor-exception). Read its stream from the event store instead
+
+::: details The specifications
+<!-- spec: Reading an actor's state -->
+**Rule: An actor's last saved state can be read without going through its mailbox**
+
+*the saved state is read on the node that owns the actor*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21)` has already been received
+- **When** the device `#theDevice`'s state is read
+- **Then** the answer has the readings `20.5, 21`
+
+*reading an actor that does not exist answers with nothing*
+
+- **When** the device `#theDevice`'s state is read
+- **Then** the answer is that there is no such device
+- **And** the `Device` `#theDevice` is not in the registry
+- **And** the `Device` `#theDevice` is not held in memory
+
+**Rule: A read hands back a copy of its own that is never the actor in the slot**
+
+*changing what a read returned does not change the actor*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **And** the device `#theDevice`'s state was read, and the caller added the reading `99` to what it was given
+- **When** `DeviceReading(DeviceId: #theDevice, Value: 21)` is received
+- **Then** the device `#theDevice` has handled the readings `20.5, 21`, in that order
+
+*reading a passivated actor does not bring it into memory*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **And** an operator has dropped the `Device` `#theDevice` from memory
+- **When** the device `#theDevice`'s state is read
+- **Then** the answer has the readings `20.5`
+- **And** the `Device` `#theDevice` is not held in memory
+- **And** the `Device` `#theDevice` is registered as `Passivated`
+
+**Rule: A read of the saved state never waits behind the actor's mailbox**
+
+*a read is answered while a long step runs*
+
+- **Given** `StartReindex(ReindexId: #theReindex)` has already been received
+- **And** the reindex `#theReindex` is running a step over `5` pages, and has reported page `2`
+- **When** the reindex `#theReindex`'s state is read
+- **Then** the step of the `Reindex` `#theReindex` is still running
+- **And** the answer says the reindex is `not finished`
+
+**Rule: A read of the saved state is behind by at most the message that is running right now**
+
+*a read sees a message once it has finished*
+
+- **Given** `StartReindex(ReindexId: #theReindex)` has already been received
+- **And** the reindex `#theReindex` is running a step over `5` pages, and has reported page `2`
+- **And** the reindex `#theReindex`'s state was read
+- **Then** the answer says the reindex is `not finished`
+- **When** the step of the reindex `#theReindex` runs to its end, and its state is read again
+- **Then** the answer says the reindex is `finished`
+
+**Rule: A tenant's actor is read from that tenant's storage**
+
+*the same id in two tenants reads two different actors* (planned, not built yet)
+
+- **Given** tenants "red" and "blue", each with a database of its own
+- **And** device "sensor-42" of tenant "red" has the reading 20.5
+- **And** device "sensor-42" of tenant "blue" has the reading 30.0
+- **When** the state of device "sensor-42" of tenant "blue" is read
+- **Then** the answer has the reading 30.0
+
+**Rule: An actor's last saved state can be read without going through its mailbox**
+
+*the saved state is read on a node that does not own the actor* (planned, not built yet)
+
+- **Given** two nodes that share the slots between them
+- **And** a device with the readings 20.5 and 21.0 whose slot the second node owns
+- **When** the device's state is read on the first node
+- **Then** the answer has the readings 20.5 and 21.0
+- **And** the device is not held in memory on the first node
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/reading_an_actors_state.cs' title='Specification source'>reading_an_actors_state.cs</a></sup>
+<!-- endSpec -->
+:::
+
 ### Pausing and Resuming an Actor <Badge type="tip" text="7.0" />
 
 <!-- Jeremy to review -->
@@ -1999,6 +2106,14 @@ The same rules as specifications:
 - **Then** `FlightLanded, SagaCompleted` are emitted
 - **And** the `Flight` `#theFlight` is not in the registry
 - **And** the `Flight` `#theFlight` has no reminders
+
+**Rule: An event-sourced actor's state is its event stream, so a read of an actor's saved state refuses it**
+
+*reading an event sourced actors saved state is refused*
+
+- **Given** `ScheduleFlight(FlightId: #theFlight, Destination: "Oslo")` has already been received
+- **When** the flight `#theFlight`'s saved state is read
+- **Then** the read is refused, and the refusal says to read the flight's stream from the event store
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/event_sourced_actors.cs' title='Specification source'>event_sourced_actors.cs</a></sup>
 <!-- endSpec -->
