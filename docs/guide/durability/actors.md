@@ -93,7 +93,7 @@ Wolverine's own actor tests run on these slot transports <Badge type="tip" text=
 | Kafka topics | `UseShardedKafkaTopics()` | the same as Rabbit MQ |
 | Amazon SQS queues | `UseShardedAmazonSqsQueues()` | the same as Rabbit MQ |
 | NATS subjects | `UseShardedNatsSubjects()` | the same as Rabbit MQ |
-| Redis streams | `UseShardedRedisStreams()` | the same as Rabbit MQ, except a node that stops in the middle of a stepped run, which finishes the run before its slot moves ([#6986](https://github.com/JasperFx/wolverine/issues/6986)) |
+| Redis streams | `UseShardedRedisStreams()` | the same as Rabbit MQ |
 | Pulsar topics | `UseShardedPulsarTopics()` | the same as Rabbit MQ |
 | GCP Pub/Sub topics | `UseShardedPubsubTopics()` | the same as Rabbit MQ |
 | SQLite queues | `UseShardedSqliteQueues()` | Fisher's single node |
@@ -202,6 +202,16 @@ on Azure Service Bus before you depend on it.
 - **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
 - **When** `15 minutes` passes
 - **Then** the device `#theDevice` is marked offline
+
+**Rule: On Redis slots, a node that stops lets go of a slot at once, without waiting for the next scheduled-message poll**
+
+*a slot listener stops at once on redis slots*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** the listener of the device `#theDevice`'s slot is stopped, and started again
+- **Then** the listener stopped within `2 seconds`
+- **When** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` is received
+- **Then** the device `#theDevice` has stored the readings `20.5`
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
 <!-- endSpec -->

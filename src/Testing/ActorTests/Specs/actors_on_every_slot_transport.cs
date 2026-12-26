@@ -1,6 +1,8 @@
+using JasperFx.Core;
 using ActorTests.Backends;
 using Bobcat;
 using Bobcat.Xunit;
+using Wolverine;
 using Wolverine.Bobcat;
 
 namespace ActorTests.Specs;
@@ -136,6 +138,14 @@ public class RedisSlotsSpecHost : ActorSpecHost
     protected override string Schema => "actor_specs_slots_redis";
 
     protected override IActorBackend Backend { get; } = new RedisActors();
+
+    // GH-6986. Each Redis stream listener polls for due scheduled messages on this timer. The first poll is over at once,
+    // and the wait between polls is long, so a listener that waited it out when it stopped would show it
+    protected override void Configure(WolverineOptions opts)
+    {
+        opts.Durability.ScheduledJobFirstExecution = 100.Milliseconds();
+        opts.Durability.ScheduledJobPollingTime = 30.Seconds();
+    }
 }
 
 [Trait(ActorBackends.Trait, ActorBackends.Redis)]
@@ -167,6 +177,21 @@ public class actors_on_redis_slots(RedisSlotsSpecHost app) : ActorSpec(app), ICl
         await WhenElapsed("15 minutes");
 
         await ThenDeviceIsOffline(theDevice);
+    }
+
+    // GH-6986. Stopping a Redis stream listener waited out its scheduled-message poll (5 seconds by default), and a node
+    // that left kept its slots, and went on running its actors' own steps, for that long
+    [BobcatSpec(Rule = "On Redis slots, a node that stops lets go of a slot at once, without waiting for the next scheduled-message poll")]
+    public async Task a_slot_listener_stops_at_once_on_redis_slots()
+    {
+        await GivenReceived(new RegisterDevice(theDevice));
+
+        await WhenTheSlotListenerStopsAndStarts(theDevice);
+
+        ThenTheSlotListenerStoppedWithin("2 seconds");
+
+        await WhenReceived(new DeviceReading(theDevice, 20.5));
+        await ThenDeviceReadings(theDevice, "20.5");
     }
 }
 
