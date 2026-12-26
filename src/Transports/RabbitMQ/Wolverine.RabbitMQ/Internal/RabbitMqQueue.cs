@@ -90,6 +90,15 @@ public partial class RabbitMqQueue : RabbitMqEndpoint, IBrokerQueue, IRabbitMqQu
     /// </summary>
     public int? DeliveryLimit { get; set; }
 
+    /// <summary>
+    /// GH-6992. Declare this queue with <c>x-single-active-consumer: true</c>, so RabbitMQ delivers to only one
+    /// consumer at a time and any other consumer waits as a standby. Off by default. Only used when Wolverine
+    /// declares the queue, and only for classic and quorum queues. RabbitMQ can't add the argument to a queue that
+    /// already exists, so an existing queue has to be deleted and declared again; every node that declares the
+    /// queue, publishers included, needs the same setting.
+    /// </summary>
+    public bool SingleActiveConsumer { get; set; }
+
     private bool _warnedAboutDeliveryLimit;
 
     /// <summary>
@@ -420,7 +429,8 @@ public partial class RabbitMqQueue : RabbitMqEndpoint, IBrokerQueue, IRabbitMqQu
         }
 
         applyDeliveryLimit();
-        
+        applySingleActiveConsumer(logger);
+
         if (DeadLetterQueue is { Mode: DeadLetterQueueMode.Native } && QueueType != QueueType.stream)
         {
             Arguments[RabbitMqTransport.DeadLetterQueueHeader] = DeadLetterQueue.ExchangeName;
@@ -490,6 +500,26 @@ public partial class RabbitMqQueue : RabbitMqEndpoint, IBrokerQueue, IRabbitMqQu
         }
     }
 
+    /// <summary>
+    /// GH-6992. Opt-in only: with it off, the declared arguments are exactly what they were, because RabbitMQ refuses to
+    /// redeclare an existing queue with different arguments.
+    /// </summary>
+    private void applySingleActiveConsumer(ILogger logger)
+    {
+        if (!SingleActiveConsumer) return;
+
+        if (QueueType == QueueType.stream)
+        {
+            // A stream's single active consumer is chosen per consumer name at consume time, not by a queue argument
+            logger.LogWarning(
+                "Queue '{Queue}' is a stream, so SingleActiveConsumer() does not apply and it was declared without {Argument}",
+                QueueName, RabbitMqTransport.SingleActiveConsumerHeader);
+            return;
+        }
+
+        Arguments[RabbitMqTransport.SingleActiveConsumerHeader] = true;
+    }
+
     private bool isDurableListener() => IsListener && Mode == EndpointMode.Durable;
 
     internal const string MissingDeliveryLimitWarning =
@@ -534,7 +564,7 @@ public partial class RabbitMqQueue : RabbitMqEndpoint, IBrokerQueue, IRabbitMqQu
 
         declared.AddRange(queue.Arguments.Select(pair => $"{pair.Key}={pair.Value}"));
 
-        return
+        var message =
             $"Rabbit MQ rejected Wolverine's declaration of queue '{queueName}' because the queue already exists with a different configuration, and the broker closed the channel. " +
             $"Wolverine tried to declare it as {string.Join(", ", declared)}. " +
             $"The broker's reply names the argument it objected to: {brokerReply} " +
@@ -542,6 +572,18 @@ public partial class RabbitMqQueue : RabbitMqEndpoint, IBrokerQueue, IRabbitMqQu
             $"for example ListenToRabbitQueue(\"{queueName}\", q => {{ q.QueueType = ...; q.DeadLetterQueue = ...; }}); " +
             "(2) delete the existing queue and let Wolverine recreate it; or " +
             $"(3) mark the queue as ExternallyOwned() so Wolverine stops declaring it at all.";
+
+        // GH-6992. The one mismatch an upgrade walks into on purpose: opting an existing queue into a single active
+        // consumer. Spell out the migration, because the obvious fix (turn the option off again) gives up the fencing
+        if (queue.SingleActiveConsumer && brokerReply.Contains(RabbitMqTransport.SingleActiveConsumerHeader))
+        {
+            message +=
+                $" This queue opts into SingleActiveConsumer(), and Rabbit MQ cannot add {RabbitMqTransport.SingleActiveConsumerHeader} to a queue that already exists. " +
+                "To migrate, stop every node that reads or publishes to the queue, let it drain, delete the queue, then start the nodes with the option so Wolverine declares the queue again. " +
+                "Every node that declares the queue, publishers included, needs the same setting.";
+        }
+
+        return message;
     }
 
     public override IDictionary<string, object> DescribeProperties()

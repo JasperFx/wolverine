@@ -102,6 +102,23 @@ public class RabbitMqListenerConfiguration : InteroperableListenerConfiguration<
     }
 
     /// <summary>
+    /// GH-6992. Declare this queue with <c>x-single-active-consumer: true</c>, so RabbitMQ delivers its messages to one
+    /// consumer at a time. A second node that listens to the queue waits as a standby and takes over only when the
+    /// active consumer goes away. Use it on a queue that should only ever have one reader, like an exclusive listener.
+    /// Only applies to classic and quorum queues that Wolverine declares.
+    /// <para>
+    /// RabbitMQ can't add the argument to a queue that already exists, and startup fails with a message that says so.
+    /// To migrate an existing queue, stop every node that uses it, let it drain, delete it, and start the nodes with
+    /// this option. Any node that only publishes to the queue and declares it needs the same setting.
+    /// </para>
+    /// </summary>
+    public RabbitMqListenerConfiguration SingleActiveConsumer()
+    {
+        add(e => e.SingleActiveConsumer = true);
+        return this;
+    }
+
+    /// <summary>
     ///     Add circuit breaker exception handling to this listener
     /// </summary>
     /// <param name="configure"></param>
