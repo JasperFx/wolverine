@@ -220,6 +220,8 @@ partial class Build
             WaitForAzureServiceBusEmulatorToBeReady();
         if (services.Contains("asb-emulator-2"))
             WaitForAzureServiceBusEmulatorToBeReady("asb-emulator-2", 5674, 5301);
+        if (services.Contains("eventhubs-emulator"))
+            WaitForEventHubsEmulatorToBeReady();
         if (services.Contains("kafka"))
             WaitForKafkaToBeReady();
         if (services.Contains("rabbitmq"))
@@ -714,6 +716,21 @@ partial class Build
     }
 
     /// <summary>
+    /// The Azure Event Hubs emulator. Its health endpoint answers 200 only once it has created the hubs in
+    /// docker/eventhubs/Config.json, while its AMQP port accepts connections as soon as the container exists
+    /// </summary>
+    void WaitForEventHubsEmulatorToBeReady()
+    {
+        using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+
+        awaitService("Azure Event Hubs emulator", "eventhubs-emulator", TimeSpan.FromMinutes(2), () =>
+        {
+            var response = http.GetAsync("http://localhost:5302/health").GetAwaiter().GetResult();
+            return response.IsSuccessStatusCode ? null : $"the health endpoint answered {(int)response.StatusCode}";
+        });
+    }
+
+    /// <summary>
     /// Builds specific test projects (not the entire solution).
     /// </summary>
     void BuildTestProjects(params AbsolutePath[] projects)
@@ -1015,10 +1032,16 @@ partial class Build
             // in seconds, so it rides this job rather than paying for a runner of its own.
             var inMemoryTests = RootDirectory / "src" / "Persistence" / "InMemoryTests" / "InMemoryTests.csproj";
 
-            BuildTestProjects(fisherTests, inMemoryTests);
+            // The transport and message store samples in docs/guide/extending, run through the compliance
+            // suites. They only need a folder on disk.
+            var extendingTests = RootDirectory / "src" / "Samples" / "ExtendingWolverine" /
+                                 "ExtendingWolverine.Tests" / "ExtendingWolverine.Tests.csproj";
+
+            BuildTestProjects(fisherTests, inMemoryTests, extendingTests);
 
             RunTestProject(fisherTests);
             RunTestProject(inMemoryTests);
+            RunTestProject(extendingTests);
         });
 
     // SqlServerTests outgrew one job. Profiled 2026-08-01 it was 931s of test time; by 2026-10-22 it was 658
@@ -1414,6 +1437,18 @@ partial class Build
             StartDockerServices("postgresql", "sqlserver");
 
             RunTestProjects([tests, httpTests, storeOnlyTests, specWriterTests]);
+        });
+
+    Target CIAzureEventHubs => _ => _
+        .ProceedAfterFailure()
+        .Executes(() =>
+        {
+            var tests = RootDirectory / "src" / "Transports" / "Azure" / "Wolverine.AzureEventHubs.Tests" / "Wolverine.AzureEventHubs.Tests.csproj";
+
+            BuildTestProjects(tests);
+            StartDockerServices("eventhubs-emulator", "postgresql");
+
+            RunTestProject(tests);
         });
 
     Target CIKafka => _ => _
