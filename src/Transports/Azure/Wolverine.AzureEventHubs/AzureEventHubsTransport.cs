@@ -34,11 +34,11 @@ public class AzureEventHubsTransport : BrokerTransport<AzureEventHub>, IAsyncDis
     }
 
     [IgnoreDescription]
-    public LightweightCache<string, AzureEventHub> Hubs { get; }
+    internal LightweightCache<string, AzureEventHub> Hubs { get; }
 
     // Contains the shared access key, so diagnostics get ConnectionSummary instead
     [IgnoreDescription]
-    public string? ConnectionString { get; set; }
+    internal string? ConnectionString { get; set; }
 
     /// <summary>
     /// The configured connection string with its secrets masked. Safe to render in diagnostic output.
@@ -50,19 +50,19 @@ public class AzureEventHubsTransport : BrokerTransport<AzureEventHub>, IAsyncDis
     public string? FullyQualifiedNamespace { get; set; }
 
     [IgnoreDescription]
-    public TokenCredential? TokenCredential { get; set; }
+    internal TokenCredential? TokenCredential { get; set; }
 
     [IgnoreDescription]
-    public AzureNamedKeyCredential? NamedKeyCredential { get; set; }
+    internal AzureNamedKeyCredential? NamedKeyCredential { get; set; }
 
     [IgnoreDescription]
-    public AzureSasCredential? SasCredential { get; set; }
+    internal AzureSasCredential? SasCredential { get; set; }
 
     /// <summary>
     /// Options for every producer this transport creates, such as the transport type, proxy and retries
     /// </summary>
     [IgnoreDescription]
-    public EventHubProducerClientOptions ProducerOptions { get; } = new();
+    internal EventHubProducerClientOptions ProducerOptions { get; } = new();
 
     /// <summary>
     /// The consumer group of every listener that does not name its own. The default is <c>$Default</c>
@@ -73,7 +73,7 @@ public class AzureEventHubsTransport : BrokerTransport<AzureEventHub>, IAsyncDis
     /// Where listeners keep their checkpoints and agree on who reads which partition. Not needed for sending
     /// </summary>
     [IgnoreDescription]
-    public CheckpointStore? CheckpointStore { get; set; }
+    internal CheckpointStore? CheckpointStore { get; set; }
 
     /// <summary>
     /// The container behind <see cref="CheckpointStore" /> when Wolverine may create it

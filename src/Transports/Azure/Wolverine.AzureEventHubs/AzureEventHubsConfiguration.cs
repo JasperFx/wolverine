@@ -9,7 +9,7 @@ namespace Wolverine.AzureEventHubs;
 public class AzureEventHubsConfiguration : BrokerExpression<AzureEventHubsTransport, AzureEventHub, AzureEventHub,
     AzureEventHubListenerConfiguration, AzureEventHubSubscriberConfiguration, AzureEventHubsConfiguration>
 {
-    public AzureEventHubsConfiguration(AzureEventHubsTransport transport, WolverineOptions options) : base(transport, options)
+    internal AzureEventHubsConfiguration(AzureEventHubsTransport transport, WolverineOptions options) : base(transport, options)
     {
     }
 
