@@ -1,6 +1,9 @@
+using JasperFx.Core;
 using ActorTests.Backends;
 using Bobcat;
 using Bobcat.Xunit;
+using Wolverine;
+using Wolverine.Actors;
 using Wolverine.Bobcat;
 
 namespace ActorTests.Specs;
@@ -136,6 +139,20 @@ public class RedisSlotsSpecHost : ActorSpecHost
     protected override string Schema => "actor_specs_slots_redis";
 
     protected override IActorBackend Backend { get; } = new RedisActors();
+
+    // GH-6986. Each Redis stream listener polls for due scheduled messages on this timer. The first poll is over at once,
+    // and the wait between polls is long, so a listener that waited it out when it stopped would show it
+    protected override void Configure(WolverineOptions opts)
+    {
+        opts.Durability.ScheduledJobFirstExecution = 100.Milliseconds();
+        opts.Durability.ScheduledJobPollingTime = 30.Seconds();
+    }
+
+    // GH-6987. Gauges get slots of their own, so the application calls UseRedisTransport() a second time
+    protected override void ConfigureActors(WolverineOptions opts, ActorOptions actors)
+    {
+        actors.ForActor<Gauge>(x => x.GlobalPartitioned(t => Backend.UseSlots(opts, t, Schema, "gauges", 2)));
+    }
 }
 
 [Trait(ActorBackends.Trait, ActorBackends.Redis)]
@@ -143,6 +160,7 @@ public class RedisSlotsSpecHost : ActorSpecHost
 public class actors_on_redis_slots(RedisSlotsSpecHost app) : ActorSpec(app), IClassFixture<RedisSlotsSpecHost>
 {
     private readonly Guid theDevice = Guid.NewGuid();
+    private readonly Guid theGauge = Guid.NewGuid();
 
     [BobcatSpec(Rule = "On every slot transport, an actor handles its own messages one at a time, in order, on the node that owns its slot")]
     public async Task readings_are_handled_in_order_on_redis_slots()
@@ -167,6 +185,34 @@ public class actors_on_redis_slots(RedisSlotsSpecHost app) : ActorSpec(app), ICl
         await WhenElapsed("15 minutes");
 
         await ThenDeviceIsOffline(theDevice);
+    }
+
+    // GH-6986. Stopping a Redis stream listener waited out its scheduled-message poll (5 seconds by default), and a node
+    // that left kept its slots, and went on running its actors' own steps, for that long
+    [BobcatSpec(Rule = "On Redis slots, a node that stops lets go of a slot at once, without waiting for the next scheduled-message poll")]
+    public async Task a_slot_listener_stops_at_once_on_redis_slots()
+    {
+        await GivenReceived(new RegisterDevice(theDevice));
+
+        await WhenTheSlotListenerStopsAndStarts(theDevice);
+
+        ThenTheSlotListenerStoppedWithin("2 seconds");
+
+        await WhenReceived(new DeviceReading(theDevice, 20.5));
+        await ThenDeviceReadings(theDevice, "20.5");
+    }
+
+    // GH-6987. A second UseRedisTransport() call used to replace the Redis transport, and the slots configured on the
+    // first one were never started
+    [BobcatSpec(Rule = "On Redis slots, an actor type with slots of its own gets them on the one Redis transport, however many times the application calls UseRedisTransport()")]
+    public async Task an_actor_type_with_slots_of_its_own_on_redis_slots()
+    {
+        await GivenReceived(new InstallGauge(theGauge));
+
+        await WhenReceived(new RecordPressure(theGauge, 1.5));
+        await WhenReceived(new RecordPressure(theGauge, 2.5));
+
+        await ThenPressures(theGauge, "1.5, 2.5");
     }
 }
 

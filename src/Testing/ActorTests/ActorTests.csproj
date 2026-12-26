@@ -50,6 +50,7 @@
         <ProjectReference Include="..\..\Transports\Redis\Wolverine.Redis\Wolverine.Redis.csproj" />
         <ProjectReference Include="..\..\Transports\Pulsar\Wolverine.Pulsar\Wolverine.Pulsar.csproj" />
         <ProjectReference Include="..\..\Transports\GCP\Wolverine.Pubsub\Wolverine.Pubsub.csproj" />
+        <ProjectReference Include="..\..\Transports\Azure\Wolverine.AzureServiceBus\Wolverine.AzureServiceBus.csproj" />
         <ProjectReference Include="..\..\Http\Wolverine.Http\Wolverine.Http.csproj" />
         <ProjectReference Include="..\..\Bobcat\Wolverine.Bobcat\Wolverine.Bobcat.csproj" />
     </ItemGroup>
@@ -62,7 +63,7 @@
         <Compile Include="..\..\Servers.cs">
             <Link>Servers.cs</Link>
         </Compile>
-        <!-- GH-6375: one run of this suite per server at a time (TestRunGuard) -->
+        <!-- GH-6375: one run of this suite per database at a time (TestRunGuard; per database since GH-6983) -->
         <Compile Include="..\..\TestRunGuards\TestRunGuard.cs">
             <Link>TestRunGuards\TestRunGuard.cs</Link>
         </Compile>
@@ -71,6 +72,9 @@
         </Compile>
         <Compile Include="..\..\TestRunGuards\SqlServerRunLock.cs">
             <Link>TestRunGuards\SqlServerRunLock.cs</Link>
+        </Compile>
+        <Compile Include="..\..\TestRunGuards\TestRunGuardCompliance.cs">
+            <Link>TestRunGuards\TestRunGuardCompliance.cs</Link>
         </Compile>
     </ItemGroup>
 

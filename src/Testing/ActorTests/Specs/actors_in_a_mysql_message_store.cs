@@ -17,7 +17,7 @@ namespace ActorTests.Specs;
 /// </summary>
 public class MySqlSpecHost : ActorSpecHost
 {
-    protected override string Schema => "actor_specs_mysql";
+    protected override string Schema => RunScope.MySqlDatabase("actor_specs_mysql");
 
     protected override IActorBackend Backend { get; } = new MySqlActors();
 
@@ -45,6 +45,7 @@ public class MySqlSpecHost : ActorSpecHost
 // GH-6953. The registry and reminders in a MySQL message store do what they do on PostgreSQL and SQL Server. The
 // backend tests run the rest of the actor specifications on MySQL too (MySqlActors)
 [BobcatFeature("Actors in a MySQL message store")]
+[Trait(ActorBackends.Trait, ActorBackends.MySql)] // CIActors starts no MySQL; CIActorsMySql runs this class
 public class actors_in_a_mysql_message_store(MySqlSpecHost app)
     : ActorSpec(app), IClassFixture<MySqlSpecHost>, IAsyncLifetime
 {

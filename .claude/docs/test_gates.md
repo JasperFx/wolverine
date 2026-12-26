@@ -164,7 +164,8 @@ code and commit.
 |---|---|---|
 | CoreTests | `./build.sh CoreTests --framework net10.0` | none |
 | ActorTests (GH-6260: every actor specification on PostgreSQL, SQL Server, and Rabbit MQ slots over PostgreSQL; one serial suite, ~9m) | `./build.sh CIActors --framework net10.0` | postgresql, sqlserver, rabbitmq |
-| **ActorGate** (the local gate for actor work: ActorTests whole, plus the actor classes of PolecatTests, FisherTests, Wolverine.Bobcat.Tests and TutorialSamples, as one Bobcat gate through LocalGate's machinery, `build/ActorGate.cs`; `--gate-only ActorTests` runs a slice; its unit durations are kept apart from LocalGate's) | `./build.sh ActorGate` | whatever those suites' LocalGate entries name |
+| **ActorGate** (the local gate for actor work: ActorTests whole, plus the actor classes of PolecatTests, FisherTests, Wolverine.Bobcat.Tests and TutorialSamples, as one Bobcat gate through LocalGate's machinery, `build/ActorGate.cs`; `--gate-only ActorTests` runs a slice; its unit durations are kept apart from LocalGate's) | `./build.sh ActorGate` (`--gate-with AzureServiceBus` adds ActorTests' opt-in Azure Service Bus slot classes and the emulator, GH-6938) | whatever those suites' LocalGate entries name |
+| ActorTests on Azure Service Bus slots (GH-6938, opt-in like the ASB suite: the `ActorBackend=AzureServiceBus` classes, which CIActors and a default gate leave out) | `./build.sh CIActorsAzureServiceBus --framework net10.0` (takes the box's Azure Service Bus lock and starts the emulator fresh) | postgresql, sqlserver, asb-emulator |
 | PostgresqlTests (with PersistenceTests) | `./build.sh CIPostgresql --framework net10.0`, `./build.sh CIPostgresqlFeatures --framework net10.0` and `./build.sh CIPersistence --framework net10.0` (three shards of PostgresqlTests; all three make the whole suite) | postgresql, sqlserver, rabbitmq |
 | MartenTests | `./build.sh CIMartenDistribution --framework net10.0`, `./build.sh CIMartenNaturalKeys --framework net10.0`, `./build.sh CIMartenTenancy --framework net10.0` and `./build.sh CIMarten --framework net10.0` (four shards of one project; all four make the whole suite) | postgresql |
 | EfCoreTests (with EfCoreTests.MultiTenancy) | `./build.sh CIEfCore --framework net10.0` and `./build.sh CIEfCoreMultiTenancy --framework net10.0` | postgresql, sqlserver, rabbitmq |
@@ -349,7 +350,12 @@ For Stoat's resource declarations (JasperFx/stoat#101):
   session of its own (Postgres advisory lock in `postgres`, `sp_getapplock` in `master`, MySQL `GET_LOCK`, Oracle
   `DBMS_LOCK`), so a second run of the **same suite** against the same server waits for the first (up to an hour,
   then fails) and says so on stderr. SqlServerTests locks per catalog instead (`wolverine-tests:SqlServerTests:<catalog>`),
-  because its lanes share one server. LocalGate and CI never wait on it: their lanes and units already get a server
+  because its lanes share one server. ActorTests locks per database too (GH-6983): every name it uses outside its own
+  PostgreSQL database (tenant databases beside it, MySQL databases, slot queues and topics on every broker) is derived
+  from that database by `ActorTests.RunScope`, unchanged on the default `postgres` database, so a gate unit and a run
+  from an IDE no longer wait for each other, and the gate runs ActorTests on three lanes. In a gate, every worker is
+  also told a file (`WOLVERINE_RUN_GUARD_LOG`) to copy its guard's waiting and finished lines to, and the gate prints
+  them as `[run guard]` lines (`build/RunGuardLog.cs`): the supervisor shows none of a worker's own output. LocalGate and CI never wait on it: their lanes and units already get a server
   or database of their own. It does **not** keep two *different* suites apart, so the rule above still applies across
   suites, and to every suite not in that list (the transport suites, the claim-check and leader-election suites,
   Wolverine.Http.Tests, CIBobcat).

@@ -37,9 +37,8 @@ public static class WolverineOptionsExtensions
     /// <returns>RedisTransport for fluent configuration</returns>
     public static RedisTransportExpression UseRedisTransport(this WolverineOptions options, string connectionString)
     {
-        var transport = new RedisTransport(connectionString);
-
-        options.Transports.Add(transport);
+        var transport = options.defaultRedisTransport(() => new RedisTransport(connectionString),
+            t => t.ReplaceConnectionSource(connectionString: connectionString));
 
         return new RedisTransportExpression(transport, options);
     }
@@ -56,9 +55,8 @@ public static class WolverineOptionsExtensions
     /// <returns>RedisTransport for fluent configuration</returns>
     public static RedisTransportExpression UseRedisTransport(this WolverineOptions options, ConfigurationOptions configurationOptions)
     {
-        var transport = new RedisTransport(configurationOptions);
-
-        options.Transports.Add(transport);
+        var transport = options.defaultRedisTransport(() => new RedisTransport(configurationOptions),
+            t => t.ReplaceConnectionSource(configurationOptions: configurationOptions));
 
         return new RedisTransportExpression(transport, options);
     }
@@ -74,9 +72,8 @@ public static class WolverineOptionsExtensions
     /// <returns>RedisTransport for fluent configuration</returns>
     public static RedisTransportExpression UseRedisTransport(this WolverineOptions options, IConnectionMultiplexer connectionMultiplexer)
     {
-        var transport = new RedisTransport(connectionMultiplexer);
-
-        options.Transports.Add(transport);
+        var transport = options.defaultRedisTransport(() => new RedisTransport(connectionMultiplexer),
+            t => t.ReplaceConnectionSource(connection: connectionMultiplexer));
 
         return new RedisTransportExpression(transport, options);
     }
@@ -93,9 +90,8 @@ public static class WolverineOptionsExtensions
     /// <returns>RedisTransport for fluent configuration</returns>
     public static RedisTransportExpression UseRedisTransport(this WolverineOptions options, Func<IServiceProvider, IConnectionMultiplexer> connectionFactory)
     {
-        var transport = new RedisTransport(connectionFactory);
-
-        options.Transports.Add(transport);
+        var transport = options.defaultRedisTransport(() => new RedisTransport(connectionFactory),
+            t => t.ReplaceConnectionSource(connectionFactory: connectionFactory));
 
         return new RedisTransportExpression(transport, options);
     }
@@ -128,8 +124,9 @@ public static class WolverineOptionsExtensions
     {
         ArgumentException.ThrowIfNullOrEmpty(connectionStringName);
 
-        var transport = new RedisTransport();
-        options.Transports.Add(transport);
+        // A placeholder until the named connection string is resolved at startup, as for a new transport
+        var transport = options.defaultRedisTransport(() => new RedisTransport(),
+            t => t.ReplaceConnectionSource(connectionString: "localhost:6379"));
 
         options.ApplyNamedConnectionString("Redis", connectionStringName, "AddRedis", transport.ApplyConnectionString);
 
@@ -158,6 +155,27 @@ public static class WolverineOptionsExtensions
         options.ApplyNamedConnectionString("Redis", connectionStringName, "AddRedis", transport.ApplyConnectionString);
 
         return new RedisTransportExpression(transport, options);
+    }
+
+    /// <summary>
+    /// GH-6987. The default Redis transport, configured again with the connection a repeated <c>UseRedisTransport()</c>
+    /// call names, or built and added by the first one. The transport collection keeps one transport per protocol, so
+    /// adding a second one used to throw away the first and everything already configured on it.
+    /// </summary>
+    private static RedisTransport defaultRedisTransport(this WolverineOptions options, Func<RedisTransport> build,
+        Action<RedisTransport> reconfigure)
+    {
+        var existing = options.Transports.OfType<RedisTransport>()
+            .FirstOrDefault(x => x.Protocol == Internal.RedisTransport.ProtocolName);
+        if (existing != null)
+        {
+            reconfigure(existing);
+            return existing;
+        }
+
+        var transport = build();
+        options.Transports.Add(transport);
+        return transport;
     }
 
     /// <summary>

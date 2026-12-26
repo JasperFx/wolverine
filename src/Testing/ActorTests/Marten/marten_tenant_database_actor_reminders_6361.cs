@@ -39,8 +39,9 @@ public abstract class marten_tenant_database_actor_reminders_6361<TBackend> : IA
         await using var conn = new NpgsqlConnection(Servers.PostgresConnectionString);
         await conn.OpenAsync();
 
-        var red = await databaseFor(conn, "actors_6361_red");
-        var blue = await databaseFor(conn, "actors_6361_blue");
+        // GH-6983: databases beside the run's own, so named after it
+        var red = await databaseFor(conn, RunScope.SiblingDatabase("actors_6361_red"));
+        var blue = await databaseFor(conn, RunScope.SiblingDatabase("actors_6361_blue"));
 
         _host = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>

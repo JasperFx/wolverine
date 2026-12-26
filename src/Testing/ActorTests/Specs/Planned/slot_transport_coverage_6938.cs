@@ -8,18 +8,23 @@ namespace ActorTests.Specs.Planned;
 // specification below is a behaviour every one of those transports must show, and whatever a transport fails is
 // fixed or filed with that transport's work.
 //
-// Done for Kafka, Amazon SQS, NATS, Redis, Pulsar and GCP Pub/Sub (not Azure Service Bus):
-//   - In order, and a reminder: "Actors on Kafka topics" and its five twins (actors_on_every_slot_transport.cs).
+// Done for Kafka, Amazon SQS, NATS, Redis, Pulsar, GCP Pub/Sub and Azure Service Bus:
+//   - In order, and a reminder: "Actors on Kafka topics" and its six twins (actors_on_every_slot_transport.cs, and
+//     actors_on_azure_service_bus_slots.cs).
 //   - A slow actor and its neighbour, the registry, failover, handover under load, completed rows, a long step, and
-//     pausing: the backend tests that run on RabbitMQ slots now run on each of the six (slot_transports_6938.cs),
-//     which the issue names as the proof on every backend. CHANGED on Redis: a node that stops in the middle of a
-//     stepped run finishes the whole run before its slot moves, so the failover test is skipped there (GH-6986).
+//     pausing: the backend tests that run on RabbitMQ slots now run on each of the seven (slot_transports_6938.cs and
+//     azure_service_bus_slots_6938.cs), which the issue names as the proof on every backend. The Redis failover test
+//     was skipped until GH-6986 was fixed; it runs again.
 //   - Each transport's gate: CIActorsKafka, CIActorsAmazonSqs, CIActorsNats, CIActorsRedis, CIActorsPulsar and
 //     CIActorsPubsub, each starting only its broker, PostgreSQL and SQL Server (ActorTests' one-run guard), and run
-//     together as the CIActorSlotTransports job. CIActors leaves them out. Locally they run in ActorTests' unit.
+//     together as the CIActorSlotTransports job; and CIActorsAzureServiceBus, with the emulator. CIActors leaves them
+//     out. Locally they run in ActorTests' unit.
+//   - Azure Service Bus stays opt-in on a developer's machine. CHANGED: that was a Pending specification here, but it
+//     is about the gate, which ActorTests cannot see, so it is proven in BuildTests (gate_opt_in_tests): LocalGate and
+//     ActorGate leave the ActorBackend=AzureServiceBus classes out unless --gate-with AzureServiceBus names them.
 //
-// Still Pending below: Azure Service Bus, what keeps a second reader off a slot per transport (not verified for the
-// six), the refusal of a non-durable topology per transport, and one Kafka topic per slot (not asserted yet).
+// Still Pending below: what keeps a second reader off a slot per transport (not verified), the refusal of a
+// non-durable topology per transport, and one Kafka topic per slot (not asserted yet).
 [BobcatFeature("Planned: the actor specifications on the seven untested slot transports (GH-6938)")]
 public class slot_transport_coverage_6938
 {
@@ -35,16 +40,6 @@ public class slot_transport_coverage_6938
         // Then it is recorded how that transport keeps the second node from reading the slot, and whether
         // Wolverine uses it
         // And the actor documentation has a table of the tested slot transports with that answer for each
-    }
-
-    [BobcatSpec(Pending = true, Rule = "Each slot transport's actor specifications run as a gate of their own")]
-    public void azure_service_bus_stays_opt_in_on_a_developers_machine()
-    {
-        // Given the actor specifications for slots on Azure Service Bus queues
-
-        // When every gate is run on a developer's machine without asking for Azure Service Bus
-
-        // Then the Azure Service Bus actor specifications are skipped
     }
 
     [BobcatSpec(Pending = true, Rule = "An actor topology has to be durable on every slot transport")]

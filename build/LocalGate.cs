@@ -177,6 +177,14 @@ partial class Build
         public bool OptIn { get; init; }
 
         /// <summary>
+        /// GH-6938. Tests of the suite that need a service the suite does not start unless asked for, as an opt-in suite
+        /// does: those whose class carries the trait <see cref="OptInTestGroup.Trait"/> = <see cref="OptInTestGroup.Value"/>.
+        /// They are left out of the suite's unit unless --gate-with or --gate-only names <see cref="OptInTestGroup.OptInName"/>;
+        /// named, they run, and their services join the suite's and hold their tracks.
+        /// </summary>
+        public OptInTestGroup[] OptInTests { get; init; } = [];
+
+        /// <summary>
         /// Under --affected (build/AffectedGate.cs), the paths whose change brings this opt-in suite into the run.
         /// </summary>
         public string[] JoinsWhenChanged { get; init; } = [];
@@ -254,13 +262,21 @@ partial class Build
             Postgres = ServerUse.LaneServers, SqlServer = ServerUse.OwnDatabase
         },
         // GH-6260: actor state in the database each connection string names, slot queues named per schema on the broker.
-        // GH-6938: the same on six more brokers' slots, each named per schema too, so it shares every broker it uses
+        // GH-6938: the same on six more brokers' slots, each named per schema too, so it shares every broker it uses.
+        // GH-6983: every name it uses outside its own database (sibling databases, MySQL databases, broker names) is
+        // derived from its PostgreSQL database (ActorTests.RunScope) and its run guard is per database, so its lanes run
+        // side by side, each on databases of its own
+        // GH-6938: its Azure Service Bus slot classes are opt-in, like the Azure Service Bus suite: they run only with
+        // --gate-with AzureServiceBus, and then the unit holds the emulator's track, because the emulator caps a namespace
+        // at 50 entities and those classes empty it as they start
         new("src/Testing/ActorTests/ActorTests.csproj",
-            "CIActors, CIActorsKafka, CIActorsAmazonSqs, CIActorsNats, CIActorsRedis, CIActorsPulsar, CIActorsPubsub, CIActorsMySql")
+            "CIActors, CIActorsKafka, CIActorsAmazonSqs, CIActorsNats, CIActorsRedis, CIActorsPulsar, CIActorsPubsub, CIActorsMySql, " +
+            "CIActorsAzureServiceBus")
         {
-            Postgres = ServerUse.OwnDatabase, SqlServer = ServerUse.OwnDatabase,
+            Postgres = ServerUse.DatabasePerLane, SqlServer = ServerUse.DatabasePerLane, Workers = 3,
             Services = ["rabbitmq", "kafka", "localstack", "nats", "redis-server", "pulsar", "gcp-pubsub", "mysql"],
             SharesServices = ["rabbitmq", "kafka", "localstack", "nats", "redis-server", "pulsar", "gcp-pubsub", "mysql"],
+            OptInTests = [new OptInTestGroup("ActorBackend", "AzureServiceBus", "AzureServiceBus", ["asb-emulator"])],
             Frameworks = ["net10.0"]
         },
         new("src/Persistence/SqlServerTests/SqlServerTests.csproj", "CISqlServer, CISqlServerTransport")
@@ -576,6 +592,10 @@ partial class Build
     {
         var clock = Stopwatch.StartNew();
 
+        // GH-6938: the opt-in tests named by --gate-with or --gate-only bring their services; the rest are filtered out
+        suites = suites.Select(withOptedInServices).ToArray();
+        Func<WorkerTest, bool> filterFor(GateSuite suite) => combineFilters(run.FilterFor?.Invoke(suite), optInFilter(suite));
+
         var gate = new GateDeclaration
         {
             Frameworks = FrameworkSelection.Parse(Framework),
@@ -603,6 +623,9 @@ partial class Build
         foreach (var track in suites.SelectMany(tracksOf).Distinct(StringComparer.OrdinalIgnoreCase))
             gate.Tracks.Add(new Track(track));
 
+        // GH-6983: where the suites' run guards say they are waiting, printed as it arrives
+        await using var runGuardLog = RunGuardLog.Start(RootDirectory / "artifacts" / "local-gate", run.Name);
+
         // GH-5958: filled once the units are known, read as each unit starts
         var laneServers = new Dictionary<string, GateLaneServer[]>(StringComparer.OrdinalIgnoreCase);
 
@@ -619,7 +642,7 @@ partial class Build
                 .Targeting(suite.Frameworks ?? gateFrameworksOf(suite))
                 .Supervise((unit, supervisor) =>
                 {
-                    configureSupervisor(supervisor, suite.Name, unit.Framework, run.FilterFor?.Invoke(suite),
+                    configureSupervisor(supervisor, suite.Name, unit.Framework, filterFor(suite),
                         message => Log.Information("  [{Unit}] {Message}", unit.Name, message));
 
                     // GH-5545: Bobcat's degradation signal reads each test against its known duration, and a box
@@ -652,8 +675,9 @@ partial class Build
                             b => b.Servers[context.Lane].ConnectionString);
                     }
 
+                    // GH-6983: a run guard's waiting and finished lines reach the gate's log (build/RunGuardLog.cs)
                     return workerFactoryFor(unit.Executable, gateConnectionStrings(suite, unit, laneServers),
-                        suite.Environment.Count > 0 ? suite.Environment : null, brokersFor);
+                        runGuardLog.EnvironmentFor(suite.Environment), brokersFor);
                 });
 
             if (tracks.Length > 0) project.On(tracks);
@@ -731,6 +755,19 @@ partial class Build
             throw new InvalidOperationException(
                 $"{run.Name} is red: exit code {results.ExitCode}. The report above names every unit.");
     }
+
+    /// <summary>GH-6938. The suite with the services of its opted-in tests added, holding their tracks (build/GateOptIn.cs)</summary>
+    GateSuite withOptedInServices(GateSuite suite)
+    {
+        var services = GateOptIn.ServicesOf(suite.OptInTests, GateWith, GateOnly);
+        return services.Length == 0 ? suite : suite with { Services = suite.Services.Concat(services).Distinct().ToArray() };
+    }
+
+    /// <summary>GH-6938. Leaves out the suite's opt-in tests that were not asked for; null when there are none</summary>
+    Func<WorkerTest, bool> optInFilter(GateSuite suite) => GateOptIn.FilterFor(suite.OptInTests, GateWith, GateOnly);
+
+    static Func<WorkerTest, bool> combineFilters(Func<WorkerTest, bool> one, Func<WorkerTest, bool> other)
+        => one is null ? other : other is null ? one : test => one(test) && other(test);
 
     /// <summary>
     /// The suites this run of the gate covers: --gate-only and --gate-with, then --affected. Empty only when

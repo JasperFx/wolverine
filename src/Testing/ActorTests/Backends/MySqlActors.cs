@@ -15,7 +15,8 @@ namespace ActorTests.Backends;
 /// </summary>
 public class MySqlActors : IActorBackend
 {
-    public string SchemaFor(string baseSchema) => $"{baseSchema}_mysql";
+    /// <summary>A MySQL schema is a database on the server, so its name carries the run's tag (GH-6983, RunScope)</summary>
+    public string SchemaFor(string baseSchema) => RunScope.MySqlDatabase($"{baseSchema}_mysql");
 
     public void PersistMessages(WolverineOptions opts, string schema, bool autoPurgeQueues = true)
     {
@@ -29,6 +30,7 @@ public class MySqlActors : IActorBackend
         return topology.UseShardedRabbitQueues(SlotTopologyName(schema, name), slots);
     }
 
+    // The schema already carries the run's tag
     public string SlotTopologyName(string schema, string name) => $"actors-{schema.Replace('_', '-')}-{name}";
 
     public async Task<DbConnection> OpenConnectionAsync()

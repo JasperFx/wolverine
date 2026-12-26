@@ -21,7 +21,7 @@ namespace ActorTests.Specs.RabbitMqSlots;
 /// </summary>
 public class TwoReadersOfOneRabbitMqSlotHost : IAsyncLifetime
 {
-    public const string Topology = "actors-specs-two-readers";
+    public static readonly string Topology = RunScope.BrokerName("actors-specs-two-readers");
 
     private static readonly PostgresqlActors Backend = new();
 

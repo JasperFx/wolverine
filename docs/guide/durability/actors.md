@@ -93,16 +93,17 @@ Wolverine's own actor tests run on these slot transports <Badge type="tip" text=
 | Kafka topics | `UseShardedKafkaTopics()` | the same as Rabbit MQ |
 | Amazon SQS queues | `UseShardedAmazonSqsQueues()` | the same as Rabbit MQ |
 | NATS subjects | `UseShardedNatsSubjects()` | the same as Rabbit MQ |
-| Redis streams | `UseShardedRedisStreams()` | the same as Rabbit MQ, except a node that stops in the middle of a stepped run, which finishes the run before its slot moves ([#6986](https://github.com/JasperFx/wolverine/issues/6986)) |
+| Redis streams | `UseShardedRedisStreams()` | the same as Rabbit MQ |
 | Pulsar topics | `UseShardedPulsarTopics()` | the same as Rabbit MQ |
 | GCP Pub/Sub topics | `UseShardedPubsubTopics()` | the same as Rabbit MQ |
+| Azure Service Bus queues | `UseShardedAzureServiceBusQueues()` | the same as Rabbit MQ, against the Azure Service Bus emulator |
 | SQLite queues | `UseShardedSqliteQueues()` | Fisher's single node |
 
 <!-- Jeremy to review -->
-::: warning
-Azure Service Bus queues (`UseShardedAzureServiceBusQueues()`) configure as actor slots just the same, but we haven't
-run the actor tests against them yet ([#6938](https://github.com/JasperFx/wolverine/issues/6938)). Try your actors out
-on Azure Service Bus before you depend on it.
+::: tip
+The Azure Service Bus row is from the Azure Service Bus emulator, not a real namespace. The emulator caps a namespace
+at 50 queues and topics, and every node adds a reply queue of its own, so size a test namespace with your slots, your
+nodes and the rest of your queues in mind.
 :::
 
 ::: details The specifications that run on each broker
@@ -203,6 +204,25 @@ on Azure Service Bus before you depend on it.
 - **When** `15 minutes` passes
 - **Then** the device `#theDevice` is marked offline
 
+**Rule: On Redis slots, a node that stops lets go of a slot at once, without waiting for the next scheduled-message poll**
+
+*a slot listener stops at once on redis slots*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** the listener of the device `#theDevice`'s slot is stopped, and started again
+- **Then** the listener stopped within `2 seconds`
+- **When** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` is received
+- **Then** the device `#theDevice` has stored the readings `20.5`
+
+**Rule: On Redis slots, an actor type with slots of its own gets them on the one Redis transport, however many times the application calls UseRedisTransport()**
+
+*an actor type with slots of its own on redis slots*
+
+- **Given** `InstallGauge(GaugeId: #theGauge)` has already been received
+- **When** `RecordPressure(GaugeId: #theGauge, Value: 1.5)` is received
+- **And** `RecordPressure(GaugeId: #theGauge, Value: 2.5)` is received
+- **Then** the gauge `#theGauge` has stored the pressures `1.5, 2.5`
+
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
 <!-- endSpec -->
 
@@ -254,6 +274,31 @@ on Azure Service Bus before you depend on it.
 - **Then** the device `#theDevice` is marked offline
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Actors on Azure Service Bus queues -->
+**Rule: On every slot transport, an actor handles its own messages one at a time, in order, on the node that owns its slot**
+
+*readings are handled in order on azure service bus slots*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` is received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21)` is received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21.5)` is received
+- **Then** the device `#theDevice` has stored the readings `20.5, 21.0, 21.5`
+- **And** the `Device` `#theDevice` is held in memory
+
+**Rule: On every slot transport, a reminder fires in the actor's own mailbox on the node that owns the actor**
+
+*a reminder fires on azure service bus slots*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **When** `15 minutes` passes
+- **Then** the device `#theDevice` is marked offline
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_azure_service_bus_slots.cs' title='Specification source'>actors_on_azure_service_bus_slots.cs</a></sup>
 <!-- endSpec -->
 :::
 
