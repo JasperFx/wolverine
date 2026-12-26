@@ -759,7 +759,7 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         if (Status == ListeningStatus.Accepting)
         {
             // GH-6932. Whoever started it, a listener the store outage paused is receiving again
-            endStoreOutagePause();
+            await endStoreOutagePauseAsync();
 
             if (_circuitBreaker != null)
             {
@@ -1442,6 +1442,17 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         _restarter = null;
 
         ensureStoreRecoveryProbe(store);
+
+        // Reported like an error policy's pause, with the store's failure as the cause. It lasts until the store answers,
+        // so its pause time is Timeout.InfiniteTimeSpan
+        try
+        {
+            await _runtime.Observer.ListenerPaused(Endpoint, Timeout.InfiniteTimeSpan, cause);
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e, "Error reporting the store outage pause of the listener at {Uri}", Uri);
+        }
     }
 
     /// <summary>
@@ -1531,11 +1542,19 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         }
     }
 
-    private void endStoreOutagePause()
+    private async ValueTask endStoreOutagePauseAsync()
     {
-        if (Interlocked.Exchange(ref _pausedForStoreOutage, 0) == 1)
+        if (Interlocked.Exchange(ref _pausedForStoreOutage, 0) != 1) return;
+
+        _logger.LogWarning("Resumed the listener at {Uri}: the message store is available again", Uri);
+
+        try
         {
-            _logger.LogWarning("Resumed the listener at {Uri}: the message store is available again", Uri);
+            await _runtime.Observer.ListenerResumed(Endpoint);
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e, "Error reporting the resume of the listener at {Uri} after a store outage", Uri);
         }
     }
 

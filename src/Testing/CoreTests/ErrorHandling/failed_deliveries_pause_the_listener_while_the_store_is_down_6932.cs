@@ -5,9 +5,11 @@ using Microsoft.Extensions.Hosting;
 using NSubstitute;
 using Shouldly;
 using Wolverine;
+using Wolverine.Configuration;
 using Wolverine.ErrorHandling;
 using Wolverine.Persistence.Durability;
 using Wolverine.Runtime;
+using Wolverine.Runtime.Agents;
 using Wolverine.Tracking;
 using Wolverine.Transports;
 using Wolverine.Util;
@@ -173,6 +175,26 @@ public class failed_deliveries_pause_the_listener_while_the_store_is_down_6932 :
         await theListenerResumesAsync();
 
         theAgent.IsPausedForStoreOutage.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task the_pause_and_the_resume_are_reported_to_the_observer()
+    {
+        var observer = Substitute.For<IWolverineObserver>();
+        theRuntime.Observer = observer;
+        _storeIsDown = true;
+
+        await handle(new FailsIntoStoredRetry());
+
+        // Like an error policy's pause, with the store's failure as its cause; it lasts until the store answers
+        await observer.Received(1).ListenerPaused(theAgent.Endpoint, Timeout.InfiniteTimeSpan,
+            Arg.Is<Exception?>(e => e != null));
+        await observer.DidNotReceive().ListenerResumed(Arg.Any<Endpoint>());
+
+        _storeIsDown = false;
+        await theListenerResumesAsync();
+
+        await observer.Received(1).ListenerResumed(theAgent.Endpoint);
     }
 
     [Fact]
