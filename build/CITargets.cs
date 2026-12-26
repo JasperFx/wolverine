@@ -815,7 +815,7 @@ partial class Build
 
     /// <summary>
     /// GH-6260. Every actor specification on every actor backend: PostgreSQL, SQL Server, and Rabbit MQ slots over
-    /// PostgreSQL. One serial suite (the actor types keep static records), ~9 minutes. GH-6938: the classes whose slots
+    /// PostgreSQL. Two lanes, each its own test host and databases (GH-6983). GH-6938: the classes whose slots
     /// are on another broker are left to their own targets below.
     /// </summary>
     Target CIActors => _ => _
@@ -826,7 +826,10 @@ partial class Build
             BuildTestProjects(ActorTests);
             AwaitDockerServices("postgresql", "sqlserver", "rabbitmq");
 
-            RunTestProject(ActorTests, testFilter: t => !onActorBackend(t, null));
+            // GH-6983: two lanes, each on its own PostgreSQL and SQL Server database (RunScope keeps their broker names
+            // apart). One lane took 18 minutes on main and ran past the job's 20-minute cap on GH-6990's first run
+            RunTestProject(ActorTests, testFilter: t => !onActorBackend(t, null), workers: 2,
+                postgresDatabasePerLane: true, sqlServerDatabasePerLane: true);
         });
 
     // GH-6938. Whether a test's class carries the trait ActorTests puts on a specification class whose backend needs a
