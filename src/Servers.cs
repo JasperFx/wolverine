@@ -83,6 +83,15 @@ public class Servers
     public static readonly string OracleConnectionString =
         From("oracle", "WOLVERINE_ORACLE", "User Id=wolverine;Password=wolverine;Data Source=localhost:1521/FREEPDB1");
 
+    public static readonly string AzureEventHubsConnectionString =
+        From("azureeventhubs", "WOLVERINE_AZURE_EVENT_HUBS",
+            "Endpoint=sb://localhost:5676;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true;");
+
+    // The emulator's own Azurite, whose account key is the same published one everywhere
+    public static readonly string AzureEventHubsCheckpointConnectionString =
+        From("azureeventhubscheckpoints", "WOLVERINE_AZURE_EVENT_HUBS_CHECKPOINTS",
+            "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://127.0.0.1:10010/devstoreaccount1;");
+
     public static readonly string AzureServiceBusConnectionString =
         From("azureservicebus", "WOLVERINE_AZURE_SERVICE_BUS",
             "Endpoint=sb://localhost:5673;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true;");

@@ -36,6 +36,7 @@
     "Wolverine.AmazonSqs.Tests": 372,
     "Wolverine.AmazonSns.Tests": 104,
     "Wolverine.AzureServiceBus.Tests": 612,
+    "Wolverine.AzureEventHubs.Tests": 5,
     "Wolverine.Kafka.Tests": 518,
     "Wolverine.MQTT.Tests": 101,
     "Wolverine.Nats.Tests": 383,
