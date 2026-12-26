@@ -463,8 +463,12 @@ internal class GlobalPartitionedInterceptor : IReceiver, IHasQueueDepth, IReceiv
             _inbound = inbound;
             Envelope = inbound;
 
-            // GH-6997. Set here because TrackEnvelopeCorrelation runs after the message is routed
-            TenantId = inbound.TenantId;
+            // GH-6997. Set here because TrackEnvelopeCorrelation runs after the message is routed. The setter turns no
+            // tenant into the default tenant, which grouping by tenant id would then pick up
+            if (inbound.TenantId.IsNotEmpty())
+            {
+                TenantId = inbound.TenantId;
+            }
         }
 
         internal override void TrackEnvelopeCorrelation(Envelope outbound, Activity? activity)

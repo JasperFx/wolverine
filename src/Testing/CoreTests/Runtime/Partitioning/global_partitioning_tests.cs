@@ -819,6 +819,29 @@ public class GlobalPartitionedInterceptorTests
         tenantId.ShouldBe("tenant-42");
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public async Task routes_a_message_with_no_inbound_tenant_id_without_one(string? inboundTenantId)
+    {
+        var interceptor = CreateInterceptor(typeof(GlobalTestMessage));
+
+        string? tenantId = "not routed";
+        ArrangeRouter<GlobalTestMessage>(options =>
+        {
+            tenantId = options?.TenantId;
+            return [];
+        });
+
+        var envelope = ObjectMother.Envelope();
+        envelope.Message = new GlobalTestMessage("123");
+        envelope.TenantId = inboundTenantId;
+
+        await interceptor.ReceivedAsync(_listener, envelope);
+
+        tenantId.ShouldBeNull();
+    }
+
     [Fact]
     public async Task continues_inbound_distributed_trace_on_re_routed_envelope()
     {
