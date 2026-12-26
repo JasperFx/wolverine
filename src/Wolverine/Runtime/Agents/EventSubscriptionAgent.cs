@@ -77,9 +77,9 @@ public class EventSubscriptionAgent : IEventSubscriptionAgent
     /// database's agents are running on this node, and let go of that database's tracker subscriptions
     /// when the last one stops.
     /// </summary>
-    internal Func<ValueTask>? OnStarted { get; set; }
+    internal Action? OnStarted { get; set; }
 
-    internal Func<ValueTask>? OnStopped { get; set; }
+    internal Action? OnStopped { get; set; }
 
     public EventSubscriptionAgent(Uri uri, ShardName shardName, IProjectionDaemon daemon, ILogger logger)
     {
@@ -113,10 +113,7 @@ public class EventSubscriptionAgent : IEventSubscriptionAgent
         }
 
         // Only count an agent that actually started - a throw above leaves the count untouched
-        if (OnStarted != null)
-        {
-            await OnStarted();
-        }
+        OnStarted?.Invoke();
     }
 
     // Start (or re-adopt) the continuous inner agent through the registered daemon path and refresh the
@@ -198,10 +195,7 @@ public class EventSubscriptionAgent : IEventSubscriptionAgent
         await _daemon.StopAgentAsync(_shardName);
         Status = AgentStatus.Stopped;
 
-        if (OnStopped != null)
-        {
-            await OnStopped();
-        }
+        OnStopped?.Invoke();
     }
 
     public async Task RebuildAsync(CancellationToken cancellationToken)

@@ -52,6 +52,20 @@ then starts its listeners. The Rabbit MQ control queue is declared then even wit
 listener always declared it anyway. The database control queues need none of this, because their table exists before
 the node registers.
 
+## Agents That Do Not Start or Stop <Badge type="tip" text="7.5" />
+
+A node waits at most `opts.Durability.AgentProgressStallTimeout` (default: 5 minutes) for one agent to start or stop.
+After that it logs an error with the name of the agent and goes on with its other agents. The start itself is left
+running. If it was only slow, the agent runs as soon as it is done.
+
+If the start is still out after three times that long (`opts.Durability.MaxAgentStartFailuresBeforeRelease`), or fails
+three times in a row, the node gives up the agent. The leader then assigns it to another node that can run it. When
+there is no such node, it stays where it is.
+
+A start that never returns is usually waiting for its database. Look at the node that the leader's
+`confirmed ... of ... requested agents` warning names, and in PostgreSQL at `pg_stat_activity` and `pg_locks` for what
+its sessions are waiting for.
+
 ## Node Health Checks and Hosts That Pause
 
 Every Wolverine node writes its own health check to the message store every
