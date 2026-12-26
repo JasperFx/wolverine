@@ -7,6 +7,8 @@ handlers within a Wolverine application can be used from `IMessageBus` without a
 explicit configuration.
 
 
+[Wolverine's Production-Capable In-Memory Queues](https://jasperfx.net/news/wolverine-local-queues-modular-monoliths) makes the case for local queues in a modular monolith.
+
 ## Publishing Messages Locally
 
 The queueing is all built on the [System.Threading.Channels](https://learn.microsoft.com/en-us/dotnet/core/extensions/channels) library

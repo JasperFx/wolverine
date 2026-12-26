@@ -13,6 +13,10 @@ Marten, with tests. The code, and a write-up of what we found, is in the
 [SagasVsDurableWorkflows](https://github.com/JasperFx/CritterStackSamples/tree/main/SagasVsDurableWorkflows) sample in
 CritterStackSamples. This page puts those samples side by side with the originals.
 
+This live stream was an early look at the long running workflow features in Wolverine 7, recorded before the release:
+
+@[youtube](JvZb5G5hs94)
+
 ## The big difference
 
 <!-- Jeremy to review -->

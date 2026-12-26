@@ -30,6 +30,8 @@ For a simplistic example, let's say that we're inevitably building a "Todo" appl
 endpoint that allows our application to create a new `Todo` entity, save it to a database, and raise an `TodoCreated` event
 that will be handled later and off to the side by Wolverine.
 
+[Like Vertical Slice Architecture? Meet Wolverine.HTTP!](https://jasperfx.net/news/wolverine-http-vertical-slice-architecture) explains how the model fits vertical slices.
+
 ## Getting Started
 
 Even in this simple example usage, that endpoint *should* be developed such that the creation of the new `Todo` entity

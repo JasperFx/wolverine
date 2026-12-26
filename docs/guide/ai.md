@@ -6,6 +6,8 @@ separate concern, covered in [Durable AI Agents](/guide/ai-agents) and still bei
 [GH-4226](https://github.com/JasperFx/wolverine/issues/4226).
 :::
 
+[LLM Callouts in Wolverine](https://jasperfx.net/news/wolverine-llm-callouts) introduces the idea of modeling LLM calls as ordinary messages.
+
 ## An LLM Call is Just a Message
 
 Let's say you want to ask a large language model to triage an incident as part of processing a message. The

@@ -9,6 +9,12 @@ To install that library, use:
 dotnet add package WolverineFx.Http.Marten
 ```
 
+For read endpoints, see also [The Fastest Possible HTTP Queries with Marten](https://jasperfx.net/news/fastest-possible-http-queries-with-marten).
+
+This recording builds HTTP endpoints with Wolverine and Marten, and continues in [part 2](https://www.youtube.com/watch?v=a2Kx9omU1JU):
+
+@[youtube](by4mfobgZe8)
+
 ## Passing Marten Documents to Endpoint Parameters
 
 ::: tip

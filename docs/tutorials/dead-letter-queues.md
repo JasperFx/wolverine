@@ -15,6 +15,10 @@ and for the database-backed storage details see [Dead Letter Storage](/guide/dur
 [Building a Resilient System](/tutorials/resiliency) is the tutorial for the retries that come before a message gets here.
 :::
 
+For what this looks like in production, this eight minute video triages dead letters with CritterWatch and an AI agent:
+
+@[youtube](5iWi8quh9cU)
+
 ## When Does a Message Get Dead Lettered?
 
 A message lands in the dead letter queue when Wolverine has exhausted every retry/requeue option you've configured
