@@ -129,7 +129,7 @@ public abstract partial class ActorSpec
     }
 
     // A delivered reminder is on its way until its message has succeeded, and its state is saved, or has failed
-    private async Task dueRemindersAreHandledAsync()
+    private protected async Task dueRemindersAreHandledAsync()
     {
         var actors = theRuntime.ActorRuntime()!;
         var started = Stopwatch.GetTimestamp();

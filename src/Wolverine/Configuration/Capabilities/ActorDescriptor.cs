@@ -111,6 +111,11 @@ public class ActorReminderDescriptor
 
     /// <summary>Set for a reminder that repeats on a cron schedule</summary>
     public string? Cron { get; set; }
+
+    /// <summary>
+    /// GH-6948. The reminder's policy, such as "skips missed occurrences, at most 3 times", or null for none
+    /// </summary>
+    public string? Policy { get; set; }
 }
 
 /// <summary>

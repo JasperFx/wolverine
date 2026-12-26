@@ -74,6 +74,9 @@ public class WolverineActorReminderDocument
     public long? IntervalMilliseconds { get; set; }
     public string? Cron { get; set; }
 
+    // GH-6948. The reminder's policy and firing count (ActorReminderPolicy.Write)
+    public string? Policy { get; set; }
+
     internal static WolverineActorReminderDocument From(ActorReminder reminder) => new()
     {
         Id = RavenDbActorStore.ReminderDocumentId(reminder.ActorUri, reminder.Name),
@@ -86,7 +89,8 @@ public class WolverineActorReminderDocument
         Body = reminder.Body,
         NextDue = reminder.NextDue,
         IntervalMilliseconds = reminder.Interval.HasValue ? (long)reminder.Interval.Value.TotalMilliseconds : null,
-        Cron = reminder.Cron
+        Cron = reminder.Cron,
+        Policy = ActorReminderPolicy.Write(reminder.Policy, reminder.Fired)
     };
 
     internal ActorReminder ToReminder() => new()
@@ -100,7 +104,9 @@ public class WolverineActorReminderDocument
         Body = Body,
         NextDue = NextDue,
         Interval = IntervalMilliseconds.HasValue ? TimeSpan.FromMilliseconds(IntervalMilliseconds.Value) : null,
-        Cron = Cron
+        Cron = Cron,
+        Policy = ActorReminderPolicy.Read(Policy).Policy,
+        Fired = ActorReminderPolicy.Read(Policy).Fired
     };
 }
 
@@ -455,6 +461,7 @@ internal sealed class RavenDbActorStore : IActorStore
                     existing.NextDue = updated.NextDue;
                     existing.IntervalMilliseconds = updated.IntervalMilliseconds;
                     existing.Cron = updated.Cron;
+                    existing.Policy = updated.Policy;
                 }
             }
             else

@@ -91,6 +91,9 @@ public class ActorReminderDocument
     [JsonProperty("intervalMs")] [JsonPropertyName("intervalMs")] public long? IntervalMilliseconds { get; set; }
     [JsonProperty("cron")] [JsonPropertyName("cron")] public string? Cron { get; set; }
 
+    // GH-6948. The reminder's policy and firing count (ActorReminderPolicy.Write)
+    [JsonProperty("policy")] [JsonPropertyName("policy")] public string? Policy { get; set; }
+
     internal static ActorReminderDocument From(ActorReminder reminder) => new()
     {
         Id = CosmosDbActorStore.ReminderDocumentId(reminder.ActorUri, reminder.Name),
@@ -104,7 +107,8 @@ public class ActorReminderDocument
         Body = reminder.Body,
         NextDue = reminder.NextDue,
         IntervalMilliseconds = reminder.Interval.HasValue ? (long)reminder.Interval.Value.TotalMilliseconds : null,
-        Cron = reminder.Cron
+        Cron = reminder.Cron,
+        Policy = ActorReminderPolicy.Write(reminder.Policy, reminder.Fired)
     };
 
     internal ActorReminder ToReminder() => new()
@@ -118,7 +122,9 @@ public class ActorReminderDocument
         Body = Body,
         NextDue = NextDue,
         Interval = IntervalMilliseconds.HasValue ? TimeSpan.FromMilliseconds(IntervalMilliseconds.Value) : null,
-        Cron = Cron
+        Cron = Cron,
+        Policy = ActorReminderPolicy.Read(Policy).Policy,
+        Fired = ActorReminderPolicy.Read(Policy).Fired
     };
 }
 

@@ -499,6 +499,48 @@ public abstract partial class MessageStoreCompliance
         (await theActors.CountBySlotAsync([], 4, null, CancellationToken.None)).ShouldBeEmpty();
     }
 
+    // GH-6948
+    [Fact]
+    public async Task actors_a_reminder_keeps_its_policy_and_how_many_times_it_fired()
+    {
+        var record = actorRecord(newAlias("device"), "a", hash: 3);
+        var policy = new ActorReminderPolicy
+        {
+            Missed = MissedReminders.Skip,
+            Until = Nine.AddDays(30),
+            Times = 100,
+            Jitter = TimeSpan.FromSeconds(30),
+            DeliverWithin = TimeSpan.FromMinutes(15)
+        };
+
+        var poll = reminderFor(record, "poll", Nine.AddMinutes(5), interval: TimeSpan.FromMinutes(5)) with
+        {
+            Policy = policy, Fired = 7
+        };
+        var plain = reminderFor(record, "warn", Nine.AddHours(1));
+        var counted = reminderFor(record, "tick", Nine.AddHours(2), interval: TimeSpan.FromHours(1)) with { Fired = 2 };
+
+        await theActors.ApplyReminderChangesAsync(
+            [ActorReminderChange.Replace(poll), ActorReminderChange.Replace(plain), ActorReminderChange.Replace(counted)],
+            CancellationToken.None);
+
+        var saved = await theActors.RemindersForAsync(record.Uri, CancellationToken.None);
+        saved.Single(x => x.Name == "poll").ShouldBe(poll);
+        saved.Single(x => x.Name == "warn").Policy.ShouldBeNull();
+        saved.Single(x => x.Name == "warn").Fired.ShouldBe(0);
+        saved.Single(x => x.Name == "tick").ShouldBe(counted);
+
+        // A slot reads them back the same way
+        var slot = (int)(record.PlacementHash % 4);
+        (await theActors.LoadRemindersAsync([record.Alias], slot, 4, CancellationToken.None))
+            .Single(x => x.Name == "poll").ShouldBe(poll);
+
+        // Replacing it keeps the new count
+        var next = poll with { NextDue = Nine.AddMinutes(10), Fired = 8 };
+        await theActors.ApplyReminderChangesAsync([ActorReminderChange.Replace(next)], CancellationToken.None);
+        (await theActors.RemindersForAsync(record.Uri, CancellationToken.None)).Single(x => x.Name == "poll").ShouldBe(next);
+    }
+
     [Fact]
     public async Task actors_a_reminder_is_saved_replaced_and_deleted_by_name()
     {

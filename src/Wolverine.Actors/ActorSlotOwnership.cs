@@ -319,14 +319,22 @@ internal sealed class ActorSlotOwnership
     /// </summary>
     internal int FireDueReminders(DateTimeOffset now)
     {
-        var due = _slot.Reminders.TakeDue(now);
+        var due = _slot.Reminders.TakeDue(now, actors.Options.MaxRemindersPerPoll);
         var fired = 0;
+
         foreach (var reminder in due)
         {
             // GH-6339. A paused actor's reminder waits, and fires once when the actor is resumed
             if (_slot.TryFind(reminder.ActorUri, out var target) && target.IsPaused)
             {
                 _slot.Reminders.Release(reminder);
+                continue;
+            }
+
+            // GH-6948. Ended, or later than its delivery window: skipped, not fired
+            if (reminder.ShouldSkipAt(now))
+            {
+                skip(reminder, now);
                 continue;
             }
 
@@ -348,6 +356,36 @@ internal sealed class ActorSlotOwnership
         }
 
         return fired;
+    }
+
+    // GH-6948. The skipped occurrence is gone from memory at once, and from the message store right after
+    private void skip(ActorReminder reminder, DateTimeOffset now)
+    {
+        var next = reminder.Policy?.Until is { } until && now > until ? null : reminder.Skipped(now);
+        if (!_slot.Reminders.ReplaceSkipped(reminder, next)) return;
+
+        _runtime.Logger.LogDebug("Skipped the occurrence of reminder {Reminder} of actor {Actor} due at {Due}",
+            reminder.Name, reminder.ActorUri, reminder.DueAt);
+
+        if (!actors.Store.Enabled) return;
+
+        var change = next == null
+            ? ActorReminderChange.Delete(reminder.ActorUri, reminder.Name)
+            : ActorReminderChange.Replace(next);
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await actors.Store.ApplyReminderChangesAsync([change], _runtime.Cancellation);
+            }
+            catch (Exception e) when (!_runtime.Cancellation.IsCancellationRequested)
+            {
+                _runtime.Logger.LogWarning(e,
+                    "Could not save the skipped occurrence of reminder {Reminder} of actor {Actor}; it is skipped again when found",
+                    reminder.Name, reminder.ActorUri);
+            }
+        });
     }
 
     private async Task passivateIdleActorsAsync(CancellationToken token)

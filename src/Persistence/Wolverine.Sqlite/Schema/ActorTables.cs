@@ -72,5 +72,7 @@ internal class ActorRemindersTable : Table
         AddColumn(DatabaseConstants.ReminderNextDue, "TEXT").NotNull();
         AddColumn(DatabaseConstants.ReminderInterval, "INTEGER").AllowNulls();
         AddColumn(DatabaseConstants.ReminderCron, "TEXT").AllowNulls();
+        // GH-6948
+        AddColumn(DatabaseConstants.ReminderPolicy, "TEXT").AllowNulls();
     }
 }

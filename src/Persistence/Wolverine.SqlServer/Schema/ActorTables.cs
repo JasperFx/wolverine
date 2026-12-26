@@ -67,5 +67,7 @@ internal class ActorRemindersTable : Table
         AddColumn<DateTimeOffset>(DatabaseConstants.ReminderNextDue).NotNull();
         AddColumn<long>(DatabaseConstants.ReminderInterval).AllowNulls();
         AddColumn(DatabaseConstants.ReminderCron, "varchar(250)").AllowNulls();
+        // GH-6948
+        AddColumn(DatabaseConstants.ReminderPolicy, "nvarchar(max)").AllowNulls();
     }
 }

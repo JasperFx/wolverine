@@ -253,6 +253,9 @@ public class DatabaseConstants
     public const string ReminderInterval = "interval_ms";
     public const string ReminderCron = "cron";
 
+    // GH-6948. The reminder's policy and firing count, as JSON (ActorReminderPolicy.Write)
+    public const string ReminderPolicy = "policy";
+
     public const string ScheduleName = "schedule_name";
     public const string CronExpression = "cron_expression";
     public const string EnvelopeIds = "envelope_ids";

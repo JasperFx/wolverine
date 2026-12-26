@@ -142,6 +142,13 @@ public sealed class ActorOptions
     public TimeSpan ReminderRetryDelay { get; set; } = 30.Seconds();
 
     /// <summary>
+    ///     GH-6948. How many due reminders one slot delivers per poll, the earliest first. A slot that starts with a backlog
+    ///     of overdue reminders then spreads them over several polls instead of handling them all at once. Off (null) by
+    ///     default
+    /// </summary>
+    public int? MaxRemindersPerPoll { get; set; }
+
+    /// <summary>
     ///     GH-6338. How long a long-running step (<see cref="ActorStep" />) of any actor type may go without reporting
     ///     progress before a reader should suspect it is stuck, unless the actor type or the step itself says otherwise.
     ///     Carried as <see cref="ActorProgress.ExpectedProgressWithin" />. Null (the default) declares nothing

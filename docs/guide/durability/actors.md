@@ -1831,7 +1831,7 @@ since nothing about a reminder change completes the actor's state. Cancelling a 
 created.
 
 If your whole cluster was down when a reminder came due, it fires once when its actor's slot starts again, not once for
-every occurrence it missed. A reminder whose message fails is tried again after `ReminderRetryDelay`, and completing an
+every occurrence it missed, unless [its policy](#reminder-policies) says to skip them. A reminder whose message fails is tried again after `ReminderRetryDelay`, and completing an
 actor deletes its reminders. Plain scheduled messages and saga `TimeoutMessage`s work for actors exactly as they do for
 any saga.
 
@@ -2162,6 +2162,264 @@ The rules for reminders as specifications:
 - **Then** the registry answers `NotFound`
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/reminder_controls.cs' title='Specification source'>reminder_controls.cs</a></sup>
+<!-- endSpec -->
+
+### Reminder Policies <Badge type="tip" text="7.5" />
+
+<!-- Jeremy to review -->
+A reminder can carry an `ActorReminderPolicy` that says what to do about the occurrences it missed, when it ends, how
+far its occurrences are spread out, and how late one may still be delivered. A reminder without one behaves exactly as
+reminders always have, and so does every reminder stored before Wolverine 7.5:
+
+```cs
+public void Handle(StartPolling command)
+{
+    ScheduleReminder("poll", new PollSensor(), TimeSpan.FromMinutes(5), null, new ActorReminderPolicy
+    {
+        // Nothing for the occurrences missed while the slot had no owner or the actor was paused
+        Missed = MissedReminders.Skip,
+
+        // Delete the reminder after its 100th firing, or once this time has passed, whichever comes first
+        Times = 100,
+        Until = command.ContractEnds,
+
+        // Spread out many sensors polling on the same schedule
+        Jitter = TimeSpan.FromSeconds(30),
+
+        // An occurrence found more than 15 minutes late is skipped
+        DeliverWithin = TimeSpan.FromMinutes(15)
+    });
+}
+```
+
+Every `ScheduleReminder()` overload, on `Actor` and on `EventSourcedActor`, takes a policy, and `[ActorReminder]` takes
+the same settings as `SkipMissed`, `Times`, `JitterSeconds` and `DeliverWithinSeconds`:
+
+```cs
+[ActorReminder("ping", typeof(PingBeacon), IntervalSeconds = 300, SkipMissed = true)]
+public class Beacon : Actor
+```
+
+* `Missed = MissedReminders.FireOnce`, the default, fires once for all the occurrences a reminder missed and carries on
+  from now. `MissedReminders.Skip` fires nothing for them and carries on from the first occurrence of the reminder's own
+  schedule after now. An occurrence counts as missed once the occurrence after it has come due too, so a reminder that's
+  only a poll or two late still fires
+* `Until` deletes the reminder once that time has passed, whether it fires its last time before then or is found after
+  it, and `Times` deletes it after it has fired that many times. A reminder counts its firings, and the count is saved
+  with it, so a slot moving to another node doesn't reset it. A skipped occurrence isn't counted
+* `Jitter` moves each occurrence later by a random amount up to the bound. The amount is worked out from the reminder
+  and the occurrence, so one occurrence of one reminder always comes due at the same moment, even after a restart. The
+  reminder's `NextDue` stays on its schedule, and `ActorReminder.DueAt` is the moment the slot delivers it
+* `DeliverWithin` skips an occurrence found later than that. A one-time reminder skipped this way is deleted without
+  firing; a recurring one carries on from its next occurrence. A one-time reminder without it fires however late it's
+  found
+* `IActorRegistry.RemindersAsync()` returns each reminder with its `Policy` and its `Fired` count, and `saga-flow` adds
+  a declared reminder's policy to its description, such as "reminder ping, every 5 minutes, skips missed occurrences"
+
+The policy and the count are kept in one new nullable `policy` column of the reminder table (JSON), and in a `policy`
+field of the RavenDB and CosmosDB reminder documents. The column is added by the usual schema migration.
+
+`ActorOptions.MaxRemindersPerPoll` caps how many due reminders one slot delivers at each poll, the earliest first. A slot
+that starts with a large backlog of overdue reminders, after an outage, then spreads them over several polls instead of
+handling them all at once. It's off by default.
+
+Catching up on every missed occurrence and a time zone for cron reminders aren't offered: a handler that needs to know
+how many occurrences it missed can work that out from its own state and the clock.
+
+<!-- spec: Reminder policies -->
+**Rule: A reminder with no policy fires once for all the occurrences it missed**
+
+*a reminder with no policy fires once after its slot was without an owner*
+
+- **Given** the application's clock reads `12:00`
+- **And** `InstallSensor(SensorId: #theSensor)` has already been received
+- **And** `PollSensorEvery(SensorId: #theSensor, Minutes: 5, SkipMissed: false, Times: 0, JitterSeconds: 0, DeliverWithinMinutes: 0, Until: null)` has already been received
+- **When** the slot of the sensor `#theSensor` has no owner from `12:01` to `12:23`, then starts again and looks for due reminders
+- **Then** the sensor `#theSensor` has been polled `1` time(s)
+- **And** the sensor `#theSensor`'s poll reminder is next due at `12:28`
+
+*a reminder with no policy fires once when its paused actor is resumed*
+
+- **Given** the application's clock reads `12:00`
+- **And** `InstallSensor(SensorId: #theSensor)` has already been received
+- **And** `PollSensorEvery(SensorId: #theSensor, Minutes: 5, SkipMissed: false, Times: 0, JitterSeconds: 0, DeliverWithinMinutes: 0, Until: null)` has already been received
+- **And** the sensor `#theSensor` is paused from `12:01` to `12:23`
+- **When** the sensor `#theSensor` is resumed, and the slots look for due reminders
+- **Then** the sensor `#theSensor` has been polled `1` time(s)
+
+**Rule: A reminder that skips missed occurrences fires nothing for them, and carries on from the first occurrence of its schedule after now**
+
+*a skipping reminder fires nothing for the occurrences missed while its slot had no owner*
+
+- **Given** the application's clock reads `12:00`
+- **And** `InstallSensor(SensorId: #theSensor)` has already been received
+- **And** `PollSensorEvery(SensorId: #theSensor, Minutes: 5, SkipMissed: true, Times: 0, JitterSeconds: 0, DeliverWithinMinutes: 0, Until: null)` has already been received
+- **When** the slot of the sensor `#theSensor` has no owner from `12:01` to `12:23`, then starts again and looks for due reminders
+- **Then** the sensor `#theSensor` has been polled `0` time(s)
+- **And** the sensor `#theSensor`'s poll reminder is next due at `12:25`
+
+*a skipping reminder fires nothing for the occurrences missed while its actor was paused*
+
+- **Given** the application's clock reads `12:00`
+- **And** `InstallSensor(SensorId: #theSensor)` has already been received
+- **And** `PollSensorEvery(SensorId: #theSensor, Minutes: 5, SkipMissed: true, Times: 0, JitterSeconds: 0, DeliverWithinMinutes: 0, Until: null)` has already been received
+- **And** the sensor `#theSensor` is paused from `12:01` to `12:23`
+- **When** the sensor `#theSensor` is resumed, and the slots look for due reminders
+- **Then** the sensor `#theSensor` has been polled `0` time(s)
+- **And** the sensor `#theSensor`'s poll reminder is next due at `12:25`
+
+*a skipping reminder still fires every occurrence it does not miss*
+
+- **Given** the application's clock reads `12:00`
+- **And** `InstallSensor(SensorId: #theSensor)` has already been received
+- **And** `PollSensorEvery(SensorId: #theSensor, Minutes: 5, SkipMissed: true, Times: 0, JitterSeconds: 0, DeliverWithinMinutes: 0, Until: null)` has already been received
+- **When** `20 minutes` passes
+- **Then** the sensor `#theSensor` has been polled `4` time(s)
+
+**Rule: A reminder with an end time deletes itself once that time has passed**
+
+*a reminder stops and is deleted after its end time*
+
+- **Given** the application's clock reads `12:00`
+- **And** `InstallSensor(SensorId: #theSensor)` has already been received
+- **And** `PollSensorEvery(SensorId: #theSensor, Minutes: 5, SkipMissed: false, Times: 0, JitterSeconds: 0, DeliverWithinMinutes: 0, Until: DateTimeOffset(Year: 2027, Month: 3, Day: 1, Hour: time.Hour, Minute: time.Minute, Second: 0, Offset: TimeSpan.Zero))` has already been received
+- **When** `1 hour` passes
+- **Then** the sensor `#theSensor` has been polled `6` time(s)
+- **And** the sensor `#theSensor` has no poll reminder
+
+*a reminder whose end time passed while its slot had no owner is deleted*
+
+- **Given** the application's clock reads `11:50`
+- **And** `InstallSensor(SensorId: #theSensor)` has already been received
+- **And** `PollSensorEvery(SensorId: #theSensor, Minutes: 5, SkipMissed: false, Times: 0, JitterSeconds: 0, DeliverWithinMinutes: 0, Until: DateTimeOffset(Year: 2027, Month: 3, Day: 1, Hour: time.Hour, Minute: time.Minute, Second: 0, Offset: TimeSpan.Zero))` has already been received
+- **When** the slot of the sensor `#theSensor` has no owner from `11:58` to `12:30`, then starts again and looks for due reminders
+- **Then** the sensor `#theSensor` has been polled `0` time(s)
+- **And** the sensor `#theSensor` has no poll reminder
+
+**Rule: A reminder with a limit on how many times it fires deletes itself after that many firings**
+
+*a reminder is deleted after its last allowed firing*
+
+- **Given** the application's clock reads `12:00`
+- **And** `InstallSensor(SensorId: #theSensor)` has already been received
+- **And** `PollSensorEvery(SensorId: #theSensor, Minutes: 5, SkipMissed: false, Times: 3, JitterSeconds: 0, DeliverWithinMinutes: 0, Until: null)` has already been received
+- **When** `30 minutes` passes
+- **Then** the sensor `#theSensor` has been polled `3` time(s)
+- **And** the sensor `#theSensor` has no poll reminder
+
+**Rule: A reminder with jitter moves each occurrence later by a random amount, never more than its bound**
+
+*each occurrence is moved by no more than the jitter*
+
+- **Given** the application's clock reads `12:00`
+- **And** `20` sensors are installed, each polled every `5` minutes with a jitter of `30` seconds
+- **When** the next occurrence of each sensor's poll reminder is worked out
+- **Then** every sensor's poll comes due between `12:05` and `30` seconds later, and not all at the same moment
+
+**Rule: The jitter of one occurrence of one reminder is always the same, so a restart does not reshuffle it**
+
+*the jitter of an occurrence is the same after the slot restarts*
+
+- **Given** the application's clock reads `12:00`
+- **And** `InstallSensor(SensorId: #theSensor)` has already been received
+- **And** `PollSensorEvery(SensorId: #theSensor, Minutes: 5, SkipMissed: false, Times: 0, JitterSeconds: 30, DeliverWithinMinutes: 0, Until: null)` has already been received
+- **And** the next occurrence of the sensor `#theSensor`'s poll reminder was worked out
+- **When** the slot of the sensor `#theSensor` has no owner from `12:01` to `12:02`, then starts again and looks for due reminders
+- **Then** the next occurrence of the sensor `#theSensor`'s poll reminder is still the same
+
+**Rule: A one-time reminder found later than its delivery window is dropped, not fired**
+
+*a one time reminder that is too late is not fired*
+
+- **Given** the application's clock reads `11:40`
+- **And** `InstallSensor(SensorId: #theSensor)` has already been received
+- **And** `WarnOwnerAt(SensorId: #theSensor, At: DateTimeOffset(Year: 2027, Month: 3, Day: 1, Hour: time.Hour, Minute: time.Minute, Second: 0, Offset: TimeSpan.Zero), DeliverWithinMinutes: 15)` has already been received
+- **When** the slot of the sensor `#theSensor` has no owner from `11:50` to `13:00`, then starts again and looks for due reminders
+- **Then** the owner of the sensor `#theSensor` has been warned `0` time(s)
+- **And** the `Sensor` `#theSensor` has no reminders
+
+*a one time reminder found inside its delivery window still fires*
+
+- **Given** the application's clock reads `11:40`
+- **And** `InstallSensor(SensorId: #theSensor)` has already been received
+- **And** `WarnOwnerAt(SensorId: #theSensor, At: DateTimeOffset(Year: 2027, Month: 3, Day: 1, Hour: time.Hour, Minute: time.Minute, Second: 0, Offset: TimeSpan.Zero), DeliverWithinMinutes: 15)` has already been received
+- **When** the slot of the sensor `#theSensor` has no owner from `11:50` to `12:10`, then starts again and looks for due reminders
+- **Then** the owner of the sensor `#theSensor` has been warned `1` time(s)
+
+**Rule: A one-time reminder with no delivery window fires however late it is found**
+
+*a late one time reminder with no delivery window still fires*
+
+- **Given** the application's clock reads `11:40`
+- **And** `InstallSensor(SensorId: #theSensor)` has already been received
+- **And** `WarnOwnerAt(SensorId: #theSensor, At: DateTimeOffset(Year: 2027, Month: 3, Day: 1, Hour: time.Hour, Minute: time.Minute, Second: 0, Offset: TimeSpan.Zero), DeliverWithinMinutes: 0)` has already been received
+- **When** the slot of the sensor `#theSensor` has no owner from `11:50` to `23:50`, then starts again and looks for due reminders
+- **Then** the owner of the sensor `#theSensor` has been warned `1` time(s)
+
+**Rule: An occurrence of a recurring reminder found later than its delivery window is skipped, and the reminder carries on**
+
+*a late occurrence of a recurring reminder is skipped*
+
+- **Given** the application's clock reads `11:00`
+- **And** `InstallSensor(SensorId: #theSensor)` has already been received
+- **And** `PollSensorEvery(SensorId: #theSensor, Minutes: 60, SkipMissed: false, Times: 0, JitterSeconds: 0, DeliverWithinMinutes: 15, Until: null)` has already been received
+- **When** the slot of the sensor `#theSensor` has no owner from `11:50` to `12:40`, then starts again and looks for due reminders
+- **Then** the sensor `#theSensor` has been polled `0` time(s)
+- **And** the sensor `#theSensor`'s poll reminder is next due at `13:00`
+
+**Rule: A slot delivers no more due reminders per poll than its limit, the earliest first**
+
+*a backlog of overdue reminders is spread over several polls*
+
+- **Given** the application's clock reads `12:00`
+- **And** `5` sensors are installed, each with a warning to its owner due at `12:05`
+- **And** the slots deliver at most `2` due reminders per poll
+- **And** the application's clock reads `12:30`
+- **When** the slots look for due reminders three times
+- **Then** no slot delivered more than `2` reminders at one poll, and the `5` reminders were delivered over more than one poll
+- **And** the owner of every sensor has been warned once
+
+*a slot with no limit delivers every due reminder at its first poll*
+
+- **Given** the application's clock reads `12:00`
+- **And** `5` sensors are installed, each with a warning to its owner due at `12:05`
+- **And** the application's clock reads `12:30`
+- **When** the slots look for due reminders three times
+- **Then** the first poll delivered all `5` reminders
+
+**Rule: A reminder declared on the actor type takes the same policies as one a handler schedules**
+
+*a declared reminder carries its policies to every actor of the type*
+
+- **When** `InstallBeacon(BeaconId: #theBeacon)` is received
+- **Then** the beacon `#theBeacon`'s ping reminder is listed as: `skips missed occurrences`
+
+**Rule: An actor's reminders are listed with their policies**
+
+*the registry lists a reminders policies*
+
+- **Given** the application's clock reads `12:00`
+- **And** `InstallSensor(SensorId: #theSensor)` has already been received
+- **When** `PollSensorEvery(SensorId: #theSensor, Minutes: 5, SkipMissed: true, Times: 100, JitterSeconds: 30, DeliverWithinMinutes: 0, Until: Elapsed.At("12:00").AddDays(30))` is received
+- **Then** the sensor `#theSensor`'s poll reminder is listed as: `skips missed occurrences, until 2027-03-31 12:00:00Z, at most 100 times, jitter of 00:00:30`
+
+*the description of an actor type shows the policies of its declared reminders*
+
+- **When** the description of the Beacon actor type is read
+- **Then** the beacon's reminder is described as: `skips missed occurrences`
+
+**Rule: A reminder stored before policies existed behaves as it always did**
+
+*a reminder stored before the upgrade keeps firing once for missed occurrences*
+
+- **Given** the application's clock reads `12:00`
+- **And** `InstallSensor(SensorId: #theSensor)` has already been received
+- **And** a poll reminder of the sensor `#theSensor`, due at `12:05` and every `5` minutes, stored by a version without reminder policies
+- **When** the slot of the sensor `#theSensor` has no owner from `12:01` to `12:23`, then starts again and looks for due reminders
+- **Then** the sensor `#theSensor` has been polled `1` time(s)
+- **And** the sensor `#theSensor`'s poll reminder is listed as: `no policy`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/reminder_policies.cs' title='Specification source'>reminder_policies.cs</a></sup>
 <!-- endSpec -->
 
 ## Event-Sourced Actors
@@ -2794,6 +3052,7 @@ Everything else on `UseActors()` has a default you rarely need to change:
 | `EagerLoad` <Badge type="tip" text="7.5" /> | `true` | Whether a slot loads its registered actors into memory as it starts |
 | `ReminderPollingTime`        | 1 second   | How often a slot looks for reminders that have come due, which is also a reminder's resolution  |
 | `ReminderRetryDelay`         | 30 seconds | How long after a failed reminder message the reminder is delivered again                         |
+| `MaxRemindersPerPoll` <Badge type="tip" text="7.5" /> | none | How many due reminders one slot delivers at each poll, the earliest first. See [reminder policies](#reminder-policies) |
 | `ExpectProgressWithin`       | none       | The default for how long a [long-running step](#long-running-work) may go without reporting progress |
 
 And per actor type, through `ForActor<T>(x => ...)`: `IdleTimeout`, `KeepCompletedFor`, `ExpectProgressWithin`,

@@ -173,7 +173,7 @@ public sealed partial class ActorType
 
             var request = new ActorReminderRequest(attribute.Name, message, null,
                 attribute.IntervalSeconds > 0 ? TimeSpan.FromSeconds(attribute.IntervalSeconds) : null,
-                attribute.IntervalSeconds > 0 ? null : attribute.Cron);
+                attribute.IntervalSeconds > 0 ? null : attribute.Cron) { Policy = attribute.Policy() };
 
             list.Add(request.ToReminder(this, identity, tenantId, now));
         }

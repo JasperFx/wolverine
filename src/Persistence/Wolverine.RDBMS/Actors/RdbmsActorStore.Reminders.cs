@@ -13,7 +13,7 @@ internal sealed partial class RdbmsActorStore
         $"{DatabaseConstants.ActorUri}, {DatabaseConstants.ReminderName}, {DatabaseConstants.ActorAlias}, " +
         $"{DatabaseConstants.TenantId}, {DatabaseConstants.PlacementHash}, {DatabaseConstants.ReminderMessageType}, " +
         $"{DatabaseConstants.ReminderBody}, {DatabaseConstants.ReminderNextDue}, {DatabaseConstants.ReminderInterval}, " +
-        $"{DatabaseConstants.ReminderCron}";
+        $"{DatabaseConstants.ReminderCron}, {DatabaseConstants.ReminderPolicy}";
 
     private async Task completeRemindersAsync(DbConnection conn, DbTransaction tx, string uri, CancellationToken token)
     {
@@ -93,13 +93,13 @@ internal sealed partial class RdbmsActorStore
             await using var update = command(conn, $"update {_reminders} set {DatabaseConstants.ActorAlias} = @alias, {DatabaseConstants.TenantId} = @tenant, " +
                 $"{DatabaseConstants.PlacementHash} = @hash, {DatabaseConstants.ReminderMessageType} = @type, " +
                 $"{DatabaseConstants.ReminderBody} = @body, {DatabaseConstants.ReminderNextDue} = @due, " +
-                $"{DatabaseConstants.ReminderInterval} = @interval, {DatabaseConstants.ReminderCron} = @cron " +
+                $"{DatabaseConstants.ReminderInterval} = @interval, {DatabaseConstants.ReminderCron} = @cron, {DatabaseConstants.ReminderPolicy} = @policy " +
                 $"where {DatabaseConstants.ActorUri} = @uri and {DatabaseConstants.ReminderName} = @name", tx);
             bindReminder(update, reminder);
 
             if (await update.ExecuteNonQueryAsync(token).ConfigureAwait(false) > 0) continue;
 
-            await using var insert = command(conn, $"insert into {_reminders} ({ReminderFields}) values (@uri, @name, @alias, @tenant, @hash, @type, @body, @due, @interval, @cron)", tx);
+            await using var insert = command(conn, $"insert into {_reminders} ({ReminderFields}) values (@uri, @name, @alias, @tenant, @hash, @type, @body, @due, @interval, @cron, @policy)", tx);
             bindReminder(insert, reminder);
             await insert.ExecuteNonQueryAsync(token).ConfigureAwait(false);
         }
@@ -113,7 +113,7 @@ internal sealed partial class RdbmsActorStore
             {
                 await using var connInsert = await openAsync(token).ConfigureAwait(false);
                 await using var insert = command(connInsert,
-                    $"insert into {_reminders} ({ReminderFields}) values (@uri, @name, @alias, @tenant, @hash, @type, @body, @due, @interval, @cron)");
+                    $"insert into {_reminders} ({ReminderFields}) values (@uri, @name, @alias, @tenant, @hash, @type, @body, @due, @interval, @cron, @policy)");
                 bindReminder(insert, reminder);
                 await insert.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }
@@ -135,7 +135,8 @@ internal sealed partial class RdbmsActorStore
             .With("body", reminder.Body)
             .With("due", reminder.NextDue)
             .With("interval", reminder.Interval.HasValue ? (long)reminder.Interval.Value.TotalMilliseconds : DBNull.Value)
-            .With("cron", (object?)reminder.Cron ?? DBNull.Value);
+            .With("cron", (object?)reminder.Cron ?? DBNull.Value)
+            .With("policy", (object?)ActorReminderPolicy.Write(reminder.Policy, reminder.Fired) ?? DBNull.Value);
     }
 
     private static async Task<IReadOnlyList<ActorReminder>> readRemindersAsync(DbCommand cmd, CancellationToken token)
@@ -144,8 +145,14 @@ internal sealed partial class RdbmsActorStore
         await using var reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false);
         while (await reader.ReadAsync(token).ConfigureAwait(false))
         {
+            // GH-6948. Null for a reminder stored before reminder policies, which behaves as it always did
+            var (policy, fired) = ActorReminderPolicy.Read(
+                await reader.IsDBNullAsync(10, token).ConfigureAwait(false) ? null : reader.GetString(10));
+
             list.Add(new ActorReminder
             {
+                Policy = policy,
+                Fired = fired,
                 ActorUri = reader.GetString(0),
                 Name = reader.GetString(1),
                 Alias = reader.GetString(2),

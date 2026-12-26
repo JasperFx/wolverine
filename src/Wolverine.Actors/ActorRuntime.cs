@@ -243,7 +243,8 @@ internal sealed class ActorRuntime : IActorsRuntime
                 Name = attribute.Name,
                 MessageType = TypeDescriptor.For(attribute.MessageType),
                 Interval = attribute.IntervalSeconds > 0 ? TimeSpan.FromSeconds(attribute.IntervalSeconds) : null,
-                Cron = attribute.IntervalSeconds > 0 ? null : attribute.Cron
+                Cron = attribute.IntervalSeconds > 0 ? null : attribute.Cron,
+                Policy = attribute.Policy()?.ToString()
             });
         }
 
