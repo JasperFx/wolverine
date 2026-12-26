@@ -663,9 +663,9 @@ differences:
 
 Wolverine's own `HttpChain.ApiVersion`, `IsApiVersionNeutral`, `SunsetPolicy` and `DeprecationPolicy`
 properties belong to native versioning. Setting one of them, directly or through `HasApiVersion()` or
-`MarkDeprecated()`, throws an
-[`InvalidApiVersioningException`](/errors/invalid-api-versioning-exception) at startup when the bridge is
-enabled.
+`MarkDeprecated()`, does nothing when the bridge is enabled, so Wolverine logs a warning at startup naming
+the endpoint and the property. <Badge type="tip" text="7.5" /> Use the versioning attributes instead, and
+`AddApiVersioning(options => options.Policies...)` for sunset and deprecation policies.
 
 ### URL-segment versioning
 

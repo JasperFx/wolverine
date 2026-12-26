@@ -1,6 +1,7 @@
 using Asp.Versioning;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Shouldly;
 using Wolverine.Http.ApiVersioning;
 
@@ -18,8 +19,8 @@ internal class ChainStateHandler
 
 /// <summary>
 /// The versioning properties of <see cref="HttpChain"/> belong to Wolverine's native versioning. The bridge
-/// builds from attributes only, so an endpoint that sets one of them is refused rather than silently served
-/// without it.
+/// builds from attributes only, so an endpoint that sets one of them gets a warning at startup rather than being
+/// silently served without it. A warning and not an exception, so an application that starts today still starts.
 /// </summary>
 public class IgnoredChainStateTests : HostlessAspVersioningContext
 {
@@ -36,16 +37,34 @@ public class IgnoredChainStateTests : HostlessAspVersioningContext
 
     [Theory]
     [MemberData(nameof(NativeVersioningState), DisableDiscoveryEnumeration = true)]
-    public void refuses_an_endpoint_with_native_versioning_state(string property, Action<HttpChain> configure)
+    public void warns_about_an_endpoint_with_native_versioning_state(string property, Action<HttpChain> configure)
     {
         var chain = VersioningHarness.ChainFor<ChainStateHandler>(x => x.Get());
         configure(chain);
 
-        VersioningHarness.Apply(chain);
+        var logs = new WarningLog();
+        new AspVersioningPolicy(logs).Apply([chain], new JasperFx.CodeGeneration.GenerationRules(),
+            VersioningHarness.Parent.Container);
 
-        var ex = Should.Throw<InvalidApiVersioningException>(() => chain.BuildEndpoint(RouteWarmup.Lazy));
-        ex.Message.ShouldContain($"HttpChain.{property}");
-        ex.Message.ShouldContain(nameof(ChainStateHandler));
+        chain.BuildEndpoint(RouteWarmup.Lazy);
+
+        var warning = logs.Warnings.ShouldHaveSingleItem();
+        warning.ShouldContain($"HttpChain.{property}");
+        warning.ShouldContain(nameof(ChainStateHandler));
+    }
+
+    [Fact]
+    public void does_not_warn_about_an_endpoint_versioned_with_attributes_only()
+    {
+        var chain = VersioningHarness.ChainFor<ChainStateHandler>(x => x.Get());
+
+        var logs = new WarningLog();
+        new AspVersioningPolicy(logs).Apply([chain], new JasperFx.CodeGeneration.GenerationRules(),
+            VersioningHarness.Parent.Container);
+
+        chain.BuildEndpoint(RouteWarmup.Lazy);
+
+        logs.Warnings.ShouldBeEmpty();
     }
 
     // ConfigureEndpoints() is itself a policy and policies run in registration order, so a check made while
@@ -53,9 +72,12 @@ public class IgnoredChainStateTests : HostlessAspVersioningContext
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task refuses_it_at_startup_wherever_ConfigureEndpoints_is_registered(bool configureFirst)
+    public async Task warns_at_startup_wherever_ConfigureEndpoints_is_registered(bool configureFirst)
     {
+        var logs = new WarningLog();
+
         var builder = WebApplication.CreateBuilder();
+        builder.Logging.AddProvider(logs);
         builder.Host.UseWolverine(opts =>
         {
             opts.Discovery.DisableConventionalDiscovery();
@@ -65,13 +87,47 @@ public class IgnoredChainStateTests : HostlessAspVersioningContext
         builder.Services.AddApiVersioning();
         await using var app = builder.Build();
 
-        Should.Throw<InvalidApiVersioningException>(() =>
-            app.MapWolverineEndpoints(opts =>
-            {
-                if (configureFirst) opts.ConfigureEndpoints(chain => chain.MarkDeprecated());
-                opts.UseAspVersioning();
-                if (!configureFirst) opts.ConfigureEndpoints(chain => chain.MarkDeprecated());
-            })
-        );
+        // The application still starts
+        app.MapWolverineEndpoints(opts =>
+        {
+            if (configureFirst) opts.ConfigureEndpoints(chain => chain.MarkDeprecated());
+            opts.UseAspVersioning();
+            if (!configureFirst) opts.ConfigureEndpoints(chain => chain.MarkDeprecated());
+        });
+
+        // One warning per endpoint the ConfigureEndpoints() call marked deprecated
+        logs.Warnings.ShouldNotBeEmpty();
+        logs.Warnings.ShouldAllBe(x => x.Contains("HttpChain.DeprecationPolicy"));
+    }
+}
+
+// Captures the warnings logged through it, as a logger or as a logging provider
+internal sealed class WarningLog : ILogger, ILoggerProvider
+{
+    private readonly List<string> _warnings = [];
+
+    public IReadOnlyList<string> Warnings
+    {
+        get
+        {
+            lock (_warnings) return _warnings.ToArray();
+        }
+    }
+
+    public ILogger CreateLogger(string categoryName) => this;
+
+    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+    public bool IsEnabled(LogLevel logLevel) => true;
+
+    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+        Func<TState, Exception?, string> formatter)
+    {
+        if (logLevel != LogLevel.Warning) return;
+        lock (_warnings) _warnings.Add(formatter(state, exception));
+    }
+
+    public void Dispose()
+    {
     }
 }

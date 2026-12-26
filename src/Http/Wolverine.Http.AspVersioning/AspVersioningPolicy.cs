@@ -4,6 +4,8 @@ using JasperFx;
 using JasperFx.CodeGeneration;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 namespace Wolverine.Http.AspVersioning;
@@ -15,6 +17,16 @@ internal sealed class AspVersioningPolicy : IHttpPolicy
     // MapToApiVersion. Mirrors the native ApiVersioningPolicy._processedChains guard.
     private readonly HashSet<HttpChain> _processedChains = [];
 
+    // Chains whose ignored native versioning state is already checked, so a second Apply(...) doesn't check twice
+    private readonly HashSet<HttpChain> _checkedChains = [];
+
+    private ILogger? _logger;
+
+    public AspVersioningPolicy() { }
+
+    // For tests that capture the warning
+    internal AspVersioningPolicy(ILogger logger) => _logger = logger;
+
     public void Apply(
         IReadOnlyList<HttpChain> chains,
         GenerationRules rules,
@@ -23,10 +35,16 @@ internal sealed class AspVersioningPolicy : IHttpPolicy
     {
         validateConfiguration(container);
 
+        var logger = _logger ??= container.Services.GetService<ILoggerFactory>()?.CreateLogger<AspVersioningPolicy>()
+                                 ?? NullLogger<AspVersioningPolicy>.Instance;
+
         // Checked as each endpoint is built, not here: ConfigureEndpoints() is itself a policy, and one
         // registered after UseAspVersioning() has not run yet.
         foreach (var chain in chains)
-            chain.Finally(_ => refuseNativeVersioningState(chain));
+        {
+            if (_checkedChains.Add(chain))
+                chain.Finally(_ => warnAboutNativeVersioningState(chain, logger));
+        }
 
         var versionedChainGroups = chains
             .Select(VersionedChain.FromHttpChain)
@@ -151,8 +169,9 @@ internal sealed class AspVersioningPolicy : IHttpPolicy
     }
 
     // HttpChain's versioning properties are only read by Wolverine's native versioning, so an endpoint
-    // that sets one would otherwise be served as though it had not.
-    private static void refuseNativeVersioningState(HttpChain chain)
+    // that sets one is served as though it had not. A warning and not an exception, so an application that
+    // starts today still starts after an upgrade
+    private static void warnAboutNativeVersioningState(HttpChain chain, ILogger logger)
     {
         var property = chain switch
         {
@@ -166,13 +185,12 @@ internal sealed class AspVersioningPolicy : IHttpPolicy
         if (property is null)
             return;
 
-        throw new InvalidApiVersioningException(
-            $"Endpoint '{chain.DisplayName}' sets `HttpChain.{property}`, which only Wolverine's native API "
-                + "versioning (`UseApiVersioning()`) reads. With the Asp.Versioning integration "
-                + "(`UseAspVersioning()`), declare versions with attributes such as [ApiVersion] and "
-                + "[ApiVersionNeutral], and sunset or deprecation policies with "
-                + "`AddApiVersioning(options => options.Policies...)`."
-        );
+        logger.LogWarning(
+            "Endpoint '{Endpoint}' sets `HttpChain.{Property}`, which only Wolverine's native API versioning "
+                + "(`UseApiVersioning()`) reads, so the Asp.Versioning integration (`UseAspVersioning()`) ignores it. "
+                + "Declare versions with attributes such as [ApiVersion] and [ApiVersionNeutral], and sunset or "
+                + "deprecation policies with `AddApiVersioning(options => options.Policies...)`.",
+            chain.DisplayName, property);
     }
 
     // Route grouping key: OrdinalIgnoreCase after trimming leading/trailing slashes. A null, empty,
