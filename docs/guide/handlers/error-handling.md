@@ -233,6 +233,13 @@ that won't pause. Add `UseDurableInbox()` to a local queue that should, or `opts
 for all of them.
 :::
 
+::: tip
+<!-- Jeremy to review -->
+<Badge type="tip" text="7.5" /> An inline or native-ack listener also pauses on its own when the message store is down
+and can't take the retry or dead letter of a failed message. That message goes back to the broker, and the listener
+starts again once the store answers. See [When the Store Can't Settle a Failed Message](/guide/durability/#store-cant-settle-a-failed-message).
+:::
+
 ### Observing the pause <Badge type="tip" text="7.0" />
 
 When `AndPauseProcessing()` (or a rate limit) pauses a listener, Wolverine tells `IWolverineObserver.ListenerPaused(endpoint, pauseTime, exception)`
