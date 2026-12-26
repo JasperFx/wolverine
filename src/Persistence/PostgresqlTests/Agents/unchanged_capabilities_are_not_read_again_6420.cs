@@ -2,6 +2,7 @@ using IntegrationTests;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using Shouldly;
+using Weasel.Core;
 using Weasel.Postgresql;
 using Wolverine;
 using Wolverine.Persistence.Durability;
@@ -32,6 +33,8 @@ public class unchanged_capabilities_are_not_read_again_6420 : IAsyncLifetime
 
     private static readonly Uri[] NewRelease =
         [new("event-subscriptions://marten/main/db/claims/all/v52"), new("event-subscriptions://marten/main/db/claims/all/v53")];
+
+    private static readonly Uri[] Collided = [new("event-subscriptions://marten/main/db/collided/all/v1")];
 
     public async ValueTask InitializeAsync()
     {
@@ -102,5 +105,58 @@ public class unchanged_capabilities_are_not_read_again_6420 : IAsyncLifetime
         state.Nodes.Single(x => x.NodeId == node.NodeId).Capabilities.Clear();
 
         (await capabilitiesOf(node)).ShouldBe(OldRelease);
+    }
+
+    [Fact]
+    public async Task load_all_nodes_shares_them_too()
+    {
+        var node = await startNodeAsync(NewRelease);
+
+        var first = (await theStore.Nodes.LoadAllNodesAsync(Token)).Single().Capabilities;
+        var second = (await theStore.Nodes.LoadAllNodesAsync(Token)).Single().Capabilities;
+
+        second.ShouldBe(NewRelease);
+        second[1].ShouldBeSameAs(first[1]);
+        (await capabilitiesOf(node))[1].ShouldBeSameAs(first[1]);
+    }
+
+    [Fact]
+    public async Task a_known_hash_with_another_length_is_read_again()
+    {
+        var node = await startNodeAsync(NewRelease);
+        await capabilitiesOf(node);
+
+        // As if a list of another length had the same 64-bit hash
+        var persistence = (PostgresqlNodePersistence)theStore.Nodes;
+        var real = persistence.KnownCapabilities.Keys.Single();
+        real.Length.ShouldNotBe(Collided.Length);
+        persistence.KnownCapabilities = new Dictionary<PostgresqlNodePersistence.CapabilitiesKey, Uri[]>
+        {
+            [new PostgresqlNodePersistence.CapabilitiesKey(real.Hash, Collided.Length)] = Collided
+        };
+
+        (await capabilitiesOf(node)).ShouldBe(NewRelease);
+    }
+
+    [Fact]
+    public async Task a_null_column_reads_as_no_capabilities()
+    {
+        var node = await startNodeAsync(OldRelease);
+        await using (var conn = new NpgsqlConnection(Servers.PostgresConnectionString))
+        {
+            await conn.OpenAsync(Token);
+            await conn.CreateCommand(
+                    $"update known_capabilities.{DatabaseConstants.NodeTableName} set capabilities = null where id = :id")
+                .With("id", node.NodeId)
+                .ExecuteNonQueryAsync(Token);
+        }
+
+        (await capabilitiesOf(node)).ShouldBeEmpty();
+
+        // and again, now that it is known
+        (await capabilitiesOf(node)).ShouldBeEmpty();
+
+        (await theStore.Nodes.LoadAllNodesAsync(Token)).Single().Capabilities.ShouldBeEmpty();
+        (await theStore.Nodes.LoadNodeAsync(node.NodeId, Token))!.Capabilities.ShouldBeEmpty();
     }
 }
