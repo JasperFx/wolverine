@@ -446,8 +446,13 @@ public static class Node
                             f.UserName = RabbitUser;
                             f.Password = RabbitUser;
                         }).AutoProvision();
-                        opts.PublishMessage<Work>().ToRabbitQueue("chaos-work");
+                        // The producer commits its Work messages through the outbox, so its route to the queue is a
+                        // durable one. Without it a send that failed after the commit (the refuse fault) was dropped once
+                        // the sending agent's retries ran out, which is not what the rig is measuring. A worker leaves
+                        // the endpoint's mode to its listener (CHAOS_LISTENER): one Mode covers both directions
+                        var route = opts.PublishMessage<Work>().ToRabbitQueue("chaos-work");
                         if (listens) listenWith(opts.ListenToRabbitQueue("chaos-work"));
+                        else route.UseDurableOutbox();
                         break;
 
                     case "pgshard":

@@ -238,17 +238,21 @@ public class Driver
             {
                 // GH-6931. The reported case: a user without write permission on the default exchange, so every send
                 // to a queue fails with ACCESS_REFUSED while the broker stays up and consuming carries on. Only the
-                // rig's own user loses it, and binding a queue still works, because that needs write on the queue
+                // rig's own user loses it, and binding a queue still works, because that needs write on the queue.
+                // A channel caches the permission checks it has already passed, so a change reaches the nodes only
+                // through new connections: both changes close the user's connections, and the nodes reconnect
                 var seconds = _random.Next(3, 12);
                 schedule($"RabbitMQ refuses publishes to the default exchange for {seconds}s");
                 try
                 {
                     await setRabbitWritePermissionAsync(@"^(?!amq\.default$).*");
+                    await closeRabbitConnectionsAsync("refuse fault: write on amq.default revoked");
                     await Task.Delay(TimeSpan.FromSeconds(seconds));
                 }
                 finally
                 {
                     await setRabbitWritePermissionAsync(".*");
+                    await closeRabbitConnectionsAsync("refuse fault over: write on amq.default restored");
                 }
 
                 schedule("RabbitMQ accepts publishes again");
@@ -311,6 +315,12 @@ public class Driver
     {
         return dockerAsync("exec", "wolverine-rabbitmq-1", "rabbitmqctl", "set_permissions", "-p", "/", Node.RabbitUser,
             ".*", write, ".*");
+    }
+
+    private static Task closeRabbitConnectionsAsync(string explanation)
+    {
+        return dockerAsync("exec", "wolverine-rabbitmq-1", "rabbitmqctl", "close_all_user_connections", Node.RabbitUser,
+            explanation);
     }
 
     private static async Task dockerAsync(string args)

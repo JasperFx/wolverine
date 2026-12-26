@@ -128,6 +128,9 @@ that loss. `CHAOS_LISTENER=nativeack` (or `inline`) and the `refuse` fault make 
 With `CHAOS_TRANSPORT=rabbit` the nodes connect as their own RabbitMQ user, `chaos`, which the driver creates at the
 start of each run with every permission. The `refuse` fault takes away that user's write permission on
 `amq.default` with `rabbitmqctl set_permissions` and gives it back afterwards, the `ACCESS_REFUSED` of the report.
+A channel caches the permission checks it has already passed, so both changes also close the user's connections
+(`close_all_user_connections`) and the nodes reconnect under the new permission. The fault is a connection drop as
+well as a refusal.
 Binding a queue needs write on the queue, not the exchange, so a node restarted during the fault still starts. Nothing
 else using the broker is affected, and the next run's reset restores the permission if a run dies in the middle of
 the fault.
@@ -136,6 +139,12 @@ The windows in which a due retry finds no listener on its node are short. On a w
 tenant databases (`CHAOS_TENANTS=1`) are polled by their durability agents before the transports start, and
 `CHAOS_SCHEDULED_FIRST_MS` brings that first poll forward. A node that does not listen to the queue at all, such as
 the producer, still forwards a due retry to the broker through its sending agent.
+
+The producer's route to `chaos-work` uses the durable outbox (`UseDurableOutbox()`), so its commits are what the
+ledger says they are. A worker's endpoint for the same queue takes its mode from `CHAOS_LISTENER`, though, because one
+`Mode` covers both directions. When the producer dies, a worker's durability agent recovers its outbox rows and sends
+them through that worker's sending agent, which under `nativeack` or `inline` has no outbox. A refused send there is
+lost; the first runs (2026-12-26) showed losses of this kind on both sides of the GH-6931 change.
 
 A native ack or inline listener is at-least-once: a kill between the handler's commit and the broker ack runs the
 message again. In those modes the report counts duplicates but does not hold them against the run. Losses still make
