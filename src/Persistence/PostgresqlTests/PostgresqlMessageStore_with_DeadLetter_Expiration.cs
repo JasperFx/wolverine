@@ -28,6 +28,7 @@ public class PostgresqlMessageStore_with_DeadLetter_Expiration : MessageStoreCom
         var host = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
+                opts.EnableActorStoreForCompliance();
                 MartenServiceCollectionExtensions.AddMarten(opts.Services, x =>
                 {
                     x.Connection(Servers.PostgresConnectionString);

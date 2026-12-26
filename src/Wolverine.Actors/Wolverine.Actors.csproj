@@ -21,5 +21,8 @@
         <InternalsVisibleTo Include="ActorTests"/>
         <InternalsVisibleTo Include="PolecatTests"/>
         <InternalsVisibleTo Include="FisherTests"/>
+        <!-- GH-6951 / GH-6952. The actor specifications of the document stores fire due reminders themselves -->
+        <InternalsVisibleTo Include="RavenDbTests"/>
+        <InternalsVisibleTo Include="CosmosDbTests"/>
     </ItemGroup>
 </Project>

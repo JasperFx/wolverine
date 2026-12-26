@@ -6,7 +6,7 @@ using Wolverine.Actors;
 namespace Wolverine.RDBMS.Actors;
 
 // GH-6257. The wolverine_actor_reminders table: one row per (actor, reminder name), so replacing a reminder is one
-// keyed write. Plain parameterized SQL that PostgreSQL and SQL Server both accept
+// keyed write. Plain parameterized SQL that every relational store reads, in its ActorSqlDialect
 internal sealed partial class RdbmsActorStore
 {
     private const string ReminderFields =
@@ -17,9 +17,7 @@ internal sealed partial class RdbmsActorStore
 
     private async Task completeRemindersAsync(DbConnection conn, DbTransaction tx, string uri, CancellationToken token)
     {
-        await using var cmd = conn.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = $"delete from {_reminders} where {DatabaseConstants.ActorUri} = @uri";
+        await using var cmd = command(conn, $"delete from {_reminders} where {DatabaseConstants.ActorUri} = @uri", tx);
         cmd.With("uri", uri);
         await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
     }
@@ -27,9 +25,7 @@ internal sealed partial class RdbmsActorStore
     private async Task deleteTenantRemindersAsync(DbConnection conn, DbTransaction tx, string tenantId,
         CancellationToken token)
     {
-        await using var cmd = conn.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = $"delete from {_reminders} where {DatabaseConstants.TenantId} = @tenant";
+        await using var cmd = command(conn, $"delete from {_reminders} where {DatabaseConstants.TenantId} = @tenant", tx);
         cmd.With("tenant", tenantId);
         await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
     }
@@ -40,8 +36,9 @@ internal sealed partial class RdbmsActorStore
         if (aliases.Count == 0) return [];
 
         var aliasParameters = aliases.Select((_, i) => $"@a{i}").Join(", ");
-        await using var cmd = _dataSource.CreateCommand(
-                $"select {ReminderFields} from {_reminders} where {DatabaseConstants.PlacementHash} % @count = @slot " +
+        await using var connCmd = await openAsync(token).ConfigureAwait(false);
+        await using var cmd = command(connCmd,
+                $"select {ReminderFields} from {_reminders} where {_dialect.Modulo(DatabaseConstants.PlacementHash, "@count")} = @slot " +
                 $"and {DatabaseConstants.ActorAlias} in ({aliasParameters})")
             .With("count", (long)slotCount)
             .With("slot", (long)slot);
@@ -56,7 +53,8 @@ internal sealed partial class RdbmsActorStore
 
     public async Task<IReadOnlyList<ActorReminder>> RemindersForAsync(string actorUri, CancellationToken token)
     {
-        await using var cmd = _dataSource.CreateCommand(
+        await using var connCmd = await openAsync(token).ConfigureAwait(false);
+        await using var cmd = command(connCmd,
                 $"select {ReminderFields} from {_reminders} where {DatabaseConstants.ActorUri} = @uri " +
                 $"order by {DatabaseConstants.ReminderName}")
             .With("uri", actorUri);
@@ -68,7 +66,7 @@ internal sealed partial class RdbmsActorStore
     {
         if (changes.Count == 0) return;
 
-        await using var conn = await _dataSource.OpenConnectionAsync(token).ConfigureAwait(false);
+        await using var conn = await openAsync(token).ConfigureAwait(false);
         await using var tx = await conn.BeginTransactionAsync(token).ConfigureAwait(false);
         await ApplyReminderChangesAsync(conn, tx, changes, token).ConfigureAwait(false);
         await tx.CommitAsync(token).ConfigureAwait(false);
@@ -86,31 +84,22 @@ internal sealed partial class RdbmsActorStore
         {
             if (change.Upsert is not { } reminder)
             {
-                await using var delete = conn.CreateCommand();
-                delete.Transaction = tx;
-                delete.CommandText =
-                    $"delete from {_reminders} where {DatabaseConstants.ActorUri} = @uri and {DatabaseConstants.ReminderName} = @name";
+                await using var delete = command(conn, $"delete from {_reminders} where {DatabaseConstants.ActorUri} = @uri and {DatabaseConstants.ReminderName} = @name", tx);
                 delete.With("uri", change.ActorUri).With("name", change.Name);
                 await delete.ExecuteNonQueryAsync(token).ConfigureAwait(false);
                 continue;
             }
 
-            await using var update = conn.CreateCommand();
-            update.Transaction = tx;
-            update.CommandText =
-                $"update {_reminders} set {DatabaseConstants.ActorAlias} = @alias, {DatabaseConstants.TenantId} = @tenant, " +
+            await using var update = command(conn, $"update {_reminders} set {DatabaseConstants.ActorAlias} = @alias, {DatabaseConstants.TenantId} = @tenant, " +
                 $"{DatabaseConstants.PlacementHash} = @hash, {DatabaseConstants.ReminderMessageType} = @type, " +
                 $"{DatabaseConstants.ReminderBody} = @body, {DatabaseConstants.ReminderNextDue} = @due, " +
                 $"{DatabaseConstants.ReminderInterval} = @interval, {DatabaseConstants.ReminderCron} = @cron " +
-                $"where {DatabaseConstants.ActorUri} = @uri and {DatabaseConstants.ReminderName} = @name";
+                $"where {DatabaseConstants.ActorUri} = @uri and {DatabaseConstants.ReminderName} = @name", tx);
             bindReminder(update, reminder);
 
             if (await update.ExecuteNonQueryAsync(token).ConfigureAwait(false) > 0) continue;
 
-            await using var insert = conn.CreateCommand();
-            insert.Transaction = tx;
-            insert.CommandText =
-                $"insert into {_reminders} ({ReminderFields}) values (@uri, @name, @alias, @tenant, @hash, @type, @body, @due, @interval, @cron)";
+            await using var insert = command(conn, $"insert into {_reminders} ({ReminderFields}) values (@uri, @name, @alias, @tenant, @hash, @type, @body, @due, @interval, @cron)", tx);
             bindReminder(insert, reminder);
             await insert.ExecuteNonQueryAsync(token).ConfigureAwait(false);
         }
@@ -122,7 +111,8 @@ internal sealed partial class RdbmsActorStore
         {
             try
             {
-                await using var insert = _dataSource.CreateCommand(
+                await using var connInsert = await openAsync(token).ConfigureAwait(false);
+                await using var insert = command(connInsert,
                     $"insert into {_reminders} ({ReminderFields}) values (@uri, @name, @alias, @tenant, @hash, @type, @body, @due, @interval, @cron)");
                 bindReminder(insert, reminder);
                 await insert.ExecuteNonQueryAsync(token).ConfigureAwait(false);

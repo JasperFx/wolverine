@@ -29,6 +29,7 @@ public class SqliteMessageStore_with_IdAndDestination_Identity : MessageStoreCom
         return await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
+                opts.EnableActorStoreForCompliance();
                 opts.PersistMessagesWithSqlite(_database.ConnectionString);
 
                 opts.ListenAtPort(2345).UseDurableInbox();

@@ -37,6 +37,7 @@ public class message_store_compliance_with_id_and_destination_identity : Message
         var host = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
+                opts.EnableActorStoreForCompliance();
                 opts.Durability.Mode = DurabilityMode.Solo;
                 opts.Durability.MessageIdentity = MessageIdentity.IdAndDestination;
 

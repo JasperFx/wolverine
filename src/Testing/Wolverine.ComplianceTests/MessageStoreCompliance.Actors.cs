@@ -1,0 +1,535 @@
+using Shouldly;
+using Wolverine.Actors;
+using Xunit;
+
+namespace Wolverine.ComplianceTests;
+
+/// <summary>
+///     Turns the actor registry on for a message store compliance host
+/// </summary>
+public static class ActorStoreComplianceExtensions
+{
+    /// <summary>
+    ///     The actor registry and reminder tables of the main message store, as <c>opts.UseActors()</c> turns them on.
+    ///     Every message store compliance host calls this, because every message store keeps an actor registry
+    /// </summary>
+    public static WolverineOptions EnableActorStoreForCompliance(this WolverineOptions options)
+    {
+        options.Durability.EnableActors = true;
+        return options;
+    }
+}
+
+// The contract of IActorStore, which every main message store implements: the actor registry and the reminders
+// (GH-6951, GH-6952, GH-6954). Each test works on actor types and tenants of its own, so the tests share a store
+// without clearing it
+public abstract partial class MessageStoreCompliance
+{
+    private IActorStore theActors
+    {
+        get
+        {
+            var actors = thePersistence.Actors;
+            actors.Enabled.ShouldBeTrue(
+                $"{thePersistence.GetType().Name} keeps no actor registry. Every main message store keeps one: turn it on in BuildCleanHost() with opts.EnableActorStoreForCompliance()");
+            return actors;
+        }
+    }
+
+    private static readonly DateTimeOffset Nine = new(2026, 12, 26, 9, 0, 0, TimeSpan.Zero);
+
+    private static string newAlias(string name) => $"{name}-{Guid.NewGuid():N}"[..20];
+
+    private static ActorRecord actorRecord(string alias, string id, long hash = 0, string? tenant = null,
+        ActorStatus status = ActorStatus.Active, DateTimeOffset? at = null)
+    {
+        var time = at ?? Nine;
+        return new ActorRecord
+        {
+            Uri = tenant == null ? $"actor://{alias}/{id}" : $"actor://{alias}/{tenant}/{id}",
+            Alias = alias,
+            Id = id,
+            TenantId = tenant,
+            Status = status,
+            PlacementHash = hash,
+            Created = time,
+            LastActivity = time
+        };
+    }
+
+    private static ActorReminder reminderFor(ActorRecord actor, string name, DateTimeOffset due,
+        TimeSpan? interval = null, string? cron = null) => new()
+    {
+        ActorUri = actor.Uri,
+        Name = name,
+        Alias = actor.Alias,
+        TenantId = actor.TenantId,
+        PlacementHash = actor.PlacementHash,
+        MessageType = "poll-device",
+        Body = """{"DeviceId":"a","Note":"it's \"quoted\""}""",
+        NextDue = due,
+        Interval = interval,
+        Cron = cron
+    };
+
+    [Fact]
+    public async Task actors_registering_an_actor_records_every_field()
+    {
+        var alias = newAlias("device");
+        var record = actorRecord(alias, "a", hash: 1234567890123, tenant: "tenant-a") with
+        {
+            Created = Nine.AddMinutes(-5)
+        };
+
+        (await theActors.RegisterAsync(record, CancellationToken.None)).ShouldBeTrue();
+
+        var found = await theActors.FindAsync(record.Uri, CancellationToken.None);
+        found.ShouldNotBeNull();
+        found.Uri.ShouldBe(record.Uri);
+        found.Alias.ShouldBe(alias);
+        found.Id.ShouldBe("a");
+        found.TenantId.ShouldBe("tenant-a");
+        found.Status.ShouldBe(ActorStatus.Active);
+        found.PlacementHash.ShouldBe(1234567890123);
+        found.Declared.ShouldBeFalse();
+        found.Created.ShouldBe(Nine.AddMinutes(-5));
+        found.LastActivity.ShouldBe(Nine);
+        found.KeepUntil.ShouldBeNull();
+        found.PausedReason.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task actors_an_unknown_actor_is_not_found()
+    {
+        (await theActors.FindAsync($"actor://{newAlias("nobody")}/x", CancellationToken.None)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task actors_registering_again_makes_the_actor_active_and_moves_its_last_activity()
+    {
+        var record = actorRecord(newAlias("device"), "a");
+        await theActors.RegisterAsync(record, CancellationToken.None);
+        await theActors.SetStatusAsync(record.Uri, ActorStatus.Passivated, Nine.AddMinutes(1), CancellationToken.None);
+
+        (await theActors.RegisterAsync(record with { LastActivity = Nine.AddMinutes(2) }, CancellationToken.None))
+            .ShouldBeFalse();
+
+        var found = await theActors.FindAsync(record.Uri, CancellationToken.None);
+        found!.Status.ShouldBe(ActorStatus.Active);
+        found.LastActivity.ShouldBe(Nine.AddMinutes(2));
+        found.Created.ShouldBe(Nine);
+    }
+
+    [Fact]
+    public async Task actors_registering_does_not_bring_back_a_completed_declared_actor_or_resume_a_paused_one()
+    {
+        var alias = newAlias("device");
+        var declared = actorRecord(alias, "declared");
+        await theActors.DeclareAsync(declared, CancellationToken.None);
+        await theActors.CompleteAsync(declared.Uri, Nine.AddMinutes(1), null, CancellationToken.None);
+
+        var paused = actorRecord(alias, "paused");
+        await theActors.RegisterAsync(paused, CancellationToken.None);
+        await theActors.PauseAsync(paused.Uri, "maintenance", Nine.AddMinutes(1), CancellationToken.None);
+
+        (await theActors.RegisterAsync(declared, CancellationToken.None)).ShouldBeFalse();
+        (await theActors.RegisterAsync(paused, CancellationToken.None)).ShouldBeFalse();
+
+        (await theActors.FindAsync(declared.Uri, CancellationToken.None))!.Status.ShouldBe(ActorStatus.Completed);
+        (await theActors.FindAsync(paused.Uri, CancellationToken.None))!.Status.ShouldBe(ActorStatus.Paused);
+    }
+
+    [Fact]
+    public async Task actors_a_declared_actor_is_inserted_by_one_caller_only()
+    {
+        var record = actorRecord(newAlias("ledger"), "main");
+
+        (await theActors.DeclareAsync(record, CancellationToken.None)).ShouldBeTrue();
+        (await theActors.DeclareAsync(record, CancellationToken.None)).ShouldBeFalse();
+
+        var found = await theActors.FindAsync(record.Uri, CancellationToken.None);
+        found!.Declared.ShouldBeTrue();
+        found.Status.ShouldBe(ActorStatus.Active);
+    }
+
+    [Fact]
+    public async Task actors_a_slot_loads_only_its_own_actors_of_its_aliases_with_one_status()
+    {
+        var alias = newAlias("device");
+        var other = newAlias("truck");
+        for (var hash = 0; hash < 10; hash++)
+        {
+            await theActors.RegisterAsync(actorRecord(alias, $"d{hash}", hash), CancellationToken.None);
+            await theActors.RegisterAsync(actorRecord(other, $"t{hash}", hash), CancellationToken.None);
+        }
+
+        await theActors.SetStatusAsync($"actor://{alias}/d5", ActorStatus.Passivated, Nine, CancellationToken.None);
+
+        var active = await theActors.LoadSlotAsync([alias], 1, 4, ActorStatus.Active, CancellationToken.None);
+        active.Select(x => x.Id).ShouldBe(["d1", "d9"]);
+
+        var passivated = await theActors.LoadSlotAsync([alias], 1, 4, ActorStatus.Passivated, CancellationToken.None);
+        passivated.Select(x => x.Id).ShouldBe(["d5"]);
+
+        var both = await theActors.LoadSlotAsync([alias, other], 3, 4, ActorStatus.Active, CancellationToken.None);
+        both.Select(x => x.Id).OrderBy(x => x).ShouldBe(["d3", "d7", "t3", "t7"]);
+
+        (await theActors.LoadSlotAsync([], 1, 4, ActorStatus.Active, CancellationToken.None)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task actors_a_slot_finds_actors_with_large_placement_hashes()
+    {
+        var alias = newAlias("device");
+        const long hash = int.MaxValue + 7L;
+        await theActors.RegisterAsync(actorRecord(alias, "big", hash), CancellationToken.None);
+
+        var slot = (int)(hash % 12);
+        (await theActors.LoadSlotAsync([alias], slot, 12, ActorStatus.Active, CancellationToken.None))
+            .Select(x => x.Id).ShouldBe(["big"]);
+        (await theActors.LoadSlotAsync([alias], (slot + 1) % 12, 12, ActorStatus.Active, CancellationToken.None))
+            .ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task actors_setting_a_status_leaves_completed_and_paused_actors_alone()
+    {
+        var alias = newAlias("device");
+        var active = actorRecord(alias, "active");
+        var paused = actorRecord(alias, "paused");
+        var completed = actorRecord(alias, "completed");
+        foreach (var record in new[] { active, paused })
+        {
+            await theActors.RegisterAsync(record, CancellationToken.None);
+        }
+
+        await theActors.DeclareAsync(completed, CancellationToken.None);
+        await theActors.PauseAsync(paused.Uri, "held", Nine, CancellationToken.None);
+        await theActors.CompleteAsync(completed.Uri, Nine, null, CancellationToken.None);
+
+        foreach (var record in new[] { active, paused, completed })
+        {
+            await theActors.SetStatusAsync(record.Uri, ActorStatus.Passivated, Nine.AddMinutes(3), CancellationToken.None);
+        }
+
+        var found = await theActors.FindAsync(active.Uri, CancellationToken.None);
+        found!.Status.ShouldBe(ActorStatus.Passivated);
+        found.LastActivity.ShouldBe(Nine.AddMinutes(3));
+        (await theActors.FindAsync(paused.Uri, CancellationToken.None))!.Status.ShouldBe(ActorStatus.Paused);
+        (await theActors.FindAsync(completed.Uri, CancellationToken.None))!.Status.ShouldBe(ActorStatus.Completed);
+    }
+
+    [Fact]
+    public async Task actors_pausing_and_resuming_an_actor()
+    {
+        var alias = newAlias("device");
+        var record = actorRecord(alias, "a");
+        await theActors.RegisterAsync(record, CancellationToken.None);
+
+        (await theActors.ResumeAsync(record.Uri, Nine, CancellationToken.None)).ShouldBeFalse();
+        (await theActors.PauseAsync(record.Uri, "maintenance", Nine.AddMinutes(1), CancellationToken.None)).ShouldBeTrue();
+
+        var paused = await theActors.FindAsync(record.Uri, CancellationToken.None);
+        paused!.Status.ShouldBe(ActorStatus.Paused);
+        paused.PausedReason.ShouldBe("maintenance");
+        paused.LastActivity.ShouldBe(Nine.AddMinutes(1));
+
+        (await theActors.ResumeAsync(record.Uri, Nine.AddMinutes(2), CancellationToken.None)).ShouldBeTrue();
+
+        var resumed = await theActors.FindAsync(record.Uri, CancellationToken.None);
+        resumed!.Status.ShouldBe(ActorStatus.Active);
+        resumed.PausedReason.ShouldBeNull();
+        resumed.LastActivity.ShouldBe(Nine.AddMinutes(2));
+    }
+
+    [Fact]
+    public async Task actors_an_unknown_or_completed_actor_cannot_be_paused()
+    {
+        var completed = actorRecord(newAlias("device"), "done");
+        await theActors.DeclareAsync(completed, CancellationToken.None);
+        await theActors.CompleteAsync(completed.Uri, Nine, null, CancellationToken.None);
+
+        (await theActors.PauseAsync($"actor://{newAlias("nobody")}/x", "why", Nine, CancellationToken.None)).ShouldBeFalse();
+        (await theActors.PauseAsync(completed.Uri, "why", Nine, CancellationToken.None)).ShouldBeFalse();
+        (await theActors.FindAsync(completed.Uri, CancellationToken.None))!.Status.ShouldBe(ActorStatus.Completed);
+    }
+
+    [Fact]
+    public async Task actors_completing_an_actor_deletes_its_row_and_its_reminders()
+    {
+        var record = actorRecord(newAlias("device"), "a");
+        await theActors.RegisterAsync(record, CancellationToken.None);
+        await theActors.ApplyReminderChangesAsync([ActorReminderChange.Replace(reminderFor(record, "poll", Nine))],
+            CancellationToken.None);
+
+        await theActors.CompleteAsync(record.Uri, Nine.AddMinutes(1), null, CancellationToken.None);
+
+        (await theActors.FindAsync(record.Uri, CancellationToken.None)).ShouldBeNull();
+        (await theActors.RemindersForAsync(record.Uri, CancellationToken.None)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task actors_a_completed_declared_actor_keeps_its_row()
+    {
+        var record = actorRecord(newAlias("ledger"), "main");
+        await theActors.DeclareAsync(record, CancellationToken.None);
+        await theActors.PauseAsync(record.Uri, "held", Nine, CancellationToken.None);
+
+        await theActors.CompleteAsync(record.Uri, Nine.AddMinutes(1), null, CancellationToken.None);
+
+        var found = await theActors.FindAsync(record.Uri, CancellationToken.None);
+        found!.Status.ShouldBe(ActorStatus.Completed);
+        found.Declared.ShouldBeTrue();
+        found.LastActivity.ShouldBe(Nine.AddMinutes(1));
+        found.KeepUntil.ShouldBeNull();
+        found.PausedReason.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task actors_a_completed_actor_is_kept_until_its_retention_runs_out_then_purged()
+    {
+        var alias = newAlias("order");
+        var kept = actorRecord(alias, "kept", hash: 6);
+        var otherSlot = actorRecord(alias, "other-slot", hash: 7);
+        var declared = actorRecord(alias, "declared", hash: 10);
+        await theActors.RegisterAsync(kept, CancellationToken.None);
+        await theActors.RegisterAsync(otherSlot, CancellationToken.None);
+        await theActors.DeclareAsync(declared, CancellationToken.None);
+
+        foreach (var record in new[] { kept, otherSlot, declared })
+        {
+            await theActors.CompleteAsync(record.Uri, Nine, Nine.AddDays(30), CancellationToken.None);
+        }
+
+        var found = await theActors.FindAsync(kept.Uri, CancellationToken.None);
+        found!.Status.ShouldBe(ActorStatus.Completed);
+        found.KeepUntil.ShouldBe(Nine.AddDays(30));
+
+        // Slot 2 of 4 holds hashes 6 and 10
+        (await theActors.PurgeCompletedAsync([alias], 2, 4, Nine.AddDays(29), CancellationToken.None)).ShouldBe(0);
+        (await theActors.PurgeCompletedAsync([alias], 2, 4, Nine.AddDays(31), CancellationToken.None)).ShouldBe(1);
+
+        (await theActors.FindAsync(kept.Uri, CancellationToken.None)).ShouldBeNull();
+        (await theActors.FindAsync(otherSlot.Uri, CancellationToken.None)).ShouldNotBeNull();
+        (await theActors.FindAsync(declared.Uri, CancellationToken.None)).ShouldNotBeNull();
+        (await theActors.PurgeCompletedAsync([], 2, 4, Nine.AddDays(31), CancellationToken.None)).ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task actors_a_query_filters_by_type_tenant_status_and_a_literal_id_prefix()
+    {
+        var alias = newAlias("device");
+        var tenant = newAlias("tenant");
+        await theActors.RegisterAsync(actorRecord(alias, "pump-1", tenant: tenant), CancellationToken.None);
+        await theActors.RegisterAsync(actorRecord(alias, "pump-2", tenant: tenant), CancellationToken.None);
+        await theActors.RegisterAsync(actorRecord(alias, "pump-3"), CancellationToken.None);
+        await theActors.RegisterAsync(actorRecord(alias, "pumpX9"), CancellationToken.None);
+        await theActors.RegisterAsync(actorRecord(alias, "pump_9"), CancellationToken.None);
+        await theActors.RegisterAsync(actorRecord(alias, "pump%9"), CancellationToken.None);
+        await theActors.RegisterAsync(actorRecord(alias, "valve-1"), CancellationToken.None);
+        await theActors.RegisterAsync(actorRecord(newAlias("truck"), "pump-1"), CancellationToken.None);
+        await theActors.SetStatusAsync($"actor://{alias}/pump-3", ActorStatus.Passivated, Nine, CancellationToken.None);
+
+        async Task<string[]> idsOf(ActorQuery query) =>
+            (await theActors.QueryAsync(query with { Alias = alias }, CancellationToken.None)).Actors
+            .Select(x => x.Id).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+
+        (await idsOf(new ActorQuery())).Length.ShouldBe(7);
+        (await idsOf(new ActorQuery { TenantId = tenant })).ShouldBe(["pump-1", "pump-2"]);
+        (await idsOf(new ActorQuery { Status = ActorStatus.Passivated })).ShouldBe(["pump-3"]);
+        (await idsOf(new ActorQuery { IdPrefix = "pump-" })).ShouldBe(["pump-1", "pump-2", "pump-3"]);
+        (await idsOf(new ActorQuery { IdPrefix = "pump_" })).ShouldBe(["pump_9"]);
+        (await idsOf(new ActorQuery { IdPrefix = "pump%" })).ShouldBe(["pump%9"]);
+        (await idsOf(new ActorQuery { IdPrefix = "valve", Status = ActorStatus.Active })).ShouldBe(["valve-1"]);
+    }
+
+    [Fact]
+    public async Task actors_a_query_reads_a_page_at_a_time_with_the_total()
+    {
+        var alias = newAlias("device");
+        for (var i = 1; i <= 5; i++)
+        {
+            await theActors.RegisterAsync(actorRecord(alias, $"d{i}"), CancellationToken.None);
+        }
+
+        var first = await theActors.QueryAsync(new ActorQuery { Alias = alias, PageSize = 2 }, CancellationToken.None);
+        first.TotalCount.ShouldBe(5);
+        first.PageNumber.ShouldBe(1);
+        first.PageSize.ShouldBe(2);
+        first.Actors.Select(x => x.Id).ShouldBe(["d1", "d2"]);
+
+        var last = await theActors.QueryAsync(new ActorQuery { Alias = alias, PageSize = 2, PageNumber = 3 },
+            CancellationToken.None);
+        last.TotalCount.ShouldBe(5);
+        last.Actors.Select(x => x.Id).ShouldBe(["d5"]);
+
+        var past = await theActors.QueryAsync(new ActorQuery { Alias = alias, PageSize = 2, PageNumber = 4 },
+            CancellationToken.None);
+        past.TotalCount.ShouldBe(5);
+        past.Actors.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task actors_a_query_orders_by_last_activity_with_the_identity_breaking_ties()
+    {
+        var alias = newAlias("device");
+        await theActors.RegisterAsync(actorRecord(alias, "c", at: Nine), CancellationToken.None);
+        await theActors.RegisterAsync(actorRecord(alias, "a", at: Nine.AddMinutes(5)), CancellationToken.None);
+        await theActors.RegisterAsync(actorRecord(alias, "b", at: Nine), CancellationToken.None);
+
+        async Task<string[]> idsBy(ActorQueryOrder order) =>
+            (await theActors.QueryAsync(new ActorQuery { Alias = alias, OrderBy = order }, CancellationToken.None))
+            .Actors.Select(x => x.Id).ToArray();
+
+        (await idsBy(ActorQueryOrder.Uri)).ShouldBe(["a", "b", "c"]);
+        (await idsBy(ActorQueryOrder.LastActivityAscending)).ShouldBe(["b", "c", "a"]);
+        (await idsBy(ActorQueryOrder.LastActivityDescending)).ShouldBe(["a", "b", "c"]);
+    }
+
+    [Fact]
+    public async Task actors_deleting_a_tenant_removes_its_actors_and_reminders_only()
+    {
+        var alias = newAlias("device");
+        var tenant = newAlias("tenant");
+        var other = newAlias("tenant");
+        var mine1 = actorRecord(alias, "a", tenant: tenant);
+        var mine2 = actorRecord(alias, "b", tenant: tenant);
+        var theirs = actorRecord(alias, "a", tenant: other);
+        foreach (var record in new[] { mine1, mine2, theirs })
+        {
+            await theActors.RegisterAsync(record, CancellationToken.None);
+            await theActors.ApplyReminderChangesAsync([ActorReminderChange.Replace(reminderFor(record, "poll", Nine))],
+                CancellationToken.None);
+        }
+
+        (await theActors.DeleteTenantAsync(tenant, CancellationToken.None)).ShouldBe(2);
+
+        (await theActors.FindAsync(mine1.Uri, CancellationToken.None)).ShouldBeNull();
+        (await theActors.FindAsync(mine2.Uri, CancellationToken.None)).ShouldBeNull();
+        (await theActors.RemindersForAsync(mine1.Uri, CancellationToken.None)).ShouldBeEmpty();
+        (await theActors.FindAsync(theirs.Uri, CancellationToken.None)).ShouldNotBeNull();
+        (await theActors.RemindersForAsync(theirs.Uri, CancellationToken.None)).Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task actors_deleting_one_actor_removes_its_row_whatever_its_status()
+    {
+        var record = actorRecord(newAlias("device"), "a");
+        await theActors.DeclareAsync(record, CancellationToken.None);
+        await theActors.CompleteAsync(record.Uri, Nine, null, CancellationToken.None);
+
+        await theActors.DeleteAsync(record.Uri, CancellationToken.None);
+
+        (await theActors.FindAsync(record.Uri, CancellationToken.None)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task actors_counting_by_type_and_status_for_every_tenant_or_one()
+    {
+        var device = newAlias("device");
+        var truck = newAlias("truck");
+        var tenant = newAlias("tenant");
+        await theActors.RegisterAsync(actorRecord(device, "a", tenant: tenant), CancellationToken.None);
+        await theActors.RegisterAsync(actorRecord(device, "b", tenant: tenant), CancellationToken.None);
+        await theActors.RegisterAsync(actorRecord(device, "c"), CancellationToken.None);
+        await theActors.RegisterAsync(actorRecord(truck, "a"), CancellationToken.None);
+        await theActors.SetStatusAsync($"actor://{device}/c", ActorStatus.Passivated, Nine, CancellationToken.None);
+
+        var all = (await theActors.CountAsync(null, CancellationToken.None))
+            .Where(x => x.Alias == device || x.Alias == truck).OrderBy(x => x.Alias).ThenBy(x => x.Status).ToArray();
+        all.ShouldBe([
+            new ActorCount(device, ActorStatus.Active, 2),
+            new ActorCount(device, ActorStatus.Passivated, 1),
+            new ActorCount(truck, ActorStatus.Active, 1)
+        ]);
+
+        (await theActors.CountAsync(tenant, CancellationToken.None))
+            .ShouldBe([new ActorCount(device, ActorStatus.Active, 2)]);
+    }
+
+    [Fact]
+    public async Task actors_counting_by_slot()
+    {
+        var alias = newAlias("device");
+        var tenant = newAlias("tenant");
+        await theActors.RegisterAsync(actorRecord(alias, "a", hash: 1), CancellationToken.None);
+        await theActors.RegisterAsync(actorRecord(alias, "b", hash: 5), CancellationToken.None);
+        await theActors.RegisterAsync(actorRecord(alias, "c", hash: 2, tenant: tenant), CancellationToken.None);
+        await theActors.RegisterAsync(actorRecord(newAlias("truck"), "a", hash: 1), CancellationToken.None);
+
+        var counts = (await theActors.CountBySlotAsync([alias], 4, null, CancellationToken.None))
+            .OrderBy(x => x.Slot).Select(x => (x.Alias, x.Slot, x.Status, x.Count)).ToArray();
+        counts.ShouldBe([(alias, 1, ActorStatus.Active, 2L), (alias, 2, ActorStatus.Active, 1L)]);
+
+        (await theActors.CountBySlotAsync([alias], 4, tenant, CancellationToken.None))
+            .Select(x => (x.Alias, x.Slot, x.Status, x.Count))
+            .ShouldBe([(alias, 2, ActorStatus.Active, 1L)]);
+
+        (await theActors.CountBySlotAsync([], 4, null, CancellationToken.None)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task actors_a_reminder_is_saved_replaced_and_deleted_by_name()
+    {
+        var record = actorRecord(newAlias("device"), "a", hash: 3, tenant: "tenant-a");
+        var once = reminderFor(record, "warn", Nine.AddHours(1));
+        var every = reminderFor(record, "poll", Nine.AddMinutes(5), interval: TimeSpan.FromMinutes(5));
+        var cron = reminderFor(record, "nightly", Nine.AddHours(15), cron: "0 0 * * *");
+
+        await theActors.ApplyReminderChangesAsync(
+            [ActorReminderChange.Replace(once), ActorReminderChange.Replace(every), ActorReminderChange.Replace(cron)],
+            CancellationToken.None);
+
+        var saved = await theActors.RemindersForAsync(record.Uri, CancellationToken.None);
+        saved.Select(x => x.Name).ShouldBe(["nightly", "poll", "warn"]);
+        saved.Single(x => x.Name == "warn").ShouldBe(once);
+        saved.Single(x => x.Name == "poll").ShouldBe(every);
+        saved.Single(x => x.Name == "nightly").ShouldBe(cron);
+
+        var moved = every with { NextDue = Nine.AddMinutes(10), Interval = TimeSpan.FromMinutes(10) };
+        await theActors.ApplyReminderChangesAsync(
+            [ActorReminderChange.Replace(moved), ActorReminderChange.Delete(record.Uri, "warn")],
+            CancellationToken.None);
+
+        var after = await theActors.RemindersForAsync(record.Uri, CancellationToken.None);
+        after.Select(x => x.Name).ShouldBe(["nightly", "poll"]);
+        after.Single(x => x.Name == "poll").ShouldBe(moved);
+    }
+
+    [Fact]
+    public async Task actors_a_slot_loads_only_its_own_reminders_of_its_aliases()
+    {
+        var alias = newAlias("device");
+        var other = newAlias("truck");
+        var inSlot = actorRecord(alias, "a", hash: 5);
+        var elsewhere = actorRecord(alias, "b", hash: 6);
+        var otherType = actorRecord(other, "a", hash: 5);
+        foreach (var record in new[] { inSlot, elsewhere, otherType })
+        {
+            await theActors.ApplyReminderChangesAsync([ActorReminderChange.Replace(reminderFor(record, "poll", Nine))],
+                CancellationToken.None);
+        }
+
+        (await theActors.LoadRemindersAsync([alias], 1, 4, CancellationToken.None))
+            .Select(x => x.ActorUri).ShouldBe([inSlot.Uri]);
+        (await theActors.LoadRemindersAsync([alias, other], 1, 4, CancellationToken.None))
+            .Select(x => x.ActorUri).OrderBy(x => x).ShouldBe(new[] { inSlot.Uri, otherType.Uri }.OrderBy(x => x));
+        (await theActors.LoadRemindersAsync([], 1, 4, CancellationToken.None)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task actors_inserting_reminders_if_absent_leaves_an_existing_one_alone()
+    {
+        var record = actorRecord(newAlias("device"), "a");
+        var existing = reminderFor(record, "poll", Nine.AddMinutes(1));
+        await theActors.ApplyReminderChangesAsync([ActorReminderChange.Replace(existing)], CancellationToken.None);
+
+        await theActors.InsertRemindersIfAbsentAsync(
+            [existing with { NextDue = Nine.AddDays(1) }, reminderFor(record, "warn", Nine.AddHours(2))],
+            CancellationToken.None);
+
+        var saved = await theActors.RemindersForAsync(record.Uri, CancellationToken.None);
+        saved.Select(x => x.Name).ShouldBe(["poll", "warn"]);
+        saved.Single(x => x.Name == "poll").NextDue.ShouldBe(Nine.AddMinutes(1));
+    }
+}

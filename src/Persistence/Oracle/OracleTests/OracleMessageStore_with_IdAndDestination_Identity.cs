@@ -47,6 +47,7 @@ public class OracleMessageStore_with_IdAndDestination_Identity : MessageStoreCom
         var host = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
+                opts.EnableActorStoreForCompliance();
                 opts.PersistMessagesWithOracle(Servers.OracleConnectionString, SchemaName);
                 opts.ListenAtPort(2346).UseDurableInbox();
                 opts.Durability.Mode = DurabilityMode.Solo;

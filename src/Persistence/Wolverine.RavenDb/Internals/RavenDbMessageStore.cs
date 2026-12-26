@@ -1,3 +1,4 @@
+using Raven.Client.Documents.Session;
 using System.Diagnostics.CodeAnalysis;
 using JasperFx.Core.Reflection;
 using JasperFx.Descriptors;
@@ -80,6 +81,24 @@ public partial class RavenDbMessageStore : IMessageStoreWithAgentSupport
     public IListenerStore Listeners { get; protected set; } = NullListenerStore.Instance;
 
     public IMessageStoreAdmin Admin => this;
+
+    private RavenDbActorStore? _actors;
+
+    /// <summary>GH-6952. Whether <paramref name="session" /> writes to this store's own database</summary>
+    internal bool SharesDatabaseWith(IAsyncDocumentSession session)
+    {
+        if (!ReferenceEquals(session.Advanced.DocumentStore, _store)) return false;
+
+        var database = (session as Raven.Client.Documents.Session.InMemoryDocumentSessionOperations)?.DatabaseName;
+        return database == null || string.Equals(database, _store.Database, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    ///     GH-6952. The actor registry and reminders, in this store's database, once actors are turned on
+    /// </summary>
+    public Wolverine.Actors.IActorStore Actors => Role == MessageStoreRole.Main && _options.Durability.EnableActors
+        ? _actors ??= new RavenDbActorStore(_store)
+        : Wolverine.Actors.NullActorStore.Instance;
     public IDeadLetters DeadLetters => this;
     public void Initialize(IWolverineRuntime runtime)
     {

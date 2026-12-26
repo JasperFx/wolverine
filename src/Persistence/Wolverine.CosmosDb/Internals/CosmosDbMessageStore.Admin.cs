@@ -58,6 +58,14 @@ public partial class CosmosDbMessageStore : IMessageStoreAdmin, IReleaseOutgoing
         await DeleteByDocTypeAsync(DocumentTypes.AgentRestriction);
         await DeleteByDocTypeAsync(DocumentTypes.NodeSequence);
         await DeleteByDocTypeAsync(DocumentTypes.IdempotencyClaim);
+
+        // GH-6951. A surviving registry document would have a later test load, or refuse to declare, an actor of an
+        // earlier one
+        if (Actors.Enabled)
+        {
+            await DeleteByDocTypeAsync(DocumentTypes.ActorReminder);
+            await DeleteByDocTypeAsync(DocumentTypes.Actor);
+        }
     }
 
     public Task RebuildAsync()

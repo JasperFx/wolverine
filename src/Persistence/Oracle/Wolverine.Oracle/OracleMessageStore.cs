@@ -20,6 +20,7 @@ using Wolverine.Persistence.Durability;
 using Wolverine.Persistence.Durability.ScheduledMessageManagement;
 using Wolverine.Persistence.Sagas;
 using Wolverine.RDBMS;
+using Wolverine.RDBMS.Actors;
 using Wolverine.RDBMS.Polling;
 using Wolverine.RDBMS.Sagas;
 using Wolverine.RDBMS.Transport;
@@ -93,6 +94,16 @@ internal partial class OracleMessageStore : IMessageDatabase, IMessageInbox, IMe
             {
                 Listeners = new OracleListenerStore(_dataSource, _schemaName);
             }
+
+            // GH-6954. The actor registry and reminders, behind opts.UseActors(). The SQL every other relational store
+            // shares, in Oracle's dialect
+            if (durability.EnableActors)
+            {
+                Actors = new RdbmsActorStore(_dataSource,
+                    $"{_schemaName}.{DatabaseConstants.ActorsTableName.ToUpperInvariant()}",
+                    $"{_schemaName}.{DatabaseConstants.ActorRemindersTableName.ToUpperInvariant()}",
+                    IsUniqueConstraintViolation, OracleActorDialect);
+            }
         }
 
         var descriptor = Describe();
@@ -159,6 +170,27 @@ internal partial class OracleMessageStore : IMessageDatabase, IMessageInbox, IMe
     // Default no-op keeps the Wolverine boot path clean while
     // EnableDynamicListeners is false (no schema, no behavior).
     public IListenerStore Listeners { get; protected set; } = NullListenerStore.Instance;
+
+    /// <summary>
+    /// GH-6954. The actor registry and reminders of the main store, once actors are turned on
+    /// </summary>
+    public Wolverine.Actors.IActorStore Actors { get; } = Wolverine.Actors.NullActorStore.Instance;
+
+    /// <summary>
+    /// GH-6954. Oracle's bind variables, modulo, booleans and LIKE escapes for the shared actor store SQL. ODP.NET binds
+    /// by position unless told otherwise, and the shared SQL names its parameters
+    /// </summary>
+    internal static readonly ActorSqlDialect OracleActorDialect = new()
+    {
+        ParameterPrefix = ':',
+        ModuloAsFunction = true,
+        BooleansAsNumbers = true,
+        EscapeBrackets = false,
+        PrepareCommand = cmd =>
+        {
+            if (cmd is OracleCommand oracle) oracle.BindByName = true;
+        }
+    };
 
     public IMessageStoreAdmin Admin => this;
     public IDeadLetters DeadLetters => this;
@@ -285,6 +317,12 @@ internal partial class OracleMessageStore : IMessageDatabase, IMessageInbox, IMe
         yield return new DeadLettersTable(_durability, SchemaName);
         yield return new DeadLetterHistoryTable(SchemaName);
         yield return new LockTable(SchemaName);
+
+        // GH-6954. The actor registry -- Main store only, and only under opts.UseActors()
+        if (Role == MessageStoreRole.Main && _durability.EnableActors)
+        {
+            foreach (var table in ActorTables.For(SchemaName)) yield return table;
+        }
 
         if (Role == MessageStoreRole.Main)
         {

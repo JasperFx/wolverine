@@ -55,6 +55,7 @@ public class SqlServerMessageStore_with_IdAndDestination_Identity : MessageStore
         var host = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
+                opts.EnableActorStoreForCompliance();
                 opts.PersistMessagesWithSqlServer(Servers.SqlServerConnectionString, "receiver2");
                 
                 // This setting changes the internal message storage identity

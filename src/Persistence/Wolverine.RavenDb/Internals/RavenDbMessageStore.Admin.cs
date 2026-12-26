@@ -35,6 +35,14 @@ public partial class RavenDbMessageStore : IMessageStoreAdmin, IReleaseOutgoingO
         await _store.DeleteAllAsync<IncomingMessage>();
         await _store.DeleteAllAsync<OutgoingMessage>();
         await _store.DeleteAllAsync<DeadLetterMessage>();
+
+        // GH-6952. A surviving registry document would have a later test load, or refuse to declare, an actor of an
+        // earlier one
+        if (Actors.Enabled)
+        {
+            await _store.DeleteAllAsync<WolverineActorReminderDocument>();
+            await _store.DeleteAllAsync<WolverineActorDocument>();
+        }
     }
 
     public Task RebuildAsync()
