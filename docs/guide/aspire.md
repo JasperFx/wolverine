@@ -63,6 +63,7 @@ The `...UsingNamedConnection()` methods aren't Aspire specific at all. Anything 
 | [RabbitMQ](/guide/messaging/transports/rabbitmq/) | `UseRabbitMqUsingNamedConnection(name)` | `AddRabbitMQ(name)` |
 | [Kafka](/guide/messaging/transports/kafka) | `UseKafkaUsingNamedConnection(name)` | `AddKafka(name)` |
 | [Azure Service Bus](/guide/messaging/transports/azureservicebus/) | `UseAzureServiceBusUsingNamedConnection(name)` | `AddAzureServiceBus(name)` |
+| [Azure Event Hubs](/guide/messaging/transports/azureeventhubs/) | `UseAzureEventHubsUsingNamedConnection(name)` | `AddAzureEventHubs(name)` |
 | [Amazon SQS](/guide/messaging/transports/sqs/) | `UseAmazonSqsTransportUsingNamedConnection(name)` | `AddLocalStack(name)` (WolverineFx.Aspire.Hosting.LocalStack) or `AddFlociAws(name)` (emulators only) |
 | [Amazon SNS](/guide/messaging/transports/sns) | `UseAmazonSnsTransportUsingNamedConnection(name)` | `AddLocalStack(name)` (WolverineFx.Aspire.Hosting.LocalStack) or `AddFlociAws(name)` (emulators only) |
 | [NATS](/guide/messaging/transports/nats) | `UseNatsUsingNamedConnection(name)` | `AddNats(name)` |

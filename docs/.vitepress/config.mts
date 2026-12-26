@@ -290,6 +290,9 @@ const config: UserConfig<DefaultTheme.Config> = {
                                         {text: 'Using the Emulator', link: '/guide/messaging/transports/azureservicebus/emulator'},
                                         {text: 'Performance Tuning', link: '/guide/messaging/transports/azureservicebus/performance'}
                                     ]},
+                                {text: 'Azure Event Hubs', link: '/guide/messaging/transports/azureeventhubs/', items:[
+                                        {text: 'Moving from Kafka', link:'/guide/messaging/transports/azureeventhubs/migrating-from-kafka'}
+                                    ]},
                                 {text: 'Amazon SQS', link: '/guide/messaging/transports/sqs/', items:[
                                         {text: 'Publishing', link:'/guide/messaging/transports/sqs/publishing'},
                                         {text: 'Scheduled Delivery', link:'/guide/messaging/transports/sqs/scheduled'},

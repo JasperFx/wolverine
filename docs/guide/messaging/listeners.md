@@ -13,6 +13,7 @@ Examples of endpoints supported by Wolverine that can listen for messages includ
 * TCP endpoints with Wolverine's built in socket based transport
 * Rabbit MQ queues
 * Azure Service Bus subscriptions or queues
+* Azure Event Hubs event hubs
 * Kafka topics
 * Pulsar topics
 * AWS SQS queues
@@ -151,8 +152,8 @@ topics, [Amazon SQS](/guide/messaging/transports/sqs/listening.html#native-ack-p
 [Azure Service Bus](/guide/messaging/transports/azureservicebus/performance.html#native-ack-endpoints) queues and
 subscriptions, [NATS JetStream](/guide/messaging/transports/nats.html#native-acks-with-parallel-processing),
 Google Cloud Pub/Sub subscriptions and [Redis Streams](/guide/messaging/transports/redis.html#native-acks-with-parallel-processing)
-qualify and are supported today. Kafka cannot and is out of scope: a cumulative offset commit has no
-way to express a gap. Calling `ProcessInParallelWithNativeAcks()` on a transport that has not opted in throws
+qualify and are supported today. Kafka and Azure Event Hubs cannot and are out of scope: a cumulative offset commit
+or checkpoint has no way to express a gap. Calling `ProcessInParallelWithNativeAcks()` on a transport that has not opted in throws
 at configuration time rather than degrading silently.
 
 On a broker where an *unsettled* delivery is on a clock -- SQS's visibility timeout, Azure Service Bus's lock

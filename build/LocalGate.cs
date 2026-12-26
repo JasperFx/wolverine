@@ -372,10 +372,14 @@ partial class Build
                 ["azureservicebus-management"] = lane => azureServiceBusEmulatorForLane(lane, management: true)
             },
             // Jeremy 2026-11-17: opt-in. The emulators are slow and contended, so the suite runs only when a change
-            // touches src/Transports/Azure: --gate-with AzureServiceBus, or --gate-only AzureServiceBus alone, and
+            // touches src/Transports/Azure/Wolverine.AzureServiceBus*: --gate-with AzureServiceBus, or --gate-only AzureServiceBus alone, and
             // --affected brings it in on its own for exactly that change
             OptIn = true,
-            JoinsWhenChanged = ["src/Transports/Azure/"]
+            JoinsWhenChanged = ["src/Transports/Azure/Wolverine.AzureServiceBus"]
+        },
+        new("src/Transports/Azure/Wolverine.AzureEventHubs.Tests/Wolverine.AzureEventHubs.Tests.csproj", "CIAzureEventHubs")
+        {
+            Services = ["eventhubs-emulator"], Postgres = ServerUse.OwnDatabase
         },
         new("src/Transports/Kafka/Wolverine.Kafka.Tests/Wolverine.Kafka.Tests.csproj", "CIKafka")
         {

@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <PackageId>WolverineFx.AzureEventHubs</PackageId>
+        <Description>Azure Event Hubs transport for Wolverine applications</Description>
+        <!--
+          AOT-compatible. The one reflective surface is EventHubEnvelopeMapper's ctor, which inherits
+          EnvelopeMapper<,>'s reflective property mapping (the same pattern as AzureServiceBusEnvelopeMapper)
+        -->
+        <IsAotCompatible>true</IsAotCompatible>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\..\..\Wolverine\Wolverine.csproj"/>
+    </ItemGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Azure.Identity" />
+        <PackageReference Include="Azure.Messaging.EventHubs.Processor" />
+    </ItemGroup>
+
+</Project>
