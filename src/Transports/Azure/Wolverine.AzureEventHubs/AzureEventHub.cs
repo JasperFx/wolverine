@@ -1,4 +1,5 @@
 using Azure.Messaging.EventHubs;
+using Azure.Messaging.EventHubs.Consumer;
 using Azure.Messaging.EventHubs.Producer;
 using JasperFx.Core;
 using JasperFx.Descriptors;
@@ -30,18 +31,69 @@ public class AzureEventHub : Endpoint<IEventHubEnvelopeMapper, EventHubEnvelopeM
 
     public string HubName { get; }
 
+    /// <summary>
+    /// This listener's consumer group. Null for the transport's default
+    /// </summary>
+    public string? ConsumerGroup { get; set; }
+
+    internal string EffectiveConsumerGroup => ConsumerGroup ?? Parent.ConsumerGroup;
+
+    /// <summary>
+    /// Where to begin in a partition that has no checkpoint yet. Latest means the end of the partition as of the first
+    /// time this consumer group started listening
+    /// </summary>
+    [IgnoreDescription]
+    public EventPosition StartingPosition { get; set; } = EventPosition.Latest;
+
+    /// <summary>
+    /// When to save this listener's position. The default is once per <see cref="CheckpointInterval" />
+    /// </summary>
+    public CheckpointMode CheckpointMode { get; set; } = CheckpointMode.BatchInterval;
+
+    /// <summary>
+    /// How many events finish on a partition between checkpoints in <see cref="CheckpointMode.BatchCount" />. Default 100
+    /// </summary>
+    public int CheckpointBatchCount { get; set; } = 100;
+
+    /// <summary>
+    /// The time between checkpoints in <see cref="CheckpointMode.BatchInterval" />. Default 5 seconds
+    /// </summary>
+    public TimeSpan CheckpointInterval { get; set; } = 5.Seconds();
+
+    /// <summary>
+    /// The most events to take from a partition at once. Default 100
+    /// </summary>
+    public int MaximumMessagesToReceive { get; set; } = 100;
+
     // See EventHubSending.PartitionKeyFor
     internal override bool KeysSendsByGroupId => true;
+
+    // An event no checkpoint has passed is read again
+    internal override bool RedeliversUnacknowledged => true;
+    internal override bool BufferedListenerSettlesAfterHandling => true;
 
     protected override EventHubEnvelopeMapper buildMapper(IWolverineRuntime runtime)
     {
         return new EventHubEnvelopeMapper(this);
     }
 
-    public override ValueTask<IListener> BuildListenerAsync(IWolverineRuntime runtime, IReceiver receiver)
+    public override async ValueTask<IListener> BuildListenerAsync(IWolverineRuntime runtime, IReceiver receiver)
     {
-        throw new NotSupportedException(
-            $"The Azure Event Hubs transport can only send for now, so Wolverine cannot listen to {Uri}");
+        EnvelopeMapper ??= BuildMapper(runtime);
+
+        var listener = new EventHubListener(this, EnvelopeMapper, receiver,
+            runtime.LoggerFactory.CreateLogger<EventHubListener>(), runtime.DurabilitySettings.DrainTimeout);
+
+        try
+        {
+            await listener.StartAsync(runtime.Cancellation);
+            return listener;
+        }
+        catch (Exception)
+        {
+            await listener.DisposeAsync();
+            throw;
+        }
     }
 
     protected override ISender CreateSender(IWolverineRuntime runtime)
@@ -83,7 +135,26 @@ public class AzureEventHub : Endpoint<IEventHubEnvelopeMapper, EventHubEnvelopeM
         }
     }
 
-    // Wolverine never creates or deletes an event hub. That takes Azure Resource Manager, not an Event Hubs connection
-    public ValueTask SetupAsync(ILogger logger) => ValueTask.CompletedTask;
+    public override async ValueTask InitializeAsync(ILogger logger)
+    {
+        if (Parent.AutoProvision) await SetupAsync(logger);
+    }
+
+    /// <summary>
+    /// Creates the checkpoint container if this hub is listened to. Wolverine never creates the hub itself: that takes
+    /// Azure Resource Manager, not an Event Hubs connection
+    /// </summary>
+    public async ValueTask SetupAsync(ILogger logger)
+    {
+        if (!IsListener || Parent.CheckpointContainer is not { } container) return;
+
+        // Asked first, because an identity that may only use the container is refused when it tries to create it
+        if (await container.ExistsAsync()) return;
+
+        await container.CreateIfNotExistsAsync();
+        logger.LogInformation("Created the blob container {Container} for Azure Event Hubs checkpoints", container.Name);
+    }
+
+    // The checkpoints are not Wolverine's to delete either: without them every listener would start over
     public ValueTask TeardownAsync(ILogger logger) => ValueTask.CompletedTask;
 }

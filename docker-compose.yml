@@ -252,9 +252,12 @@ services:
       sb-emulator-2:
 
   # The Event Hubs emulator's own metadata store, apart from the blob-only azurite above: the emulator needs tables too
+  # The Event Hubs tests keep their checkpoints here too, so they need only this one stack
   eventhubs-azurite:
     image: "mcr.microsoft.com/azure-storage/azurite:3.36.0"
     command: ["azurite", "--blobHost", "0.0.0.0", "--queueHost", "0.0.0.0", "--tableHost", "0.0.0.0", "--skipApiVersionCheck"]
+    ports:
+      - "10010:10000"
     networks:
       eventhubs-emulator:
 

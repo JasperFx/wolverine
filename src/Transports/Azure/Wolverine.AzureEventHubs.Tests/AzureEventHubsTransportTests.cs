@@ -1,6 +1,8 @@
 using Azure;
 using Azure.Core;
 using Azure.Identity;
+using Azure.Messaging.EventHubs.Consumer;
+using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Shouldly;
 using Wolverine.Configuration;
@@ -122,13 +124,55 @@ public class AzureEventHubsTransportTests
     }
 
     [Fact]
-    public async Task listening_is_refused_for_now()
+    public async Task listening_without_a_checkpoint_store_says_how_to_configure_one()
+    {
+        await using var transport = new AzureEventHubsTransport { ConnectionString = ConnectionString };
+        var runtime = Substitute.For<IWolverineRuntime>();
+        runtime.LoggerFactory.Returns(NullLoggerFactory.Instance);
+        runtime.DurabilitySettings.Returns(new DurabilitySettings());
+
+        var hub = transport.Hubs["orders"];
+        hub.EnvelopeMapper = Substitute.For<IEventHubEnvelopeMapper>();
+
+        var ex = await Should.ThrowAsync<InvalidOperationException>(async () =>
+            await hub.BuildListenerAsync(runtime, Substitute.For<IReceiver>()));
+        ex.Message.ShouldContain("eventhubs://hub/orders");
+        ex.Message.ShouldContain("CheckpointToBlobStorage()");
+    }
+
+    [Fact]
+    public void listener_defaults()
     {
         var hub = new AzureEventHubsTransport().Hubs["orders"];
 
-        (await Should.ThrowAsync<NotSupportedException>(async () =>
-                await hub.BuildListenerAsync(Substitute.For<IWolverineRuntime>(), Substitute.For<IReceiver>())))
-            .Message.ShouldContain("eventhubs://hub/orders");
+        hub.EffectiveConsumerGroup.ShouldBe("$Default");
+        hub.StartingPosition.ShouldBe(EventPosition.Latest);
+        hub.CheckpointMode.ShouldBe(CheckpointMode.BatchInterval);
+        hub.CheckpointInterval.ShouldBe(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public void listener_configuration_is_applied()
+    {
+        var options = new WolverineOptions();
+        options.UseAzureEventHubs(ConnectionString).ConsumerGroup("shared");
+        options.ListenToAzureEventHub("one").BeginAtEarliest().CheckpointAfterCount(7).MaximumMessagesToReceive(9);
+        options.ListenToAzureEventHub("two").ConsumerGroup("own").CheckpointAfterInterval(TimeSpan.FromSeconds(2));
+
+        var one = options.AzureEventHubsTransport().Hubs["one"];
+        var two = options.AzureEventHubsTransport().Hubs["two"];
+        foreach (var hub in new[] { one, two }) ((IDelayedEndpointConfiguration)hub.DelayedConfiguration.Single()).Apply();
+
+        one.IsListener.ShouldBeTrue();
+        one.EffectiveConsumerGroup.ShouldBe("shared");
+        one.StartingPosition.ShouldBe(EventPosition.Earliest);
+        one.CheckpointMode.ShouldBe(CheckpointMode.BatchCount);
+        one.CheckpointBatchCount.ShouldBe(7);
+        one.MaximumMessagesToReceive.ShouldBe(9);
+
+        two.EffectiveConsumerGroup.ShouldBe("own");
+        two.CheckpointMode.ShouldBe(CheckpointMode.BatchInterval);
+        two.CheckpointInterval.ShouldBe(TimeSpan.FromSeconds(2));
     }
 }
 

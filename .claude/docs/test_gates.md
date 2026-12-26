@@ -195,7 +195,7 @@ own projects.
 | `CIAzureBlobStorage` | Wolverine.AzureBlobStorage.Tests | azurite | |
 | `CIAWSSqs` / `CIAWSSqsCompliance` / `CIAWSSns` (`CIAWS` runs all three) | Wolverine.AmazonSqs.Tests, Wolverine.AmazonSns.Tests | localstack, postgresql | |
 | `CIAzureServiceBusLeader` / `CIAzureServiceBusRouting` / `CIAzureServiceBus` | Wolverine.AzureServiceBus.Tests shards | asb-emulator, asb-emulator-2, postgresql | each emulator brings its SQL backend; asb-emulator-2 is a tenant namespace for GH-5196 |
-| `CIAzureEventHubs` | Wolverine.AzureEventHubs.Tests | eventhubs-emulator | the emulator brings its own Azurite; its hubs are fixed in docker/eventhubs/Config.json |
+| `CIAzureEventHubs` | Wolverine.AzureEventHubs.Tests | eventhubs-emulator, postgresql | the emulator brings its own Azurite; its hubs are fixed in docker/eventhubs/Config.json |
 | `CIRabbitMQ` | Wolverine.RabbitMQ.Tests | rabbitmq, postgresql, sqlserver | |
 | `CICircuitBreaking` | CircuitBreakingTests | rabbitmq, postgresql | |
 | `CIKafka` | Wolverine.Kafka.Tests | kafka, postgresql | |

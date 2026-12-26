@@ -359,7 +359,7 @@ partial class Build
         },
         new("src/Transports/Azure/Wolverine.AzureEventHubs.Tests/Wolverine.AzureEventHubs.Tests.csproj", "CIAzureEventHubs")
         {
-            Services = ["eventhubs-emulator"]
+            Services = ["eventhubs-emulator"], Postgres = ServerUse.OwnDatabase
         },
         new("src/Transports/Kafka/Wolverine.Kafka.Tests/Wolverine.Kafka.Tests.csproj", "CIKafka")
         {

@@ -1384,7 +1384,7 @@ partial class Build
             var tests = RootDirectory / "src" / "Transports" / "Azure" / "Wolverine.AzureEventHubs.Tests" / "Wolverine.AzureEventHubs.Tests.csproj";
 
             BuildTestProjects(tests);
-            StartDockerServices("eventhubs-emulator");
+            StartDockerServices("eventhubs-emulator", "postgresql");
 
             RunTestProject(tests);
         });

@@ -35,7 +35,8 @@ public class sending_to_the_emulator
     private async Task<List<(string Partition, EventData Data, KeyedMessage Message)>> readAsync(string hubName, int count)
     {
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        cancellation.CancelAfter(20.Seconds());
+        // The emulator now and then takes about 14 seconds to replay old events
+        cancellation.CancelAfter(45.Seconds());
 
         await using var consumer = new EventHubConsumerClient(EventHubConsumerClient.DefaultConsumerGroupName,
             Servers.AzureEventHubsConnectionString, hubName);

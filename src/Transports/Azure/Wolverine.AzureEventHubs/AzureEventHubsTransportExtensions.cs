@@ -86,6 +86,27 @@ public static class AzureEventHubsTransportExtensions
     }
 
     /// <summary>
+    /// Listen to an event hub, which must already exist. Needs a checkpoint store: see
+    /// <see cref="AzureEventHubsConfiguration.CheckpointToBlobStorage" />. Each partition is read in order, and different
+    /// partitions at the same time, inline processing included
+    /// </summary>
+    /// <param name="options"></param>
+    /// <param name="eventHubName"></param>
+    /// <returns></returns>
+    public static AzureEventHubListenerConfiguration ListenToAzureEventHub(this WolverineOptions options,
+        string eventHubName)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(eventHubName);
+
+        var transport = options.AzureEventHubsTransport();
+        var hub = transport.Hubs[transport.MaybeCorrectName(eventHubName)];
+        hub.EndpointName = eventHubName;
+        hub.IsListener = true;
+
+        return new AzureEventHubListenerConfiguration(hub);
+    }
+
+    /// <summary>
     /// Publish messages to an event hub. The hub must already exist. A message's group id, or else its partition key,
     /// picks the partition; without either, the service spreads messages over the partitions
     /// </summary>

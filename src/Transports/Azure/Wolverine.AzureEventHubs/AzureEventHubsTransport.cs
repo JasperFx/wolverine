@@ -2,9 +2,13 @@ using System.Collections.Concurrent;
 using Azure;
 using Azure.Core;
 using Azure.Messaging.EventHubs;
+using Azure.Messaging.EventHubs.Consumer;
+using Azure.Messaging.EventHubs.Primitives;
 using Azure.Messaging.EventHubs.Producer;
+using Azure.Storage.Blobs;
 using JasperFx.Core;
 using JasperFx.Descriptors;
+using Wolverine.AzureEventHubs.Internal;
 using Wolverine.Configuration;
 using Wolverine.Runtime;
 using Wolverine.Transports;
@@ -58,6 +62,25 @@ public class AzureEventHubsTransport : BrokerTransport<AzureEventHub>, IAsyncDis
     /// </summary>
     [IgnoreDescription]
     public EventHubProducerClientOptions ProducerOptions { get; } = new();
+
+    /// <summary>
+    /// The consumer group of every listener that does not name its own. The default is <c>$Default</c>
+    /// </summary>
+    public string ConsumerGroup { get; set; } = EventHubConsumerClient.DefaultConsumerGroupName;
+
+    /// <summary>
+    /// Where listeners keep their checkpoints and agree on who reads which partition. Not needed for sending
+    /// </summary>
+    [IgnoreDescription]
+    public CheckpointStore? CheckpointStore { get; set; }
+
+    /// <summary>
+    /// The container behind <see cref="CheckpointStore" /> when Wolverine may create it
+    /// </summary>
+    [IgnoreDescription]
+    internal BlobContainerClient? CheckpointContainer { get; set; }
+
+    internal List<Action<EventProcessorOptions>> ProcessorConfigurations { get; } = [];
 
     public override Uri ResourceUri
     {
@@ -150,13 +173,58 @@ public class AzureEventHubsTransport : BrokerTransport<AzureEventHub>, IAsyncDis
             }
         }
 
-        if (ConnectionString.IsEmpty())
-        {
-            throw new InvalidOperationException(
+        return new EventHubProducerClient(requireConnectionString(hubName), hubName, options);
+    }
+
+    private string requireConnectionString(string hubName)
+    {
+        return ConnectionString.IsNotEmpty()
+            ? ConnectionString
+            : throw new InvalidOperationException(
                 $"No connection is configured for Azure Event Hubs, needed by {Protocol}://{HubHost}/{hubName}. Call UseAzureEventHubs() with a connection string, or with a namespace and a credential");
+    }
+
+    internal CheckpointStore RequireCheckpointStore(Uri listener)
+    {
+        return CheckpointStore ?? throw new InvalidOperationException(
+            $"Listening to {listener} needs somewhere to keep checkpoints, because Event Hubs does not remember what a consumer has read. Call CheckpointToBlobStorage() or CheckpointTo() after UseAzureEventHubs()");
+    }
+
+    internal EventHubProcessor CreateProcessor(AzureEventHub hub, CheckpointStore store)
+    {
+        var options = new EventProcessorOptions();
+        foreach (var configure in ProcessorConfigurations) configure(options);
+
+        // For Latest, the listener has saved a checkpoint for every partition it found. One without a checkpoint was
+        // added to the hub since, so all of its events are new
+        options.DefaultStartingPosition =
+            hub.StartingPosition == EventPosition.Latest ? EventPosition.Earliest : hub.StartingPosition;
+
+        var batchSize = hub.MaximumMessagesToReceive;
+        var group = hub.EffectiveConsumerGroup;
+
+        if (FullyQualifiedNamespace.IsNotEmpty())
+        {
+            if (TokenCredential != null)
+            {
+                return new EventHubProcessor(store, batchSize, group, FullyQualifiedNamespace, hub.HubName,
+                    TokenCredential, options);
+            }
+
+            if (NamedKeyCredential != null)
+            {
+                return new EventHubProcessor(store, batchSize, group, FullyQualifiedNamespace, hub.HubName,
+                    NamedKeyCredential, options);
+            }
+
+            if (SasCredential != null)
+            {
+                return new EventHubProcessor(store, batchSize, group, FullyQualifiedNamespace, hub.HubName,
+                    SasCredential, options);
+            }
         }
 
-        return new EventHubProducerClient(ConnectionString, hubName, options);
+        return new EventHubProcessor(store, batchSize, group, requireConnectionString(hub.HubName), hub.HubName, options);
     }
 
     public async ValueTask DisposeAsync()

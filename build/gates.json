@@ -431,7 +431,9 @@
       "path": "src/Transports/Azure/Wolverine.AzureEventHubs.Tests/Wolverine.AzureEventHubs.Tests.csproj",
       "ciTargets": "CIAzureEventHubs",
       "workers": 1,
+      "postgres": "OwnDatabase",
       "services": [
+        "postgresql",
         "eventhubs-emulator"
       ],
       "tracks": [
