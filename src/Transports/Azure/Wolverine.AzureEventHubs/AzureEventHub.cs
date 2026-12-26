@@ -82,7 +82,8 @@ public class AzureEventHub : Endpoint<IEventHubEnvelopeMapper, EventHubEnvelopeM
         EnvelopeMapper ??= BuildMapper(runtime);
 
         var listener = new EventHubListener(this, EnvelopeMapper, receiver,
-            runtime.LoggerFactory.CreateLogger<EventHubListener>(), runtime.DurabilitySettings.DrainTimeout);
+            runtime.LoggerFactory.CreateLogger<EventHubListener>(), runtime.DurabilitySettings.DrainTimeout,
+            runtime.DurabilitySettings.Clock);
 
         try
         {
@@ -113,15 +114,55 @@ public class AzureEventHub : Endpoint<IEventHubEnvelopeMapper, EventHubEnvelopeM
     }
 
     /// <summary>
-    /// Does this hub exist? Opens a link to it without sending anything, which needs only the right to send
+    /// What went wrong with the latest send to this hub, if it failed
+    /// </summary>
+    internal EventHubProblems SendProblems { get; } = new(TimeProvider.System);
+
+    /// <summary>
+    /// Does this hub exist? Opens the links to it that this application uses and nothing more, so an identity that may
+    /// only listen, or only send, can run this. Azure does not tell whether the consumer group exists. For that, see
+    /// <see cref="AzureEventHubsConfiguration.VerifyConsumerGroups" />
     /// </summary>
     public async ValueTask<bool> CheckAsync()
+    {
+        if (IsListener && !await CheckListeningAsync()) return false;
+        if (IsListener && !Subscriptions.Any()) return true;
+
+        return await CheckSendingAsync();
+    }
+
+    internal async Task<bool> CheckListeningAsync()
+    {
+        await using var receiver = Parent.CreateReceiver(this, checkRetries());
+
+        try
+        {
+            await receiver.ReceiveBatchAsync(1, 100.Milliseconds());
+            return true;
+        }
+        catch (EventHubsException e) when (e.Reason is EventHubsException.FailureReason.ConsumerDisconnected
+                                               or EventHubsException.FailureReason.QuotaExceeded)
+        {
+            // Others are reading it, so it exists
+            return true;
+        }
+        catch (EventHubsException e) when (e.Reason == EventHubsException.FailureReason.ResourceNotFound)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException e)
+        {
+            throw new EventHubRefusedException("listen to", HubName, e);
+        }
+    }
+
+    internal async Task<bool> CheckSendingAsync()
     {
         // Not the shared producer: once that has a link it answers without asking the service
         await using var producer = Parent.CreateProducer(HubName, new EventHubProducerClientOptions
         {
             ConnectionOptions = Parent.ProducerOptions.ConnectionOptions,
-            RetryOptions = new EventHubsRetryOptions { MaximumRetries = 1, TryTimeout = 15.Seconds() }
+            RetryOptions = checkRetries()
         });
 
         try
@@ -133,11 +174,29 @@ public class AzureEventHub : Endpoint<IEventHubEnvelopeMapper, EventHubEnvelopeM
         {
             return false;
         }
+        catch (UnauthorizedAccessException e)
+        {
+            throw new EventHubRefusedException("send to", HubName, e);
+        }
     }
+
+    // The SDK also retries refused access, which can take 18 seconds with its defaults
+    private static EventHubsRetryOptions checkRetries() => new() { MaximumRetries = 1, TryTimeout = 15.Seconds() };
 
     public override async ValueTask InitializeAsync(ILogger logger)
     {
-        if (Parent.AutoProvision) await SetupAsync(logger);
+        if (Parent.AutoProvision)
+        {
+            if (!await CheckAsync())
+            {
+                throw new InvalidOperationException(
+                    $"Event hub '{HubName}' does not exist in {Parent.DescribeEndpoint()}, and Wolverine cannot create it. Create it in Azure first{(IsListener ? $". The emulator also reports this when the hub has no consumer group '{EffectiveConsumerGroup}'" : "")}");
+            }
+
+            await SetupAsync(logger);
+        }
+
+        if (IsListener && Parent.ConsumerGroupVerifier is { } verifier) await verifier.VerifyAsync(this, logger);
     }
 
     /// <summary>

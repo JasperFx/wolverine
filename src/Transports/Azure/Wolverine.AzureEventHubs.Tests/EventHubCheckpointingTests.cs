@@ -14,11 +14,12 @@ namespace Wolverine.AzureEventHubs.Tests;
 public class EventHubCheckpointingTests
 {
     private readonly RecordingStore theStore = new();
+    private readonly EventHubProblems theProblems = new(TimeProvider.System);
 
     private EventHubCheckpointer checkpointer(CheckpointMode mode, int count = 100, TimeSpan? interval = null)
     {
         var checkpointer = new EventHubCheckpointer(theStore, new EventHubSubscription("ns", "orders", "group"), "me",
-            mode, count, interval ?? 1.Hours(), NullLogger.Instance);
+            mode, count, interval ?? 1.Hours(), NullLogger.Instance, theProblems);
         checkpointer.PartitionAssigned("0");
         return checkpointer;
     }
@@ -104,9 +105,11 @@ public class EventHubCheckpointingTests
         await checkpointer.FinishAsync(events[0]);
         theStore.Failure = null;
         theStore.Saved.ShouldBeEmpty();
+        theProblems.Current.Single().ToString().ShouldBe("could not save the checkpoint of partition 0: storage is down");
 
         await checkpointer.SaveAllAsync();
         theStore.Saved.ShouldBe([1]);
+        theProblems.Current.ShouldBeEmpty();
     }
 
     // A late write would move the new owner back

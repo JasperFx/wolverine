@@ -25,13 +25,14 @@ internal sealed class EventHubCheckpointer : IAsyncDisposable
     private readonly int _batchCount;
     private readonly TimeSpan _interval;
     private readonly ILogger _logger;
+    private readonly EventHubProblems _problems;
 
     private readonly ConcurrentDictionary<string, PartitionProgress> _partitions = new();
     private readonly CancellationTokenSource _cancellation = new();
     private Task _timer = Task.CompletedTask;
 
     public EventHubCheckpointer(CheckpointStore store, EventHubSubscription subscription, string clientIdentifier,
-        CheckpointMode mode, int batchCount, TimeSpan interval, ILogger logger)
+        CheckpointMode mode, int batchCount, TimeSpan interval, ILogger logger, EventHubProblems problems)
     {
         _store = store;
         _subscription = subscription;
@@ -40,6 +41,7 @@ internal sealed class EventHubCheckpointer : IAsyncDisposable
         _batchCount = batchCount;
         _interval = interval;
         _logger = logger;
+        _problems = problems;
     }
 
     public void Start()
@@ -84,6 +86,8 @@ internal sealed class EventHubCheckpointer : IAsyncDisposable
     {
         if (_partitions.TryRemove(partitionId, out var progress)) progress.Release();
     }
+
+    public IEnumerable<string> PartitionIds => _partitions.Keys;
 
     public PartitionProgress? ProgressFor(string partitionId)
     {
@@ -135,6 +139,7 @@ internal sealed class EventHubCheckpointer : IAsyncDisposable
 
                 await writeAsync(progress.PartitionId, position, _cancellation.Token);
                 progress.MarkSaved(position);
+                _problems.Succeeded(EventHubActivity.SaveCheckpoint, progress.PartitionId);
             }
             finally
             {
@@ -147,6 +152,7 @@ internal sealed class EventHubCheckpointer : IAsyncDisposable
         }
         catch (Exception e)
         {
+            _problems.Failed(EventHubActivity.SaveCheckpoint, progress.PartitionId, e);
             _logger.LogWarning(e,
                 "Could not save the checkpoint of partition {PartitionId} of event hub {HubName} for consumer group {ConsumerGroup}",
                 progress.PartitionId, _subscription.HubName, _subscription.ConsumerGroup);

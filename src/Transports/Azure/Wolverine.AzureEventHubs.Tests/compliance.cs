@@ -24,6 +24,7 @@ public class BufferedComplianceFixture : TransportComplianceFixture, IAsyncLifet
 
     public BufferedComplianceFixture() : base(AzureEventHubsEndpointUri.Hub("hub5"), 60)
     {
+        ExpectsTransportHealthCheck = true;
     }
 
     public async ValueTask InitializeAsync()
@@ -57,6 +58,7 @@ public class InlineComplianceFixture : TransportComplianceFixture, IAsyncLifetim
 
     public InlineComplianceFixture() : base(AzureEventHubsEndpointUri.Hub("hub5"), 60)
     {
+        ExpectsTransportHealthCheck = true;
     }
 
     public async ValueTask InitializeAsync()

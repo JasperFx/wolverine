@@ -19,6 +19,7 @@ public class AzureEventHubsTransport : BrokerTransport<AzureEventHub>, IAsyncDis
 {
     public const string ProtocolName = "eventhubs";
     internal const string HubHost = "hub";
+    internal static readonly TimeSpan IdleReportInterval = 30.Seconds();
 
     // One producer per hub, shared by every sender to it. Each holds an AMQP connection of its own
     private readonly ConcurrentDictionary<string, Lazy<EventHubProducerClient>> _producers = new();
@@ -81,6 +82,19 @@ public class AzureEventHubsTransport : BrokerTransport<AzureEventHub>, IAsyncDis
     internal BlobContainerClient? CheckpointContainer { get; set; }
 
     internal List<Action<EventProcessorOptions>> ProcessorConfigurations { get; } = [];
+
+    internal ConsumerGroupVerifier? ConsumerGroupVerifier { get; set; }
+
+    // The ones that are running, for the health check
+    private readonly ConcurrentDictionary<EventHubListener, bool> _listeners = new();
+    internal ICollection<EventHubListener> Listeners => _listeners.Keys;
+    internal void Register(EventHubListener listener) => _listeners[listener] = true;
+    internal void Unregister(EventHubListener listener) => _listeners.TryRemove(listener, out _);
+
+    public override WolverineTransportHealthCheck BuildHealthCheck(IWolverineRuntime runtime)
+    {
+        return new AzureEventHubsHealthCheck(this, runtime.DurabilitySettings.Clock);
+    }
 
     public override Uri ResourceUri
     {
@@ -176,6 +190,48 @@ public class AzureEventHubsTransport : BrokerTransport<AzureEventHub>, IAsyncDis
         return new EventHubProducerClient(requireConnectionString(hubName), hubName, options);
     }
 
+    /// <summary>
+    /// Reads a partition without taking it from the consumer that owns it. For checks only
+    /// </summary>
+    internal PartitionReceiver CreateReceiver(AzureEventHub hub, EventHubsRetryOptions retries)
+    {
+        // Connects the way the listener does, a proxy included
+        var options = new PartitionReceiverOptions
+        {
+            ConnectionOptions = buildProcessorOptions().ConnectionOptions,
+            RetryOptions = retries
+        };
+
+        // Every hub has a partition 0
+        const string partitionId = "0";
+        var group = hub.EffectiveConsumerGroup;
+        var position = EventPosition.Latest;
+
+        if (FullyQualifiedNamespace.IsNotEmpty())
+        {
+            if (TokenCredential != null)
+            {
+                return new PartitionReceiver(group, partitionId, position, FullyQualifiedNamespace, hub.HubName,
+                    TokenCredential, options);
+            }
+
+            if (NamedKeyCredential != null)
+            {
+                return new PartitionReceiver(group, partitionId, position, FullyQualifiedNamespace, hub.HubName,
+                    NamedKeyCredential, options);
+            }
+
+            if (SasCredential != null)
+            {
+                return new PartitionReceiver(group, partitionId, position, FullyQualifiedNamespace, hub.HubName,
+                    SasCredential, options);
+            }
+        }
+
+        return new PartitionReceiver(group, partitionId, position, requireConnectionString(hub.HubName), hub.HubName,
+            options);
+    }
+
     private string requireConnectionString(string hubName)
     {
         return ConnectionString.IsNotEmpty()
@@ -190,10 +246,20 @@ public class AzureEventHubsTransport : BrokerTransport<AzureEventHub>, IAsyncDis
             $"Listening to {listener} needs somewhere to keep checkpoints, because Event Hubs does not remember what a consumer has read. Call CheckpointToBlobStorage() or CheckpointTo() after UseAzureEventHubs()");
     }
 
-    internal EventHubProcessor CreateProcessor(AzureEventHub hub, CheckpointStore store)
+    private EventProcessorOptions buildProcessorOptions()
     {
         var options = new EventProcessorOptions();
         foreach (var configure in ProcessorConfigurations) configure(options);
+        return options;
+    }
+
+    internal EventHubProcessor CreateProcessor(AzureEventHub hub, CheckpointStore store)
+    {
+        var options = buildProcessorOptions();
+
+        // Has the SDK report in on a quiet partition too, which is how a listener learns that a problem is over. It
+        // does not hold back events: whatever has arrived is delivered at once
+        options.MaximumWaitTime ??= IdleReportInterval;
 
         // For Latest, the listener has saved a checkpoint for every partition it found. One without a checkpoint was
         // added to the hub since, so all of its events are new

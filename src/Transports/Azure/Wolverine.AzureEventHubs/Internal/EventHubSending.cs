@@ -34,6 +34,17 @@ internal static class EventHubSending
     }
 
     /// <summary>
+    /// Keeps a failed send for the health check, unless the event itself or a shutdown is to blame
+    /// </summary>
+    public static void RecordFailure(AzureEventHub hub, Exception exception, CancellationToken token)
+    {
+        if (token.IsCancellationRequested ||
+            exception is EventHubsException { Reason: EventHubsException.FailureReason.MessageSizeExceeded }) return;
+
+        hub.SendProblems.Failed(EventHubActivity.Send, null, exception);
+    }
+
+    /// <summary>
     /// Is the service reachable? Reads the hub's properties, which works with the right to send and writes nothing.
     /// Creating a batch would not do: once a producer has a link, it does that without asking the service
     /// </summary>

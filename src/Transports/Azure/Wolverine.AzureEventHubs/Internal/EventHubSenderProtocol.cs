@@ -98,6 +98,7 @@ public class EventHubSenderProtocol : ISenderProtocolWithPing
                 }
 
                 await _producer.SendAsync(eventBatch, _cancellation);
+                _hub.SendProblems.Succeeded(EventHubActivity.Send);
 
                 for (var i = 0; i < added; i++) group.Sent.Add(group.Pending.Dequeue().Envelope);
             }
@@ -106,6 +107,7 @@ public class EventHubSenderProtocol : ISenderProtocolWithPing
         {
             // Stop here: sending the rest would put later events of this key ahead of the ones that failed
             group.Failure = e;
+            EventHubSending.RecordFailure(_hub, e, _cancellation);
         }
     }
 

@@ -1,6 +1,7 @@
 using Azure.Messaging.EventHubs.Primitives;
 using Azure.Messaging.EventHubs.Producer;
 using Azure.Storage.Blobs;
+using Wolverine.AzureEventHubs.Internal;
 using Wolverine.Transports;
 
 namespace Wolverine.AzureEventHubs;
@@ -60,6 +61,32 @@ public class AzureEventHubsConfiguration : BrokerExpression<AzureEventHubsTransp
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(consumerGroup);
         Transport.ConsumerGroup = consumerGroup;
+        return this;
+    }
+
+    /// <summary>
+    /// Look every listener's consumer group up in Azure when the application starts, and refuse to start without it.
+    /// Worth it because Event Hubs reports no error for a group that was never created. Needs a TokenCredential, whose
+    /// identity must be able to read the group in Azure Resource Manager: the role Azure Event Hubs Data Receiver can
+    /// </summary>
+    /// <param name="subscriptionId">The Azure subscription of the namespace</param>
+    /// <param name="resourceGroup">The resource group of the namespace</param>
+    /// <param name="managementEndpoint">Only for a cloud other than the public one</param>
+    /// <returns></returns>
+    public AzureEventHubsConfiguration VerifyConsumerGroups(string subscriptionId, string resourceGroup,
+        Uri? managementEndpoint = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(subscriptionId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(resourceGroup);
+
+        // A named connection is only known once the application starts, and is checked then
+        if (Transport.ConnectionString != null || Transport.NamedKeyCredential != null || Transport.SasCredential != null)
+        {
+            throw new InvalidOperationException(
+                "VerifyConsumerGroups() needs a TokenCredential, because Azure Resource Manager accepts neither connection strings nor keys");
+        }
+
+        Transport.ConsumerGroupVerifier = new ConsumerGroupVerifier(subscriptionId, resourceGroup, managementEndpoint);
         return this;
     }
 

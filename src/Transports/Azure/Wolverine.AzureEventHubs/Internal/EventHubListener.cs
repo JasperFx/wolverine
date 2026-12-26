@@ -21,7 +21,7 @@ namespace Wolverine.AzureEventHubs.Internal;
 /// while this node still owns the partitions, then lets go of them.</para>
 /// </summary>
 public class EventHubListener : IListener, ISettlesAfterHandlingListener, IPausesForBackPressure,
-    IEventHubProcessorHandler
+    IReportConnectionState, IEventHubProcessorHandler
 {
     /// <summary>
     /// How long a deferred event waits before the receiver gets it again, so one that keeps deferring cannot spin
@@ -57,7 +57,7 @@ public class EventHubListener : IListener, ISettlesAfterHandlingListener, IPause
     private volatile TaskCompletionSource? _paused;
 
     internal EventHubListener(AzureEventHub hub, IIncomingMapper<EventData> mapper, IReceiver receiver, ILogger logger,
-        TimeSpan drainTimeout)
+        TimeSpan drainTimeout, TimeProvider? clock = null)
     {
         _hub = hub;
         _mapper = mapper;
@@ -67,6 +67,8 @@ public class EventHubListener : IListener, ISettlesAfterHandlingListener, IPause
         _stoppingToken = _stopping.Token;
         _messageTypeName = hub.MessageType?.ToMessageTypeName();
         Address = hub.Uri;
+
+        Problems = new EventHubProblems(clock ?? TimeProvider.System);
 
         var isDurable = hub.Mode == EndpointMode.Durable;
         _receivesBatches = isDurable;
@@ -79,7 +81,7 @@ public class EventHubListener : IListener, ISettlesAfterHandlingListener, IPause
         _processor.Handler = this;
         _checkpointer = new EventHubCheckpointer(store,
             new EventHubSubscription(_processor.FullyQualifiedNamespace, hub.HubName, hub.EffectiveConsumerGroup),
-            _processor.Identifier, hub.CheckpointMode, hub.CheckpointBatchCount, hub.CheckpointInterval, logger);
+            _processor.Identifier, hub.CheckpointMode, hub.CheckpointBatchCount, hub.CheckpointInterval, logger, Problems);
     }
 
     public Uri Address { get; }
@@ -90,6 +92,18 @@ public class EventHubListener : IListener, ISettlesAfterHandlingListener, IPause
     public bool RequiresAckAfterPersistedRetry => true;
 
     internal EventHubCheckpointer Checkpointer => _checkpointer;
+
+    internal string HubName => _hub.HubName;
+    internal EventHubProblems Problems { get; }
+    EventHubProblems IEventHubProcessorHandler.Problems => Problems;
+
+    // A stop is deliberate, and this listener is about to be disposed
+    internal bool IsRunning => _processor.IsRunning || _stoppingToken.IsCancellationRequested;
+    internal IEnumerable<string> OwnedPartitions => _checkpointer.PartitionIds;
+
+    public TransportConnectionState ConnectionState => IsRunning
+        ? Problems.ConnectionState
+        : TransportConnectionState.Disconnected;
 
     internal async Task StartAsync(CancellationToken token)
     {
@@ -118,6 +132,7 @@ public class EventHubListener : IListener, ISettlesAfterHandlingListener, IPause
         }
 
         _checkpointer.Start();
+        _hub.Parent.Register(this);
 
         // Named here because Azure accepts a consumer group that was never created, so a typing mistake raises no error
         _logger.LogInformation("Listening to event hub {HubName} with consumer group {ConsumerGroup}", _hub.HubName,
@@ -138,6 +153,9 @@ public class EventHubListener : IListener, ISettlesAfterHandlingListener, IPause
 
     void IEventHubProcessorHandler.Failed(Exception exception, string? partitionId, string operation)
     {
+        // Without a partition, the processor has recorded it already
+        if (partitionId != null) Problems.Failed(EventHubActivity.Receive, partitionId, exception);
+
         _logger.LogError(exception, "Error in the event processor for {Uri}, partition {PartitionId}, while {Operation}",
             Address, partitionId ?? "(none)", operation);
     }
@@ -145,6 +163,9 @@ public class EventHubListener : IListener, ISettlesAfterHandlingListener, IPause
     async Task IEventHubProcessorHandler.ProcessAsync(IReadOnlyList<EventData> events, string partitionId,
         CancellationToken token)
     {
+        // Also called without any events, now and then, on a partition that has none
+        Problems.Succeeded(EventHubActivity.Receive, partitionId);
+
         try
         {
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _stoppingToken);
@@ -359,6 +380,7 @@ public class EventHubListener : IListener, ISettlesAfterHandlingListener, IPause
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) == 1) return;
+        _hub.Parent.Unregister(this);
 
         // A stop that ran out of time is not waited for again. The checkpoints come first: whoever is stopping this
         // listener may not wait much longer either

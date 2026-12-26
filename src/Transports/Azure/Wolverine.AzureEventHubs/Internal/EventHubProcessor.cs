@@ -17,6 +17,8 @@ internal interface IEventHubProcessorHandler
     Task ProcessAsync(IReadOnlyList<EventData> events, string partitionId, CancellationToken token);
 
     void Failed(Exception exception, string? partitionId, string operation);
+
+    EventHubProblems Problems { get; }
 }
 
 /// <summary>
@@ -49,6 +51,48 @@ internal sealed class EventHubProcessor : PluggableCheckpointStoreEventProcessor
         string hubName, AzureSasCredential credential, EventProcessorOptions options)
         : base(store, batchSize, consumerGroup, fullyQualifiedNamespace, hubName, credential, options)
     {
+    }
+
+    // The next three run in every balancing pass, which makes them the pulse of a listener whose hub is quiet
+
+    protected override async Task<string[]> ListPartitionIdsAsync(EventHubConnection connection,
+        CancellationToken cancellationToken)
+    {
+        return await watchAsync(EventHubActivity.ReadHub,
+            () => base.ListPartitionIdsAsync(connection, cancellationToken), cancellationToken);
+    }
+
+    protected override async Task<IEnumerable<EventProcessorPartitionOwnership>> ListOwnershipAsync(
+        CancellationToken cancellationToken)
+    {
+        var ownership = await watchAsync(EventHubActivity.ShareOwnership,
+            async () => (await base.ListOwnershipAsync(cancellationToken)).ToList(), cancellationToken);
+
+        Handler.Problems.KeepOnlyPartitions(ownership.Where(x => x.OwnerIdentifier == Identifier)
+            .Select(x => x.PartitionId).ToHashSet());
+        return ownership;
+    }
+
+    protected override Task<IEnumerable<EventProcessorPartitionOwnership>> ClaimOwnershipAsync(
+        IEnumerable<EventProcessorPartitionOwnership> desiredOwnership, CancellationToken cancellationToken)
+    {
+        return watchAsync(EventHubActivity.ShareOwnership,
+            () => base.ClaimOwnershipAsync(desiredOwnership, cancellationToken), cancellationToken);
+    }
+
+    private async Task<T> watchAsync<T>(EventHubActivity activity, Func<Task<T>> action, CancellationToken token)
+    {
+        try
+        {
+            var result = await action();
+            Handler.Problems.Succeeded(activity);
+            return result;
+        }
+        catch (Exception e) when (!token.IsCancellationRequested)
+        {
+            Handler.Problems.Failed(activity, null, e);
+            throw;
+        }
     }
 
     protected override Task OnInitializingPartitionAsync(EventProcessorPartition partition,

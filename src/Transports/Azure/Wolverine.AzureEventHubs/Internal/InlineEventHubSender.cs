@@ -10,6 +10,7 @@ namespace Wolverine.AzureEventHubs.Internal;
 /// </summary>
 public class InlineEventHubSender : ISender
 {
+    private readonly AzureEventHub _hub;
     private readonly IOutgoingMapper<EventData> _mapper;
     private readonly EventHubProducerClient _producer;
     private readonly CancellationToken _cancellation;
@@ -17,6 +18,7 @@ public class InlineEventHubSender : ISender
     public InlineEventHubSender(AzureEventHub hub, IOutgoingMapper<EventData> mapper, EventHubProducerClient producer,
         CancellationToken cancellation)
     {
+        _hub = hub;
         Destination = hub.Uri;
         _mapper = mapper;
         _producer = producer;
@@ -33,11 +35,20 @@ public class InlineEventHubSender : ISender
         var data = new EventData();
         _mapper.MapEnvelopeToOutgoing(envelope, data);
 
-        using var batch = await EventHubSending.CreateBatchAsync(_producer, EventHubSending.PartitionKeyFor(envelope),
-            _cancellation);
+        try
+        {
+            using var batch = await EventHubSending.CreateBatchAsync(_producer,
+                EventHubSending.PartitionKeyFor(envelope), _cancellation);
 
-        if (!batch.TryAdd(data)) throw EventHubSending.TooLarge(envelope, batch, Destination);
+            if (!batch.TryAdd(data)) throw EventHubSending.TooLarge(envelope, batch, Destination);
 
-        await _producer.SendAsync(batch, _cancellation);
+            await _producer.SendAsync(batch, _cancellation);
+            _hub.SendProblems.Succeeded(EventHubActivity.Send);
+        }
+        catch (Exception e) when (e is not MessageTooLargeException)
+        {
+            EventHubSending.RecordFailure(_hub, e, _cancellation);
+            throw;
+        }
     }
 }
