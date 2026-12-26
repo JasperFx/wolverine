@@ -433,12 +433,9 @@
       "workers": 1,
       "postgres": "OwnDatabase",
       "services": [
-        "postgresql",
-        "eventhubs-emulator"
+        "postgresql"
       ],
-      "tracks": [
-        "eventhubs-emulator"
-      ]
+      "tracks": []
     },
     {
       "name": "Wolverine.Kafka.Tests",
