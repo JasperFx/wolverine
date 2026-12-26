@@ -681,6 +681,31 @@ and the durable inbox's own idempotency checks still apply to every message reco
 slowly, look at the listener's `BufferingLimits` and the `InboxRecoveryMaxPagesPerPass` setting above before adding nodes
 ([#6788](https://github.com/JasperFx/wolverine/issues/6788)).
 
+#### Recovered outbox messages for a non-durable endpoint <Badge type="tip" text="7.5" />
+
+<!-- Jeremy to review -->
+The node that recovers another node's outbox sends those messages through its own endpoint for the destination, and
+that endpoint may not be durable on this node. A Rabbit MQ queue that this node listens to with
+`ProcessInParallelWithNativeAcks()` or `ProcessInline()` sends inline, for example, and a `BufferedInMemory()` endpoint
+sends from memory. Neither has an outbox behind it.
+
+Before 7.5, recovery handed each message to that endpoint and deleted its outbox row straight away. If the broker refused
+the send, the endpoint retried it in memory a few times and then gave up, and by then the row was gone, so the message was
+lost ([GH-6996](https://github.com/JasperFx/wolverine/issues/6996)).
+
+Now recovery sends those messages straight through the endpoint's transport and deletes each row only once the send has
+gone through. A message the transport can never send, like one it can't serialize or one addressed to a tenant nobody
+registered, goes to dead letter storage instead. The first send that fails ends that recovery pass: that message and the
+rest of its page are released back to any node and wait in the outbox for the next recovery poll
+(`opts.Durability.ScheduledJobPollingTime`). A destination that keeps refusing costs one failed send per poll, not a
+burst of retries, and recovery keeps trying until the destination takes the messages or they expire.
+
+Sending failure policies (`opts.SendingFailure`, or an endpoint's own) aren't used for these recovered messages, because the
+outbox row is what retries them. An endpoint that is durable on the recovering node works as it always did.
+
+"Gone through" means the transport's send returned. For Rabbit MQ, that only proves the broker has the message when
+[publisher confirms](/guide/messaging/transports/rabbitmq/performance#publisher-confirms-are-off-by-default) are on.
+
 ## When a Tenant's Database Refuses Writes <Badge type="tip" text="6.42" />
 
 If you're using a separate database per tenant, sooner or later one of them will be unreachable while the
