@@ -41,6 +41,12 @@ public partial class RabbitMqTransport : BrokerTransport<RabbitMqEndpoint>, IAsy
     /// </summary>
     public const string DeliveryLimitHeader = "x-delivery-limit";
 
+    /// <summary>
+    /// GH-6992. The queue argument that makes RabbitMQ deliver to one consumer of the queue at a time. Any other
+    /// consumer waits as a standby and takes over when the active one goes away.
+    /// </summary>
+    public const string SingleActiveConsumerHeader = "x-single-active-consumer";
+
     private ConnectionMonitor? _listenerConnection;
     private ConnectionMonitor? _sendingConnection;
     private RabbitMqQueue? _replyQueue;

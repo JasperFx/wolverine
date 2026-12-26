@@ -534,6 +534,45 @@ topology.UseShardedRabbitQueuesOnNamedBroker(new BrokerName("internal"), "sequen
 The companion local queues are named after the base name only, not the broker, so give global partitioned topologies on
 different brokers different base names.
 
+### One Reader per Slot with a Single Active Consumer <Badge type="tip" text="7.5" /> {#single-active-consumer}
+
+<!-- Jeremy to review -->
+By default, the leader's assignment is the only thing that keeps a second node off a slot queue. A node that hangs
+(a long garbage collection, a paused VM), or that gets cut off from the leader but not from the broker, never hears
+that its slot moved. When it wakes up, it keeps reading that queue right next to the new owner, and for that window
+you lose ordering within a group and one-at-a-time processing.
+
+To have RabbitMQ itself hold that second node back, opt the slot queues into a
+[single active consumer](https://www.rabbitmq.com/docs/consumers#single-active-consumer):
+
+```cs
+opts.MessagePartitioning.GlobalPartitioned(topology =>
+{
+    topology.UseShardedRabbitQueues("sequenced", 5, queues => queues.SingleActiveConsumer());
+    topology.MessagesImplementing<MySequencedCommand>();
+});
+```
+
+Wolverine then declares every slot queue with `x-single-active-consumer: true`. The broker delivers a queue's messages
+to one consumer at a time, and any other consumer on that queue waits as a standby until the active one goes away.
+The same option works on `PublishToShardedRabbitQueues()`.
+
+It's off by default, and here's why. RabbitMQ won't add an argument to a queue that already exists, so you have to
+plan the switch:
+
+* **Set it on every node that uses the topology, including nodes that only publish to it.** Any node that declares
+  the queues declares their arguments. If one node declares a queue without the argument and another with it, the
+  node that comes second fails at startup.
+* **An existing queue has to be recreated.** If a slot queue already exists without the argument, Wolverine fails at
+  startup with an "inequivalent arg" error that names `x-single-active-consumer` and these steps. To migrate, stop
+  every node that uses the topology, let the queues drain, delete them, then start the nodes with the option so
+  Wolverine declares the queues again. A RabbitMQ policy can't set it for you, because a single active consumer is
+  a queue argument, not a policy setting.
+* **Wolverine has to declare the queues**, with `AutoProvision()` or `resources setup`. An externally owned queue is
+  left exactly as it is.
+* It works with classic and quorum queues. A stream picks its single active consumer differently, so Wolverine logs a
+  warning and declares a stream without the argument.
+
 ## Broker health monitoring
 
 The RabbitMQ transport implements [`IBrokerHealthProbe`](../broker-health-probes.md),
