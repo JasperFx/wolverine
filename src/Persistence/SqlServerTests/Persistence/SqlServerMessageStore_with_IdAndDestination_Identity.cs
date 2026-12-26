@@ -55,15 +55,17 @@ public class SqlServerMessageStore_with_IdAndDestination_Identity : MessageStore
         var host = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
-                opts.EnableActorStoreForCompliance();
                 opts.PersistMessagesWithSqlServer(Servers.SqlServerConnectionString, "receiver2");
                 
                 // This setting changes the internal message storage identity
                 opts.Durability.MessageIdentity = MessageIdentity.IdAndDestination;
+
+                #endregion
+
+                // Outside the docs sample: every message store compliance host keeps an actor registry
+                opts.EnableActorStoreForCompliance();
             })
             .StartAsync();
-
-        #endregion
 
         var persistence = (IMessageDatabase)host.Services.GetRequiredService<IMessageStore>();
         await persistence.Admin.ClearAllAsync();
