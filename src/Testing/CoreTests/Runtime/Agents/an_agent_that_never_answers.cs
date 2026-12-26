@@ -7,6 +7,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Shouldly;
+using Wolverine;
 using Wolverine.Runtime;
 using Wolverine.Runtime.Agents;
 using Xunit;
@@ -187,6 +188,23 @@ public class an_agent_that_never_answers : IAsyncLifetime
         await failToStartAsync();
         await Task.Delay(Limit * _runtime.Options.Durability.MaxAgentStartFailuresBeforeRelease, TestContext.Current.CancellationToken);
         await _controller.ReportFailedLocalAgentsAsync();
+
+        _family.LetGo();
+
+        var agent = _family.Built.Single(x => x.Uri == Stuck);
+        (await eventuallyAsync(() => agent.WasStarted && agent.Status == AgentStatus.Stopped)).ShouldBeTrue();
+        _controller.AllRunningAgentUris().ShouldNotContain(Stuck);
+        await _persistence.DidNotReceive().AddAssignmentAsync(Arg.Any<Guid>(), Stuck, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task a_start_that_returns_after_the_node_stopped_reverts_itself()
+    {
+        _family.NeverStarts.Add(Stuck);
+        await failToStartAsync();
+
+        // The node shuts down while the start it gave up on is still out
+        await _controller.StopAsync(_host.MessageBus());
 
         _family.LetGo();
 
