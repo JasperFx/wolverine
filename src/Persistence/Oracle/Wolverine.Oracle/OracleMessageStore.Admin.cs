@@ -326,6 +326,51 @@ internal partial class OracleMessageStore
         await conn.CloseAsync();
     }
 
+    /// <summary>
+    /// GH-6964. Oracle's version of the cheap table probe in <c>MessageDatabase.AssertStorageProvisionedAsync</c>
+    /// (GH-4166). Before this Oracle had the no-op default, so a Solo node with the durability agent off read a database
+    /// without the schema as provisioned and failed startup on the node table, and AutoCreate.None checked nothing.
+    /// </summary>
+    public async Task AssertStorageProvisionedAsync(CancellationToken token)
+    {
+        var tables = new List<string>
+        {
+            DatabaseConstants.IncomingTable,
+            DatabaseConstants.OutgoingTable,
+            DatabaseConstants.DeadLetterTable
+        };
+
+        if (_settings.Role == MessageStoreRole.Main)
+        {
+            tables.Add(DatabaseConstants.NodeTableName);
+        }
+
+        await using var conn = await _dataSource.OpenConnectionAsync(token);
+        try
+        {
+            foreach (var table in tables)
+            {
+                var name = $"{SchemaName}.{table}";
+
+                try
+                {
+                    await using var cmd = conn.CreateCommand($"SELECT 1 FROM {name} WHERE 1 = 0");
+                    await cmd.ExecuteNonQueryAsync(token);
+                }
+                catch (Exception e)
+                {
+                    throw new InvalidOperationException(
+                        $"The Wolverine message storage for database '{Name}' is missing (could not read '{name}'). Run 'resources setup' / IHost.SetupResources(), or enable auto-provisioning with AutoBuildMessageStorageOnStartup.",
+                        e);
+                }
+            }
+        }
+        finally
+        {
+            await conn.CloseAsync();
+        }
+    }
+
     public async Task CheckConnectivityAsync(CancellationToken token)
     {
         await using var conn = await _dataSource.OpenConnectionAsync(token);
