@@ -92,6 +92,11 @@ public class EventStoreAgents : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        lock (_daemonLock)
+        {
+            _disposed = true;
+        }
+
         foreach (var entry in _observerSubscriptions.Enumerate())
         {
             foreach (var subscription in entry.Value)
@@ -145,22 +150,37 @@ public class EventStoreAgents : IAsyncDisposable
     /// </summary>
     internal TimeSpan DaemonBuildTimeout { get; set; } = Timeout.InfiniteTimeSpan;
 
-    private sealed record DaemonBuild(Task<IProjectionDaemon> Daemon, Task TimeLimit);
+    /// <summary>
+    ///     The clock <see cref="DaemonBuildTimeout" /> is counted on: the node agent controller's, so the two time limits on
+    ///     one agent's start agree. Set by <see cref="EventSubscriptionAgentFamily.BuildAgentAsync" />.
+    /// </summary>
+    internal TimeProvider Clock { get; set; } = TimeProvider.System;
+
+    // Deadline is null when there is no time limit
+    private sealed record DaemonBuild(Task<IProjectionDaemon> Daemon, DateTimeOffset? Deadline);
+
+    private bool _disposed;
 
     private async Task<IProjectionDaemon> buildDaemonAsync(DatabaseId databaseId)
     {
         // Lazy, because GetOrAdd can call its factory more than once
         var build = _daemonBuilds.GetOrAdd(databaseId, id => new Lazy<DaemonBuild>(() =>
-            new DaemonBuild(buildAndRememberDaemonAsync(id), Task.Delay(DaemonBuildTimeout)))).Value;
+            new DaemonBuild(buildAndRememberDaemonAsync(id),
+                DaemonBuildTimeout == Timeout.InfiniteTimeSpan ? null : Clock.GetUtcNow() + DaemonBuildTimeout))).Value;
 
-        await Task.WhenAny(build.Daemon, build.TimeLimit);
-        if (!build.Daemon.IsCompleted)
+        if (build.Deadline is not { } deadline) return await build.Daemon;
+
+        var remaining = deadline - Clock.GetUtcNow();
+        try
+        {
+            // No timer is left running once the daemon is built
+            return await build.Daemon.WaitAsync(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero, Clock);
+        }
+        catch (TimeoutException)
         {
             throw new TimeoutException(
                 $"The projection daemon for database {databaseId} of event store {Identity} has still not been built after {DaemonBuildTimeout}");
         }
-
-        return await build.Daemon;
     }
 
     private async Task<IProjectionDaemon> buildAndRememberDaemonAsync(DatabaseId databaseId)
@@ -176,10 +196,19 @@ public class EventStoreAgents : IAsyncDisposable
             daemon = await _store.BuildProjectionDaemonAsync(databaseId);
             lock (_daemonLock)
             {
-                _daemons = _daemons.AddOrUpdate(databaseId, daemon);
+                if (!_disposed)
+                {
+                    _daemons = _daemons.AddOrUpdate(databaseId, daemon);
+                    return daemon;
+                }
             }
 
-            return daemon;
+            // Built after DisposeAsync swept the daemons, by a start the node had given up on (GH-6929), so nothing
+            // else would ever stop or dispose it
+            await daemon.StopAllAsync();
+            daemon.SafeDispose();
+            throw new ObjectDisposedException(GetType().Name,
+                $"The projection daemon for database {databaseId} of event store {Identity} was built after the event store agents were disposed");
         }
         finally
         {
