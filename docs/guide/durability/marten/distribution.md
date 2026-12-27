@@ -368,6 +368,15 @@ reconciliation sweep (`opts.Durability.LocalAgentReconciliationThreshold`) sorts
 Before 7.4.1, the sweep stopped the healthy copy whenever the failed copy owned the row, which left the shard running
 nowhere until the next deployment ([GH-6892](https://github.com/JasperFx/wolverine/issues/6892)).
 
+<!-- Jeremy to review -->
+Both questions travel over the nodes' control endpoint. With the default database control messaging, a quiet node
+checks its control queue every five seconds, so a question and its answer can take up to about ten seconds between
+them. Before 7.5, a node only waited five seconds for the answer, so with database control messaging a live node could
+keep looking like it hadn't answered, and a shard stopped on `ProgressionOutOfOrder` could stay stopped. A node now
+waits long enough for both of those polls. The TCP control endpoint (`opts.UseTcpForControlEndpoint()`) was never
+affected ([GH-7011](https://github.com/JasperFx/wolverine/issues/7011), from
+[marten#6056](https://github.com/JasperFx/marten/issues/6056)).
+
 ### Rebuilding, rewinding or rebuilding one document from a tool <Badge type="tip" text="7.0" />
 
 Under Wolverine-managed distribution, every projection or subscription shard runs as an agent on exactly one node, <!-- Jeremy to review -->

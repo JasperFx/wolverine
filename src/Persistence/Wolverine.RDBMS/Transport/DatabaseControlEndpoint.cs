@@ -6,7 +6,7 @@ using Wolverine.Transports.Sending;
 
 namespace Wolverine.RDBMS.Transport;
 
-internal class DatabaseControlEndpoint : Endpoint
+internal class DatabaseControlEndpoint : Endpoint, IPolledControlEndpoint
 {
     private readonly DatabaseControlTransport _parent;
 
@@ -24,6 +24,9 @@ internal class DatabaseControlEndpoint : Endpoint
     }
 
     public Guid NodeId { get; }
+
+    // GH-7011: a quiet listener polls at its idle interval, so a control message can wait that long to be read
+    public TimeSpan MaximumPollDelay => DatabaseControlListener.IdlePollInterval;
 
     // The control transport polls the DB control queue table on a 1s tick and
     // dispatches inter-node agent commands. Forcing it to Durable would route
