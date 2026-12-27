@@ -170,9 +170,13 @@ actually running (and `Accepting`) somewhere in the cluster. Nothing else will p
 <!-- Jeremy to review -->
 An exclusive listener runs on one node because the leader assigned it there. On a **database queue** (PostgreSQL,
 SQL Server, MySQL or Oracle) the leader's assignment is the only thing in the way, and a node
-can lose track of it. <!-- Jeremy to review --> (The same is true today of Wolverine's RabbitMQ queues, which don't
-declare a single active consumer: a second node listening to the same queue gets some of its messages,
-[#6945](https://github.com/JasperFx/wolverine/issues/6945). This fence is for database queues only.) A node that is hung (a long garbage collection, a starved thread pool, a paused VM), or
+can lose track of it. <!-- Jeremy to review --> (The same is true of Wolverine's RabbitMQ queues, which don't
+declare a single active consumer by default: a second node listening to the same queue gets some of its messages.
+For sharded RabbitMQ queues, `UseShardedRabbitQueues(..., queues => queues.SingleActiveConsumer())` has the broker keep
+a second reader off <Badge type="tip" text="7.5" />; see
+[A Single Active Consumer on RabbitMQ](/guide/durability/actors#a-single-active-consumer-on-rabbitmq) and
+[what each transport does](/guide/durability/actors#what-keeps-a-second-node-off-a-slot). This fence is for database
+queues only.) A node that is hung (a long garbage collection, a starved thread pool, a paused VM), or
 cut off from the leader but not from the database, never hears that the leader moved its listener. When it
 wakes up, it goes on polling the queue beside the new owner, and for that window ordering within a group and
 one-at-a-time processing are both gone. A graceful handover is safe already; this is about the node that never

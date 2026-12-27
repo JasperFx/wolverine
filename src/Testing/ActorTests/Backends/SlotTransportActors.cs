@@ -33,6 +33,9 @@ public static class ActorBackends
     public const string Pubsub = "Pubsub";
     public const string MySql = "MySql";
 
+    // GH-6954
+    public const string Oracle = "Oracle";
+
     // GH-6938. Opt-in: also left out of LocalGate and ActorGate unless --gate-with AzureServiceBus names it
     public const string AzureServiceBus = "AzureServiceBus";
 }

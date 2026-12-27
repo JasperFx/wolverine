@@ -35,6 +35,11 @@ public abstract class MartenActorSpecHost : IAsyncLifetime
     {
     }
 
+    /// <summary>Settings for the actors beyond the slots every Marten specification host has (GH-6949: reloading)</summary>
+    protected virtual void ConfigureActors(ActorOptions actors)
+    {
+    }
+
     public IHost Host { get; private set; } = null!;
 
     public async ValueTask InitializeAsync()
@@ -64,6 +69,8 @@ public abstract class MartenActorSpecHost : IAsyncLifetime
 
                     // Only a specification's own "time passes" step delivers a reminder
                     actors.ReminderPollingTime = 1.Hours();
+
+                    ConfigureActors(actors);
                 });
 
                 opts.Services.AddResourceSetupOnStartup();

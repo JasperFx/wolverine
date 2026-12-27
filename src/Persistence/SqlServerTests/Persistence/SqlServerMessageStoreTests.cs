@@ -38,6 +38,7 @@ public class SqlServerMessageStoreTests : MessageStoreCompliance, IClassFixture<
         var host = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
+                opts.EnableActorStoreForCompliance();
                 opts.PersistMessagesWithSqlServer(Servers.SqlServerConnectionString, _schemaName);
                 // Exercise the real RdbmsListenerStore impl in the IListenerStore
                 // compliance tests (GH-2685). When this flag is off the suite falls

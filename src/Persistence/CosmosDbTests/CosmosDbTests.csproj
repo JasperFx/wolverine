@@ -18,6 +18,9 @@
         <PackageReference Include="JasperFx.DynamicLinq" />
         <PackageReference Include="Shouldly" />
         <PackageReference Include="xunit.v3" />
+        <!-- GH-6951. The specifications of actors stored in CosmosDB, in Actors/, rendered into the documentation -->
+        <PackageReference Include="Bobcat.Xunit" />
+        <PackageReference Include="Bobcat.Generators" />
         <PackageReference Include="Testcontainers" />
         <!-- Testcontainers depends on SSH.NET [2025.1.0, ), and every version through 2025.1.0
              carries GHSA-q939-rpr3-3284 (high severity), which TreatWarningsAsErrors turns into a
@@ -41,6 +44,9 @@
       <ProjectReference Include="..\..\Http\Wolverine.Http\Wolverine.Http.csproj" />
       <ProjectReference Include="..\..\Testing\Wolverine.ComplianceTests\Wolverine.ComplianceTests.csproj" />
       <ProjectReference Include="..\Wolverine.CosmosDb\Wolverine.CosmosDb.csproj" />
+      <ProjectReference Include="..\..\Wolverine.Actors\Wolverine.Actors.csproj" />
+      <ProjectReference Include="..\..\Bobcat\Wolverine.Bobcat\Wolverine.Bobcat.csproj" />
+      <ProjectReference Include="..\..\Transports\RabbitMQ\Wolverine.RabbitMQ\Wolverine.RabbitMQ.csproj" />
     </ItemGroup>
 
 </Project>

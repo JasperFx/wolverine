@@ -31,6 +31,15 @@ internal partial class OracleMessageStore
         {
             tables.Add(DatabaseConstants.AgentRestrictionsTableName);
             tables.Add(DatabaseConstants.NodeRecordTableName);
+
+            // GH-6954. A surviving registry row would have a later test load, or refuse to declare, an actor of an
+            // earlier one
+            if (Actors.Enabled)
+            {
+                tables.Add(DatabaseConstants.ActorRemindersTableName);
+                tables.Add(DatabaseConstants.ActorsTableName);
+                tables.Add(DatabaseConstants.ActorLayoutsTableName); // GH-6946
+            }
         }
 
         foreach (var tableName in tables)

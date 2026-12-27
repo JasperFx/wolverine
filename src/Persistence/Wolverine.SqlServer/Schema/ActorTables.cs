@@ -14,6 +14,7 @@ internal static class ActorTables
     {
         yield return new ActorsTable(schemaName);
         yield return new ActorRemindersTable(schemaName);
+        yield return new ActorLayoutsTable(schemaName); // GH-6946
     }
 }
 
@@ -67,5 +68,23 @@ internal class ActorRemindersTable : Table
         AddColumn<DateTimeOffset>(DatabaseConstants.ReminderNextDue).NotNull();
         AddColumn<long>(DatabaseConstants.ReminderInterval).AllowNulls();
         AddColumn(DatabaseConstants.ReminderCron, "varchar(250)").AllowNulls();
+        // GH-6948
+        AddColumn(DatabaseConstants.ReminderPolicy, "nvarchar(max)").AllowNulls();
+    }
+}
+
+/// <summary>
+/// GH-6946. The <c>wolverine_actor_layouts</c> table: the recorded layout of each actor topology, which every node checks
+/// itself against as it starts
+/// </summary>
+internal class ActorLayoutsTable : Table
+{
+    public ActorLayoutsTable(string schemaName) : base(new DbObjectName(schemaName, DatabaseConstants.ActorLayoutsTableName))
+    {
+        AddColumn(DatabaseConstants.LayoutTopology, "varchar(250)").NotNull().AsPrimaryKey();
+        AddColumn<long>(DatabaseConstants.LayoutSlotCount).NotNull();
+        AddColumn<long>(DatabaseConstants.LayoutHashing).NotNull();
+        AddColumn(DatabaseConstants.LayoutPlacement, "nvarchar(max)").NotNull();
+        AddColumn<DateTimeOffset>(DatabaseConstants.LayoutRecorded).NotNull();
     }
 }

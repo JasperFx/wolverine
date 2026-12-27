@@ -5,6 +5,7 @@ using JasperFx.Core;
 using Wolverine.Actors;
 using Wolverine.Bobcat;
 using Wolverine;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace ActorTests.Specs;
 
@@ -110,5 +111,37 @@ public class event_sourced_actors(FlightSpecHost app) : FlightSpec(app), IClassF
         ThenEvents(typeof(FlightLanded), typeof(SagaCompleted));
         await ThenNotRegistered(typeof(Flight), theFlight);
         await ThenNoReminders(typeof(Flight), theFlight);
+    }
+
+    // GH-6941
+    [BobcatSpec(Rule = "An event-sourced actor's state is its event stream, so a read of an actor's saved state refuses it")]
+    public async Task reading_an_event_sourced_actors_saved_state_is_refused()
+    {
+        await GivenReceived(new ScheduleFlight(theFlight, "Oslo"));
+
+        var refusal = await WhenFlightStateRead(theFlight);
+
+        ThenRefusedPointingToTheStream(refusal);
+    }
+
+    [When("the flight {id}'s saved state is read")]
+    public async Task<Exception?> WhenFlightStateRead(Guid id)
+    {
+        try
+        {
+            await App.Host.Services.GetRequiredService<IActorRegistry>().StateAsync<Flight>(id);
+            return null;
+        }
+        catch (Exception e)
+        {
+            return e;
+        }
+    }
+
+    [Then("the read is refused, and the refusal says to read the flight's stream from the event store")]
+    public void ThenRefusedPointingToTheStream(Exception? refusal)
+    {
+        SpecAssert.Check("refused with", refusal?.GetType().Name ?? "nothing", nameof(InvalidActorException));
+        SpecAssert.Fact(refusal?.Message.Contains("event store") ?? false, "the refusal points to the event store");
     }
 }
