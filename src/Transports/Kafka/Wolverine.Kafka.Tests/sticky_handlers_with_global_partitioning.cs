@@ -2,7 +2,9 @@ using JasperFx.Core;
 using JasperFx.Resources;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using IntegrationTests;
 using Shouldly;
+using Wolverine.Postgresql;
 using Wolverine.Tracking;
 using Xunit;
 namespace Wolverine.Kafka.Tests;
@@ -37,6 +39,9 @@ public class sticky_handlers_with_global_partitioning
             .UseWolverine(opts =>
             {
                 opts.Durability.Mode = DurabilityMode.Solo;
+
+                // The sharded topics are durable listeners, which refuse to start without a message store
+                opts.PersistMessagesWithPostgresql(Servers.PostgresConnectionString, "kafka_sticky_2303");
                 opts.UseKafka(KafkaContainerFixture.ConnectionString).AutoProvision();
 
                 opts.Discovery.DisableConventionalDiscovery()
@@ -106,6 +111,9 @@ public class sticky_handlers_with_global_partitioning
             .UseWolverine(opts =>
             {
                 opts.Durability.Mode = DurabilityMode.Solo;
+
+                // The sharded topics are durable listeners, which refuse to start without a message store
+                opts.PersistMessagesWithPostgresql(Servers.PostgresConnectionString, "kafka_sticky_2303");
                 opts.UseKafka(KafkaContainerFixture.ConnectionString).AutoProvision();
 
                 opts.Discovery.DisableConventionalDiscovery()
@@ -179,6 +187,9 @@ public class sticky_handlers_with_global_partitioning
             .UseWolverine(opts =>
             {
                 opts.Durability.Mode = DurabilityMode.Solo;
+
+                // The sharded topics are durable listeners, which refuse to start without a message store
+                opts.PersistMessagesWithPostgresql(Servers.PostgresConnectionString, "kafka_sticky_2303");
                 opts.UseKafka(KafkaContainerFixture.ConnectionString).AutoProvision();
 
                 opts.Discovery.DisableConventionalDiscovery()

@@ -1,0 +1,6 @@
+is_global = true
+
+# ImTools 4.0.0's ImHashMap.Remove() can lose OTHER keys (dadhi/ImTools#66, jasperfx#1517). BannedSymbols.txt bans it, and
+# this makes a call a build error. It is an analyzer severity, not <WarningsAsErrors>, so that JasperFx.csproj can turn
+# it off for ImTools' own source file, which WarningsAsErrors would override.
+dotnet_diagnostic.RS0030.severity = error

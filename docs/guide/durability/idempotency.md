@@ -37,6 +37,8 @@ using var host = await Host.CreateDefaultBuilder()
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/PersistenceTests/Samples/DocumentationSamples.cs#L204-L214' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_configuring_keepaftermessagehandling' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+[Improving Wolverine through Chaos Testing](https://jasperfx.net/news/improving-wolverine-through-chaos-testing) describes how these guarantees are tested against killed processes and lost databases.
+
 ## Messages from producers that aren't Wolverine
 
 All of the above hinges on the incoming message having the same envelope id every time the broker hands it to
@@ -59,6 +61,7 @@ Here's what each transport derives the id from:
 | Transport | The id is derived from | Endpoint modes |
 |---|---|---|
 | [Kafka](/guide/messaging/transports/kafka) | broker, tenant, consumer group, topic, partition and offset | Durable |
+| [Azure Event Hubs](/guide/messaging/transports/azureeventhubs/) | broker, consumer group, event hub, partition, sequence number and the time the event arrived | Durable |
 | [Amazon SQS](/guide/messaging/transports/sqs/) | broker, tenant, queue, and the SNS notification's `MessageId` if SNS wrapped the message, the fragment set id for a fragmented message, or else the SQS `MessageId` | All |
 | [GCP Pub/Sub](/guide/messaging/transports/gcp-pubsub/) | subscription and Pub/Sub message id, for both pull and push | All |
 | [NATS JetStream](/guide/messaging/transports/nats) | broker, tenant (for tenants with their own connection), stream name and creation time, consumer, and stream sequence | Durable |

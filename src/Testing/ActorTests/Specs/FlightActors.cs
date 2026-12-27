@@ -1,0 +1,118 @@
+using Bobcat;
+using Marten;
+using Wolverine;
+using Wolverine.Actors;
+using Wolverine.Attributes;
+using Wolverine.Persistence.Sagas;
+
+// A namespace of its own: ActorSpecHost takes every actor in ActorTests.Specs as a document actor in the lightweight
+// saga tables, and a flight is kept as an event stream in Marten
+namespace ActorTests.Specs.EventSourced;
+
+public record ScheduleFlight([property: SagaIdentity] Guid FlightId, string Destination);
+
+public record BoardPassenger([property: SagaIdentity] Guid FlightId, string Name);
+
+public record LandFlight([property: SagaIdentity] Guid FlightId);
+
+// A reminder's message is always for the actor whose reminder it is, so it needs no id of its own
+public class CheckFlightStatus;
+
+public record FlightScheduled(Guid FlightId, string Destination);
+
+/// <summary>A passenger boarded. Number counts the passengers on board, this one included</summary>
+public record PassengerBoarded(int Number, string Name);
+
+/// <summary>The flight's status was checked. Number counts the checks, this one included</summary>
+public record FlightStatusChecked(int Number);
+
+public record FlightLanded;
+
+/// <summary>
+///     One flight, kept as its own event stream. Every passenger is numbered from the passengers already on board,
+///     and the flight's status is checked once a day until it lands
+/// </summary>
+// Ignored by conventional discovery so the other hosts in this assembly do not pick it up
+[WolverineIgnore]
+[Actor("flight")]
+[ActorReminder("status-check", typeof(CheckFlightStatus), IntervalSeconds = 86400)]
+public class Flight : EventSourcedActor
+{
+    public Guid Id { get; set; }
+    public string Destination { get; set; } = "";
+    public List<string> Passengers { get; set; } = [];
+    public int StatusChecks { get; set; }
+
+    public static FlightScheduled Start(ScheduleFlight command) => new(command.FlightId, command.Destination);
+
+    // Decided from the flight's state, so the event says how many passengers the handler knew of
+    public PassengerBoarded Handle(BoardPassenger command) => new(Passengers.Count + 1, command.Name);
+
+    public FlightStatusChecked Handle(CheckFlightStatus reminder) => new(StatusChecks + 1);
+
+    public FlightLanded Handle(LandFlight command)
+    {
+        MarkCompleted();
+        return new FlightLanded();
+    }
+
+    public void Apply(FlightScheduled e)
+    {
+        Id = e.FlightId;
+        Destination = e.Destination;
+    }
+
+    public void Apply(PassengerBoarded e) => Passengers.Add(e.Name);
+
+    public void Apply(FlightStatusChecked e) => StatusChecks++;
+
+    public void Apply(FlightLanded e)
+    {
+    }
+}
+
+/// <summary>The application of the event-sourced actor specifications: flights, kept by Marten</summary>
+public class FlightSpecHost : MartenActorSpecHost
+{
+    protected override string Schema => "actor_specs_flights";
+
+    protected override Type[] ActorTypes => [typeof(Flight)];
+}
+
+/// <summary>The steps about a flight, in the words of its events</summary>
+public abstract class FlightSpec(FlightSpecHost app) : MartenActorSpec(app)
+{
+    private async Task<Flight?> storedFlightAsync(Guid id)
+    {
+        // The snapshot Marten writes with the flight's events
+        await using var session = theStore.QuerySession();
+        return await session.LoadAsync<Flight>(id);
+    }
+
+    [Given("{appended} was appended to the stream of flight {id} from outside the actor")]
+    public async Task GivenAppendedFromOutside(object appended, Guid id)
+    {
+        await using var session = theStore.LightweightSession();
+        session.Events.Append(id, appended);
+        await session.SaveChangesAsync();
+    }
+
+    [Then("the flight {id} is bound for {destination} with {passengers} on board")]
+    public async Task ThenFlightIs(Guid id, string destination, string passengers)
+    {
+        var flight = await storedFlightAsync(id);
+        SpecAssert.Fact(flight != null, "the flight's state is stored");
+        if (flight == null) return;
+
+        SpecAssert.Check("destination", flight.Destination, destination);
+        SpecAssert.Check("on board", string.Join(", ", flight.Passengers), passengers);
+    }
+
+    [Then("the flight {id} has had its status checked {times} time(s)")]
+    public async Task ThenStatusChecked(Guid id, int times)
+    {
+        var flight = await storedFlightAsync(id);
+        SpecAssert.Fact(flight != null, "the flight's state is stored");
+        if (flight != null) SpecAssert.Check("status checks", flight.StatusChecks, times);
+    }
+}

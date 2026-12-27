@@ -25,6 +25,64 @@ public partial class NodeAgentController
     /// </summary>
     internal static bool IsNodeMarker(Uri capability) => capability.Scheme == LeaderUri.Scheme;
 
+    /// <summary>
+    ///     The capability marker a node publishes when it understands pattern agent restrictions
+    ///     (<see cref="IAgentFamilyPatterns" />), such as a version-wide projection pause. Like the other
+    ///     <c>wolverine://</c> markers it is not an agent and needs no node-table change. A node without it runs an
+    ///     older Wolverine that reads a pattern row as an exact restriction for an agent that does not exist, so while
+    ///     such a node is live a pattern pause also writes exact rows for the agents that exist at that moment (see
+    ///     <see cref="AgentRestrictionPatternCompatibility" />).
+    /// </summary>
+    public static readonly Uri PatternRestrictionsCapabilityUri = new("wolverine://features/agent-restriction-patterns");
+
+    /// <summary>
+    ///     Whether <paramref name="node" /> advertises <see cref="PatternRestrictionsCapabilityUri" />.
+    /// </summary>
+    public static bool SupportsPatternRestrictions(WolverineNode node)
+        => node.Capabilities.Contains(PatternRestrictionsCapabilityUri);
+
+    /// <summary>
+    ///     Register the pattern grammar of every family on this node that has one, so <paramref name="restrictions" />
+    ///     applies that family's pattern restrictions. The event-subscription version pattern is built in.
+    /// </summary>
+    internal AgentRestrictions UseFamilyPatterns(AgentRestrictions restrictions)
+    {
+        foreach (var family in _agentFamilies.Values)
+        {
+            if (family is IAgentFamilyPatterns patterns)
+            {
+                restrictions.UsePatterns(patterns);
+            }
+        }
+
+        return restrictions;
+    }
+
+    /// <summary>
+    ///     The agents this node's own pattern-aware families enumerate right now, which may include agents (a tenant
+    ///     database added since startup) that no node advertised in its capabilities yet.
+    /// </summary>
+    internal async Task<IReadOnlyList<Uri>> CurrentAgentsOfPatternFamiliesAsync()
+    {
+        var list = new List<Uri>();
+        foreach (var family in _agentFamilies.Values)
+        {
+            if (family is not IAgentFamilyPatterns) continue;
+
+            try
+            {
+                list.AddRange(await family.SupportedAgentsAsync());
+            }
+            catch (Exception e)
+            {
+                _logger.LogError(e, "Error enumerating the agents of family {Scheme} for a pattern restriction",
+                    family.Scheme);
+            }
+        }
+
+        return list;
+    }
+
     private readonly Dictionary<string, IAgentFamily>
         _agentFamilies = new();
 
@@ -248,8 +306,20 @@ public partial class NodeAgentController
     ///     GH-3748: start one agent from a deferred batch, honoring any stop command that arrived after
     ///     the batch was accepted. Returns whether the agent is genuinely running here afterward.
     /// </summary>
-    internal async Task<bool> StartAgentGuardedAsync(Uri agentUri, long asOfSequence)
+    internal Task<bool> StartAgentGuardedAsync(Uri agentUri, long asOfSequence)
+        => startAgentGuardedAsync(agentUri, asOfSequence, StartAgentAsync);
+
+    private async Task<bool> startAgentGuardedAsync(Uri agentUri, long asOfSequence, Func<Uri, Task> start)
     {
+        // GH-6925: accepted before this node was leaving, or sent before the leader knew. Not confirmed to the leader,
+        // which places the agent elsewhere
+        if (_leaving)
+        {
+            _logger.LogInformation("Not starting agent {AgentUri} on node {NodeNumber}, which is leaving the cluster",
+                agentUri, _runtime.Options.Durability.AssignedNodeNumber);
+            return false;
+        }
+
         if (isRevokedSince(agentUri, asOfSequence))
         {
             _logger.LogInformation(
@@ -258,7 +328,7 @@ public partial class NodeAgentController
             return false;
         }
 
-        await StartAgentAsync(agentUri);
+        await start(agentUri);
 
         // A stop that landed while this start was in flight found nothing to stop — its no-op must not
         // stand while the agent it aimed at comes up right behind it.
@@ -289,11 +359,14 @@ public partial class NodeAgentController
         handlers.RegisterMessageType(typeof(DeregisterTenantOnLeader));
         handlers.RegisterMessageType(typeof(QueryAgentPresence));
         handlers.RegisterMessageType(typeof(AgentPresenceReport));
+        handlers.RegisterMessageType(typeof(HandOverAgents));
+        handlers.RegisterMessageType(typeof(NodeIsLeaving));
     }
 
     public async Task StopAsync(IMessageBus messageBus)
     {
         await stopAllAgentsAsync();
+        await stopLeavingHeartbeatAsync();
 
         try
         {
@@ -333,6 +406,12 @@ public partial class NodeAgentController
         // CancellationToken.None as before): this is the shutdown path itself, and a cancelled drain would
         // leave agents half-stopped. Each StopAsync keeps its own try/catch so one wedged agent cannot abort
         // the drain of its peers.
+        // A start still in flight, or one given up on (GH-6929) that has not returned yet, is in no list the drain
+        // walks. Revoked here, it reverts itself whenever it returns instead of registering the agent and writing its
+        // assignment row on a node that is going away (GH-5747's check at the end of startAgentAsync). The same helper a
+        // leaving node uses (GH-6925)
+        revokeStartsInFlight();
+
         var dop = Math.Max(1, _runtime.Options.Durability.MaxAgentStopParallelism);
         var options = new ParallelOptions { MaxDegreeOfParallelism = dop };
 
@@ -362,6 +441,22 @@ public partial class NodeAgentController
 
     public async Task StartAgentAsync(Uri agentUri)
     {
+        try
+        {
+            await withinTimeLimitAsync(agentUri, _overdueStarts, "start", () => startAgentAsync(agentUri));
+        }
+        catch (TimeoutException e)
+        {
+            throw new AgentStartingException(agentUri, _runtime.Options.UniqueNodeId, e);
+        }
+    }
+
+    private async Task startAgentAsync(Uri agentUri)
+    {
+        // GH-5747: a stop stamped after this point -- a pause that landed while the start was in flight, when
+        // this node had not recorded the agent anywhere a pause could see -- is honored once the start completes
+        var startedAt = CurrentCommandSequence;
+
         if (Agents.TryGetValue(agentUri, out var existing))
         {
             // Idempotent for an agent that is genuinely still running -- or one deliberately Paused by an
@@ -407,11 +502,8 @@ public partial class NodeAgentController
 
         // GH-5601: before anything is marked as starting, so a refused agent leaves nothing behind
         assertRunsWorkloadFor(agentUri);
+        assertIsStaying(agentUri);
         assertListensToExternalTransportsFor(agentUri);
-
-        // GH-5747: a stop stamped after this point -- a pause that landed while the start was in flight, when
-        // this node had not recorded the agent anywhere a pause could see -- is honored once the start completes
-        var startedAt = CurrentCommandSequence;
 
         _startingAgents[agentUri] = default;
         try
@@ -481,13 +573,29 @@ public partial class NodeAgentController
         var commands = new AgentCommands();
 
         // GH-5334: a receiving endpoint paused by its own URI is no family's agent, and no node runs it as one
-        var paused = changes
-            .Where(x => x.Type == AgentRestrictionType.Paused && _agentFamilies.ContainsKey(x.AgentUri.Scheme))
+        var pausedRows = changes.Where(x => x.Type == AgentRestrictionType.Paused).ToArray();
+        var withPatterns = UseFamilyPatterns(new AgentRestrictions(pausedRows));
+        var patterns = pausedRows.Where(x => withPatterns.IsPattern(x.AgentUri)).Select(x => x.AgentUri).ToArray();
+        bool coveredByAPattern(Uri uri) => patterns.Any(p => withPatterns.Covers(p, uri));
+
+        var exact = pausedRows
             .Select(x => x.AgentUri)
+            .Where(x => _agentFamilies.ContainsKey(x.Scheme) && !coveredByAPattern(x))
             .Distinct()
             .ToArray();
 
-        if (paused.Length == 0)
+        // A pattern pause (a version-wide projection pause) names no agent: stop every agent it covers that any node
+        // runs or advertises, plus the exact rows written for older nodes. Batched per node, as there can be one per
+        // tenant database
+        var covered = patterns.Length == 0
+            ? []
+            : nodes.SelectMany(x => x.ActiveAgents.Concat(x.Capabilities))
+                .Concat(pausedRows.Select(x => x.AgentUri))
+                .Where(uri => !IsNodeMarker(uri) && _agentFamilies.ContainsKey(uri.Scheme) && coveredByAPattern(uri))
+                .Distinct()
+                .ToArray();
+
+        if (exact.Length == 0 && covered.Length == 0)
         {
             return commands;
         }
@@ -512,7 +620,7 @@ public partial class NodeAgentController
                 .SelectMany(x => x.AgentIds.Select(uri => (uri, x.Destination.NodeId))))
             .ToHashSet();
 
-        foreach (var uri in paused)
+        foreach (var uri in exact)
         {
             foreach (var destination in destinations)
             {
@@ -520,6 +628,19 @@ public partial class NodeAgentController
                 {
                     commands.Add(new StopRemoteAgent(uri, destination));
                 }
+            }
+        }
+
+        foreach (var destination in destinations)
+        {
+            var batch = covered.Where(uri => !stopped.Contains((uri, destination.NodeId))).ToArray();
+            if (batch.Length == 1)
+            {
+                commands.Add(new StopRemoteAgent(batch[0], destination));
+            }
+            else if (batch.Length > 1)
+            {
+                commands.Add(new StopRemoteAgents(destination, batch));
             }
         }
 
@@ -665,6 +786,19 @@ public partial class NodeAgentController
         // budget the setting promises.
         _failedStarts.TryRemove(agentUri, out _);
 
+        try
+        {
+            await withinTimeLimitAsync(agentUri, _overdueStops, "stop",
+                () => stopRunningAgentAsync(agentUri, removeAssignment));
+        }
+        catch (TimeoutException e)
+        {
+            throw new AgentStoppingException(agentUri, _runtime.Options.UniqueNodeId, e);
+        }
+    }
+
+    private async Task stopRunningAgentAsync(Uri agentUri, bool removeAssignment)
+    {
         // GH-4240: claim the stop before any of it is observable. Deliberately NOT done by deregistering
         // the agent up front instead: AllRunningAgentUris() is what answers the leader's QueryAgentPresence
         // probe, and an agent that stays Running through its own teardown must keep answering "still here"
@@ -973,6 +1107,15 @@ public partial class NodeAgentController
             return false;
         }
 
+        // The eviction stops the old shard, which can take as long as any stop, so it is inside the time limit too
+        var isRunning = false;
+        await withinTimeLimitAsync(agentUri, _overdueStarts, "restart",
+            async () => isRunning = await evictAndStartAsync(agentUri, existing, sequence));
+        return isRunning;
+    }
+
+    private async Task<bool> evictAndStartAsync(Uri agentUri, IAgent existing, long sequence)
+    {
         await evictForRestartAsync(agentUri, existing);
 
         // A stop that landed during the eviction found nothing registered, so it has already done everything it
@@ -986,7 +1129,7 @@ public partial class NodeAgentController
             return false;
         }
 
-        return await StartAgentGuardedAsync(agentUri, sequence);
+        return await startAgentGuardedAsync(agentUri, sequence, startAgentAsync);
     }
 
     /// <summary>
@@ -1157,6 +1300,12 @@ public partial class NodeAgentController
                 // of the ledger, so anything still here has failed every attempt since.
                 (exhausted ??= new()).Add(new ReleaseCandidate(entry.Key, null, entry.Value.Failure));
             }
+
+            // And a start that threw nothing because it never returned
+            foreach (var candidate in overdueStartsToRelease(startBudget))
+            {
+                (exhausted ??= new()).Add(candidate);
+            }
         }
 
         if (exhausted != null)
@@ -1262,6 +1411,7 @@ public partial class NodeAgentController
                 if (pair.IsFailedStart)
                 {
                     _failedStarts.TryRemove(pair.Uri, out _);
+                    refundOverdueStart(pair.Uri);
                 }
                 else
                 {
@@ -1311,7 +1461,7 @@ public partial class NodeAgentController
             if (candidate.IsFailedStart)
             {
                 _logger.LogWarning(
-                    "Agent {AgentUri} on node {NodeNumber} is being released after failing to start here {Attempts} consecutive times. A live peer advertises the same capability, and the leader will reassign it there. This node will not advertise the capability again before {EmbargoUntil:u}. Last start failure: {Failure}",
+                    "Agent {AgentUri} on node {NodeNumber} is being released because it does not start here ({Attempts} attempts, or as long as those may take). A live peer advertises the same capability, and the leader will reassign it there. This node will not advertise the capability again before {EmbargoUntil:u}. Last start failure: {Failure}",
                     uri, _runtime.Options.Durability.AssignedNodeNumber,
                     _runtime.Options.Durability.MaxAgentStartFailuresBeforeRelease, embargoUntil,
                     candidate.StartFailure?.ToString() ?? "none reported");
@@ -1372,7 +1522,10 @@ public partial class NodeAgentController
         }
 
         var now = TimeProvider.GetUtcNow();
-        var expired = _releasedAgents.Where(x => x.Value <= now).Select(x => x.Key).ToArray();
+
+        // Not an agent whose start is still out: this node would only refuse it
+        var expired = _releasedAgents.Where(x => x.Value <= now && !_overdueStarts.ContainsKey(x.Key))
+            .Select(x => x.Key).ToArray();
         if (expired.Length == 0)
         {
             return;
@@ -1419,6 +1572,8 @@ public partial class NodeAgentController
         {
             await Task.Delay(TimeSpan.FromMilliseconds(10));
         }
+
+        await stopLeavingHeartbeatAsync();
 
         var agents = Agents.Select(x => x.Value).ToArray();
         foreach (var agent in agents)

@@ -217,6 +217,57 @@ public class building_a_version_next_to_the_served_one_6420
         OldRelease.ShouldAllBe(x => cluster.Moves.GetValueOrDefault(x) == 1, movesOf(cluster));
     }
 
+    // A node number is all that tells which release is on its way in, and a node of the old release that restarts halfway
+    // gets the highest one. That is the same as the first node of a release that is put back. When every new node comes
+    // up before an old one goes, the highest number is that of the new release again by the time something has to move
+    [Fact]
+    public void an_old_node_that_restarts_halfway_costs_one_move_for_what_it_served()
+    {
+        var cluster = theOldRelease(false);
+        cluster.Start(4, NewRelease).Settle();
+        cluster.Stop(1).Settle();
+
+        cluster.Stop(2).Settle();
+        cluster.Start(5, OldRelease).Settle();
+
+        cluster.Start(6, NewRelease).Settle();
+        cluster.Stop(3).Settle();
+        cluster.Start(7, NewRelease).Settle();
+        cluster.Stop(5).Settle();
+
+        OldRelease.ShouldAllBe(x => cluster.Running.ContainsKey(x) && cluster.Moves.GetValueOrDefault(x) <= 2, movesOf(cluster));
+        Building.ShouldAllBe(x => cluster.Running.ContainsKey(x));
+        foreach (var node in new[] { 4, 6, 7 }) cluster.CountOn(node, Building).ShouldBeLessThanOrEqualTo(FairShare);
+    }
+
+    // When an old node goes first, what it served can go to the old node that restarted, and moves again when that one is
+    // replaced. That is all it costs: what is served keeps running, and no node builds more than its share
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void what_is_served_keeps_running_when_an_old_node_restarted_and_the_next_one_goes(bool affinity)
+    {
+        var cluster = theOldRelease(affinity);
+        cluster.Stop(1).Settle();
+        cluster.Start(4, NewRelease).Settle();
+
+        cluster.Stop(2).Settle();
+        cluster.Start(5, OldRelease).Settle();
+        var before = cluster.CountOn(5, OldRelease);
+
+        cluster.Stop(3).Settle();
+        cluster.CountOn(5, OldRelease).ShouldBeGreaterThan(before);
+        OldRelease.ShouldAllBe(x => cluster.Running.ContainsKey(x));
+        cluster.CountOn(4, Building).ShouldBeLessThanOrEqualTo((int)Math.Ceiling(Building.Length / 2.0) + LargestDatabase);
+        cluster.CountOn(5, Building).ShouldBe(0);
+
+        cluster.Start(6, NewRelease).Settle();
+        cluster.Stop(5).Settle();
+        cluster.Start(7, NewRelease).Settle();
+        OldRelease.ShouldAllBe(x => cluster.Running.ContainsKey(x));
+        Building.ShouldAllBe(x => cluster.Running.ContainsKey(x));
+    }
+
     private static string movesOf(Cluster cluster) => string.Join(", ", OldRelease
         .GroupBy(x => cluster.Moves.GetValueOrDefault(x)).OrderBy(x => x.Key)
         .Select(x => $"{x.Count()} served agents moved {x.Key}x"));

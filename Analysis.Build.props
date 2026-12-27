@@ -7,4 +7,15 @@
     <ItemGroup>
         <PackageReference Include="Microsoft.VisualStudio.Threading.Analyzers" PrivateAssets="All"/>
     </ItemGroup>
+
+    <!--
+      ImTools 4.0.0's ImHashMap.Remove() can lose OTHER keys (dadhi/ImTools#66, jasperfx#1517). src/BannedSymbols.txt
+      bans every Remove overload, and src/BannedSymbols.globalconfig makes RS0030 an error, so a call fails the build.
+      Use JasperFx.Core.ImHashMapExtensions.Without() (JasperFx 3.39, jasperfx#1543) instead. Copied from JasperFx.
+    -->
+    <ItemGroup>
+        <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" PrivateAssets="all" />
+        <AdditionalFiles Include="$(MSBuildThisFileDirectory)src/BannedSymbols.txt" />
+        <GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory)src/BannedSymbols.globalconfig" />
+    </ItemGroup>
 </Project>

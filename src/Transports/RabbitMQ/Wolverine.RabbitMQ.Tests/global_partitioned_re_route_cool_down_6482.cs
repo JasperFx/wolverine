@@ -1,9 +1,11 @@
 using System.Collections.Concurrent;
+using IntegrationTests;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Shouldly;
+using Wolverine.Postgresql;
 using Wolverine.Runtime;
 using Wolverine.Runtime.Partitioning;
 using Wolverine.Tracking;
@@ -37,6 +39,9 @@ public class global_partitioned_re_route_cool_down_6482 : IAsyncLifetime
             {
                 opts.Durability.Mode = DurabilityMode.Solo;
                 opts.UseRabbitMq().AutoProvision().AutoPurgeOnStartup();
+
+                // The sharded queues are durable listeners, which refuse to start without a message store
+                opts.PersistMessagesWithPostgresql(Servers.PostgresConnectionString, "gp6482");
 
                 opts.Discovery.DisableConventionalDiscovery().IncludeType(typeof(Gp6482Handler));
 

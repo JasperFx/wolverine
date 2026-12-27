@@ -81,6 +81,8 @@ Some other facts about this integration:
   new versions of a projection or subscription on some application nodes in order to do try ["blue/green deployment."](https://en.wikipedia.org/wiki/Blue%E2%80%93green_deployment)
 * This capability does depend on Wolverine's built-in [leadership election](https://en.wikipedia.org/wiki/Leader_election) -- which fortunately got a _lot_ better in Wolverine 3.0
 
+[Managed Projection Distribution with the Critter Stack](https://jasperfx.net/news/managed-projection-distribution) explains the reasoning, and [Rebuilding Projections Without Downtime](https://jasperfx.net/news/rebuilding-projections-without-downtime) covers blue/green deployments with warm-up nodes.
+
 ## Database-Affine Distribution for Multi-Database Stores <Badge type="tip" text="6.x" />
 
 By default Wolverine spreads subscription and projection agents *evenly* across the cluster (with blue/green
@@ -148,6 +150,9 @@ For an example from the tests: `event-subscriptions://marten/main/localhost.post
 * "localhost" is the database server
 * "postgres" is the name of the database
 * "day/all" refers to a projection with the `ShardName` of "Day:All"
+
+To pause one version of a projection in every database and for every tenant at once, rather than one agent `Uri` at a
+time, see [Pausing a Projection Version Everywhere](/guide/durability/leadership-and-troubleshooting#pausing-a-projection-version-everywhere) <Badge type="tip" text="7.5" />.
 
 ## Requirements
 
@@ -366,6 +371,15 @@ reconciliation sweep (`opts.Durability.LocalAgentReconciliationThreshold`) sorts
 Before 7.4.1, the sweep stopped the healthy copy whenever the failed copy owned the row, which left the shard running
 nowhere until the next deployment ([GH-6892](https://github.com/JasperFx/wolverine/issues/6892)).
 
+<!-- Jeremy to review -->
+Both questions travel over the nodes' control endpoint. With the default database control messaging, a quiet node
+checks its control queue every five seconds, so a question and its answer can take up to about ten seconds between
+them. Before 7.5, a node only waited five seconds for the answer, so with database control messaging a live node could
+keep looking like it hadn't answered, and a shard stopped on `ProgressionOutOfOrder` could stay stopped. A node now
+waits long enough for both of those polls. The TCP control endpoint (`opts.UseTcpForControlEndpoint()`) was never
+affected ([GH-7011](https://github.com/JasperFx/wolverine/issues/7011), from
+[marten#6056](https://github.com/JasperFx/marten/issues/6056)).
+
 ### Rebuilding, rewinding or rebuilding one document from a tool <Badge type="tip" text="7.0" />
 
 Under Wolverine-managed distribution, every projection or subscription shard runs as an agent on exactly one node, <!-- Jeremy to review -->
@@ -384,6 +398,129 @@ All three have to run on the node that runs the shard, so call them from a messa
 `IMessageContext.InvokeOnAgentOrForwardAsync<IEventSubscriptionAgent>(agentUri, ...)`, which runs the action when the
 agent is local and forwards the message to the owning node when it isn't.
 
+## A Node That Stops Can Hand Its Agents Over <Badge type="tip" text="7.5" /> {#a-node-that-stops-hands-its-agents-over}
+
+<!-- Jeremy to review -->
+By default, a node that gets its stop signal in a rolling deploy, a scale-in or a node drain stops all of its agents at
+the end of its shutdown, and the leader places them on the other nodes once the node is gone. With a large agent universe,
+that is a pause for every projection on that node, from the moment the first agent stops until the leader's next
+evaluation after the last one did.
+
+From 7.5 you can opt in to having a node leave the cluster in an orderly way before it shuts down:
+
+```csharp
+builder.Host.UseWolverine(opts =>
+{
+    // Opt in: a stopping node hands its agents over to the other nodes first.
+    // Default is false, which stops a node exactly as before
+    opts.Durability.HandOverAgentsOnShutdown = true;
+});
+```
+
+With that on, a node that gets its stop signal:
+
+1. Marks itself as leaving in its node row. The leader places nothing on it any more, and it refuses starts that were
+   already on their way. A start still in progress at that moment reverts itself once it completes, and one the node had
+   already given up on (`AgentProgressStallTimeout`) is neither waited for nor handed over.
+2. If it is the leader, lets the moves it has begun finish and gives up the leadership. A leaving node never becomes the
+   leader. Who takes over is unchanged: whichever of the remaining nodes takes the leadership lock first. The leaving node
+   tells the oldest of them first so it doesn't have to wait for its next health check.
+3. The leader has it hand its agents over, one group at a time. For a multi-database store a group is a shard database:
+   its agents stop on the leaving node and start on their new node, and then the next database goes. A few databases move
+   at the same time, and every other one keeps running where it is until its turn.
+4. Once there is nothing left to hand over, or the time for it is up, the node goes on with its normal shutdown. Agents it
+   still had by then are placed again when it is gone.
+
+A node doesn't wait when it has no agents, when it is the last node, or when nothing else can run what it has, like the
+previous version of a projection on the last node of the previous release. Durability agents move along, but the
+shutdown doesn't wait for them.
+
+Two copies of a shard can never run at the same time, so a database is still paused while it moves: for as long as its
+shards take to stop, one control message, and the start on the other node.
+
+Only the node that leaves needs the setting. The other 7.5 nodes, and the leader, always cooperate with a node that says
+it is leaving.
+
+### A leaving node that goes silent
+
+A node that said it was leaving and then stops writing its health check has most likely been killed at the end of its
+grace period, so the other nodes give up on it sooner than on a healthy node:
+
+```csharp
+// How long a leaving node may go without a health check before the others count it as gone
+// and place its agents elsewhere. Default: 20 seconds, and never longer than StaleNodeTimeout
+opts.Durability.LeavingNodeStaleTimeout = TimeSpan.FromSeconds(20);
+```
+
+A leaving node writes its health check several times within that period until its row is gone. If it was only paused --
+a long garbage collection, a host that froze it -- and comes back after its peers took over its agents, it stops the
+copies another node runs by then, and the hand-over that was under way ends instead of starting those agents on yet
+another node. What nobody took over yet is claimed again and handed over afresh.
+
+### How long it may take
+
+```csharp
+// How long a stopping node may take to leave the cluster, everything included.
+// default: null, two thirds of HostOptions.ShutdownTimeout, so 20 seconds
+opts.Durability.NodeHandOverTimeout = TimeSpan.FromSeconds(60);
+```
+
+An application with a handful of agents is done in a few seconds. With hundreds of databases, give it more time, and have
+Kubernetes wait at least as long. The easiest way is to raise the shutdown timeout of the host, because the hand-over
+takes its share of it, and everything it does -- a leader finishing its moves, the hand-overs still under way when the time
+is up -- stays inside `NodeHandOverTimeout`, so the rest of the shutdown keeps its share:
+
+```csharp
+builder.Services.Configure<HostOptions>(x => x.ShutdownTimeout = TimeSpan.FromSeconds(90));
+```
+
+```yaml
+spec:
+  template:
+    spec:
+      # Longer than HostOptions.ShutdownTimeout. After this the pod is killed, whatever it was doing.
+      terminationGracePeriodSeconds: 100
+```
+
+`NodeHandOverTimeout = TimeSpan.Zero` turns the hand-over off again, even with `HandOverAgentsOnShutdown` on.
+
+### Starting it from a preStop hook
+
+The hand-over begins on the stop signal. To empty a node while it still takes HTTP requests, start it earlier:
+
+```csharp
+app.MapPost("/internal/leave", (IWolverineRuntime runtime, CancellationToken cancellation)
+    => runtime.Agents.LeaveClusterAsync(cancellation));
+```
+
+```yaml
+lifecycle:
+  preStop:
+    exec:
+      command: ["curl", "-s", "-X", "POST", "http://localhost:8080/internal/leave"]
+```
+
+`LeaveClusterAsync()` works whether or not `HandOverAgentsOnShutdown` is on: calling it is asking for exactly this, and
+the shutdown that follows waits for the leave it began instead of starting another. It completes when the agents are gone
+or `NodeHandOverTimeout` has passed. The node keeps handling messages and requests until the host stops. There is no way
+back: it takes agents again after a restart, so don't expose the endpoint outside the pod. The time a `preStop` hook takes
+counts towards `terminationGracePeriodSeconds`.
+
+### In a rolling deploy
+
+By default a new pod is up before an old one stops, and the leader gives it its share of the agents right away. Then the
+old pod stops, and its agents move as well. Setting `AssignmentSettlePeriod` (below) to a little more than the time
+between those two makes the new pod wait and take over what the old one hands over, so the agents of the other nodes stay
+where they are.
+
+Leadership succession doesn't know which nodes are about to be replaced, so in a rolling deploy the leadership may move
+more than once: the oldest remaining nodes are usually the next ones to go. Each leader that leaves finishes what it began
+and hands over like any other node, so that costs a leadership move each time, not a pause of the agents.
+
+During the upgrade to 7.5 itself, nodes on an older version stop the way they always did. A 7.5 node that leaves a cluster
+with an older leader is recognized as a node without workloads: the leader moves its agents on its next evaluation, with
+the reassignments it already had.
+
 ## Waiting for the Node Set to Settle <Badge type="tip" text="6.x" />
 
 A rolling deploy brings pods up one at a time. The leader assigns agents against whatever nodes exist at
@@ -401,7 +538,8 @@ opts.Durability.AssignmentSettleNodeCount = 0;                      // default, 
 ```
 
 Only nodes *joining* are waited out. A node that leaves has taken its agents with it, so that work is
-running nowhere -- a departure is assigned immediately and cancels any wait in progress, which is what keeps
+running nowhere -- and from 7.5, a node that is leaving with `HandOverAgentsOnShutdown` on
+[hands its agents over](#a-node-that-stops-hands-its-agents-over) at that moment -- so a departure is assigned immediately and cancels any wait in progress, which is what keeps
 a real node loss (or a leader takeover) as responsive as it was before. `MaxAssignmentSettleTime` bounds the
 wait from the first join, so a cluster that keeps gaining nodes -- an autoscaler ramping up, or a node
 flapping -- is still served.
@@ -530,7 +668,7 @@ warm-up node, so you'll want to walk through this checklist yourself:
 * **Inline side effects in an `EventProjection`.** Rebuild mode stops `RaiseSideEffects()`, but anything your own
   projection code does directly inside an `Apply()` method runs regardless of the mode.
 
-## Deploying a Projection Version Without Starting It <Badge type="tip" text="7.5" /> {#deploying-a-projection-version-without-starting-it}
+## Deploying a Projection Version Without Starting It {#deploying-a-projection-version-without-starting-it}
 
 A projection version registered with Marten's `StartWhenReleased()` is deployed, but doesn't build until you
 [release it](https://martendb.io/events/projections/rebuilding#deploying-a-new-version-without-starting-it).
@@ -538,7 +676,7 @@ Wolverine doesn't assign a held version to any node. Every node looks for releas
 release the version, it starts on a node that has it, without a restart. That also works for warm-up nodes, and in a
 cluster where only the green nodes know the version.
 
-## Building a New Projection Version on the Same Nodes <Badge type="tip" text="7.5" /> {#building-a-new-projection-version-on-the-same-nodes}
+## Building a New Projection Version on the Same Nodes {#building-a-new-projection-version-on-the-same-nodes}
 
 With Marten's [`KeepPriorVersion()`](https://martendb.io/events/projections/rebuilding) one deployment runs two versions
 of a projection: the one your users read, and the next one that is being built from history. You don't need warm-up nodes

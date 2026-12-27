@@ -34,6 +34,7 @@ public class OracleMessageStoreTests : MessageStoreCompliance
         var host = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
+                opts.EnableActorStoreForCompliance();
                 opts.PersistMessagesWithOracle(Servers.OracleConnectionString, "WOLVERINE");
                 opts.ListenAtPort(2345).UseDurableInbox();
                 opts.Durability.Mode = DurabilityMode.Solo;

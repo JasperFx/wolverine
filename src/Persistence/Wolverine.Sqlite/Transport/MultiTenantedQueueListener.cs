@@ -167,8 +167,8 @@ public class MultiTenantedQueueListener : IListener, ITenantDatabaseListener
     {
         if (_listeners.TryFind(databaseName, out var current) && ReferenceEquals(current, listener))
         {
-            _listeners = _listeners.Remove(databaseName);
-            _listenerStores = _listenerStores.Remove(databaseName);
+            _listeners = _listeners.Without(databaseName);
+            _listenerStores = _listenerStores.Without(databaseName);
         }
 
         await listener.StopAsync();

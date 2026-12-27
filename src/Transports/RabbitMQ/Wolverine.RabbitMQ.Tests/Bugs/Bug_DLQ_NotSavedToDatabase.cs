@@ -34,6 +34,7 @@ using Wolverine.RabbitMQ;
 using Wolverine.RabbitMQ.Internal;
 using Wolverine.Transports.Sending;
 using Xunit;
+using Wolverine.ComplianceTests;
 namespace Wolverine.RabbitMQ.Tests.Bugs;
 
 public class Bug_DLQ_NotSavedToDatabase : IAsyncDisposable
@@ -325,8 +326,11 @@ public class Bug_DLQ_NotSavedToDatabase : IAsyncDisposable
             var message = new TestMessage { Id = Guid.NewGuid(), Content = $"{testDescription} message" };
             await bus.PublishAsync(message);
 
-            // Wait for processing
-            await Task.Delay(5000);
+            // Wait for the failure to be dead-lettered (up to the 5 seconds this used to sleep, and then some) rather
+            // than for a fixed time
+            await Polling.UntilAsync(async () =>
+                (await messageStore.DeadLetters.QueryAsync(new DeadLetterEnvelopeQuery { PageSize = 100 },
+                    CancellationToken.None)).Envelopes.Count > 0, TimeSpan.FromSeconds(10));
 
             // Check the DLQ using Wolverine's API instead of raw SQL
             var finalCounts = await messageStore.Admin.FetchCountsAsync();

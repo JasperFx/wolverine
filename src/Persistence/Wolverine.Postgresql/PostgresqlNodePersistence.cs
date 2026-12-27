@@ -52,6 +52,74 @@ internal class PostgresqlNodePersistence : DatabaseConstants, INodeAgentPersiste
 
     private string nodeColumns => advertisesLoad ? $"{NodeColumns}, {LoadFactor}" : NodeColumns;
 
+    // marten#6420: the capabilities this node has read, by their hash and length. There is one for each projection of
+    // each tenant, and every node reads those of all the others on every heartbeat, while they hardly ever change. With
+    // 60,000 of them on 8 nodes that was 45 MB each time. Now the database only sends what this node doesn't have yet.
+    // Nodes of one release have the same ones, so they share a list. The length rides along with the 64-bit hash so
+    // that a hash collision between two lists of different lengths can't hand a node the wrong list.
+    private IReadOnlyDictionary<CapabilitiesKey, Uri[]> _knownCapabilities = new Dictionary<CapabilitiesKey, Uri[]>();
+
+    internal readonly record struct CapabilitiesKey(long Hash, int Length);
+
+    // Test hook: lets a test plant a cache entry, e.g. one with a known hash but the wrong length
+    internal IReadOnlyDictionary<CapabilitiesKey, Uri[]> KnownCapabilities
+    {
+        get => _knownCapabilities;
+        set => _knownCapabilities = value;
+    }
+
+    private const string CapabilitiesHash = "capabilities_hash";
+    private const string CapabilitiesLength = "capabilities_length";
+
+    // The column list is spelled out rather than edited out of NodeColumns: readNodeAsync reads the first seven by
+    // position, and the capabilities are read by name. A NULL column hashes as the empty list it means.
+    private string selectNodes =>
+        $"select {Id}, {NodeNumber}, {Description}, {Uri}, {Started}, {HealthCheck}, {Version}, " +
+        $"case when exists (select 1 from unnest(:known_hashes, :known_lengths) as k(hash, length) where k.hash = known.hash and k.length = known.length) then null else {Capabilities} end as {Capabilities}" +
+        (advertisesLoad ? $", {LoadFactor}" : string.Empty) +
+        $", known.hash as {CapabilitiesHash}, known.length as {CapabilitiesLength} from {_nodeTable} " +
+        $"cross join lateral (select hash_array_extended(coalesce({Capabilities}, '{{}}'::text[]), 0) as hash, cardinality(coalesce({Capabilities}, '{{}}'::text[])) as length offset 0) known";
+
+    private NpgsqlCommand createSelectNodesCommand(string sql, IReadOnlyDictionary<CapabilitiesKey, Uri[]> known)
+    {
+        var keys = known.Keys.ToArray();
+        var cmd = _dataSource.CreateCommand(sql);
+        cmd.Parameters.Add(new NpgsqlParameter("known_hashes", NpgsqlDbType.Array | NpgsqlDbType.Bigint)
+            { Value = keys.Select(x => x.Hash).ToArray() });
+        cmd.Parameters.Add(new NpgsqlParameter("known_lengths", NpgsqlDbType.Array | NpgsqlDbType.Integer)
+            { Value = keys.Select(x => x.Length).ToArray() });
+        return cmd;
+    }
+
+    private async Task<List<WolverineNode>> readNodesAsync(DbDataReader reader,
+        IReadOnlyDictionary<CapabilitiesKey, Uri[]> known, CancellationToken cancellationToken)
+    {
+        var nodes = new List<WolverineNode>();
+        var current = new Dictionary<CapabilitiesKey, Uri[]>();
+        var hashOrdinal = reader.GetOrdinal(CapabilitiesHash);
+        var lengthOrdinal = reader.GetOrdinal(CapabilitiesLength);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            var key = new CapabilitiesKey(
+                await reader.GetFieldValueAsync<long>(hashOrdinal, cancellationToken),
+                await reader.GetFieldValueAsync<int>(lengthOrdinal, cancellationToken));
+
+            // The database withheld the list exactly when both the hash and the length are known
+            if (!current.TryGetValue(key, out var capabilities) && !known.TryGetValue(key, out capabilities))
+            {
+                capabilities = await readCapabilitiesAsync(reader);
+            }
+
+            current[key] = capabilities;
+            nodes.Add(await readNodeAsync(reader, capabilities));
+        }
+
+        // Only what is still in use, so that this doesn't grow with every release
+        _knownCapabilities = current;
+
+        return nodes;
+    }
+
     public bool AdvertisesNodeLoad => true;
 
     public Task ClearAllAsync(CancellationToken cancellationToken)
@@ -100,17 +168,13 @@ internal class PostgresqlNodePersistence : DatabaseConstants, INodeAgentPersiste
 
     public async Task<IReadOnlyList<WolverineNode>> LoadAllNodesAsync(CancellationToken cancellationToken)
     {
-        var nodes = new List<WolverineNode>();
+        var known = _knownCapabilities;
 
-        await using var cmd = _dataSource.CreateCommand(
-            $"select {nodeColumns} from {_nodeTable};select {Id}, {NodeId}, {Started} from {_assignmentTable};");
+        await using var cmd = createSelectNodesCommand(
+            $"{selectNodes};select {Id}, {NodeId}, {Started} from {_assignmentTable};", known);
 
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            var node = await readNodeAsync(reader);
-            nodes.Add(node);
-        }
+        var nodes = await readNodesAsync(reader, known, cancellationToken);
 
         var dict = nodes.ToDictionary(x => x.NodeId);
 
@@ -165,19 +229,16 @@ internal class PostgresqlNodePersistence : DatabaseConstants, INodeAgentPersiste
 
     public async Task<NodeAgentState> LoadNodeAgentStateAsync(CancellationToken cancellationToken)
     {
-        var nodes = new List<WolverineNode>();
         var restrictions = new List<AgentRestriction>();
-        
-        await using var cmd = _dataSource.CreateCommand(
-            $"select {nodeColumns} from {_nodeTable};select {Id}, {NodeId}, {Started} from {_assignmentTable};select id, uri, type, node from {_restrictionTable}");
-        
+        var known = _knownCapabilities;
+
+        await using var cmd = createSelectNodesCommand(
+            $"{selectNodes};select {Id}, {NodeId}, {Started} from {_assignmentTable};select id, uri, type, node from {_restrictionTable}",
+            known);
+
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            var node = await readNodeAsync(reader);
-            nodes.Add(node);
-        }
-        
+        var nodes = await readNodesAsync(reader, known, cancellationToken);
+
         var dict = nodes.ToDictionary(x => x.NodeId);
         
         await reader.NextResultAsync(cancellationToken);
@@ -197,11 +258,11 @@ internal class PostgresqlNodePersistence : DatabaseConstants, INodeAgentPersiste
             var typeString = await reader.GetFieldValueAsync<string>(2, cancellationToken);
             var nodeNumber = await reader.GetFieldValueAsync<int>(3, cancellationToken);
 
-            // TODO -- harden this against garbage data
-            var restriction = new AgentRestriction(id, new Uri(uriString),
-                Enum.Parse<AgentRestrictionType>(typeString), nodeNumber);
-                
-            restrictions.Add(restriction);
+            // A row this node can't read, such as a restriction type written by a newer node, is skipped
+            if (AgentRestriction.TryRead(id, uriString, typeString, nodeNumber) is { } restriction)
+            {
+                restrictions.Add(restriction);
+            }
         }
         
         await reader.CloseAsync();
@@ -225,7 +286,7 @@ internal class PostgresqlNodePersistence : DatabaseConstants, INodeAgentPersiste
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
         if (await reader.ReadAsync(cancellationToken))
         {
-            returnValue = await readNodeAsync(reader);
+            returnValue = await readNodeAsync(reader, await readCapabilitiesAsync(reader));
 
             await reader.NextResultAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
@@ -418,7 +479,17 @@ internal class PostgresqlNodePersistence : DatabaseConstants, INodeAgentPersiste
         return _database.AdvisoryLock.ReleaseLockAsync(_lockId);
     }
 
-    private async Task<WolverineNode> readNodeAsync(DbDataReader reader)
+    // By name, not by ordinal; the column is nullable, and a NULL is an empty list
+    private static async Task<Uri[]> readCapabilitiesAsync(DbDataReader reader)
+    {
+        var ordinal = reader.GetOrdinal(Capabilities);
+        if (await reader.IsDBNullAsync(ordinal)) return [];
+
+        var capabilities = await reader.GetFieldValueAsync<string[]>(ordinal);
+        return capabilities.Select(x => new Uri(x)).ToArray();
+    }
+
+    private async Task<WolverineNode> readNodeAsync(DbDataReader reader, Uri[] capabilities)
     {
         var node = new WolverineNode
         {
@@ -436,8 +507,7 @@ internal class PostgresqlNodePersistence : DatabaseConstants, INodeAgentPersiste
             node.Version = System.Version.Parse(rawVersion);
         }
 
-        var capabilities = await reader.GetFieldValueAsync<string[]>(7);
-        node.Capabilities.AddRange(capabilities.Select(x => new Uri(x)));
+        node.Capabilities.AddRange(capabilities);
 
         // GH-3959: resolved by name -- a select that stops appending the column should fail loudly
         // here rather than read a wrong hard-coded ordinal.

@@ -61,6 +61,8 @@ Some other facts about this integration:
 * Wolverine is able to support blue/green deployment
 * This capability depends on Wolverine's built-in leadership election
 
+[Managed Projection Distribution with the Critter Stack](https://jasperfx.net/news/managed-projection-distribution) explains the reasoning, and [Rebuilding Projections Without Downtime](https://jasperfx.net/news/rebuilding-projections-without-downtime) covers blue/green deployments with warm-up nodes.
+
 ## Which databases does this node own? <Badge type="tip" text="7.0" />
 
 `runtime.LocallyOwnedDatabases()` works the same way with Polecat as it does with
@@ -105,6 +107,15 @@ The blue/green warm-up node role, `opts.Durability.NodeRole = NodeRole.Warmup`, 
 Polecat. See [Warming Up a New Release on Its Own Nodes](/guide/durability/marten/distribution#warming-up-a-new-release-on-its-own-nodes)
 on the Marten page for what a warm-up node does and doesn't do, and the checklist of what you still have to
 turn off yourself.
+
+## A Node That Stops Can Hand Its Agents Over <Badge type="tip" text="7.5" />
+
+<!-- Jeremy to review -->
+With `opts.Durability.HandOverAgentsOnShutdown = true` (off by default), a node that gets its stop signal hands its
+projection and subscription agents over to the other nodes before it shuts down, one shard database after another,
+exactly as it does with Marten. See
+[A Node That Stops Can Hand Its Agents Over](/guide/durability/marten/distribution#a-node-that-stops-hands-its-agents-over)
+on the Marten page for how it works, how long it may take, and what to set in Kubernetes.
 
 ## Memory at Scale: Tenants x Projections <Badge type="tip" text="6.x" />
 

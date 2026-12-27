@@ -45,8 +45,11 @@ public class PrefixedComplianceFixture : TransportComplianceFixture, IAsyncLifet
 
 }
 
+// One sender/receiver pair for the whole class, reset before each test (TransportCompliance.InitializeAsync), instead of
+// a new pair, topic and subscription for every test
 [Collection("acceptance")]
-public class PrefixedSendingAndReceivingCompliance : TransportCompliance<PrefixedComplianceFixture>
+public class PrefixedSendingAndReceivingCompliance(PrefixedComplianceFixture fixture)
+    : TransportCompliance<PrefixedComplianceFixture>(fixture), IClassFixture<PrefixedComplianceFixture>
 {
     [Fact]
     public void prefix_was_applied_to_endpoint_for_the_receiver()

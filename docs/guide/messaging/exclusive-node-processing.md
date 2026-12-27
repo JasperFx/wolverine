@@ -2,6 +2,8 @@
 
 Sometimes you need to ensure that only one node in your cluster processes messages from a specific queue or topic, but you still want to take advantage of parallel processing for better throughput. This is different from strict ordering, which processes messages one at a time.
 
+[Yes, You Can Have Ordered Messaging in a Cluster](https://jasperfx.net/news/wolverine-ordered-messaging-across-the-cluster) compares this with Wolverine's other ordering options.
+
 ## When to Use Exclusive Node Processing
 
 Use exclusive node processing when you need:
@@ -166,10 +168,15 @@ actually running (and `Accepting`) somewhere in the cluster. Nothing else will p
 ### Fencing Exclusive Database Queues <Badge type="tip" text="7.0" /> {#fencing-exclusive-database-queues}
 
 <!-- Jeremy to review -->
-An exclusive listener runs on one node because the leader assigned it there. On a message broker, the broker
-backs that up: RabbitMQ's single active consumer or a Kafka consumer group keeps a second reader out. On a
-**database queue** (PostgreSQL, SQL Server, MySQL or Oracle) the leader's assignment is the only thing in the way, and a node
-can lose track of it. A node that is hung (a long garbage collection, a starved thread pool, a paused VM), or
+An exclusive listener runs on one node because the leader assigned it there. On a **database queue** (PostgreSQL,
+SQL Server, MySQL or Oracle) the leader's assignment is the only thing in the way, and a node
+can lose track of it. <!-- Jeremy to review --> (The same is true of Wolverine's RabbitMQ queues, which don't
+declare a single active consumer by default: a second node listening to the same queue gets some of its messages.
+For sharded RabbitMQ queues, `UseShardedRabbitQueues(..., queues => queues.SingleActiveConsumer())` has the broker keep
+a second reader off <Badge type="tip" text="7.5" />; see
+[A Single Active Consumer on RabbitMQ](/guide/durability/actors#a-single-active-consumer-on-rabbitmq) and
+[what each transport does](/guide/durability/actors#what-keeps-a-second-node-off-a-slot). See also [Single Active Consumer](/guide/messaging/transports/rabbitmq/object-management#single-active-consumer)
+for listeners and publish-only nodes. This fence is for database queues only.) A node that is hung (a long garbage collection, a starved thread pool, a paused VM), or
 cut off from the leader but not from the database, never hears that the leader moved its listener. When it
 wakes up, it goes on polling the queue beside the new owner, and for that window ordering within a group and
 one-at-a-time processing are both gone. A graceful handover is safe already; this is about the node that never

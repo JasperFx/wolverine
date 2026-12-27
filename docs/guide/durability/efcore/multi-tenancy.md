@@ -97,6 +97,8 @@ connection string for the active tenant id. There is also other overloads to con
 PostgreSQL or to also take in a `TenantId` value type that will give you the active tenant id if you need to use that
 for setting EF Core query filters like [this example from the Microsoft documentation](https://learn.microsoft.com/en-us/ef/core/miscellaneous/multitenancy#an-example-solution-single-database).
 
+[Multi-Tenancy with EF Core is a Whole Lot Easier with Wolverine](https://jasperfx.net/news/ef-core-multi-tenancy-with-wolverine) is an overview of the options.
+
 ## Combine with Marten
 
 It's perfectly possible to use [Marten](https://martendb.io) and its multi-tenancy support for targeting a separate database

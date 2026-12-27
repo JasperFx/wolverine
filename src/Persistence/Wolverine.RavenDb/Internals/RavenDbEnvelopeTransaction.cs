@@ -6,7 +6,7 @@ using Wolverine.Transports;
 
 namespace Wolverine.RavenDb.Internals;
 
-public class RavenDbEnvelopeTransaction : IEnvelopeTransaction
+public class RavenDbEnvelopeTransaction : IEnvelopeTransaction, Wolverine.Actors.IActorReminderTransaction
 {
     private readonly int _nodeId;
     private readonly RavenDbMessageStore _store;
@@ -110,6 +110,20 @@ public class RavenDbEnvelopeTransaction : IEnvelopeTransaction
     }
 
     public IAsyncDocumentSession Session { get; }
+
+    /// <summary>
+    ///     GH-6952. Queue an actor's reminder changes in the session that saves the actor, so both commit in one save. Only
+    ///     when that session writes to the message store's own database: otherwise the actor runtime writes them right
+    ///     after the commit
+    /// </summary>
+    public async Task<bool> TryApplyActorReminderChangesAsync(IReadOnlyList<Wolverine.Actors.ActorReminderChange> changes,
+        CancellationToken token)
+    {
+        if (!_store.Actors.Enabled || !_store.SharesDatabaseWith(Session)) return false;
+
+        await RavenDbActorStore.ApplyReminderChangesAsync(Session, changes, token).ConfigureAwait(false);
+        return true;
+    }
 
     public Task PersistOutgoingAsync(Envelope envelope)
     {

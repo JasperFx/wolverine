@@ -105,14 +105,15 @@ public class conventional_listener_discovery : ConventionalRoutingContext
     {
         await ConfigureConventions(c => c.ConfigureListeners((x, _) =>
         {
-            x.UseDurableInbox();
+            // Not UseDurableInbox(): this context configures no message store, and a durable listener without one refuses to start
+            x.ProcessInline();
         }));
 
         var runtime = await theRuntime();
         var endpoint = runtime.Endpoints.EndpointFor("asb://queue/routed".ToUri())
             .ShouldBeOfType<AzureServiceBusQueue>();
 
-        endpoint.Mode.ShouldBe(EndpointMode.Durable);
+        endpoint.Mode.ShouldBe(EndpointMode.Inline);
     }
 
     public class FakeEnvelopeRule : IEnvelopeRule

@@ -38,6 +38,141 @@ To keep the durability agents, listeners or projections off some of your nodes -
 [Node Roles](/guide/durability/node-roles).
 :::
 
+## A Node Joining the Cluster <Badge type="tip" text="7.4.3" />
+
+A `Balanced` node registers itself in `wolverine_nodes` before its listeners start, so the node number it stamps on
+messages already exists. That row also names the node's control queue, and the leader can send the node a command to
+start an agent as soon as it sees the row. With a broker control queue (Rabbit MQ, Azure Service Bus or Amazon SQS
+through `EnableWolverineControlQueues()`), the queue did not exist yet at that point: Rabbit MQ dropped the command
+without an error, and the agent ran nowhere until the leader gave up waiting on it, five minutes later by default
+(`Durability.AgentProgressStallTimeout`). Most likely to happen when a node joins while its broker connection is slow.
+
+Since 7.4.3 a node connects to the broker that holds its control queue and creates that queue first, then registers,
+then starts its listeners. The Rabbit MQ control queue is declared then even without `AutoProvision()`, as its
+listener always declared it anyway. The database control queues need none of this, because their table exists before
+the node registers.
+
+## Agents That Do Not Start or Stop <Badge type="tip" text="7.5" />
+
+A node waits at most `opts.Durability.AgentProgressStallTimeout` (default: 5 minutes) for one agent to start or stop.
+After that it logs an error with the name of the agent and goes on with its other agents. The start itself is left
+running. If it was only slow, the agent runs as soon as it is done.
+
+If the start is still out after three times that long (`opts.Durability.MaxAgentStartFailuresBeforeRelease`), or fails
+three times in a row, the node gives up the agent. The leader then assigns it to another node that can run it. When
+there is no such node, it stays where it is.
+
+A start that never returns is usually waiting for its database. Look at the node that the leader's
+`confirmed ... of ... requested agents` warning names, and in PostgreSQL at `pg_stat_activity` and `pg_locks` for what
+its sessions are waiting for.
+
+## Shutting Down a Node <Badge type="tip" text="7.5" /> {#shutting-down-a-node}
+
+<!-- Jeremy to review -->
+A node in a cluster (`DurabilityMode.Balanced`) that gets its stop signal stops its listeners and waits for the messages
+it is handling (`opts.Durability.DrainTimeout`), releases what it owns in the message stores, stops its agents, releases
+the leadership if it had it, and deletes its node row. Its agents are placed on the other nodes once it is gone.
+
+From 7.5 you can opt in to having the node **leave the cluster first**, while it still runs: it gives up the leadership
+and hands its agents over to the other nodes, one shard database at a time, before the rest of the shutdown goes on:
+
+```csharp
+opts.Durability.HandOverAgentsOnShutdown = true;
+```
+
+Without that setting a node stops exactly as it did before 7.5. Who succeeds a leader that stops doesn't change either
+way: whichever of the remaining nodes takes the leadership lock first.
+
+All of that has to fit in the time your platform gives a process to stop. On Kubernetes that is
+`terminationGracePeriodSeconds`, 30 seconds by default, and after it the process is killed. A node that is killed leaves
+its row behind, and its agents run nowhere until the other nodes notice. If you see that in your logs as
+`Ejected stale node`, raise the grace period.
+
+See [A Node That Stops Can Hand Its Agents Over](/guide/durability/marten/distribution#a-node-that-stops-hands-its-agents-over)
+for how the hand-over works, how long it may take, and how to start it from a `preStop` hook.
+
+## Pausing a Projection Version Everywhere <Badge type="tip" text="7.5" /> {#pausing-a-projection-version-everywhere}
+
+An agent restriction pauses or pins one agent by its exact URI. A projection in a multi-tenant or multi-database event
+store runs as one agent per database, or per tenant, so pausing it that way pauses one database's copy and leaves the
+others running. A **version-wide pause** is one restriction that pauses one version of a projection or subscription
+shard in every database and for every tenant of its event store, including databases and tenants added while the pause
+stands:
+
+```cs
+var agents = host.GetRuntime().Agents;
+var store = new EventStoreIdentity("main", "marten"); // IEventStore.Identity
+
+// Stop version 2 of the Trips projection everywhere. Every agent it covers has stopped when this returns
+await agents.PauseProjectionVersionAsync(store, "Trips", version: 2);
+
+// ...and start it everywhere again
+await agents.ResumeProjectionVersionAsync(store, "Trips", version: 2);
+```
+
+The pause is an ordinary `Paused` agent restriction whose URI is a pattern rather than an agent:
+`event-subscriptions-version://{storeType}/{storeName}/{projection}/{shardKey}/v{version}`.
+`EventSubscriptionAgentFamily.VersionPatternUriFor()` builds it, so you can also put it in an `AgentRestrictions` change
+yourself with `PauseAgent()`, next to other pins and pauses, and apply it with `ApplyRestrictionsAsync()`. Nothing in
+any node-persistence table changes.
+
+A few things to know about how it behaves:
+
+* It covers exactly one version of one shard. Version 1 of the same projection, the shard of another projection and
+  the same projection in another event store keep running.
+* The leader checks it against every agent on every assignment evaluation, so a tenant database added while the
+  version is paused never starts that version's agent.
+* Resuming the version removes the version-wide pause only. If you had also paused one of its agents on its own, that
+  pause stays until you resume that agent. Resuming one agent while its version is paused does not start it.
+* `Solo` mode honours it too.
+
+### From the command line
+
+The `agents` command lists the restrictions and pauses or resumes a version without starting the application. It
+writes the restriction to the node storage the cluster shares, and the leader acts on it at its next assignment
+evaluation:
+
+```bash
+# List the restrictions, and how many known agents each version-wide pause covers
+dotnet run -- agents
+
+# Pause or resume version 2 of the Trips projection everywhere
+dotnet run -- agents pause Trips --version 2
+dotnet run -- agents resume Trips --version 2
+
+# More than one event store: choose one by name, or as name:type
+dotnet run -- agents pause Trips --version 2 --store main
+
+# Pause or resume one agent by its URI
+dotnet run -- agents pause event-subscriptions://marten/main/localhost.tenant1/trips/all/v2
+```
+
+`--shard-key` chooses a shard other than `All`.
+
+### While older nodes are still running
+
+A node running a Wolverine older than 7.5 reads a version-wide pause as a pause of an agent that does not exist, so on
+its own the pause would mean nothing to an older leader during a rolling upgrade. Every 7.5 node advertises the
+`wolverine://features/agent-restriction-patterns` capability, and while any live node lacks it, pausing a version also
+writes an ordinary exact pause for each agent of that version that exists at that moment. An older leader honours
+those. Resuming the version removes them again, and only them: they are recognised by an id derived from the pattern
+and the agent URI.
+
+The cost is one restriction row per agent covered when the pause is written, which for a version pause is one per
+database per tenant of that projection shard, written in the same batch as the pause itself and only while the cluster
+is mixed. They are not written again later, so an agent that appears afterwards, such as a tenant database added
+while an older node leads, is covered only by the pattern and can run until a 7.5 node leads again. Pausing the version
+again writes rows for whatever agents exist then.
+
+### Pattern restrictions for your own agent families
+
+The version pause is one use of a general mechanism. An `IAgentFamily` can also implement `IAgentFamilyPatterns`, with
+a `PatternScheme` of its own and a `Covers(pattern, agentUri)` method, and a `Paused` restriction whose URI uses that
+scheme then pauses every agent of the family it covers. Wolverine registers the grammar of every family that implements
+it. Code that asks whether an agent is paused should call `AgentRestrictions.IsPaused(agentUri)`, which applies both
+exact and pattern restrictions; `FindPausedAgentUris()` still returns every paused row's URI exactly as stored, pattern
+URIs included.
+
 ## Node Health Checks and Hosts That Pause
 
 Every Wolverine node writes its own health check to the message store every
@@ -199,6 +334,21 @@ await host.StartAsync();
 Running your Wolverine application like this means that Wolverine is able to more quickly start the transactional inbox
 and outbox at start up time, and also to immediately recover any persisted incoming or outgoing messages from the previous
 execution of the service on your local development box.
+
+### Solo Mode Without the Durability Agent <Badge type="tip" text="7.5" /> {#solo-mode-without-the-durability-agent}
+
+<!-- Jeremy to review -->
+At startup, a Solo node clears out the node records left by earlier runs and releases the ownership of every persisted
+incoming and outgoing message, since it's the only node there is. All of that lives in Wolverine's message storage.
+
+With `opts.Durability.DurabilityAgentEnabled = false`, Wolverine doesn't apply the message storage schema on startup.
+Before 7.5, a Solo node with the agent off failed to start against a database where nothing else had applied the
+schema yet, because it tried to clear a node table that wasn't there (`42P01` on PostgreSQL). Now that node checks
+for the message storage first. If it isn't there, the node skips that startup work, starts anyway, and logs one line
+at `Information` saying why. With the storage in place, Solo startup does exactly what it always did.
+
+The node still can't persist messages without the storage, so apply it with `resources setup` or
+`IHost.SetupResources()` before you use the durable inbox or outbox on that node.
 
 ## Capacity-Aware Agent Assignment <Badge type="tip" text="6.40" />
 
@@ -374,7 +524,7 @@ handed to `IWolverineObserver.AssignmentsChanged()` carries `UnplacedReason.Awai
 that can run it shows `NoCapableNode`, a paused one `Paused`, and one held back by a newly elected leader
 `TakeoverHold`.
 
-The leader also publishes these as the gauge `wolverine.agents.unplaced` <Badge type="tip" text="7.5" />, tagged by
+The leader also publishes these as the gauge `wolverine.agents.unplaced`, tagged by
 `wolverine.agent.unplaced_reason` and `wolverine.agent.scheme`, which is the easiest thing to put that alert on. A few
 seconds of `TakeoverHold`, or `AwaitingRollout` during a deployment that
 [brings a new projection version](/guide/durability/marten/distribution#building-a-new-projection-version-on-the-same-nodes),
@@ -658,6 +808,31 @@ This is deliberate. Every page is claimed before it is handed over, so two nodes
 and the durable inbox's own idempotency checks still apply to every message recovery hands over. If a backlog drains too
 slowly, look at the listener's `BufferingLimits` and the `InboxRecoveryMaxPagesPerPass` setting above before adding nodes
 ([#6788](https://github.com/JasperFx/wolverine/issues/6788)).
+
+#### Recovered outbox messages for a non-durable endpoint <Badge type="tip" text="7.5" />
+
+<!-- Jeremy to review -->
+The node that recovers another node's outbox sends those messages through its own endpoint for the destination, and
+that endpoint may not be durable on this node. A Rabbit MQ queue that this node listens to with
+`ProcessInParallelWithNativeAcks()` or `ProcessInline()` sends inline, for example, and a `BufferedInMemory()` endpoint
+sends from memory. Neither has an outbox behind it.
+
+Before 7.5, recovery handed each message to that endpoint and deleted its outbox row straight away. If the broker refused
+the send, the endpoint retried it in memory a few times and then gave up, and by then the row was gone, so the message was
+lost ([GH-6996](https://github.com/JasperFx/wolverine/issues/6996)).
+
+Now recovery sends those messages straight through the endpoint's transport and deletes each row only once the send has
+gone through. A message the transport can never send, like one it can't serialize or one addressed to a tenant nobody
+registered, goes to dead letter storage instead. The first send that fails ends that recovery pass: that message and the
+rest of its page are released back to any node and wait in the outbox for the next recovery poll
+(`opts.Durability.ScheduledJobPollingTime`). A destination that keeps refusing costs one failed send per poll, not a
+burst of retries, and recovery keeps trying until the destination takes the messages or they expire.
+
+Sending failure policies (`opts.SendingFailure`, or an endpoint's own) aren't used for these recovered messages, because the
+outbox row is what retries them. An endpoint that is durable on the recovering node works as it always did.
+
+"Gone through" means the transport's send returned. For Rabbit MQ, that only proves the broker has the message when
+[publisher confirms](/guide/messaging/transports/rabbitmq/performance#publisher-confirms-are-off-by-default) are on.
 
 ## When a Tenant's Database Refuses Writes <Badge type="tip" text="6.42" />
 

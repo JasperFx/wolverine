@@ -39,6 +39,7 @@ public class MySqlMessageStoreTests : MessageStoreCompliance
         var host = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
+                opts.EnableActorStoreForCompliance();
                 opts.PersistMessagesWithMySql(Servers.MySqlConnectionString, "receiver");
                 opts.ListenAtPort(2345).UseDurableInbox();
                 opts.Durability.Mode = DurabilityMode.Solo;

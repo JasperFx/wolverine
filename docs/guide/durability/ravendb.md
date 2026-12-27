@@ -382,3 +382,54 @@ The RavenDb integration is able to completely support the [Entity attribute usag
 
 
 
+
+## Inbox recovery
+
+A live node can lose track of a durable local message after it commits the inbox document. By default,
+Wolverine releases an owned `Incoming` document once its `LastOwnershipAt` timestamp is at least one hour old.
+The normal polling and queue capacity rules determine when a receiver claims and delivers it.
+Receiver heartbeats refresh queued and executing messages in batches roughly every third of the timeout.
+At the default, that costs about one write per held document every 20 minutes, plus a single-row indexed query per recovery poll.
+Shorter timeouts increase the write rate.
+
+Set `opts.Durability.InboxStaleTime = null` on long-running hosts to turn off both the sweep and heartbeats.
+`RestoreV6Defaults()` also disables them unless you explicitly set a timeout. For a rolling upgrade, disable
+the sweep on all hosts first, upgrade every receiver, then enable it together. Older receivers can claim a
+timestamped document without refreshing it. An owned legacy document with a missing or null timestamp
+remains eligible for node removal recovery. A heartbeat or a new claim starts its clock.
+
+<!-- Jeremy to review -->
+### The ownership clock runs on the RavenDB server <Badge type="tip" text="7.5" />
+
+`LastOwnershipAt` is written and compared on the RavenDB server's clock, never on a host's application clock, the
+same way the relational message stores keep their stale clocks on the database's clock. The save that stores an
+owned message, a claim, a scheduled message's promotion, a reassignment and a heartbeat all stamp the server's
+current time in a patch that runs on the server. The sweep reads the server's time back in its first query, and the
+patch that releases a message checks the timestamp again against the server's clock when it runs. A host whose
+clock runs hours ahead can't release messages early, and a host whose clock runs behind doesn't start its clocks
+already old. `DurabilitySettings.Clock` still decides when a scheduled message is due.
+
+In a cluster, each patch takes the time of the node that runs it, so keep the RavenDB nodes' clocks synchronized,
+and allow for slow saves and heartbeat interruptions when you pick the timeout. The
+[serverless pass](/guide/serverless) has its own five-minute default and no receiver heartbeat.
+RavenDB change vectors guard updates on one server. They cannot exclude concurrent work on divergent replicas.
+Delivery remains at least once, so handlers should tolerate repeats.
+
+<!-- Jeremy to review -->
+### The inbox ownership index <Badge type="tip" text="7.5" />
+
+The sweep, and the inbox recovery of a [serverless pass](/guide/serverless), filter and sort on `LastOwnershipAt`.
+They run against a static index, `Wolverine/IncomingMessages/ByOwnership`, rather than an auto index. Left to an
+auto index, the first of those queries after an upgrade would have RavenDB merge the collection's auto index into a
+new one and index the whole `IncomingMessages` collection again, while the recovery queries wait for non-stale
+results.
+
+Wolverine deploys the index with the rest of its message storage: at startup unless
+`AutoBuildMessageStorageOnStartup` is `None`, or through `resources setup` / `IHost.SetupResources()`. If neither has
+run, the first query that needs it deploys it. A static index still builds once when it's first deployed, over
+every document in the collection, but its definition is known up front and doesn't change under the queries. Until
+it catches up, the sweep sees fewer candidates and a serverless pass waits for it. On a large inbox, deploy it before
+the hosts that query it roll out, for example with `new IncomingMessagesByOwnership().ExecuteAsync(store)`.
+
+Deploying a static index takes database admin access. If the application doesn't have it, Wolverine uses the index
+when someone else deployed it, and otherwise logs a warning and falls back to an auto index.

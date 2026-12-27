@@ -52,6 +52,15 @@ public partial class CosmosDbMessageStore : IMessageStoreWithAgentSupport
 
     public string Name => _databaseName;
 
+    private CosmosDbActorStore? _actors;
+
+    /// <summary>
+    ///     GH-6951. The actor registry and reminders, in the Wolverine container, once actors are turned on
+    /// </summary>
+    public Wolverine.Actors.IActorStore Actors => Role == MessageStoreRole.Main && _options.Durability.EnableActors
+        ? _actors ??= new CosmosDbActorStore(_container)
+        : Wolverine.Actors.NullActorStore.Instance;
+
     public Uri Uri => new($"{PersistenceConstants.AgentScheme}://cosmosdb/durability");
 
     public string IdentityFor(Envelope envelope) => _identity(envelope);

@@ -31,6 +31,16 @@ public class pulsar_replay_finds_the_named_broker_6065
         PulsarReplayExtensions.FindTransport(theOptions.Transports, "other").Protocol.ShouldBe("other");
     }
 
+    [Theory]
+    [InlineData("Internal")]
+    [InlineData("internal")]
+    public void a_mixed_case_broker_name_is_found_in_any_casing(string name)
+    {
+        theOptions.AddNamedPulsarBroker(new BrokerName("Internal"), _ => { });
+
+        PulsarReplayExtensions.FindTransport(theOptions.Transports, name).Protocol.ShouldBe("internal");
+    }
+
     [Fact]
     public void an_unknown_broker_name_is_refused()
     {

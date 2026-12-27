@@ -104,7 +104,8 @@ internal sealed class ActorMailboxBlock : BlockBase<Envelope>
             try
             {
                 var processed = 0;
-                while (processed < Fairness && !activation.IsPaused && activation.TryDequeue(out var envelope))
+                // GH-6945. IsHolding: paused, or the slot is without its database lock
+                while (processed < Fairness && !activation.IsHolding && activation.TryDequeue(out var envelope))
                 {
                     processed++;
                     try

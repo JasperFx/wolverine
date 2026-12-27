@@ -13,7 +13,12 @@ public class EventStoreAgents : IAsyncDisposable
 {
     private readonly IEventStore _store;
     private readonly IObserver<ShardState>[] _observers;
-    private readonly SemaphoreSlim _daemonLock = new(1);
+
+    // Only for the bookkeeping below, never while waiting for a database: every start and stop of this store takes it
+    private readonly object _daemonLock = new();
+
+    // The daemons being built right now. Building one goes to its database, so each has its own
+    private readonly ConcurrentDictionary<DatabaseId, Lazy<DaemonBuild>> _daemonBuilds = new();
 
     // GH-5003: every wrapper this store has built, so a rebuild that runs outside a wrapper can hand
     // continuous execution back to the ones it stopped. A wrapper that has since been stopped stays in
@@ -87,6 +92,11 @@ public class EventStoreAgents : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        lock (_daemonLock)
+        {
+            _disposed = true;
+        }
+
         foreach (var entry in _observerSubscriptions.Enumerate())
         {
             foreach (var subscription in entry.Value)
@@ -109,8 +119,6 @@ public class EventStoreAgents : IAsyncDisposable
                 // TODO -- probably want to log this just in case
             }
         }
-
-        _daemonLock.Dispose();
     }
 
     public async ValueTask<IProjectionDaemon> FindDaemonAsync(DatabaseId databaseId)
@@ -124,25 +132,89 @@ public class EventStoreAgents : IAsyncDisposable
             return daemon;
         }
 
-        await _daemonLock.WaitAsync();
-        try
-        {
-            // Gotta do the double lock thing
-            if (!_daemons.TryFind(databaseId, out daemon))
-            {
-                daemon = await _store.BuildProjectionDaemonAsync(databaseId);
-                _daemons = _daemons.AddOrUpdate(databaseId, daemon);
-            }
+        daemon ??= await buildDaemonAsync(databaseId);
 
+        lock (_daemonLock)
+        {
             stampAssignedNode(daemon);
             subscribeObservers(databaseId, daemon);
         }
-        finally
-        {
-            _daemonLock.Release();
-        }
 
         return daemon;
+    }
+
+    /// <summary>
+    ///     How long the agents of a database wait for its projection daemon to be built, counted from the start of the build:
+    ///     once it is over, they all fail at once instead of one by one. Set by
+    ///     <see cref="EventSubscriptionAgentFamily.BuildAgentAsync" />.
+    /// </summary>
+    internal TimeSpan DaemonBuildTimeout { get; set; } = Timeout.InfiniteTimeSpan;
+
+    /// <summary>
+    ///     The clock <see cref="DaemonBuildTimeout" /> is counted on: the node agent controller's, so the two time limits on
+    ///     one agent's start agree. Set by <see cref="EventSubscriptionAgentFamily.BuildAgentAsync" />.
+    /// </summary>
+    internal TimeProvider Clock { get; set; } = TimeProvider.System;
+
+    // Deadline is null when there is no time limit
+    private sealed record DaemonBuild(Task<IProjectionDaemon> Daemon, DateTimeOffset? Deadline);
+
+    private bool _disposed;
+
+    private async Task<IProjectionDaemon> buildDaemonAsync(DatabaseId databaseId)
+    {
+        // Lazy, because GetOrAdd can call its factory more than once
+        var build = _daemonBuilds.GetOrAdd(databaseId, id => new Lazy<DaemonBuild>(() =>
+            new DaemonBuild(buildAndRememberDaemonAsync(id),
+                DaemonBuildTimeout == Timeout.InfiniteTimeSpan ? null : Clock.GetUtcNow() + DaemonBuildTimeout))).Value;
+
+        if (build.Deadline is not { } deadline) return await build.Daemon;
+
+        var remaining = deadline - Clock.GetUtcNow();
+        try
+        {
+            // No timer is left running once the daemon is built
+            return await build.Daemon.WaitAsync(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero, Clock);
+        }
+        catch (TimeoutException)
+        {
+            throw new TimeoutException(
+                $"The projection daemon for database {databaseId} of event store {Identity} has still not been built after {DaemonBuildTimeout}");
+        }
+    }
+
+    private async Task<IProjectionDaemon> buildAndRememberDaemonAsync(DatabaseId databaseId)
+    {
+        // Never inside the Lazy above, which would hold up whoever asks for the same daemon in the meantime
+        await Task.Yield();
+
+        try
+        {
+            // An earlier build can have finished between looking for the daemon and asking for this build
+            if (_daemons.TryFind(databaseId, out var daemon)) return daemon;
+
+            daemon = await _store.BuildProjectionDaemonAsync(databaseId);
+            lock (_daemonLock)
+            {
+                if (!_disposed)
+                {
+                    _daemons = _daemons.AddOrUpdate(databaseId, daemon);
+                    return daemon;
+                }
+            }
+
+            // Built after DisposeAsync swept the daemons, by a start the node had given up on (GH-6929), so nothing
+            // else would ever stop or dispose it
+            await daemon.StopAllAsync();
+            daemon.SafeDispose();
+            throw new ObjectDisposedException(GetType().Name,
+                $"The projection daemon for database {databaseId} of event store {Identity} was built after the event store agents were disposed");
+        }
+        finally
+        {
+            // After it was remembered, or when it failed, so that the next agent tries again
+            _daemonBuilds.TryRemove(databaseId, out _);
+        }
     }
 
     // marten#5001: stamp this node's number onto the daemon's tracker so it rides every published
@@ -165,17 +237,12 @@ public class EventStoreAgents : IAsyncDisposable
         _observerSubscriptions = _observerSubscriptions.AddOrUpdate(databaseId, subscriptions);
     }
 
-    private async ValueTask agentStartedAsync(DatabaseId databaseId)
+    private void agentStarted(DatabaseId databaseId)
     {
-        await _daemonLock.WaitAsync();
-        try
+        lock (_daemonLock)
         {
             _runningAgentCounts.TryFind(databaseId, out var count);
             _runningAgentCounts = _runningAgentCounts.AddOrUpdate(databaseId, count + 1);
-        }
-        finally
-        {
-            _daemonLock.Release();
         }
     }
 
@@ -188,10 +255,9 @@ public class EventStoreAgents : IAsyncDisposable
     // across a rebuild - so disposing it here would be a use-after-dispose for anyone mid-borrow, and
     // removing it from _daemons would strand it from the disposal sweep in DisposeAsync. Fully
     // releasing the daemon needs a quiesce hook on the JasperFx side; see GH-3376.
-    private async ValueTask agentStoppedAsync(DatabaseId databaseId)
+    private void agentStopped(DatabaseId databaseId)
     {
-        await _daemonLock.WaitAsync();
-        try
+        lock (_daemonLock)
         {
             _runningAgentCounts.TryFind(databaseId, out var count);
 
@@ -203,16 +269,12 @@ public class EventStoreAgents : IAsyncDisposable
 
             if (_observerSubscriptions.TryFind(databaseId, out var subscriptions))
             {
-                _observerSubscriptions = _observerSubscriptions.Remove(databaseId);
+                _observerSubscriptions = _observerSubscriptions.Without(databaseId);
                 foreach (var subscription in subscriptions)
                 {
                     subscription.SafeDispose();
                 }
             }
-        }
-        finally
-        {
-            _daemonLock.Release();
         }
     }
 
@@ -398,8 +460,8 @@ public class EventStoreAgents : IAsyncDisposable
         var agent = new EventSubscriptionAgent(uri, shardName, daemon)
         {
             StartsInRebuildMode = ProjectionsOnly,
-            OnStarted = () => agentStartedAsync(databaseId),
-            OnStopped = () => agentStoppedAsync(databaseId),
+            OnStarted = () => agentStarted(databaseId),
+            OnStopped = () => agentStopped(databaseId),
             IsStorePaused = () => _paused
         };
 

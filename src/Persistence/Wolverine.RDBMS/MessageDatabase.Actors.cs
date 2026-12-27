@@ -11,7 +11,7 @@ public abstract partial class MessageDatabase<T> : ISagaStateLoader
     ///     GH-6256. The actor tables this store creates under <c>opts.UseActors()</c>
     /// </summary>
     internal static readonly string[] ActorTableNames =
-        [DatabaseConstants.ActorRemindersTableName, DatabaseConstants.ActorsTableName];
+        [DatabaseConstants.ActorRemindersTableName, DatabaseConstants.ActorsTableName, DatabaseConstants.ActorLayoutsTableName];
 
     /// <summary>
     ///     GH-6257. The qualified name of the actor reminders table, for a document store's session to write actor

@@ -17,15 +17,18 @@ using Wolverine.Tracking;
 
 namespace MartenTests.AggregateHandlerWorkflow;
 
-public class aggregate_handler_workflow: PostgresqlContext, IAsyncLifetime
+/// <summary>
+/// The host <see cref="aggregate_handler_workflow" /> shares across its tests: one per class rather than one per test.
+/// Every test starts a stream of its own, so none depends on the host being new.
+/// </summary>
+public class AggregateHandlerWorkflowHost : IAsyncLifetime
 {
-    private IHost theHost = null!;
-    private IDocumentStore theStore = null!;
-    private Guid theStreamId;
+    public IHost TheHost { get; private set; } = null!;
+    public IDocumentStore TheStore { get; private set; } = null!;
 
     public async ValueTask InitializeAsync()
     {
-        theHost = await Host.CreateDefaultBuilder()
+        TheHost = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
                 opts.Services.AddMarten(m =>
@@ -53,14 +56,22 @@ public class aggregate_handler_workflow: PostgresqlContext, IAsyncLifetime
                 opts.Services.AddResourceSetupOnStartup();
             }).StartAsync();
 
-        theStore = theHost.Services.GetRequiredService<IDocumentStore>();
+        TheStore = TheHost.Services.GetRequiredService<IDocumentStore>();
     }
 
     public async ValueTask DisposeAsync()
     {
-        await theHost.StopAsync();
-        theHost.Dispose();
+        await TheHost.StopAsync();
+        TheHost.Dispose();
     }
+}
+
+public class aggregate_handler_workflow(AggregateHandlerWorkflowHost fixture) : PostgresqlContext,
+    IClassFixture<AggregateHandlerWorkflowHost>
+{
+    private readonly IHost theHost = fixture.TheHost;
+    private readonly IDocumentStore theStore = fixture.TheStore;
+    private Guid theStreamId;
 
     internal async Task GivenAggregate()
     {

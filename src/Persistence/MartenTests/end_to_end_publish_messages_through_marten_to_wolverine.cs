@@ -202,8 +202,10 @@ public class end_to_end_publish_messages_through_marten_to_wolverine
                 opts.Policies.UseDurableLocalQueues();
             }).StartAsync(cancellationToken: TestContext.Current.CancellationToken);
 
+        // Bounded: the counter was never advanced, so a run in which the messages never arrived spun here until the
+        // test host's stall detection killed the worker, instead of failing on the assertion below
         var count = 0;
-        while (count < 10)
+        while (count++ < 120)
         {
             if (GotBHandler.Received.Count >= 3) break;
             await Task.Delay(250.Milliseconds(), TestContext.Current.CancellationToken);

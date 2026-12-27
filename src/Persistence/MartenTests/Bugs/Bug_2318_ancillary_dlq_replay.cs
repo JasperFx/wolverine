@@ -14,6 +14,7 @@ using Wolverine.Persistence.Durability.DeadLetterManagement;
 using Wolverine.Runtime;
 using Wolverine.Tracking;
 using Wolverine.Util;
+using Wolverine.ComplianceTests;
 
 namespace MartenTests.Bugs;
 
@@ -138,20 +139,23 @@ public class Bug_2318_ancillary_dlq_replay : IAsyncLifetime
             .Timeout(30.Seconds())
             .InvokeMessageAndWaitAsync(message);
 
-        // Give time for the message to be dead-lettered
-        await Task.Delay(5.Seconds(), TestContext.Current.CancellationToken);
-
         var runtime = _host.GetRuntime();
         var ancillaryStore = runtime.Stores.FindAncillaryStore(typeof(IAncillaryStore2318));
         ancillaryStore.ShouldNotBeNull("Ancillary store should exist");
 
-        // Verify the dead letter exists in the ancillary store
-        var deadLetters = await ancillaryStore.DeadLetters
-            .QueryAsync(new DeadLetterEnvelopeQuery { Range = TimeRange.AllTime() }, CancellationToken.None);
+        // Verify the dead letter exists in the ancillary store. Wait for it to be dead-lettered, rather than for a
+        // fixed 5 seconds
+        var dlqEntries = new List<DeadLetterEnvelope>();
+        await Polling.UntilAsync(async () =>
+        {
+            var deadLetters = await ancillaryStore.DeadLetters
+                .QueryAsync(new DeadLetterEnvelopeQuery { Range = TimeRange.AllTime() }, CancellationToken.None);
 
-        var dlqEntries = deadLetters.Envelopes
-            .Where(x => x.Envelope.MessageType == typeof(SomeMessage2318).ToMessageTypeName())
-            .ToList();
+            dlqEntries = deadLetters.Envelopes
+                .Where(x => x.Envelope.MessageType == typeof(SomeMessage2318).ToMessageTypeName())
+                .ToList();
+            return dlqEntries.Count > 0;
+        }, 15.Seconds(), cancellation: TestContext.Current.CancellationToken);
 
         dlqEntries.ShouldNotBeEmpty(
             "SomeMessage2318 should be in the ancillary store's DLQ");
@@ -166,16 +170,19 @@ public class Bug_2318_ancillary_dlq_replay : IAsyncLifetime
         // Trigger the durability agent to recover the replayed messages
         ancillaryStore.StartScheduledJobs(runtime);
 
-        // Wait for the replayed message to be processed
-        await Task.Delay(10.Seconds(), TestContext.Current.CancellationToken);
+        // Step 4: Verify the envelope is NOT stuck as Incoming in the ancillary store. The replay puts it back as
+        // Incoming, so wait (up to the 10 seconds this used to sleep, and then some) for it to be processed out of that
+        List<Envelope> stuck = [];
+        await Polling.UntilAsync(async () =>
+        {
+            var incoming = await ancillaryStore.Admin.AllIncomingAsync();
 
-        // Step 4: Verify the envelope is NOT stuck as Incoming in the ancillary store
-        var incoming = await ancillaryStore.Admin.AllIncomingAsync();
-
-        var stuck = incoming
-            .Where(x => x.MessageType == typeof(SomeMessage2318).ToMessageTypeName()
-                        && x.Status == EnvelopeStatus.Incoming)
-            .ToList();
+            stuck = incoming
+                .Where(x => x.MessageType == typeof(SomeMessage2318).ToMessageTypeName()
+                            && x.Status == EnvelopeStatus.Incoming)
+                .ToList();
+            return stuck.Count == 0;
+        }, 15.Seconds(), cancellation: TestContext.Current.CancellationToken);
 
         stuck.ShouldBeEmpty(
             "Incoming envelopes should not be stuck in 'Incoming' status in the ancillary store. " +

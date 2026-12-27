@@ -75,7 +75,7 @@ public partial class AssignmentGrid
 
         foreach (var agent in _agents.Values)
         {
-            if (agent.AssignedNode != null && agent.Uri.Scheme.EqualsIgnoreCase(scheme) && filter(agent.Uri) &&
+            if (agent.AssignedNode != null && !agent.StaysOnLeavingNode && agent.Uri.Scheme.EqualsIgnoreCase(scheme) && filter(agent.Uri) &&
                 !eligible.Contains(agent.AssignedNode))
             {
                 agent.Detach();

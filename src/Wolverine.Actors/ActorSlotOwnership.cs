@@ -1,6 +1,7 @@
 using JasperFx.Core;
 using Microsoft.Extensions.Logging;
 using Wolverine.Runtime;
+using Wolverine.Transports;
 
 namespace Wolverine.Actors;
 
@@ -15,6 +16,17 @@ internal sealed class ActorSlotOwnership
     private readonly WolverineRuntime _runtime;
     private readonly CancellationTokenSource _cancellation;
     private readonly Task _background;
+    private readonly Task _fenceWatch;
+
+    // GH-6945. Completes the first time the slot's listener may do the owner's work: at once with the fence off, and
+    // once the listener holds its database lock with the fence on
+    private readonly TaskCompletionSource _fenceAllows = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>
+    ///     GH-6945. How often a slot reads its listener's database fence, with
+    ///     <c>DurabilitySettings.FenceExclusiveDatabaseQueueListeners</c> on
+    /// </summary>
+    internal static readonly TimeSpan FencePollingTime = 100.Milliseconds();
 
     private ActorSlotOwnership(ActorSlot slot, WolverineRuntime runtime)
     {
@@ -22,6 +34,17 @@ internal sealed class ActorSlotOwnership
         _runtime = runtime;
         _cancellation = CancellationTokenSource.CreateLinkedTokenSource(runtime.Cancellation);
         var token = _cancellation.Token;
+
+        // GH-6945. Only with the fence on: with it off, nothing here changes how a slot behaves
+        if (runtime.Options.Durability.FenceExclusiveDatabaseQueueListeners)
+        {
+            _fenceWatch = Task.Run(() => watchFenceAsync(token), CancellationToken.None);
+        }
+        else
+        {
+            _fenceAllows.TrySetResult();
+            _fenceWatch = Task.CompletedTask;
+        }
 
         // GH-6256 / E2. Eager load in the background; a message for an actor not loaded yet loads it on the spot
         var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -35,6 +58,9 @@ internal sealed class ActorSlotOwnership
                 // GH-6339. First, and quickly: the mailboxes wait for it
                 try
                 {
+                    // GH-6945. Not before the slot's listener holds its database lock: until then another node may
+                    // still own the slot as far as the database is concerned
+                    await _fenceAllows.Task.WaitAsync(token);
                     await loadPausedActorsAsync(token);
                 }
                 finally
@@ -42,7 +68,8 @@ internal sealed class ActorSlotOwnership
                     pauses.TrySetResult();
                 }
 
-                await loadRegisteredActorsAsync(token);
+                // GH-6944. With the eager load off, every actor is loaded by its first message
+                if (actors.Options.EagerLoad) await loadRegisteredActorsAsync(token);
                 await loadRemindersAsync(token);
             }
             finally
@@ -50,7 +77,7 @@ internal sealed class ActorSlotOwnership
                 loaded.TrySetResult();
             }
 
-            await Task.WhenAll(passivateIdleActorsAsync(token), fireRemindersAsync(token));
+            await Task.WhenAll(passivateIdleActorsAsync(token), fireRemindersAsync(token), enforceLoadedLimitAsync(token));
         }, CancellationToken.None);
     }
 
@@ -96,9 +123,71 @@ internal sealed class ActorSlotOwnership
 
     private ActorRuntime actors => ((ActorRuntime)_runtime.Actors!);
 
+    /// <summary>
+    ///     GH-6945. Follows the slot listener's database fence. While the listener is without its lock (lost, or not
+    ///     taken yet) another session may hold it, and with it the slot, so the slot holds its mailboxes and keeps no
+    ///     actor in memory until it has the lock again. Read on a short timer: the fence has no event to wait on
+    /// </summary>
+    private async Task watchFenceAsync(CancellationToken token)
+    {
+        var fencedOut = false;
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                var status = _runtime.Endpoints.FindListeningAgent(_slot.External.Uri)?.FenceStatus
+                             ?? ListenerFenceStatus.NotFenced;
+
+                if (status.AllowsExclusiveWork())
+                {
+                    if (fencedOut)
+                    {
+                        fencedOut = false;
+                        _slot.FenceRegained();
+                        _runtime.Logger.LogInformation(
+                            "Actor slot {Slot} holds its database lock again. Its mailboxes go on", _slot.External.Uri);
+                    }
+
+                    _fenceAllows.TrySetResult();
+                }
+                else if (!fencedOut)
+                {
+                    fencedOut = true;
+                    _slot.FenceLost();
+
+                    if (status == ListenerFenceStatus.Lost)
+                    {
+                        _runtime.Logger.LogWarning(
+                            "Actor slot {Slot} lost its database lock. It holds its mailboxes and keeps no actor in memory until it gets the lock back",
+                            _slot.External.Uri);
+                    }
+                }
+
+                await Task.Delay(FencePollingTime, token);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // The slot moved on
+        }
+        catch (Exception e)
+        {
+            _runtime.Logger.LogError(e, "Error following the database fence of actor slot {Slot}", _slot.External.Uri);
+        }
+    }
+
     public async Task StopAsync()
     {
         await _cancellation.CancelAsync();
+
+        try
+        {
+            await _fenceWatch.WaitAsync(5.Seconds());
+        }
+        catch (Exception)
+        {
+            // Cancelled
+        }
 
         try
         {
@@ -120,8 +209,13 @@ internal sealed class ActorSlotOwnership
         try
         {
             var aliases = actors.Types.Where(x => x.Topology == _slot.Topology).Select(x => x.Alias).ToArray();
-            var rows = await store.LoadSlotAsync(aliases, _slot.Index, _slot.Topology.Slots.Length, ActorStatus.Active,
-                token);
+
+            // GH-6944. With a limit on loaded actors, only the most recently active ones up to the limit
+            var rows = _slot.Topology.MaxLoadedActorsPerSlot is { } limit
+                ? await store.LoadMostRecentInSlotAsync(aliases, _slot.Index, _slot.Topology.Slots.Length,
+                    ActorStatus.Active, limit, token)
+                : await store.LoadSlotAsync(aliases, _slot.Index, _slot.Topology.Slots.Length, ActorStatus.Active,
+                    token);
 
             var batchSize = Math.Max(1, actors.Options.LoadBatchSize);
             foreach (var batch in rows.Chunk(batchSize))
@@ -225,14 +319,22 @@ internal sealed class ActorSlotOwnership
     /// </summary>
     internal int FireDueReminders(DateTimeOffset now)
     {
-        var due = _slot.Reminders.TakeDue(now);
+        var due = _slot.Reminders.TakeDue(now, actors.Options.MaxRemindersPerPoll);
         var fired = 0;
+
         foreach (var reminder in due)
         {
             // GH-6339. A paused actor's reminder waits, and fires once when the actor is resumed
             if (_slot.TryFind(reminder.ActorUri, out var target) && target.IsPaused)
             {
                 _slot.Reminders.Release(reminder);
+                continue;
+            }
+
+            // GH-6948. Ended, or later than its delivery window: skipped, not fired
+            if (reminder.ShouldSkipAt(now))
+            {
+                skip(reminder, now);
                 continue;
             }
 
@@ -256,6 +358,36 @@ internal sealed class ActorSlotOwnership
         return fired;
     }
 
+    // GH-6948. The skipped occurrence is gone from memory at once, and from the message store right after
+    private void skip(ActorReminder reminder, DateTimeOffset now)
+    {
+        var next = reminder.Policy?.Until is { } until && now > until ? null : reminder.Skipped(now);
+        if (!_slot.Reminders.ReplaceSkipped(reminder, next)) return;
+
+        _runtime.Logger.LogDebug("Skipped the occurrence of reminder {Reminder} of actor {Actor} due at {Due}",
+            reminder.Name, reminder.ActorUri, reminder.DueAt);
+
+        if (!actors.Store.Enabled) return;
+
+        var change = next == null
+            ? ActorReminderChange.Delete(reminder.ActorUri, reminder.Name)
+            : ActorReminderChange.Replace(next);
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await actors.Store.ApplyReminderChangesAsync([change], _runtime.Cancellation);
+            }
+            catch (Exception e) when (!_runtime.Cancellation.IsCancellationRequested)
+            {
+                _runtime.Logger.LogWarning(e,
+                    "Could not save the skipped occurrence of reminder {Reminder} of actor {Actor}; it is skipped again when found",
+                    reminder.Name, reminder.ActorUri);
+            }
+        });
+    }
+
     private async Task passivateIdleActorsAsync(CancellationToken token)
     {
         var polling = actors.Options.PassivationPollingTime;
@@ -277,6 +409,103 @@ internal sealed class ActorSlotOwnership
         {
             // The slot moved on
         }
+    }
+
+    // GH-6944. Raised when an actor becomes resident in a slot with a limit on loaded actors
+    private readonly SemaphoreSlim _limitCheck = new(0, 1);
+
+    /// <summary>
+    ///     GH-6944. Ask for the slot's limit on loaded actors to be checked soon. Cheap and never blocks, so an actor
+    ///     becoming resident can call it under its own lock
+    /// </summary>
+    internal void RequestLimitCheck()
+    {
+        try
+        {
+            if (_limitCheck.CurrentCount == 0) _limitCheck.Release();
+        }
+        catch (SemaphoreFullException)
+        {
+            // A check is already asked for
+        }
+        catch (ObjectDisposedException)
+        {
+            // The slot moved on
+        }
+    }
+
+    private async Task enforceLoadedLimitAsync(CancellationToken token)
+    {
+        if (_slot.Topology.MaxLoadedActorsPerSlot == null) return;
+
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                // Checked when an actor becomes resident, and on the passivation poll as well
+                var polling = actors.Options.PassivationPollingTime;
+                if (polling > TimeSpan.Zero)
+                {
+                    await _limitCheck.WaitAsync(polling, token);
+                }
+                else
+                {
+                    await _limitCheck.WaitAsync(token);
+                }
+
+                await EnforceLoadedLimitAsync(actors.Clock.GetUtcNow(), token);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The slot moved on
+        }
+    }
+
+    /// <summary>
+    ///     GH-6944. Drop the actors that have gone longest without a message until the slot is back at its limit. An actor
+    ///     that is running, has messages waiting or is paused is never dropped, so a slot whose every actor is busy stays
+    ///     over its limit until some of them are idle
+    /// </summary>
+    internal async Task<int> EnforceLoadedLimitAsync(DateTimeOffset now, CancellationToken token)
+    {
+        if (_slot.Topology.MaxLoadedActorsPerSlot is not { } limit) return 0;
+
+        var loaded = _slot.Activations.Where(x => x.IsLoaded).ToArray();
+        var over = loaded.Length - limit;
+        if (over <= 0) return 0;
+
+        var dropped = 0;
+        foreach (var activation in loaded
+                     .Where(x => !x.IsPaused && !x.IsRunning && x.QueueCount == 0)
+                     .OrderBy(x => x.LastActivity))
+        {
+            if (dropped >= over) break;
+
+            // Checked again under the activation's lock: a message may have arrived since
+            if (!_slot.TryRemoveIdle(activation, true)) continue;
+            dropped++;
+
+            actors.Metrics.Passivated(activation.Alias, ActorMetrics.Limit);
+
+            try
+            {
+                if (actors.Store.Enabled)
+                {
+                    await actors.Store.SetStatusAsync(activation.ActorUri, ActorStatus.Passivated, now, token);
+                }
+
+                _runtime.Logger.LogDebug("Passivated actor {Actor}: slot {Slot} is over its limit of {Limit} loaded actors",
+                    activation.ActorUri, _slot.External.Uri, limit);
+            }
+            catch (Exception e) when (!token.IsCancellationRequested)
+            {
+                _runtime.Logger.LogWarning(e, "Could not mark passivated actor {Actor} in the actor registry",
+                    activation.ActorUri);
+            }
+        }
+
+        return dropped;
     }
 
     /// <summary>

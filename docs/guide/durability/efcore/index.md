@@ -7,6 +7,12 @@ Wolverine supports [Entity Framework Core](https://learn.microsoft.com/en-us/ef/
 * Outbox integration - Wolverine can directly use a `DbContext` that has mappings for the Wolverine durable messaging, or at least use the database connection and current database transaction from a `DbContext` as part of durable, outbox message persistence.
 * [Multi-Tenancy with EF Core](./multi-tenancy)
 
+[EF Core is Better with Wolverine](https://jasperfx.net/news/ef-core-is-better-with-wolverine) is a tour of what the integration adds to EF Core.
+
+There is also a live stream on using EF Core with the Critter Stack:
+
+@[youtube](1fiLwc6GkaI)
+
 ## Getting Started
 
 The first step is to just install the `WolverineFx.EntityFrameworkCore` Nuget:

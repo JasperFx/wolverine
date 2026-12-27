@@ -108,7 +108,11 @@ partial class Build : NukeBuild
         .Executes(() =>
         {
             // BuildTests: the build's own decisions, such as when a run may recreate a degraded service (GH-5545)
-            RunTestProjects([Solution.Testing.CoreTests, Solution.Testing.BuildTests]);
+            //
+            // Two worker processes: CoreTests needs no service, and its ~9 minutes on one worker were most of dotnet.yml's
+            // 17-20 minute job, against a 20 minute cap. Its few real TCP listeners take their ports from PortFinder, so
+            // the lanes cannot collide on a port. Two is also what runSupervised's clamp allows on a 4-vCPU runner.
+            RunTestProjects([Solution.Testing.CoreTests, Solution.Testing.BuildTests], workers: 2);
         });
    
     Target PolicyTests => _ => _
@@ -326,6 +330,7 @@ partial class Build : NukeBuild
                 Solution.Wolverine_HealthChecks,
                 Solution.Wolverine_ServiceDefaults,
                 Solution.Transports.RabbitMQ.Wolverine_RabbitMQ,
+                Solution.Transports.Azure.Wolverine_AzureEventHubs,
                 Solution.Transports.Azure.Wolverine_AzureServiceBus,
                 Solution.Transports.AWS.Wolverine_AmazonSqs,
                 Solution.Transports.AWS.Wolverine_AmazonSns,

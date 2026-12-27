@@ -22,6 +22,13 @@ public partial class NodeAgentController
         _capabilities = await readCapabilitiesAsync(options);
         current.Capabilities.AddRange(_capabilities);
 
+        // GH-6925: the stop signal came while this node was still starting
+        if (_leaving)
+        {
+            current.Capabilities.Clear();
+            current.Capabilities.AddRange(LeavingCapabilities());
+        }
+
         current.AssignedNodeNumber = await _persistence.PersistAsync(current, _cancellation.Token);
 
         // GH-3698: adopt the assigned number BEFORE the observer writes the NodeStarted record. NodeRecord.For
@@ -38,8 +45,14 @@ public partial class NodeAgentController
 
         HasStartedLocalAgentWorkflowForBalancedMode = true;
 
+        // GH-6925: or while its row was being written
+        if (_leaving && !current.IsLeaving)
+        {
+            await _persistence.ReregisterNodeAsync(buildLocalNode(), _cancellation.Token);
+        }
+
         return AgentCommands.Empty;
     }
 
-    public bool HasStartedLocalAgentWorkflowForBalancedMode { get; private set; }
+    public bool HasStartedLocalAgentWorkflowForBalancedMode { get; internal set; }
 }

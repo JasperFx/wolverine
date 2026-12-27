@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using CoreTests.Runtime;
+using JasperFx.MultiTenancy;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
@@ -12,6 +13,7 @@ using Wolverine.Runtime.Routing;
 using Wolverine.Runtime.WorkerQueues;
 using Wolverine.Transports;
 using Wolverine.Transports.Sending;
+using Wolverine.Transports.Tcp;
 using Xunit;
 
 namespace CoreTests.Runtime.Partitioning;
@@ -502,6 +504,11 @@ public class GlobalPartitionedInterceptorTests
 
     private GlobalPartitionedInterceptor CreateInterceptor(params Type[] matchingTypes)
     {
+        return CreateInterceptor(null, matchingTypes);
+    }
+
+    private GlobalPartitionedInterceptor CreateInterceptor(Endpoint? endpoint, params Type[] matchingTypes)
+    {
         foreach (var type in matchingTypes)
         {
             var topology = new GlobalPartitionedMessageTopology(_runtime.Options);
@@ -509,7 +516,7 @@ public class GlobalPartitionedInterceptorTests
             _runtime.Options.MessagePartitioning.GlobalPartitionedTopologies.Add(topology);
         }
 
-        return new GlobalPartitionedInterceptor(_inner, _runtime);
+        return new GlobalPartitionedInterceptor(_inner, _runtime, endpoint);
     }
 
     private void ArrangeRouter<T>(Func<DeliveryOptions?, Envelope[]>? routeFactory = null)
@@ -764,6 +771,166 @@ public class GlobalPartitionedInterceptorTests
 
         var outgoing = _routedEnvelopes.ShouldHaveSingleItem();
         outgoing.TenantId.ShouldBe("tenant-42");
+    }
+
+    // GH-6997. The tenant id has to be there while the message is routed, not only on the envelope afterwards: a rule
+    // that groups by tenant, and an actor's identity, both read it to pick the slot
+    [Fact]
+    public async Task routes_the_message_with_the_inbound_tenant_id()
+    {
+        _runtime.Options.MessagePartitioning.ByTenantId();
+        var interceptor = CreateInterceptor(typeof(GlobalTestMessage));
+
+        string? groupId = null;
+        ArrangeRouter<GlobalTestMessage>(options =>
+        {
+            groupId = _runtime.Options.MessagePartitioning.DetermineGroupId(new Envelope(new GlobalTestMessage("123"))
+            {
+                TenantId = options?.TenantId,
+                GroupId = options?.GroupId
+            });
+
+            return [];
+        });
+
+        var envelope = ObjectMother.Envelope();
+        envelope.Message = new GlobalTestMessage("123");
+        envelope.TenantId = "tenant-42";
+        envelope.GroupId = null;
+
+        await interceptor.ReceivedAsync(_listener, envelope);
+
+        groupId.ShouldBe("tenant-42");
+    }
+
+    [Fact]
+    public async Task routes_the_message_with_the_inbound_tenant_id_in_the_applications_casing()
+    {
+        _runtime.Options.Durability.TenantIdStyle = TenantIdStyle.ForceLowerCase;
+        var interceptor = CreateInterceptor(typeof(GlobalTestMessage));
+
+        string? tenantId = null;
+        ArrangeRouter<GlobalTestMessage>(options =>
+        {
+            tenantId = options?.TenantId;
+            return [new Envelope(new GlobalTestMessage("123"))
+            {
+                Sender = NoopSendingAgent.Instance,
+                Destination = NoopSendingAgent.Instance.Destination,
+                Status = EnvelopeStatus.Outgoing,
+            }];
+        });
+
+        var envelope = ObjectMother.Envelope();
+        envelope.Message = new GlobalTestMessage("123");
+        envelope.TenantId = "Tenant-42";
+
+        await interceptor.ReceivedAsync(_listener, envelope);
+
+        tenantId.ShouldBe("tenant-42");
+
+        var outgoing = _routedEnvelopes.ShouldHaveSingleItem();
+        outgoing.TenantId.ShouldBe("tenant-42");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public async Task routes_a_message_with_no_inbound_tenant_id_without_one(string? inboundTenantId)
+    {
+        var interceptor = CreateInterceptor(typeof(GlobalTestMessage));
+
+        string? tenantId = "not routed";
+        ArrangeRouter<GlobalTestMessage>(options =>
+        {
+            tenantId = options?.TenantId;
+            return [];
+        });
+
+        var envelope = ObjectMother.Envelope();
+        envelope.Message = new GlobalTestMessage("123");
+        envelope.TenantId = inboundTenantId;
+
+        await interceptor.ReceivedAsync(_listener, envelope);
+
+        tenantId.ShouldBeNull();
+    }
+
+    // GH-7005. A message grouped by the saga id header, or for an actor, that has no id member of its own is placed by
+    // the inbound saga id, so routing has to see it. TrackEnvelopeCorrelation copies it onto the envelope too late
+    [Fact]
+    public async Task routes_the_message_with_the_inbound_saga_id()
+    {
+        var interceptor = CreateInterceptor(typeof(GlobalTestMessage));
+
+        string? sagaId = null;
+        ArrangeRouter<GlobalTestMessage>(options =>
+        {
+            sagaId = options?.SagaId;
+            return [];
+        });
+
+        var envelope = ObjectMother.Envelope();
+        envelope.Message = new GlobalTestMessage("123");
+        envelope.SagaId = "saga-7";
+        envelope.GroupId = null;
+
+        await interceptor.ReceivedAsync(_listener, envelope);
+
+        sagaId.ShouldBe("saga-7");
+    }
+
+    // GH-7006. Endpoint.TenantId tags every message the listener receives, through a rule the receiver behind this
+    // interceptor runs. A re-routed message never reaches that receiver, so the interceptor applies the tenant itself
+    [Theory]
+    [InlineData(null)]
+    [InlineData("other")]
+    public async Task routes_the_message_with_the_tenant_of_the_listeners_endpoint(string? inboundTenantId)
+    {
+        var interceptor = CreateInterceptor(new TcpEndpoint(5582) { TenantId = "acme" }, typeof(GlobalTestMessage));
+
+        string? tenantId = null;
+        ArrangeRouter<GlobalTestMessage>(options =>
+        {
+            tenantId = options?.TenantId;
+            return [new Envelope(new GlobalTestMessage("123"))
+            {
+                Sender = NoopSendingAgent.Instance,
+                Destination = NoopSendingAgent.Instance.Destination,
+                Status = EnvelopeStatus.Outgoing,
+            }];
+        });
+
+        var envelope = ObjectMother.Envelope();
+        envelope.Message = new GlobalTestMessage("123");
+        envelope.TenantId = inboundTenantId;
+
+        await interceptor.ReceivedAsync(_listener, envelope);
+
+        // The endpoint's tenant wins over the one the message came with, as it does for a message handled here
+        tenantId.ShouldBe("acme");
+        _routedEnvelopes.ShouldHaveSingleItem().TenantId.ShouldBe("acme");
+    }
+
+    [Fact]
+    public async Task routes_the_message_with_its_own_tenant_when_the_endpoint_has_none()
+    {
+        var interceptor = CreateInterceptor(new TcpEndpoint(5582), typeof(GlobalTestMessage));
+
+        string? tenantId = null;
+        ArrangeRouter<GlobalTestMessage>(options =>
+        {
+            tenantId = options?.TenantId;
+            return [];
+        });
+
+        var envelope = ObjectMother.Envelope();
+        envelope.Message = new GlobalTestMessage("123");
+        envelope.TenantId = "tenant-42";
+
+        await interceptor.ReceivedAsync(_listener, envelope);
+
+        tenantId.ShouldBe("tenant-42");
     }
 
     [Fact]

@@ -13,6 +13,7 @@ Examples of endpoints supported by Wolverine that can listen for messages includ
 * TCP endpoints with Wolverine's built in socket based transport
 * Rabbit MQ queues
 * Azure Service Bus subscriptions or queues
+* Azure Event Hubs event hubs
 * Kafka topics
 * Pulsar topics
 * AWS SQS queues
@@ -151,8 +152,8 @@ topics, [Amazon SQS](/guide/messaging/transports/sqs/listening.html#native-ack-p
 [Azure Service Bus](/guide/messaging/transports/azureservicebus/performance.html#native-ack-endpoints) queues and
 subscriptions, [NATS JetStream](/guide/messaging/transports/nats.html#native-acks-with-parallel-processing),
 Google Cloud Pub/Sub subscriptions and [Redis Streams](/guide/messaging/transports/redis.html#native-acks-with-parallel-processing)
-qualify and are supported today. Kafka cannot and is out of scope: a cumulative offset commit has no
-way to express a gap. Calling `ProcessInParallelWithNativeAcks()` on a transport that has not opted in throws
+qualify and are supported today. Kafka and Azure Event Hubs cannot and are out of scope: a cumulative offset commit
+or checkpoint has no way to express a gap. Calling `ProcessInParallelWithNativeAcks()` on a transport that has not opted in throws
 at configuration time rather than degrading silently.
 
 On a broker where an *unsettled* delivery is on a clock -- SQS's visibility timeout, Azure Service Bus's lock
@@ -212,6 +213,21 @@ Handlers must still be idempotent either way -- at-least-once is the contract,
 and 0.1% of a flood is not a small number of messages -- but size that work against in-flight lanes rather than
 against prefetch. The [in-memory idempotency guard](#in-memory-idempotency-guard) below removes the remainder
 within a *running* process; it cannot help across a node's death, because the guard dies with it.
+
+### Scheduled retries and a listener that is not running <Badge type="tip" text="7.0" />
+
+<!-- Jeremy to review -->
+With message persistence configured, a `ScheduleRetry()` on a native ack or inline listener puts the message in
+the inbox as a scheduled message, at the address of the queue it came from. When the retry comes due, the
+scheduled message poller hands it to this node's listener for that queue, and it runs there.
+
+If this node listens to that queue but its listener is not running at that moment -- the transports are still
+starting, or the listener failed to start -- the retry stays in the inbox. It is released to any node, and inbox
+recovery runs it once a listener for the queue is accepting messages. Wolverine logs a warning when this happens.
+It does not send the retry back to the broker from there: the sending side of a native ack or inline endpoint has
+no outbox, so a send that failed (the broker refusing it, say) would have lost the message.
+
+A node that does not listen to the queue at all still sends a due retry for it to the broker.
 
 ## In-Memory Idempotency Guard <Badge type="tip" text="6.30" />
 

@@ -35,6 +35,15 @@ public partial class RavenDbMessageStore : IMessageStoreAdmin, IReleaseOutgoingO
         await _store.DeleteAllAsync<IncomingMessage>();
         await _store.DeleteAllAsync<OutgoingMessage>();
         await _store.DeleteAllAsync<DeadLetterMessage>();
+
+        // GH-6952. A surviving registry document would have a later test load, or refuse to declare, an actor of an
+        // earlier one
+        if (Actors.Enabled)
+        {
+            await _store.DeleteAllAsync<WolverineActorReminderDocument>();
+            await _store.DeleteAllAsync<WolverineActorDocument>();
+            await _store.DeleteAllAsync<WolverineActorLayoutDocument>(); // GH-6946
+        }
     }
 
     public Task RebuildAsync()
@@ -126,7 +135,8 @@ public partial class RavenDbMessageStore : IMessageStoreAdmin, IReleaseOutgoingO
 from IncomingMessages as m
 update
 {{
-    m.OwnerId = 0
+    m.OwnerId = 0;
+    m.LastOwnershipAt = null;
 }}",
             WaitForNonStaleResults = true,
             WaitForNonStaleResultsTimeout = 10.Seconds()
@@ -157,7 +167,8 @@ from IncomingMessages as m
 where m.OwnerId = {ownerId}
 update
 {{
-    m.OwnerId = 0
+    m.OwnerId = 0;
+    m.LastOwnershipAt = null;
 }}";
 
         var op1 = await _store.Operations.SendAsync(new PatchByQueryOperation(new IndexQuery
@@ -213,7 +224,8 @@ update
 
     public Task MigrateAsync()
     {
-        // TODO -- any work here for indexes?
-        return Task.CompletedTask;
+        // RavenDB builds auto indexes for every other query on first use. The inbox ownership queries get a static
+        // index, deployed here so it is known before they run
+        return DeployOwnershipIndexAsync();
     }
 }

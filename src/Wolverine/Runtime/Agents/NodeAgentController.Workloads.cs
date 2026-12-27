@@ -106,6 +106,9 @@ public partial class NodeAgentController
             capabilities.Add(marker);
         }
 
+        // Every node of this version understands pattern agent restrictions; see PatternRestrictionsCapabilityUri
+        capabilities.Add(PatternRestrictionsCapabilityUri);
+
         return capabilities;
     }
 
@@ -185,10 +188,16 @@ public partial class NodeAgentController
     private WolverineNode syntheticSelf()
     {
         var self = WolverineNode.For(_runtime.Options);
-        if (WorkloadsMarkerFor(_runtime.Options.Durability.Workloads) is { } marker)
+        if (_leaving)
+        {
+            self.Capabilities.AddRange(LeavingCapabilities());
+        }
+        else if (WorkloadsMarkerFor(_runtime.Options.Durability.Workloads) is { } marker)
         {
             self.Capabilities.Add(marker);
         }
+
+        self.Capabilities.Add(PatternRestrictionsCapabilityUri);
 
         return self;
     }

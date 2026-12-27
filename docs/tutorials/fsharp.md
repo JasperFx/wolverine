@@ -1150,6 +1150,11 @@ type RenameMemoryNoteHandler =
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.Core.FSharpFixture/Storage.fs#L31-L43' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_in_memory_store' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+<!-- Jeremy to review -->
+F# reports warning `FS3536` on a handler that returns `IStorageAction<T>`, because the interface carries a static member
+that Wolverine's code generation uses. The warning is harmless here. Turn it off for the project with
+`<NoWarn>$(NoWarn);FS3536</NoWarn>`, or for one file with `#nowarn "3536"`.
+
 * **Redis, Amazon S3 and Azure Blob Storage document persistence**: `[Entity]` loads, storage actions and (on Redis)
   sagas. Wolverine's CI runs them on their pre-generated F# under `TypeLoadMode.Static`, against Redis, LocalStack and
   Azurite

@@ -172,7 +172,22 @@ public abstract partial class Endpoint
             ? await asyncSerializer.ReadFromDataAsync(messageType, envelope).ConfigureAwait(false)
             : serializer.ReadFromData(messageType, envelope);
 
-        return message ?? throw new InvalidOperationException(
-            $"The listener at {Uri} could not read a {messageType.FullNameInCode()} from this payload");
+        if (message == null)
+        {
+            throw new InvalidOperationException(
+                $"The listener at {Uri} could not read a {messageType.FullNameInCode()} from this payload");
+        }
+
+        // GH-6914. The type this endpoint declares is known to the handler graph whether or not it has a handler of its
+        // own, so a polymorphic base reads as the subtype that does. The pipeline dispatches on the runtime type, and
+        // one with no handler at all would not be handled, so say so here as before
+        if (messageType == MessageType && options.HandlerGraph.HandlerFor(message.GetType(), this) == null)
+        {
+            throw new InvalidOperationException(
+                $"The listener at {Uri} reads this payload as a '{message.GetType().FullNameInCode()}', but this application has no " +
+                "handler for that message type, so the listener would not handle it");
+        }
+
+        return message;
     }
 }
