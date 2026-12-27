@@ -23,6 +23,15 @@
         <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
 
         <!--
+          FS3536: Wolverine's IStorageAction<T> carries a static interface member (the ISideEffectAware.BuildFrame
+          that code generation calls), and the AWS SDK's IAmazonS3 has static interface members too. F# treats such
+          an interface as meant for generic constraints and warns wherever it is used as an ordinary type. Here that
+          is a handler's return type in Storage.fs and a constructor dependency in the generated StoresGenerated.fs,
+          both of which Wolverine requires as written, and the generated file is rewritten on every run.
+        -->
+        <NoWarn>$(NoWarn);FS3536</NoWarn>
+
+        <!--
           Pin FSharp.Core to the centrally-managed version (9.0.303) rather than the SDK-bundled one.
           Without this, building with the .NET 10 SDK (which bundles FSharp.Core 10.x) makes this
           assembly reference FSharp.Core 10.0.0.0 while the rest of the harness resolves 9.0.0.0,
