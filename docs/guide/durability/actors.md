@@ -3740,6 +3740,27 @@ The events an event-sourced actor's handlers return go into its own stream, so
 emitted events and asks nothing about their delivery. Only what the actor sends, an `OutgoingMessages`, a
 `DeliveryMessage<T>` or a `TimeoutMessage`, is published (GH-7025).
 
+<!-- Jeremy to review -->
+`scaffold` writes a Command slice declared `.Against<T>()` an event-sourced actor (or `.StartsStream<T>()` it) as the
+actor's to decide. The actor gets a `Handle` method for the command, or a `static Start` when the command starts its
+stream, returning the events it appends, and an HTTP command gets an endpoint that sends the command to the actor and
+answers `202 Accepted` at once:
+
+```cs
+public static class CloseDoorEndpoint
+{
+    [WolverinePost("/api/close-door")]
+    public static (Accepted, CloseDoor) Post(CloseDoor command)
+        => (TypedResults.Accepted((string?)null), command);
+}
+```
+
+The command is cascaded, so Wolverine sends it to the actor's mailbox once the endpoint is done, as an endpoint that
+starts an actor sends its starting message. A command that is a message gets no handler of its own: Wolverine routes it
+to the actor, and a message type an actor handles can't be handled by anything else. Nothing loads the actor's stream
+with `[WriteModel]` past its mailbox. The refusals the slice declares are thrown in the actor's method, so an HTTP caller,
+who has its 202 already, never sees them (GH-7024).
+
 <!-- spec: Actors in the Event Model -->
 **Rule: The event an event-sourced actor's handler returns is appended to the actor's own stream, so the Event Model lists it as an emitted event and never as a published message**
 
@@ -3748,6 +3769,24 @@ emitted events and asks nothing about their delivery. Only what the actor sends,
 - **When** the Event Model of a service with the `Door` actor is described
 - **Then** the `OpenDoor` slice emits `DoorOpened`
 - **And** the `OpenDoor` slice publishes nothing, and asks nothing about delivery
+
+**Rule: The scaffold writes a command declared against an event-sourced actor as the actor's to decide: a Handle method on the actor, and an HTTP endpoint that sends the command to it and answers 202 Accepted**
+
+*an http command against an actor is sent to the actor*
+
+- **When** the scaffold writes the `CloseDoor` slice, `an HTTP command declared against the Door actor`
+- **Then** the `Door` actor decides it in `public DoorClosed Handle(CloseDoor command)`
+- **And** the endpoint sends `CloseDoor` to the actor and answers 202 Accepted
+- **And** nothing loads the actor's stream past its mailbox
+
+**Rule: A message declared against an event-sourced actor needs no handler of its own: Wolverine routes it to the actor's mailbox, so the scaffold only gives the actor a Handle method**
+
+*a message against an actor is handled by the actor alone*
+
+- **When** the scaffold writes the `LockDoor` slice, `a message declared against the Door actor`
+- **Then** the `Door` actor decides it in `public DoorLocked Handle(LockDoor command)`
+- **And** no handler of its own is written for `LockDoor`
+- **And** nothing loads the actor's stream past its mailbox
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_in_the_event_model.cs' title='Specification source'>actors_in_the_event_model.cs</a></sup>
 <!-- endSpec -->
