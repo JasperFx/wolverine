@@ -81,6 +81,21 @@ namespace Wolverine.Http.AspVersioning.Tests
         public string Get() => "unnamed";
     }
 
+    // Nothing serves 2.0: the only endpoint that would inherit it from the class is version-neutral
+    [ApiName("Returns")]
+    [ApiVersion("1.0")]
+    [ApiVersion("2.0")]
+    internal class NamedReturnsHandler
+    {
+        [ApiVersionNeutral]
+        [WolverineGet("/named/returns/health")]
+        public string Health() => "health";
+
+        [MapToApiVersion("1.0")]
+        [WolverineGet("/named/returns")]
+        public string Get() => "returns";
+    }
+
     // ---------- Tests ----------
 
     /// <summary>
@@ -120,6 +135,17 @@ namespace Wolverine.Http.AspVersioning.Tests
             // Declares neither 1.0 nor 3.0. The other routes disagree on 1.0, and supported wins between them.
             orderNotes.GroupModel().SupportedApiVersions.ShouldBe([V1, V2]);
             orderNotes.GroupModel().DeprecatedApiVersions.ShouldBe([V3]);
+        }
+
+        [Fact]
+        public void a_neutral_method_does_not_add_its_class_versions_to_the_api()
+        {
+            var neutral = VersioningHarness.ChainFor<NamedReturnsHandler>(x => x.Health());
+            var returns = VersioningHarness.ChainFor<NamedReturnsHandler>(x => x.Get());
+
+            VersioningHarness.Apply(neutral, returns);
+
+            returns.GroupModel().SupportedApiVersions.ShouldBe([V1]);
         }
 
         [Fact]
