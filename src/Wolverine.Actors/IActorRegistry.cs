@@ -186,8 +186,14 @@ public interface IActorRegistry
     /// </summary>
     /// <param name="id">The actor's identity, as its messages carry it</param>
     /// <param name="tenantId">The tenant the actor belongs to, if any</param>
+    /// <remarks>
+    ///     A default interface member (decision 0.2, 12/27), so a hand-written registry or a test fake that predates it
+    ///     still compiles. It throws <see cref="NotSupportedException" /> unless the registry implements it, as
+    ///     Wolverine's own registry does
+    /// </remarks>
     Task<TActor?> StateAsync<TActor>(object id, string? tenantId = null, CancellationToken token = default)
-        where TActor : Saga;
+        where TActor : Saga =>
+        throw new NotSupportedException($"{GetType().FullNameInCode()} cannot read an actor's saved state");
 
     /// <summary>
     ///     GH-6259. Cancel the actor's running long-running step (<see cref="ActorStep.Cancellation" />), outside its

@@ -1913,6 +1913,8 @@ var other = await registry.StateAsync<Device>(deviceId, tenantId: "red");
 * The answer is behind the actor by at most the message it's handling right now, which hasn't been saved yet
 * An event-sourced actor's state is its event stream, so `StateAsync()` refuses it with an
   [InvalidActorException](/errors/invalid-actor-exception). Read its stream from the event store instead
+* `StateAsync()` has a default implementation on the interface, so an `IActorRegistry` you write yourself, a test fake
+  for instance, still compiles without it. Calling it on such a registry throws `NotSupportedException` <!-- Jeremy to review -->
 
 ::: details The specifications
 <!-- spec: Reading an actor's state -->
@@ -1973,6 +1975,14 @@ var other = await registry.StateAsync<Device>(deviceId, tenantId: "red");
 - **Then** the answer says the reindex is `not finished`
 - **When** the step of the reindex `#theReindex` runs to its end, and its state is read again
 - **Then** the answer says the reindex is `finished`
+
+**Rule: A registry written by the application that does not read state says so when asked to**
+
+*a hand written registry refuses to read state as not supported*
+
+- **Given** a registry written by the application, which implements only the members it must
+- **When** the device `#theDevice`'s state is read through that registry
+- **Then** the read is refused with a NotSupportedException
 
 **Rule: A tenant's actor is read from that tenant's storage**
 
