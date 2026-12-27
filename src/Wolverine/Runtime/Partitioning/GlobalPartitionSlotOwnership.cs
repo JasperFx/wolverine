@@ -29,7 +29,8 @@ internal static class GlobalPartitionSlotOwnership
     /// <summary>
     ///     The owner of each of <paramref name="slots" />. Under <see cref="DurabilityMode.Balanced" />, a slot is owned when
     ///     this node runs its agent, or when a live node's persisted agent assignments include it. In any other mode only
-    ///     this node can own a slot: under <see cref="DurabilityMode.Solo" /> it starts every agent as it starts
+    ///     this node can own a slot, and owns it while it listens to it: under <see cref="DurabilityMode.Solo" /> it starts
+    ///     every slot listener as it starts
     /// </summary>
     public static async Task<IReadOnlyList<GlobalPartitionSlotOwner>> FindAsync(IWolverineRuntime runtime,
         IReadOnlyList<Endpoint> slots, CancellationToken token)
@@ -69,10 +70,11 @@ internal static class GlobalPartitionSlotOwnership
         return owners;
     }
 
-    // A durability mode without node agents starts no exclusive listener agent at all; its slot listener is the fact
+    // Outside Balanced there is no assignment grid: a Solo node starts its slot listeners directly as it starts (not as
+    // exclusive listener agents), and a mode without node agents starts no agent at all. The slot's listener is the fact
     private static bool isListeningHereWithoutAgents(IWolverineRuntime runtime, HashSet<Uri> running, Endpoint slot)
     {
-        if (running.Count > 0 || runtime.Options.Durability.Mode is DurabilityMode.Balanced or DurabilityMode.Solo)
+        if (runtime.Options.Durability.Mode == DurabilityMode.Balanced)
         {
             return false;
         }
