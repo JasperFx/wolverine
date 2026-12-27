@@ -13,9 +13,30 @@ public static class WolverineHttpOptionsExtensions
     /// <see cref="HttpChain"/> versioning properties that only native versioning reads gets a warning in
     /// the log at startup, since the bridge ignores them.
     /// </remarks>
-    public static void UseAspVersioning(this WolverineHttpOptions httpOptions)
+    public static void UseAspVersioning(this WolverineHttpOptions httpOptions) =>
+        httpOptions.UseAspVersioning(_ => { });
+
+    /// <summary>
+    /// Enable API versioning support via integration with <c>Asp.Versioning.Http</c>, and configure it.
+    /// Subsequent calls accumulate configuration onto the same options.
+    /// </summary>
+    /// <inheritdoc cref="UseAspVersioning(WolverineHttpOptions)" path="/remarks"/>
+    /// <param name="httpOptions">The Wolverine HTTP options to enable the integration on.</param>
+    /// <param name="configure">An action to configure the <see cref="WolverineAspVersioningOptions"/>.</param>
+    public static void UseAspVersioning(
+        this WolverineHttpOptions httpOptions,
+        Action<WolverineAspVersioningOptions> configure
+    )
     {
-        if (!httpOptions.Policies.Any(policy => policy is AspVersioningPolicy))
-            httpOptions.AddPolicy<AspVersioningPolicy>();
+        ArgumentNullException.ThrowIfNull(configure);
+
+        var policy = httpOptions.Policies.OfType<AspVersioningPolicy>().FirstOrDefault();
+        if (policy is null)
+        {
+            policy = new AspVersioningPolicy();
+            httpOptions.Policies.Add(policy);
+        }
+
+        configure(policy.Options);
     }
 }

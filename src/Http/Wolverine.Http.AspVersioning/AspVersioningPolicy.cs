@@ -22,6 +22,8 @@ internal sealed class AspVersioningPolicy : IHttpPolicy
 
     private ILogger? _logger;
 
+    internal WolverineAspVersioningOptions Options { get; } = new();
+
     public AspVersioningPolicy() { }
 
     // For tests that capture the warning
@@ -54,17 +56,67 @@ internal sealed class AspVersioningPolicy : IHttpPolicy
                 StringComparer.OrdinalIgnoreCase
             );
 
-        foreach (var group in versionedChainGroups)
-            applyVersioningMetadata([.. group]);
+        var routes = versionedChainGroups
+            .Select(group => new { Chains = group.ToList(), ApiName = determineApiName([.. group]) })
+            .ToList();
+
+        // Asp.Versioning ignores case when it matches a policy to an API name
+        var apis = routes
+            .Where(route => route.ApiName is not null)
+            .ToLookup(route => route.ApiName!, route => route.Chains, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var route in routes)
+        {
+            IReadOnlyList<VersionedChain> apiChains = route.ApiName is null
+                ? []
+                : [.. apis[route.ApiName].SelectMany(chains => chains)];
+
+            applyVersioningMetadata(route.Chains, route.ApiName, apiChains);
+        }
+    }
+
+    /// <summary>
+    /// Determines the name of the API that a route belongs to. Its endpoints share one version set, which can
+    /// only carry one name, so they have to agree on it.
+    /// </summary>
+    /// <param name="versionedChains">The versioned chains that share the route.</param>
+    /// <returns>The API name, or <see langword="null"/> when none of the chains are named.</returns>
+    /// <exception cref="InvalidApiVersioningException">Thrown when the chains disagree on the name.</exception>
+    private string? determineApiName(IReadOnlyList<VersionedChain> versionedChains)
+    {
+        var names = versionedChains
+            .Select(vc => new { vc.Chain, ApiName = Options.DetermineApiName(vc.Chain) })
+            .ToList();
+
+        if (names.DistinctBy(x => x.ApiName, StringComparer.OrdinalIgnoreCase).Count() > 1)
+        {
+            var endpoints = names.Select(x =>
+                $"'{x.Chain.DisplayName}' ({(x.ApiName is null ? "no API name" : $"API '{x.ApiName}'")})"
+            );
+
+            throw new InvalidApiVersioningException(
+                $"The versioned endpoints on route '{versionedChains[0].Chain.RoutePattern?.RawText}' do not agree on "
+                    + $"the API they belong to: {string.Join(", ", endpoints)}. Give them the same name, with "
+                    + "[ApiName] or `UseAspVersioning(versioning => versioning.ApiName(...))`, or name none of them."
+            );
+        }
+
+        return names[0].ApiName;
     }
 
     /// <summary>
     /// Applies versioning metadata to a group of versioned chains that share the same normalized route.
     /// </summary>
     /// <param name="versionedChains">The versioned chains to apply metadata to.</param>
-    private void applyVersioningMetadata(IReadOnlyList<VersionedChain> versionedChains)
+    /// <param name="apiName">The name of the API the route belongs to, if any.</param>
+    /// <param name="apiChains">Every versioned chain of that API; empty when the route has no API name.</param>
+    private void applyVersioningMetadata(
+        IReadOnlyList<VersionedChain> versionedChains,
+        string? apiName,
+        IReadOnlyList<VersionedChain> apiChains
+    )
     {
-        var versionSet = buildVersionSet(versionedChains);
+        var versionSet = buildVersionSet(versionedChains, apiName, apiChains);
 
         foreach (var vc in versionedChains)
         {
@@ -102,11 +154,17 @@ internal sealed class AspVersioningPolicy : IHttpPolicy
     /// chains that share the same normalized route.
     /// </summary>
     /// <param name="versionedChains">The versioned chains used to build the set.</param>
+    /// <param name="apiName">The name of the API the route belongs to, if any.</param>
+    /// <param name="apiChains">Every versioned chain of that API; empty when the route has no API name.</param>
     /// <returns>The constructed <see cref="ApiVersionSet"/>.</returns>
-    private static ApiVersionSet buildVersionSet(IReadOnlyList<VersionedChain> versionedChains)
+    private static ApiVersionSet buildVersionSet(
+        IReadOnlyList<VersionedChain> versionedChains,
+        string? apiName,
+        IReadOnlyList<VersionedChain> apiChains
+    )
     {
-        // Pass null so that we don't clutter the user's OpenAPI docs with internal tags
-        var versionSetBuilder = new ApiVersionSetBuilder(null);
+        // Asp.Versioning tags the endpoints of a named set with its name, so only a name the user chose goes in
+        var versionSetBuilder = new ApiVersionSetBuilder(apiName);
 
         var supported = versionedChains
             .SelectMany(vc => vc.Supported)
@@ -145,6 +203,26 @@ internal sealed class AspVersioningPolicy : IHttpPolicy
             versionSetBuilder.AdvertisesApiVersion(version);
 
         foreach (var version in advertisedDeprecated)
+            versionSetBuilder.AdvertisesDeprecatedApiVersion(version);
+
+        // The API's versions that this route doesn't declare itself. A version it does declare keeps the role it
+        // has here, so a deprecation on this route isn't hidden by another route that still supports the version.
+        var declared = allSupported.Union(deprecated).Union(advertisedDeprecated).ToHashSet();
+        var supportedElsewhere = apiChains
+            .SelectMany(vc => vc.Supported.Concat(vc.Advertised))
+            .Select(r => r.Version)
+            .Except(declared)
+            .ToHashSet();
+        var deprecatedElsewhere = apiChains
+            .SelectMany(vc => vc.Deprecated.Concat(vc.AdvertisedDeprecated))
+            .Select(r => r.Version)
+            .Except(declared)
+            .Except(supportedElsewhere);
+
+        foreach (var version in supportedElsewhere)
+            versionSetBuilder.AdvertisesApiVersion(version);
+
+        foreach (var version in deprecatedElsewhere)
             versionSetBuilder.AdvertisesDeprecatedApiVersion(version);
 
         return versionSetBuilder.Build();

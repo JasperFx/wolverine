@@ -15,6 +15,13 @@ internal class ChainStateHandler
     public string Get() => "chain-state";
 }
 
+[ApiVersion("1.0")]
+internal class AttributeVersionedChainStateHandler
+{
+    [WolverineGet("/chain-state/attributes")]
+    public string Get() => "chain-state";
+}
+
 // ---------- Tests ----------
 
 /// <summary>
@@ -56,7 +63,7 @@ public class IgnoredChainStateTests : HostlessAspVersioningContext
     [Fact]
     public void does_not_warn_about_an_endpoint_versioned_with_attributes_only()
     {
-        var chain = VersioningHarness.ChainFor<ChainStateHandler>(x => x.Get());
+        var chain = VersioningHarness.ChainFor<AttributeVersionedChainStateHandler>(x => x.Get());
 
         var logs = new WarningLog();
         new AspVersioningPolicy(logs).Apply([chain], new JasperFx.CodeGeneration.GenerationRules(),

@@ -644,19 +644,71 @@ public static class OrdersV2Endpoint
 With this configuration `GET /orders?api-version=1.0` reaches the v1 endpoint and
 `GET /orders?api-version=2.0` reaches the v2 endpoint.
 
+### Naming an API <Badge type="tip" text="7.5" />
+
+A minimal API usually declares one version set for a whole API, with `app.NewVersionedApi("Orders")`. The
+bridge treats every route on its own until you tell it which API the endpoints belong to. Name the API with
+`[ApiName]` on the endpoint class:
+
+```csharp
+[ApiName("Orders")]
+[ApiVersion("1.0")]
+public static class OrdersV1Endpoint
+{
+    [WolverineGet("/orders")]
+    public static OrdersV1Response Get() => new(["order-a", "order-b"]);
+}
+```
+
+or for every endpoint in a namespace and its child namespaces:
+
+```csharp
+app.MapWolverineEndpoints(opts =>
+{
+    opts.UseAspVersioning(versioning =>
+    {
+        versioning.ApiName("Orders", forEndpointsInNamespace: "MyApp.Orders");
+    });
+});
+```
+
+As with [route prefixes](/guide/http/routing#route-prefixes), the attribute wins over a namespace, and the
+most specific (longest) matching namespace wins over the others. Names are compared without regard to case.
+
+Naming an API does three things to its versioned endpoints:
+
+- **Policies keyed by the name apply**, such as `options.Policies.Sunset("Orders")`.
+- **Every route reports all of the API's versions** in `api-supported-versions` and
+  `api-deprecated-versions`. A version the route declares itself keeps its role there: if `/orders`
+  deprecates 1.0, it reports 1.0 as deprecated even when another route of the API still supports it.
+- **The endpoints get an OpenAPI tag** with the name, as they do with `NewVersionedApi("Orders")`.
+
+It does not change which versions a route serves. An endpoint with no version attributes stays unversioned,
+named or not. The versioned endpoints on one route have to agree on the name, or Wolverine throws an
+[`InvalidApiVersioningException`](/errors/invalid-api-versioning-exception) at startup.
+
+::: warning
+If you set `AssumeDefaultVersionWhenUnspecified` together with `CurrentImplementationApiVersionSelector` or
+`LowestImplementedApiVersionSelector`, naming an API can change where a request **without a version** goes.
+Asp.Versioning's selectors choose from every version the route reports, so they can pick one that only another
+route of the API serves, and the request gets a 400. The same happens with `NewVersionedApi()`. The default
+selector, which always picks `DefaultApiVersion`, is not affected.
+:::
+
 ### Differences from a minimal API
 
-The bridge reads versions from attributes only, and builds one unnamed `ApiVersionSet` for each route. All
-of the endpoints on a route share its set, whatever their HTTP verb. Asp.Versioning's request matching,
-errors and headers then behave as they do for a minimal API that declares its sets that way. An application
-that shares one named set across several routes, as `app.NewVersionedApi("Orders")` does, will see these
+The bridge reads versions from attributes only, and builds one `ApiVersionSet` for each route. All of the
+endpoints on a route share its set, whatever their HTTP verb. Asp.Versioning's request matching, errors and
+headers then behave as they do for a minimal API that declares its sets that way, except for these
 differences:
 
-- **Version reporting is per route.** `api-supported-versions` and `api-deprecated-versions` list the
-  versions declared on the requested route, not every version of the API.
-- **Named policies do not apply.** The bridge's sets have no name, so a policy keyed by API name, such as
-  `options.Policies.Sunset("Orders")`, is never matched to a Wolverine endpoint. Key the policy by version
-  instead: `options.Policies.Sunset(new ApiVersion(1.0))`.
+- **Without an API name, version reporting is per route and named policies do not apply.** The headers list
+  the versions declared on the requested route only, and a policy such as
+  `options.Policies.Sunset("Orders")` is never matched to a Wolverine endpoint.
+  [Name the API](#naming-an-api), or key the policy by version: `options.Policies.Sunset(new ApiVersion(1.0))`.
+- **With an API name, every route reports the same API-wide versions**, apart from the roles it declares
+  itself. In a minimal API that declares versions on the endpoints of a `NewVersionedApi()`, what a route
+  reports can depend on the order the endpoints are registered in.
 - **Fluent version declarations are not supported.** Do not call Asp.Versioning's endpoint conventions, such
   as `HasApiVersion(2.0)`, on a chain in `ConfigureEndpoints()`. On an endpoint that also has version
   attributes, the version is reported as supported but requests for it are rejected.
