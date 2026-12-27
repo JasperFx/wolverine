@@ -1,6 +1,8 @@
 using JasperFx;
 using Microsoft.Extensions.Logging;
+using Wolverine.Transports;
 using Wolverine.Transports.Local;
+using Wolverine.Transports.Stub;
 
 namespace Wolverine.Configuration;
 
@@ -45,11 +47,15 @@ internal static class ListenerConfigurationValidator
     /// True when any error policy pauses the listener with AndPauseProcessing(). Like the requeue policies, these live
     /// on the handler graph and are computed once by the caller.
     /// </param>
+    /// <param name="hasMessageStore">
+    /// False when the application has no message store at all, so a durable inbox would store nothing. Like the
+    /// policies above, it is not the endpoint's to know, and is computed once by the caller.
+    /// </param>
     internal static void AssertValid(IEnumerable<Endpoint> endpoints, ILogger? logger,
-        bool requeuePoliciesConfigured = false, bool pausePoliciesConfigured = false)
+        bool requeuePoliciesConfigured = false, bool pausePoliciesConfigured = false, bool hasMessageStore = true)
     {
         endpoints = endpoints.ToArray();
-        var problems = endpoints.SelectMany(x => Validate(x, requeuePoliciesConfigured)).ToArray();
+        var problems = endpoints.SelectMany(x => Validate(x, requeuePoliciesConfigured, hasMessageStore)).ToArray();
 
         if (pausePoliciesConfigured)
         {
@@ -102,11 +108,30 @@ internal static class ListenerConfigurationValidator
     }
 
     internal static IEnumerable<ListenerConfigurationProblem> Validate(Endpoint endpoint,
-        bool requeuePoliciesConfigured = false)
+        bool requeuePoliciesConfigured = false, bool hasMessageStore = true)
     {
         if (!endpoint.IsListener && endpoint is not LocalQueue)
         {
             yield break;
+        }
+
+        // A durable broker listener without a message store writes every message to NullMessageStore, which keeps
+        // nothing, and then settles the delivery with its broker as though the message were safe in the inbox. A crash
+        // or restart loses whatever had not been handled yet, which is the one thing the durable inbox promises not to
+        // do. Local queues are exempt: DurableLocalQueue already handles a missing store. So are Wolverine's own system
+        // endpoints, whose mode is not the application's choice, and the stub transport's built-in reply listener, which
+        // every application has and which no broker delivers to
+        if (!hasMessageStore && endpoint.Mode == EndpointMode.Durable && endpoint is not LocalQueue &&
+            endpoint.Role == EndpointRole.Application && !isTheStubReplyListener(endpoint))
+        {
+            yield return new ListenerConfigurationProblem(endpoint, ListenerConfigurationSeverity.Fatal,
+                $"Refused listener configuration for {describe(endpoint)}: it uses the durable inbox -- UseDurableInbox(), " +
+                "or a policy such as UseDurableInboxOnAllListeners() -- but the application has no message store. Without " +
+                "one the inbox stores nothing, while the listener still acknowledges each message to its broker as soon as " +
+                "it is \"stored\", so a crash or restart loses every message that had not been handled yet. Configure a " +
+                "message store, for example PersistMessagesWithPostgresql(), PersistMessagesWithSqlServer() or Marten's " +
+                "IntegrateWithWolverine(), or use BufferedInMemory() or ProcessInline() if this listener does not need the " +
+                "durable inbox.");
         }
 
         // GH-4047. Transport-specific constraints first, and deliberately outside the Inline-only gate below: they
@@ -275,6 +300,11 @@ internal static class ListenerConfigurationValidator
                 "by counting messages queued in Wolverine's local execution block, so an Inline endpoint never starts a BackPressureAgent " +
                 "and these limits do nothing. Use BufferedInMemory(limits) or UseDurableInbox(limits) if you want back pressure.");
         }
+    }
+
+    private static bool isTheStubReplyListener(Endpoint endpoint)
+    {
+        return endpoint is StubEndpoint && endpoint.EndpointName == TransportConstants.Replies;
     }
 
     private static string describe(Endpoint endpoint)

@@ -113,9 +113,19 @@ public class EventHubInteropTests
     }
 
     [Fact]
-    public async Task by_key_concurrency_uses_the_inbox()
+    public void by_key_concurrency_uses_the_inbox()
     {
-        var hub = await hubAsync(opts => opts.ListenToAzureEventHub("orders").ProcessConcurrentlyByKey(PartitionSlots.Five));
+        // Built, not started: a durable listener refuses to start without a message store, and this host has none
+        using var host = Host.CreateDefaultBuilder().UseWolverine(opts =>
+        {
+            opts.UseAzureEventHubs("Endpoint=sb://localhost;SharedAccessKeyName=a;SharedAccessKey=b");
+            opts.ListenToAzureEventHub("orders").ProcessConcurrentlyByKey(PartitionSlots.Five);
+            opts.StubAllExternalTransports();
+        }).Build();
+
+        var runtime = host.GetRuntime();
+        var hub = runtime.Options.AzureEventHubsTransport().Hubs["orders"];
+        hub.Compile(runtime);
 
         hub.GroupByKey.ShouldBeTrue();
         hub.GroupShardingSlotNumber.ShouldBe(PartitionSlots.Five);

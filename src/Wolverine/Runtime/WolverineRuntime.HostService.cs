@@ -1211,8 +1211,13 @@ public partial class WolverineRuntime
         // GH-5133: through every chain, so a requeue policy on a Separated handler's own chain counts too.
         var requeuePoliciesConfigured = Handlers.AnyRequeuePolicies();
 
+        // A durable broker listener needs somewhere to put its messages. Ancillary stores count: an endpoint can be
+        // mapped to one even when the main store is NullMessageStore. The exact type, not "is": a test double that
+        // derives from NullMessageStore to stand in for a store is one
+        var hasMessageStore = Storage.GetType() != typeof(NullMessageStore) || Stores.HasAnyAncillaryStores();
+
         ListenerConfigurationValidator.AssertValid(listeners, Logger, requeuePoliciesConfigured,
-            Handlers.AnyPausePolicies());
+            Handlers.AnyPausePolicies(), hasMessageStore);
 
         // GH-5139. Needs the compiled endpoints above, because endpoint policies are what settle the durable mode.
         // A warning rather than a startup failure: the envelope ids only collide when the BROKER copies one message

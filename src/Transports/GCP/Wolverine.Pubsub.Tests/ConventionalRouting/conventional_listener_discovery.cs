@@ -107,13 +107,17 @@ public class conventional_listener_discovery : ConventionalRoutingContext
     [Fact]
     public async Task configure_listener()
     {
-        await ConfigureConventions(c => c.ConfigureListeners((x, _) => { x.UseDurableInbox(); }));
+        await ConfigureConventions(c => c.ConfigureListeners((x, _) =>
+        {
+            // Not UseDurableInbox(): this context configures no message store, and a durable listener without one refuses to start
+            x.ProcessInline();
+        }));
 
         var runtime = await theRuntime();
         var endpoint = runtime.Endpoints.EndpointFor($"{PubsubTransport.ProtocolName}://wolverine/routed".ToUri())
             .ShouldBeOfType<PubsubEndpoint>();
 
-        endpoint.Mode.ShouldBe(EndpointMode.Durable);
+        endpoint.Mode.ShouldBe(EndpointMode.Inline);
     }
 
     public class FakeEnvelopeRule : IEnvelopeRule
