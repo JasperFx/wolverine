@@ -25,13 +25,24 @@ public static class ActorStoreComplianceExtensions
 // without clearing it
 public abstract partial class MessageStoreCompliance
 {
+    /// <summary>
+    ///     Whether this message store keeps an actor registry, so the <c>actors_*</c> tests run against it. Every
+    ///     message store Wolverine ships does, so this is true by default. A store of your own that does not support
+    ///     actors (the JSON file sample store in ExtendingWolverine is one) overrides it to false, and every
+    ///     <c>actors_*</c> test is reported as skipped for it instead of failing
+    /// </summary>
+    public virtual bool SupportsActorRegistry => true;
+
     private IActorStore theActors
     {
         get
         {
+            Assert.SkipUnless(SupportsActorRegistry,
+                $"{GetType().Name} says its message store keeps no actor registry (SupportsActorRegistry is false)");
+
             var actors = thePersistence.Actors;
             actors.Enabled.ShouldBeTrue(
-                $"{thePersistence.GetType().Name} keeps no actor registry. Every main message store keeps one: turn it on in BuildCleanHost() with opts.EnableActorStoreForCompliance()");
+                $"{thePersistence.GetType().Name} keeps no actor registry. Every main message store Wolverine ships keeps one: turn it on in BuildCleanHost() with opts.EnableActorStoreForCompliance(), or override SupportsActorRegistry to false for a store without actor support");
             return actors;
         }
     }
