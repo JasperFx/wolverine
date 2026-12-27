@@ -1,4 +1,6 @@
 using Microsoft.Extensions.Logging;
+using Wolverine.Configuration;
+using Wolverine.Transports;
 
 namespace Wolverine.Runtime.Agents;
 
@@ -222,7 +224,35 @@ public partial class NodeAgentController
 
     // GH-6892: bounds each presence query on the health-check path, which is serialized, so an owner that is slow
     // to answer cannot hold up this node's tick for a whole reply window
-    private static readonly TimeSpan PresenceQueryTimeout = TimeSpan.FromSeconds(5);
+    internal static readonly TimeSpan MinimumPresenceQueryTimeout = TimeSpan.FromSeconds(5);
+
+    // GH-7011: room for the work at both ends on top of the two poll delays: the query's own poll and handling, the
+    // reply's write and the requester's handling
+    private static readonly TimeSpan PresenceQuerySlack = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    ///     GH-7011: the reply window for a <see cref="QueryAgentPresence" /> to a peer. The fixed five seconds GH-6892
+    ///     chose is shorter than a round trip over a polled control endpoint: database control messaging polls every
+    ///     five seconds once its queue has been quiet (GH-4321), so the query can wait up to five seconds for the
+    ///     peer to read it and the reply up to five more for this node to read it. A live peer that answered every
+    ///     time still timed out, and because the health-check tick (its interval plus the timeout) lines up with the
+    ///     poll cycles, it timed out on every tick: a shard stopped on ProgressionOutOfOrder was never restarted.
+    ///     Over a polled control endpoint the window is both poll delays plus some slack; anywhere else it stays at
+    ///     five seconds.
+    /// </summary>
+    internal TimeSpan PresenceQueryTimeout => PresenceQueryTimeoutFor(_runtime.Options.Transports.NodeControlEndpoint);
+
+    internal static TimeSpan PresenceQueryTimeoutFor(Endpoint? controlEndpoint)
+    {
+        if (controlEndpoint is not IPolledControlEndpoint polled)
+        {
+            return MinimumPresenceQueryTimeout;
+        }
+
+        // Every node shares the control transport, so this node's own poll delay stands for the peer's as well
+        var roundTrip = polled.MaximumPollDelay + polled.MaximumPollDelay + PresenceQuerySlack;
+        return roundTrip > MinimumPresenceQueryTimeout ? roundTrip : MinimumPresenceQueryTimeout;
+    }
 
     // GH-6892: whether this node has a copy of the agent that is running in the sense QueryAgentPresence answers
     // for (see AllRunningAgentUris), so a shard Stopped on a failure does not count
