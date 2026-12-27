@@ -489,6 +489,22 @@ public partial class GrpcServiceChain : Chain<GrpcServiceChain, ModifyGrpcServic
             : name;
     }
 
+    /// <summary>
+    ///     GH-7029. RPC methods written on the stub, or on a class between it and the proto base, that never run: the
+    ///     generated class overrides them again. An abstract override has no code to lose. It is a way to put attributes,
+    ///     such as <c>[Authorize]</c>, on one RPC.
+    /// </summary>
+    internal IReadOnlyList<MethodInfo> FindOverridesThatNeverRun()
+    {
+        return SupportedMethods
+            .Select(rpc => StubType.GetMethod(rpc.Method.Name,
+                rpc.Method.GetParameters().Select(x => x.ParameterType).ToArray()))
+            .OfType<MethodInfo>()
+            .Where(x => !x.IsAbstract && x.DeclaringType != ProtoServiceBase &&
+                        x.GetBaseDefinition().DeclaringType == ProtoServiceBase)
+            .ToArray();
+    }
+
     public static Type? FindProtoServiceBase(Type stubType)
     {
         // Walk the inheritance chain and return the first ancestor carrying [BindServiceMethod].
