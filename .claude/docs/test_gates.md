@@ -186,7 +186,7 @@ own projects.
 | `CIMySql` | MySqlTests | mysql | |
 | `CIOracle` | OracleTests | oracle | the slowest image to become ready |
 | `CISqlite` | SqliteTests | none | |
-| `CIFisher` | FisherTests, InMemoryTests | none | |
+| `CIFisher` | FisherTests, InMemoryTests, ExtendingWolverine.Tests | none | |
 | `CIEfCore` / `CIEfCoreMultiTenancy` | EfCoreTests; EfCoreTests.MultiTenancy (net10.0, own job) | postgresql, sqlserver, rabbitmq | |
 | `CIMartenDistribution` / `CIMartenNaturalKeys` / `CIMartenTenancy` / `CIMarten` | MartenTests shards (+ MartenSubscriptionTests in `CIMarten`) | postgresql | |
 | `CIPolecat` / `CIPolecatWorkflow` / `CIPolecatSagas` | PolecatTests shards (+ PolecatIncidentService.Tests in `CIPolecat`) | sqlserver | net10.0 |

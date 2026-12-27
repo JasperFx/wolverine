@@ -305,6 +305,7 @@ partial class Build
         new("src/Persistence/SqliteTests/SqliteTests.csproj", "CISqlite"),
         new("src/Persistence/FisherTests/FisherTests.csproj", "CIFisher"),
         new("src/Persistence/InMemoryTests/InMemoryTests.csproj", "CIFisher"),
+        new("src/Samples/ExtendingWolverine/ExtendingWolverine.Tests/ExtendingWolverine.Tests.csproj", "CIFisher"),
         new("src/Persistence/CosmosDbTests/CosmosDbTests.csproj", "CICosmosDb") { Holds = ["cosmos-emulator"] },
         new("src/Persistence/LeaderElection/CosmosDbTests.LeaderElection/CosmosDbTests.LeaderElection.csproj", "CICosmosDb")
         {
