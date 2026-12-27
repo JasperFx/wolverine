@@ -49,6 +49,16 @@ public abstract class ValidateGreeterStub : ValidatorGreeterTest.ValidatorGreete
     // Returns the request type of another RPC, which must still get its own Validate
     [WolverineBefore]
     public static ValidateGreetRequest LoadGreeting(ValidateWaveRequest request) => new() { Name = request.Name };
+
+    // Takes and returns what only Load can make, so nothing gives it one for Greet
+    [WolverineBefore]
+    public static ValidateWave Normalize(ValidateGreetRequest request, ValidateWave wave, MiddlewareInvocationSink sink)
+    {
+        sink.Record(NormalizeMarker);
+        return wave;
+    }
+
+    public const string NormalizeMarker = "ValidateGreeterStub.Normalize";
 }
 
 public record ValidateWave(string Name);

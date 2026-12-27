@@ -433,10 +433,18 @@ public partial class GrpcServiceChain : Chain<GrpcServiceChain, ModifyGrpcServic
         int removed;
         do
         {
-            var available = given.Concat(applicable.SelectMany(createdBy)).ToHashSet();
-            var missing = befores.Except(applicable).SelectMany(createdBy).Where(x => !available.Contains(x)).ToHashSet();
+            var missing = befores.Except(applicable).SelectMany(createdBy).Except(given).ToHashSet();
 
-            removed = applicable.RemoveAll(x => parameterTypesOf(x).Any(missing.Contains));
+            // Another hook can still make up for one of these, but only if it doesn't need a missing one itself: a hook that
+            // takes and returns the same type is no source of it
+            var resolved = new HashSet<MethodInfo>();
+            while (applicable.FirstOrDefault(x => !resolved.Contains(x) && !parameterTypesOf(x).Any(missing.Contains)) is { } hook)
+            {
+                resolved.Add(hook);
+                missing.ExceptWith(createdBy(hook));
+            }
+
+            removed = applicable.RemoveAll(x => !resolved.Contains(x));
         } while (removed > 0);
 
         return applicable;
