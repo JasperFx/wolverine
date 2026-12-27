@@ -38,6 +38,13 @@ public class WolverineNode
     [System.Text.Json.Serialization.JsonIgnore]
     public NodeWorkloads Workloads => NodeAgentController.WorkloadsOf(Capabilities);
 
+    /// <summary>
+    ///     GH-6925. Whether this node said it is leaving the cluster (<see cref="NodeAgentController.LeavingRoleUri" />).
+    ///     It still runs, but takes no new agents, never leads, and hands over the agents it has.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsLeaving => Capabilities.Contains(NodeAgentController.LeavingRoleUri);
+
     public bool IsLeader()
     {
         return ActiveAgents.Contains(NodeAgentController.LeaderUri);

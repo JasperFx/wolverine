@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
 using Wolverine.Util;
@@ -45,6 +46,9 @@ internal class DeferredAgentCommandRunner : IAsyncDisposable
     private readonly CancellationToken _cancellation;
     private readonly Task _worker;
 
+    // GH-6925: hand-overs running beside the queue. See TryEnqueue
+    private readonly ConcurrentDictionary<Item, Task> _handOvers = new();
+
     private readonly Channel<Item> _channel =
         Channel.CreateUnbounded<Item>(new UnboundedChannelOptions { SingleReader = true });
 
@@ -71,6 +75,23 @@ internal class DeferredAgentCommandRunner : IAsyncDisposable
         // executed after them on the old serial lane. See NodeAgentController.StartAgentGuardedAsync.
         var item = new Item(command, replyRequested, replyUri, conversationId, _controller.CurrentCommandSequence);
 
+        // GH-6925: a leaving node hands over to every other node at the same time, and each hand-over runs for as long as
+        // its groups take. In the queue the second destination would wait for the first
+        if (command is HandOverAgents)
+        {
+            if (_cancellation.IsCancellationRequested) return false;
+
+            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _handOvers[item] = DetachedTask.Run(async () =>
+            {
+                await gate.Task;
+                await processAsync(item);
+                _handOvers.TryRemove(item, out _);
+            });
+            gate.SetResult();
+            return true;
+        }
+
         return _channel.Writer.TryWrite(item);
     }
 
@@ -92,36 +113,41 @@ internal class DeferredAgentCommandRunner : IAsyncDisposable
                 return;
             }
 
-            try
-            {
-                var results = await executeAsync(item);
+            await processAsync(item);
+        }
+    }
 
-                foreach (var result in results)
+    private async Task processAsync(Item item)
+    {
+        try
+        {
+            var results = await executeAsync(item);
+
+            foreach (var result in results)
+            {
+                if (result.GetType().ToMessageTypeName() == item.ReplyRequested)
                 {
-                    if (result.GetType().ToMessageTypeName() == item.ReplyRequested)
-                    {
-                        await _runtime.SendAgentCommandReplyAsync(item.ReplyUri, item.ConversationId, result);
-                    }
-                    else
-                    {
-                        // Nothing produces these today; surfaced rather than silently dropped in case a
-                        // future command type does.
-                        _runtime.Logger.LogInformation(
-                            "Discarding cascaded agent command {Command} from deferred execution of {Original}",
-                            result, item.Command);
-                    }
+                    await _runtime.SendAgentCommandReplyAsync(item.ReplyUri, item.ConversationId, result);
+                }
+                else
+                {
+                    // Nothing produces these today; surfaced rather than silently dropped in case a
+                    // future command type does.
+                    _runtime.Logger.LogInformation(
+                        "Discarding cascaded agent command {Command} from deferred execution of {Original}",
+                        result, item.Command);
                 }
             }
-            catch (OperationCanceledException) when (_cancellation.IsCancellationRequested)
-            {
-                return;
-            }
-            catch (Exception e)
-            {
-                // Cost this one batch only. The requester's reply window or progress polling decides
-                // what to do about the silence.
-                _runtime.Logger.LogError(e, "Error executing deferred agent command {Command}", item.Command);
-            }
+        }
+        catch (OperationCanceledException) when (_cancellation.IsCancellationRequested)
+        {
+            // Shutting down
+        }
+        catch (Exception e)
+        {
+            // Cost this one batch only. The requester's reply window or progress polling decides
+            // what to do about the silence.
+            _runtime.Logger.LogError(e, "Error executing deferred agent command {Command}", item.Command);
         }
     }
 
@@ -148,6 +174,7 @@ internal class DeferredAgentCommandRunner : IAsyncDisposable
         {
             var worker = _worker;
             await worker;
+            await Task.WhenAll(_handOvers.Values);
         }
         catch (Exception)
         {

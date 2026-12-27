@@ -98,6 +98,18 @@ public partial class AssignmentGrid
         internal Node? PendingSource { get; set; }
 
         /// <summary>
+        ///     GH-6925. The group (a shard database) the agent was placed with, when its family distributes by group
+        ///     affinity. What a leaving node hands over goes group by group.
+        /// </summary>
+        internal string? Group { get; set; }
+
+        /// <summary>
+        ///     GH-6925. The agent runs on a leaving node and no other node can run it, so it stays there until that node
+        ///     stops. Left out of the distribution, which would otherwise place it on a node that cannot build it.
+        /// </summary>
+        internal bool StaysOnLeavingNode { get; set; }
+
+        /// <summary>
         /// Possible nodes that can support this agent. NOTE: this is only applied through
         /// MatchAgentsToNodesFor()
         /// </summary>
