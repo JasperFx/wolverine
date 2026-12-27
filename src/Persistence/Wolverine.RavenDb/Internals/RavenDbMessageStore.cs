@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Raven.Client.Documents;
 using Raven.Client.Exceptions;
+using Raven.Client.Documents.Session;
 using Wolverine.Persistence;
 using Wolverine.Persistence.Durability;
 using Wolverine.RavenDb.Internals.Durability;
@@ -80,6 +81,24 @@ public partial class RavenDbMessageStore : IMessageStoreWithAgentSupport
     public IListenerStore Listeners { get; protected set; } = NullListenerStore.Instance;
 
     public IMessageStoreAdmin Admin => this;
+
+    private RavenDbActorStore? _actors;
+
+    /// <summary>GH-6952. Whether <paramref name="session" /> writes to this store's own database</summary>
+    internal bool SharesDatabaseWith(IAsyncDocumentSession session)
+    {
+        if (!ReferenceEquals(session.Advanced.DocumentStore, _store)) return false;
+
+        var database = (session as Raven.Client.Documents.Session.InMemoryDocumentSessionOperations)?.DatabaseName;
+        return database == null || string.Equals(database, _store.Database, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    ///     GH-6952. The actor registry and reminders, in this store's database, once actors are turned on
+    /// </summary>
+    public Wolverine.Actors.IActorStore Actors => Role == MessageStoreRole.Main && _options.Durability.EnableActors
+        ? _actors ??= new RavenDbActorStore(_store)
+        : Wolverine.Actors.NullActorStore.Instance;
     public IDeadLetters DeadLetters => this;
     public void Initialize(IWolverineRuntime runtime)
     {
@@ -159,9 +178,9 @@ public partial class RavenDbMessageStore : IMessageStoreWithAgentSupport
     public async Task ReassignIncomingAsync(int ownerId, IReadOnlyList<Envelope> incoming)
     {
         using var session = _store.OpenAsyncSession();
-        foreach (var envelope in incoming)
+        foreach (var envelope in incoming.DistinctBy(_identity))
         {
-            session.Advanced.Patch<IncomingMessage, int>(_identity(envelope), x => x.OwnerId, ownerId);
+            session.Advanced.Defer(ownershipPatch(envelope, ownerId));
         }
 
         await session.SaveChangesAsync();
@@ -184,26 +203,30 @@ public partial class RavenDbMessageStore : IMessageStoreWithAgentSupport
         const int maxAttempts = 3;
         for (var attempt = 0; attempt < maxAttempts; attempt++)
         {
-            var claimed = new List<Envelope>(incoming.Count);
-            using var session = _store.OpenAsyncSession();
-            session.Advanced.UseOptimisticConcurrency = true;
+            using var session = _store.OpenAsyncSession(new SessionOptions { NoCaching = true });
 
             var messages = await session.LoadAsync<IncomingMessage>(ids);
+            var claimable = new List<IncomingMessage>(incoming.Count);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var (envelope, id) in identities)
             {
                 messages.TryGetValue(id, out var message);
                 if (message == null || message.OwnerId != TransportConstants.AnyNode ||
-                    message.Status != EnvelopeStatus.Incoming)
+                    message.Status != EnvelopeStatus.Incoming || !matches(session, message, envelope) ||
+                    !seen.Add(message.Id))
                 {
                     continue;
                 }
 
-                message.OwnerId = ownerId;
-                claimed.Add(envelope);
+                claimable.Add(message);
             }
 
-            if (claimed.Count == 0) return Array.Empty<Envelope>();
+            if (claimable.Count == 0) return Array.Empty<Envelope>();
+
+            // Each claim is fenced by the change vector its document was loaded with, and starts its clock on the
+            // server's clock
+            var claimed = TakeOwnership(session, claimable, ownerId);
 
             try
             {
@@ -215,7 +238,6 @@ public partial class RavenDbMessageStore : IMessageStoreWithAgentSupport
                 continue;
             }
 
-            foreach (var envelope in claimed) envelope.OwnerId = ownerId;
             return claimed;
         }
 

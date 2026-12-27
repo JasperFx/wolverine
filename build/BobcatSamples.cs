@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Npgsql;
@@ -68,7 +69,11 @@ partial class Build
         .ProceedAfterFailure()
         // --affected (build/AffectedGate.cs): only when the change reaches a Bobcat sample
         .OnlyWhenDynamic(() => gateExtraSelected(nameof(BobcatSamples)))
-        .Executes(() =>
+        .Executes(() => runOrJoinExtra(nameof(CompileBobcatSamples), compileBobcatSamples));
+
+    /// <summary>The work of <see cref="CompileBobcatSamples"/>, apart from the target, so LocalGate can start it beside the
+    /// suites' tail and the target then only waits for it (build/LocalGateExtras.cs).</summary>
+    Action compileBobcatSamples => () =>
         {
             var regressions = new List<string>();
             var recovered = new List<string>();
@@ -100,7 +105,7 @@ partial class Build
             Log.Information("quarantined: {Count}", QuarantinedBobcatSamples.Length);
             Assert.Empty(regressions, $"Sample(s) newly broken: {string.Join(", ", regressions)}");
             Assert.Empty(recovered, $"Quarantined sample(s) now build - shrink the list: {string.Join(", ", recovered)}");
-        });
+        };
 
     Target TestBobcatSamples => _ => _
         // So one red step under LocalGate (GH-5125) does not skip the gates after it.
@@ -108,7 +113,11 @@ partial class Build
         // --affected (build/AffectedGate.cs): only when the change reaches a Bobcat sample
         .OnlyWhenDynamic(() => gateExtraSelected(nameof(BobcatSamples)))
         .DependsOn(CompileBobcatSamples)
-        .Executes(() =>
+        .Executes(() => runOrJoinExtra(nameof(TestBobcatSamples), testBobcatSamples));
+
+    /// <summary>The work of <see cref="TestBobcatSamples"/>, apart from the target, so LocalGate can start it beside the
+    /// suites' tail and the target then only waits for it (build/LocalGateExtras.cs).</summary>
+    Action testBobcatSamples => () =>
         {
             // Reused when something already answers on its port (another worktree's stack, a CI service).
             StartDockerServices("postgresql");
@@ -142,7 +151,7 @@ partial class Build
             }
 
             Assert.Empty(failed, $"Sample(s) failed their specs: {string.Join(", ", failed)}");
-        });
+        };
 
     // No services at all - a SQLite file is the whole store, which is the argument for Fisher as the inner-loop
     // store, and a sample whose point is "the same handlers run on two stores" is only proved by running both.
@@ -153,7 +162,11 @@ partial class Build
         .OnlyWhenDynamic(() => gateExtraSelected(nameof(BobcatSamples)))
         .DependsOn(CompileBobcatSamples)
         .After(TestBobcatSamples)
-        .Executes(() =>
+        .Executes(() => runOrJoinExtra(nameof(TestBobcatSamplesOnFisher), testBobcatSamplesOnFisher));
+
+    /// <summary>The work of <see cref="TestBobcatSamplesOnFisher"/>, apart from the target, so LocalGate can start it beside the
+    /// suites' tail and the target then only waits for it (build/LocalGateExtras.cs).</summary>
+    Action testBobcatSamplesOnFisher => () =>
         {
             var database = TemporaryDirectory / "bank_account.db";
             database.DeleteFile();
@@ -163,7 +176,7 @@ partial class Build
                 .SetConfiguration(Configuration)
                 .SetProcessEnvironmentVariable("EventStore", "Fisher")
                 .SetProcessEnvironmentVariable("ConnectionStrings__Fisher", $"Data Source={database}"));
-        });
+        };
 
     // What bobcat-samples.yml runs.
     Target BobcatSamples => _ => _

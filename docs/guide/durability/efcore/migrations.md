@@ -2,6 +2,8 @@
 
 Wolverine uses [Weasel](https://weasel.jasperfx.net/) for schema management of EF Core `DbContext` types rather than EF Core's own migration system. This approach provides a consistent schema management experience across the entire "critter stack" (Wolverine + Marten) and avoids issues with EF Core's `Database.EnsureCreatedAsync()` bypassing migration history. See the [Weasel EF Core migration docs](https://weasel.jasperfx.net/efcore/migrations.html) for the underlying diff engine, provider-specific behavior, and opt-outs.
 
+[Clone, docker compose up, Go: Friction-Free EF Core Integration Testing with Weasel and Wolverine](https://jasperfx.net/news/friction-free-ef-core-integration-testing) shows this in a project from a clean clone to a passing test suite.
+
 ## How It Works
 
 When you register a `DbContext` with Wolverine using `AddDbContextWithWolverineIntegration<T>()` and call `UseEntityFrameworkCoreWolverineManagedMigrations()`, Wolverine will:

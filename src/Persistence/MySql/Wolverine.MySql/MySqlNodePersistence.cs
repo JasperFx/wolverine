@@ -226,10 +226,11 @@ internal class MySqlNodePersistence : DatabaseConstants, INodeAgentPersistence, 
             var typeString = await restrictReader.GetFieldValueAsync<string>(2, cancellationToken);
             var nodeNumber = await restrictReader.GetFieldValueAsync<int>(3, cancellationToken);
 
-            var restriction = new AgentRestriction(id, new Uri(uriString),
-                Enum.Parse<AgentRestrictionType>(typeString), nodeNumber);
-
-            restrictions.Add(restriction);
+            // A row this node can't read, such as a restriction type written by a newer node, is skipped
+            if (AgentRestriction.TryRead(id, uriString, typeString, nodeNumber) is { } restriction)
+            {
+                restrictions.Add(restriction);
+            }
         }
 
         await restrictReader.CloseAsync();

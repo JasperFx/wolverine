@@ -490,7 +490,7 @@ public partial class WolverineRuntime
         while (true)
         {
             var current = Volatile.Read(ref _messageTypeRouting);
-            var next = current.Remove(messageType);
+            var next = current.Without(messageType);
             if (ReferenceEquals(next, current)) return;
             if (ReferenceEquals(Interlocked.CompareExchange(ref _messageTypeRouting, next, current), current)) return;
         }

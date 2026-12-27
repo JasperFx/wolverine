@@ -43,7 +43,10 @@ public static class PulsarReplayExtensions
             return transports.GetOrCreate<PulsarTransport>();
         }
 
-        return transports.OfType<PulsarTransport>().FirstOrDefault(x => x.Protocol == brokerName)
+        // BrokerName lower cases the name, as it did when the broker was registered
+        var name = new BrokerName(brokerName);
+
+        return transports.OfType<PulsarTransport>().FirstOrDefault(x => x.Protocol == name.Name)
                ?? throw new ArgumentOutOfRangeException(nameof(brokerName),
                    $"No Pulsar broker named '{brokerName}' is registered. Use AddNamedPulsarBroker() to register it.");
     }

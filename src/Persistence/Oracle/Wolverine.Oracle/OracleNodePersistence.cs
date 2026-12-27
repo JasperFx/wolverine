@@ -216,8 +216,11 @@ internal class OracleNodePersistence : DatabaseConstants, INodeAgentPersistence
             var typeString = await restrictReader.GetFieldValueAsync<string>(2, cancellationToken);
             var nodeNumber = Convert.ToInt32(restrictReader.GetValue(3));
 
-            restrictions.Add(new AgentRestriction(id, new Uri(uriString),
-                Enum.Parse<AgentRestrictionType>(typeString), nodeNumber));
+            // A row this node can't read, such as a restriction type written by a newer node, is skipped
+            if (AgentRestriction.TryRead(id, uriString, typeString, nodeNumber) is { } restriction)
+            {
+                restrictions.Add(restriction);
+            }
         }
         await restrictReader.CloseAsync();
         await conn.CloseAsync();

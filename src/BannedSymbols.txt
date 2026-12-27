@@ -1,0 +1,3 @@
+M:ImTools.ImHashMap.Remove``2(ImTools.ImHashMap{``0,``1},``0);Use JasperFx.Core.ImHashMapExtensions.Without(): ImHashMap.Remove can lose other keys (dadhi/ImTools#66)
+M:ImTools.ImHashMap.Remove``2(ImTools.ImHashMap{``0,``1},System.Int32,``0);Use JasperFx.Core.ImHashMapExtensions.Without(): ImHashMap.Remove can lose other keys (dadhi/ImTools#66)
+M:ImTools.ImHashMap.Remove``1(ImTools.ImHashMap{System.Int32,``0},System.Int32);Use JasperFx.Core.ImHashMapExtensions.Without(): ImHashMap.Remove can lose other keys (dadhi/ImTools#66)

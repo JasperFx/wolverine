@@ -1,3 +1,4 @@
+using JasperFx.Core;
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
@@ -261,7 +262,7 @@ public class TenantedDbContextBuilderByDbDataSource<T> : IDbContextBuilder<T> wh
     {
         lock (_cacheLock)
         {
-            _dataSources = _dataSources.Remove(tenantId);
+            _dataSources = _dataSources.Without(tenantId);
         }
     }
 

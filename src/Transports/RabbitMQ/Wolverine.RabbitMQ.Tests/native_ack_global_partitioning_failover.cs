@@ -5,6 +5,8 @@ using JasperFx.Resources;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
+using RabbitMQ.Client;
+using RabbitMQ.Client.Exceptions;
 using Shouldly;
 using Weasel.Postgresql;
 using Wolverine.ComplianceTests.Partitioning;
@@ -68,6 +70,35 @@ public class native_ack_global_partitioning_failover : IAsyncLifetime
         await conn.OpenAsync();
         await conn.DropSchemaAsync(SchemaName);
         await conn.CloseAsync();
+
+        await purgeSlotQueuesAsync();
+    }
+
+    /// <summary>
+    /// A run that failed, stalled or was killed part way through leaves its unhandled letters in the slot queues, and
+    /// the next run used to inherit them. Each one still costs a <see cref="NativeAckPartitionedProcessing.Dwell" /> on
+    /// its slot, so a backlog of a thousand or so put the next run past its completion timeout, failed it, and left a
+    /// backlog for the run after that. Purged before any host starts, rather than with AutoPurgeOnStartup() on each
+    /// host, so the first host cannot have prefetched any of them before the last host's purge.
+    /// </summary>
+    private static async Task purgeSlotQueuesAsync()
+    {
+        var factory = new ConnectionFactory { HostName = "localhost", Port = 5672 };
+        await using var connection = await factory.CreateConnectionAsync();
+
+        for (var i = 1; i <= SlotCount; i++)
+        {
+            // A channel per queue: a purge of a queue that does not exist yet closes the channel it was sent on
+            await using var channel = await connection.CreateChannelAsync();
+            try
+            {
+                await channel.QueuePurgeAsync($"{BaseName}{i}");
+            }
+            catch (OperationInterruptedException)
+            {
+                // Not declared yet, so there is nothing left over in it
+            }
+        }
     }
 
     public async ValueTask DisposeAsync()

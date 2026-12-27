@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- The worked example in docs/guide/extending/transports.md. Deliberately NOT in Wolverine's InternalsVisibleTo
+         list: it has to compile against the same public surface a transport author outside this repository sees -->
+    <PropertyGroup>
+        <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+        <IsPackable>false</IsPackable>
+        <RootNamespace>FolderTransport</RootNamespace>
+    </PropertyGroup>
+    <ItemGroup>
+        <ProjectReference Include="..\..\..\Wolverine\Wolverine.csproj" />
+    </ItemGroup>
+</Project>

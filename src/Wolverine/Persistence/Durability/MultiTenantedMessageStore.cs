@@ -39,8 +39,13 @@ public partial class MultiTenantedMessageStore : IMessageStore, IMessageInbox, I
     // GH-6529. Called with the tenant id whenever a tenant is evicted, so caches outside this store (the EF Core
     // tenanted DbContext builders) can forget it too
     private ImmutableArray<Action<string>> _evictionListeners = ImmutableArray<Action<string>>.Empty;
-    private bool _initialized;
 
+    // The schema check of each tenant database that a lookup came by. It belongs to the database and not to the
+    // tenant or the caller: it takes a lock and many queries, and the callers can be a queue full of messages.
+    // Written under _cacheLock; EvictTenant() forgets an orphaned store's check, so a store handed out again is
+    // checked again
+    private ImHashMap<IMessageStore, Task> _schemaChecks = ImHashMap<IMessageStore, Task>.Empty;
+    private bool _initialized;
 
     // GH-4902. Tenant databases come from the same provider as the main one
     public EnvelopeIdGeneration? PreferredEnvelopeIdGeneration => Main.PreferredEnvelopeIdGeneration;
@@ -1172,18 +1177,22 @@ public partial class MultiTenantedMessageStore : IMessageStore, IMessageInbox, I
 
         var exceptions = new List<Exception>();
 
-        foreach (var assignment in Source.AllActiveByTenant())
+        // Tenants can share a database, and that needs one visit
+        foreach (var database in Source.AllActiveByTenant().GroupBy(x => x.Value).ToArray())
         {
             try
             {
-                await assignment.Value.Admin.MigrateAsync(overrideAutoCreate);
+                await database.Key.Admin.MigrateAsync(overrideAutoCreate);
 
                 lock (_cacheLock)
                 {
-                    // GH-6526: not for a tenant deregistered while its database migrated
-                    if (!_runtime.Options.RemovedTenants.Contains(assignment.TenantId))
+                    foreach (var assignment in database)
                     {
-                        _byTenant = _byTenant.AddOrUpdate(assignment.TenantId, assignment.Value);
+                        // GH-6526: not for a tenant deregistered while its database migrated
+                        if (!_runtime.Options.RemovedTenants.Contains(assignment.TenantId))
+                        {
+                            _byTenant = _byTenant.AddOrUpdate(assignment.TenantId, assignment.Value);
+                        }
                     }
                 }
             }
@@ -1409,17 +1418,18 @@ public partial class MultiTenantedMessageStore : IMessageStore, IMessageInbox, I
     {
         lock (_cacheLock)
         {
-            _byTenant = _byTenant.Remove(tenantId);
-            _resolutionBrakes = _resolutionBrakes.Remove(tenantId);
+            _byTenant = _byTenant.Without(tenantId);
+            _resolutionBrakes = _resolutionBrakes.Without(tenantId);
 
             foreach (var store in orphaned)
             {
                 foreach (var entry in _byTenant.Enumerate().Where(x => ReferenceEquals(x.Value, store)).ToArray())
                 {
-                    _byTenant = _byTenant.Remove(entry.Key);
+                    _byTenant = _byTenant.Without(entry.Key);
                 }
 
-                _brakes = _brakes.Remove(store);
+                _brakes = _brakes.Without(store);
+                _schemaChecks = _schemaChecks.Without(store);
                 _evictedStores = _evictedStores.AddOrUpdate(store, true);
             }
         }
@@ -1479,7 +1489,7 @@ public partial class MultiTenantedMessageStore : IMessageStore, IMessageInbox, I
         store = await Source.FindAsync(tenantId!);
         if (store != null && _runtime.Options.AutoBuildMessageStorageOnStartup != AutoCreate.None)
         {
-            await store.Admin.MigrateAsync();
+            await checkSchemaOnceAsync(store);
         }
 
         lock (_cacheLock)
@@ -1491,6 +1501,38 @@ public partial class MultiTenantedMessageStore : IMessageStore, IMessageInbox, I
         }
 
         return store!;
+    }
+
+    private async Task checkSchemaOnceAsync(IMessageStore store)
+    {
+        Task? check;
+        lock (_cacheLock)
+        {
+            if (!_schemaChecks.TryFind(store, out check))
+            {
+                // Not started under the lock
+                check = Task.Run(() => store.Admin.MigrateAsync());
+                _schemaChecks = _schemaChecks.AddOrUpdate(store, check);
+            }
+        }
+
+        try
+        {
+            await check;
+        }
+        catch
+        {
+            // The next lookup tries again, and everyone who waited for this one hears why it failed
+            lock (_cacheLock)
+            {
+                if (_schemaChecks.TryFind(store, out var current) && ReferenceEquals(current, check))
+                {
+                    _schemaChecks = _schemaChecks.Without(store);
+                }
+            }
+
+            throw;
+        }
     }
 
     private IEnumerable<IMessageStore> databases()

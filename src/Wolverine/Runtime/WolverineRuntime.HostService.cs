@@ -169,6 +169,8 @@ public partial class WolverineRuntime
         // Make this idempotent because the AddResourceSetupOnStartup() can cause it to bootstrap twice
         if (_hasStarted) return;
 
+        rememberShutdownWindow();
+
         // Auto-detect codegen and OpenAPI generation tools; suppress persistence/transport init
         applyMetadataOnlyModeIfDetected();
 
@@ -368,6 +370,13 @@ public partial class WolverineRuntime
 
             await tryMigrateStorage();
 
+            // GH-6946. Every node has to agree on where an actor lives. After the storage exists, before any slot starts
+            if (Actors != null && !Options.LightweightMode &&
+                Options.Durability.Mode is DurabilityMode.Solo or DurabilityMode.Balanced)
+            {
+                await Actors.RunStartupChecksAsync(Cancellation);
+            }
+
             // Has to be done before initializing the storage
             Handlers.AddMessageHandler(typeof(IAgentCommand), new AgentCommandHandler(this));
             
@@ -378,6 +387,19 @@ public partial class WolverineRuntime
                 {
                     store.Initialize(this);
                 }
+            }
+
+            // Subscribe to the host shutdown signal the moment SIGTERM/ApplicationStopping fires, rather than waiting
+            // until our IHostedService.StopAsync is called (which may be delayed by other hosted services)
+            // GH-6925: before this node joins the cluster, so a signal that comes during startup is not missed
+            try
+            {
+                var lifetime = _container.Services.GetService(typeof(IHostApplicationLifetime)) as IHostApplicationLifetime;
+                lifetime?.ApplicationStopping.Register(OnApplicationStopping);
+            }
+            catch (Exception e)
+            {
+                Logger.LogDebug(e, "Could not subscribe to IHostApplicationLifetime.ApplicationStopping");
             }
 
             // This MUST be done before the messaging transports are started up
@@ -394,9 +416,14 @@ public partial class WolverineRuntime
                     // transports, a node starting on a queue backlog claimed that backlog under the
                     // per-process default node number -- a number in no node table -- and the orphaned
                     // message sweep then released it as belonging to a departed node and ran it again.
+                    // GH-6927. But the row advertises this node's control endpoint, so a broker control queue has to
+                    // exist first: a StartAgent sent to it before then was dropped, and the agent ran nowhere until
+                    // the leader's stall timeout. Declaring a queue starts no listener, so GH-4734 still holds
+                    await provisionNodeControlEndpointAsync();
                     await registerLocalNodeAsync();
 
                     await startMessagingTransportsAsync();
+                    await startDurableScheduledJobs();
                     startInMemoryScheduledJobs();
                     await startNodeAgentWorkflowAsync();
                     _idleAgentCleanupLoop = Task.Run(executeIdleSendingAgentCleanup, Cancellation);
@@ -405,6 +432,7 @@ public partial class WolverineRuntime
                     // Solo has always registered before the transports start, from inside startAgentsAsync
                     // above -- see NodeAgentController.StartSoloModeAsync
                     await startMessagingTransportsAsync();
+                    await startDurableScheduledJobs();
                     startInMemoryScheduledJobs();
                     _idleAgentCleanupLoop = Task.Run(executeIdleSendingAgentCleanup, Cancellation);
                     break;
@@ -536,19 +564,6 @@ public partial class WolverineRuntime
             // mutated from runtime code after host startup completes. All bootstrap
             // callbacks (UseWolverine + per-type PublishFault calls) have run by now.
             Options.FaultPublishing.Freeze();
-
-            // Subscribe to the host shutdown signal so we can immediately latch all receivers
-            // the moment SIGTERM/ApplicationStopping fires, rather than waiting until our
-            // IHostedService.StopAsync is called (which may be delayed by other hosted services)
-            try
-            {
-                var lifetime = _container.Services.GetService(typeof(IHostApplicationLifetime)) as IHostApplicationLifetime;
-                lifetime?.ApplicationStopping.Register(OnApplicationStopping);
-            }
-            catch (Exception e)
-            {
-                Logger.LogDebug(e, "Could not subscribe to IHostApplicationLifetime.ApplicationStopping");
-            }
         }
         catch (Exception? e)
         {
@@ -560,6 +575,11 @@ public partial class WolverineRuntime
     internal void OnApplicationStopping()
     {
         Logger.LogInformation("Application stopping signal received");
+
+        // GH-6925: other hosted services may take a while to stop before this one gets its turn, and this node still
+        // runs everything it has
+        _stopSignalReceived = true;
+        _ = beginLeavingCluster();
     }
 
     /// <summary>
@@ -848,6 +868,11 @@ public partial class WolverineRuntime
 
     private async Task shutdownAsync()
     {
+        // GH-6925. While everything still runs, so an agent is only down for its own move
+#pragma warning disable VSTHRD003 // Started on the stop signal, and never throws
+        await beginLeavingCluster();
+#pragma warning restore VSTHRD003
+
         // GH-5257. Before the endpoints drain, so a retry cooldown still in progress gives up its wait
         await _stopping.CancelAsync();
 
@@ -957,7 +982,9 @@ public partial class WolverineRuntime
     {
         if (Storage is NullMessageStore) return;
         var state = await Storage.Nodes.LoadNodeAgentStateAsync(Cancellation);
-        Restrictions = state.Restrictions;
+
+        // The pattern grammar of this node's own agent families, on top of the built-in version pattern
+        Restrictions = NodeController?.UseFamilyPatterns(state.Restrictions) ?? state.Restrictions;
     }
 
     /// <summary>
@@ -1001,6 +1028,39 @@ public partial class WolverineRuntime
             // GH-6187. Without a message store, scheduled messages live in memory, and that is what the store's
             // scheduled message management works on
             p.InMemory = InMemoryScheduled;
+        }
+    }
+
+    private readonly List<ITransport> _transportsFailedBeforeRegistration = new();
+
+    /// <summary>
+    /// GH-6927. A Balanced node's row names its control endpoint, and the leader may send that endpoint a StartAgent as
+    /// soon as it sees the row. A broker control queue (Rabbit MQ, Azure Service Bus, Amazon SQS) used to be created
+    /// only when the transports started, after the row was written, and a broker drops or refuses a message for a
+    /// queue that does not exist yet. So connect that one transport and create its control endpoint first. Nothing
+    /// listens to it until the transports start, and a message sent to it meanwhile waits in the queue. The database
+    /// control queues need none of this: their table exists once storage is migrated, before registration
+    /// </summary>
+    private async Task provisionNodeControlEndpointAsync()
+    {
+        if (NodeController == null || Options.ExternalTransportsAreStubbed) return;
+
+        var controlEndpoint = Options.Transports.NodeControlEndpoint;
+        if (controlEndpoint == null) return;
+
+        if (Options.Transports.ForScheme(controlEndpoint.Uri.Scheme) is not IProvisionNodeControlEndpoint transport) return;
+
+        try
+        {
+            await transport.ProvisionNodeControlEndpointAsync(this, controlEndpoint).ConfigureAwait(false);
+        }
+        catch (Exception e) when (Options.ResourceMigrationFailureMode == ResourceMigrationFailureMode.ContinueOnFailures)
+        {
+            // The same as a transport that fails in startMessagingTransportsAsync: skipped, and startup goes on
+            _transportsFailedBeforeRegistration.Add((ITransport)transport);
+            Logger.LogError(e,
+                "Failed to create the node control endpoint {Uri} on startup. Continuing startup anyway because ResourceMigrationFailureMode is ContinueOnFailures.",
+                controlEndpoint.Uri);
         }
     }
 
@@ -1070,6 +1130,13 @@ public partial class WolverineRuntime
         var failedTransports = new List<ITransport>();
         foreach (var transport in Options.Transports)
         {
+            // GH-6927. Already failed, and been logged, while creating the node control endpoint ahead of registration
+            if (_transportsFailedBeforeRegistration.Contains(transport))
+            {
+                failedTransports.Add(transport);
+                continue;
+            }
+
             if (!Options.ExternalTransportsAreStubbed)
             {
                 try
@@ -1163,8 +1230,13 @@ public partial class WolverineRuntime
         // GH-5133: through every chain, so a requeue policy on a Separated handler's own chain counts too.
         var requeuePoliciesConfigured = Handlers.AnyRequeuePolicies();
 
+        // A durable broker listener needs somewhere to put its messages. Ancillary stores count: an endpoint can be
+        // mapped to one even when the main store is NullMessageStore. The exact type, not "is": a test double that
+        // derives from NullMessageStore to stand in for a store is one
+        var hasMessageStore = Storage.GetType() != typeof(NullMessageStore) || Stores.HasAnyAncillaryStores();
+
         ListenerConfigurationValidator.AssertValid(listeners, Logger, requeuePoliciesConfigured,
-            Handlers.AnyPausePolicies());
+            Handlers.AnyPausePolicies(), hasMessageStore);
 
         // GH-5139. Needs the compiled endpoints above, because endpoint policies are what settle the durable mode.
         // A warning rather than a startup failure: the envelope ids only collide when the BROKER copies one message

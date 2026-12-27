@@ -7,6 +7,8 @@ surprised us, or that we had to think about, when we rebuilt the money transfer,
 subscription samples from Temporal, Restate and Dapr Workflow as compensating sagas. The code is in the
 [SagasVsDurableWorkflows](https://github.com/JasperFx/CritterStackSamples/tree/main/SagasVsDurableWorkflows) sample.
 
+[Saga Compensation in Wolverine 7](https://jasperfx.net/news/saga-compensation-in-wolverine-7) introduces the feature with a rebuilt sample.
+
 ## Your own handler, or a step you sent?
 
 <!-- Jeremy to review -->

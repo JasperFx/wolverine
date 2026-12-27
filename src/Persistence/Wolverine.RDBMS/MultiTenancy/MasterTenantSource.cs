@@ -193,7 +193,7 @@ public class MasterTenantSource : IDynamicTenantSource<string>
 
         lock (_ledger.SyncRoot)
         {
-            _values = _values.Remove(tenantId);
+            _values = _values.Without(tenantId);
             _disabled = _disabled.Add(tenantId);
             _ledger.RecordChange(tenantId);
         }
@@ -206,7 +206,7 @@ public class MasterTenantSource : IDynamicTenantSource<string>
 
         lock (_ledger.SyncRoot)
         {
-            _values = _values.Remove(tenantId);
+            _values = _values.Without(tenantId);
 
             // the row is gone, so this tenant is now unknown rather than disabled
             _disabled = _disabled.Remove(tenantId);

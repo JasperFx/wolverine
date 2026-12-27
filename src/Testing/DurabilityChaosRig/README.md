@@ -65,6 +65,7 @@ The driver waits 2 to 7 seconds between faults and logs each one to `schedule.lo
 | `pause` | SIGSTOP a worker past the 10 second stale node timeout, then SIGCONT. It wakes up after its agents moved. |
 | `dbdown` | `docker pause` the database container for a few seconds. |
 | `brokerdown` | `docker pause wolverine-rabbitmq-1` for a few seconds. Only with `CHAOS_TRANSPORT=rabbit`. |
+| `refuse` | RabbitMQ refuses every publish to the default exchange for 3 to 12 seconds, while the broker stays up and consuming carries on. Only with `CHAOS_TRANSPORT=rabbit`. See [below](#native-ack-and-inline-listeners-and-a-broker-that-refuses-sends). |
 
 After the chaos period the driver stops the producer, resumes anything paused, and polls the ledger every
 5 seconds until the run is clean or stops changing for 3 minutes.
@@ -76,6 +77,8 @@ After the chaos period the driver stops the producer, resumes anything paused, a
 | `CHAOS_STORE` | `marten` (PostgreSQL), `ef` (EF Core on SQL Server), `efpg` (EF Core on PostgreSQL), `mysql`, `oracle` or `sqlite` | `marten` |
 | `CHAOS_TRANSPORT` | `pgqueue`, `rabbit`, `sqlqueue`, `mysqlqueue`, `oraclequeue` or `sqlitequeue` | `pgqueue` |
 | `CHAOS_FAULTS` | weights, e.g. `kill:6,term:2,pause:2,dbdown:1,brokerdown:1`. Add `net:N` with `CHAOS_TOXIPROXY=1`. Empty means a calm baseline. | `kill:6,term:2,pause:2,dbdown:1,brokerdown:1` |
+| `CHAOS_LISTENER` | how the workers listen to the work queue: `durable` (the durable inbox), `nativeack` (`ProcessInParallelWithNativeAcks()`, RabbitMQ only) or `inline` (`ProcessInline()`) | `durable` |
+| `CHAOS_SCHEDULED_FIRST_MS` | `ScheduledJobFirstExecution` in milliseconds, how soon after it starts a node first polls for due scheduled messages | `1000` |
 | `CHAOS_HANDLER_DELAY` | `min-max` milliseconds every `Work` handler waits, e.g. `500-3000` for long handlers | `0-40` |
 | `CHAOS_RETRY_COOLDOWN` | seconds a first-attempt failure waits before its `ScheduleRetry` | `1` |
 | `CHAOS_TENANTS` | `1` (`CHAOS_STORE=marten` only) gives each tenant its own database, see below | off |
@@ -111,6 +114,49 @@ CHAOS_TRANSPORT=rabbit dotnet DurabilityChaosRig.dll driver 120 3 7
 # SQL Server with EF Core, 5 second command timeouts and poison messages
 CHAOS_STORE=ef CHAOS_TRANSPORT=sqlqueue CHAOS_SHORT_TIMEOUTS=1 CHAOS_POISON=0.05 \
   dotnet DurabilityChaosRig.dll driver 180 3 23
+```
+
+### Native ack and inline listeners, and a broker that refuses sends
+
+GH-6931. A retry scheduled by a native ack or inline listener parks in the inbox at the address of the queue it came
+from. When it comes due, the scheduled poller hands it to the listener on that node. If it went to the queue's
+sending agent instead, nothing durable stood behind the send: the inbox row was deleted, and a send that failed lost
+the message. Every listener the rig had used the durable inbox, and no fault made a send fail, so it could not see
+that loss. `CHAOS_LISTENER=nativeack` (or `inline`) and the `refuse` fault make it show up in the ledger as lost
+`work` rows.
+
+With `CHAOS_TRANSPORT=rabbit` the nodes connect as their own RabbitMQ user, `chaos`, which the driver creates at the
+start of each run with every permission. The `refuse` fault takes away that user's write permission on
+`amq.default` with `rabbitmqctl set_permissions` and gives it back afterwards, the `ACCESS_REFUSED` of the report.
+A channel caches the permission checks it has already passed, so both changes also close the user's connections
+(`close_all_user_connections`) and the nodes reconnect under the new permission. The fault is a connection drop as
+well as a refusal.
+Binding a queue needs write on the queue, not the exchange, so a node restarted during the fault still starts. Nothing
+else using the broker is affected, and the next run's reset restores the permission if a run dies in the middle of
+the fault.
+
+The windows in which a due retry finds no listener on its node are short. On a worker restart in Solo mode, the
+tenant databases (`CHAOS_TENANTS=1`) are polled by their durability agents before the transports start, and
+`CHAOS_SCHEDULED_FIRST_MS` brings that first poll forward. A node that does not listen to the queue at all, such as
+the producer, still forwards a due retry to the broker through its sending agent.
+
+The producer's route to `chaos-work` uses the durable outbox (`UseDurableOutbox()`), so its commits are what the
+ledger says they are. A worker's endpoint for the same queue takes its mode from `CHAOS_LISTENER`, though, because one
+`Mode` covers both directions. When the producer dies, a worker's durability agent recovers its outbox rows and sends
+them through that worker's sending agent, which under `nativeack` or `inline` has no outbox. A refused send there is
+lost; the first runs (2026-12-26) showed losses of this kind on both sides of the GH-6931 change.
+
+A native ack or inline listener is at-least-once: a kill between the handler's commit and the broker ack runs the
+message again. In those modes the report counts duplicates but does not hold them against the run. Losses still make
+it unclean.
+
+```bash
+CHAOS_TRANSPORT=rabbit CHAOS_LISTENER=nativeack CHAOS_FAULTS=refuse:4,kill:3,term:1 \
+  dotnet DurabilityChaosRig.dll driver 120 3 31
+
+# A Solo node and a database per tenant, polling 50 ms after it starts
+CHAOS_TRANSPORT=rabbit CHAOS_LISTENER=nativeack CHAOS_DURABILITY=solo CHAOS_TENANTS=1 CHAOS_SCHEDULED_FIRST_MS=50 \
+  CHAOS_FAULTS=refuse:3,kill:3 dotnet DurabilityChaosRig.dll driver 120 1 32
 ```
 
 ### Network faults with Toxiproxy
@@ -259,7 +305,8 @@ outage too.
 The last line of the driver's output, also written to `schedule.log`, starts with `CLEAN:` or `PROBLEMS:`.
 
 A run is **clean** when every `Sent` message has exactly one `work` row, every `Work` that cascaded has
-exactly one `local` and one `delayed` row, and nothing is left behind:
+exactly one `local` and one `delayed` row, and nothing is left behind (with `CHAOS_LISTENER=nativeack` or `inline`,
+at least one of each, see [above](#native-ack-and-inline-listeners-and-a-broker-that-refuses-sends)):
 
 - no inbox rows still `Incoming` or `Scheduled`
 - no outbox rows

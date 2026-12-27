@@ -21,6 +21,8 @@ clock.Advance(1.Hours());
 
 Wolverine resolves the clock once, when the runtime is built. No message pays for a service lookup.
 
+[Testing Time with the .NET TimeProvider](https://jasperfx.net/news/testing-time-with-timeprovider) walks a saga through an hour of timeouts in a test.
+
 ## What reads the application's clock
 
 | Area | What uses the registered `TimeProvider` |

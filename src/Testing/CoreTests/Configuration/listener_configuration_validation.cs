@@ -409,6 +409,111 @@ public class listener_configuration_validation
     }
 
     #endregion
+
+    [Fact]
+    public void a_durable_listener_without_a_message_store_is_fatal()
+    {
+        var endpoint = compiledEndpoint(opts => opts.ListenForMessagesFrom("stub://one").UseDurableInbox());
+
+        var problem = ListenerConfigurationValidator.Validate(endpoint, hasMessageStore: false).Single();
+
+        problem.Severity.ShouldBe(ListenerConfigurationSeverity.Fatal);
+        problem.Message.ShouldContain("stub://one");
+        problem.Message.ShouldContain("no message store");
+        problem.Message.ShouldContain("BufferedInMemory()");
+    }
+
+    [Fact]
+    public void a_durable_listener_with_a_message_store_is_valid()
+    {
+        var endpoint = compiledEndpoint(opts => opts.ListenForMessagesFrom("stub://one").UseDurableInbox());
+
+        ListenerConfigurationValidator.Validate(endpoint, hasMessageStore: true).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void a_buffered_listener_without_a_message_store_is_valid()
+    {
+        var endpoint = compiledEndpoint(opts => opts.ListenForMessagesFrom("stub://one").BufferedInMemory());
+
+        ListenerConfigurationValidator.Validate(endpoint, hasMessageStore: false).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void a_durable_local_queue_without_a_message_store_is_valid()
+    {
+        // DurableLocalQueue already copes without a store
+        var endpoint = compiledEndpoint(opts => opts.LocalQueue("durable-storeless").UseDurableInbox(),
+            "local://durable-storeless");
+
+        ListenerConfigurationValidator.Validate(endpoint, hasMessageStore: false).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task a_durable_listener_without_a_message_store_stops_the_host_from_starting()
+    {
+        var ex = await Should.ThrowAsync<InvalidListenerConfigurationException>(async () =>
+        {
+            using var host = await Host.CreateDefaultBuilder().UseWolverine(opts =>
+            {
+                opts.ListenForMessagesFrom("stub://durable-storeless").UseDurableInbox();
+            }).StartAsync();
+        });
+
+        ex.Message.ShouldContain("stub://durable-storeless");
+        ex.Message.ShouldContain("no message store");
+    }
+
+    [Fact]
+    public async Task the_stub_transports_own_reply_listener_does_not_need_a_message_store()
+    {
+        // Every application has it, and a policy or a durability mode that makes every listener durable reaches it
+        using var host = await Host.CreateDefaultBuilder().UseWolverine(opts =>
+        {
+            opts.Policies.UseDurableInboxOnAllListeners();
+        }).StartAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public void a_durable_listener_without_a_message_store_is_valid_when_listeners_never_start()
+    {
+        // ServerlessWithOutbox makes every endpoint Durable, but never starts a listener, so nothing is acknowledged to a
+        // broker before it is stored (GH-6560)
+        var endpoint = compiledEndpoint(opts =>
+        {
+            opts.Durability.Mode = DurabilityMode.ServerlessWithOutbox;
+            opts.ListenForMessagesFrom("stub://one").UseDurableInbox();
+        });
+
+        ListenerConfigurationValidator.Validate(endpoint, hasMessageStore: false).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task a_host_whose_listeners_never_start_does_not_need_a_message_store_for_them()
+    {
+        using var host = await Host.CreateDefaultBuilder().UseWolverine(opts =>
+        {
+            opts.Durability.Mode = DurabilityMode.ServerlessWithOutbox;
+            opts.ListenForMessagesFrom("stub://serverless-storeless");
+        }).StartAsync(TestContext.Current.CancellationToken);
+
+        await host.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task the_durable_inbox_policy_without_a_message_store_stops_the_host_from_starting()
+    {
+        var ex = await Should.ThrowAsync<InvalidListenerConfigurationException>(async () =>
+        {
+            using var host = await Host.CreateDefaultBuilder().UseWolverine(opts =>
+            {
+                opts.ListenForMessagesFrom("stub://policy-storeless");
+                opts.Policies.UseDurableInboxOnAllListeners();
+            }).StartAsync();
+        });
+
+        ex.Message.ShouldContain("stub://policy-storeless");
+    }
 }
 
 public record InlineLocalQueueMessage(string Name);

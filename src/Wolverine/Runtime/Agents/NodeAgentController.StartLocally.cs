@@ -7,6 +7,41 @@ public partial class NodeAgentController
 {
     private Task _soloCheckingTask = null!;
 
+    // GH-6964. Set at Solo startup when the durability agent is off and the main message store's schema was never
+    // applied: there are no node tables to clear, no envelopes to release and no agent restrictions to read
+    private bool _soloStorageIsMissing;
+
+    /// <summary>
+    ///     GH-6964. Only asked when the durability agent is off, the one case where startup skipped applying the
+    ///     schema. With the agent on, the schema was just applied, and a failure below is a real one. Uses the cheap
+    ///     table probe of AutoCreate.None (GH-4166), which throws <see cref="InvalidOperationException" /> for a missing
+    ///     table; a database that can't be reached still fails startup as it always did.
+    /// </summary>
+    private async Task<bool> soloStorageIsMissingAsync()
+    {
+        if (_runtime.Options.Durability.DurabilityAgentEnabled) return false;
+
+        try
+        {
+            await _runtime.Storage.Admin.AssertStorageProvisionedAsync(_cancellation.Token);
+            return false;
+        }
+        catch (Exception e) when (isMissingStorage(e))
+        {
+            _logger.LogInformation(
+                "Solo mode is not clearing node records or releasing envelope ownership at startup because the Wolverine message storage is missing and DurabilitySettings.DurabilityAgentEnabled is false, which skips applying it on startup. Apply the message storage with 'resources setup' / IHost.SetupResources() before this node uses durable messaging. {Reason}",
+                e.Message);
+            return true;
+        }
+    }
+
+    // A multi-tenanted store probes every database and throws them together
+    private static bool isMissingStorage(Exception e)
+    {
+        return e is InvalidOperationException ||
+               (e is AggregateException aggregate && aggregate.InnerExceptions.All(x => x is InvalidOperationException));
+    }
+
     public async Task StartSoloModeAsync()
     {
         // Scope the startup activity to the *initial* assignment work only. Critically,
@@ -16,13 +51,20 @@ public partial class NodeAgentController
                    ? WolverineTracing.ActivitySource.StartActivity("wolverine_node_assignments")
                    : null)
         {
-            await _runtime.Storage.Nodes.ClearAllAsync(_cancellation.Token);
-            await _runtime.Storage.Admin.ReleaseAllOwnershipAsync();
+            // GH-6964. With the durability agent off, startup applies no message storage schema, so on a database
+            // where nothing else applied it the node and envelope tables are not there to clear or release
+            _soloStorageIsMissing = await soloStorageIsMissingAsync();
 
-            // GH-5733: every store, not just the main one. A process that crashed left its envelopes owned by node 1
-            // in its ancillary stores (and their tenant databases) too, and this process is node 1 again, so no
-            // recovery path would ever see them as anyone else's
-            if (_runtime.Stores != null) await _runtime.Stores.ReleaseAllOwnershipOfAncillaryStoresAsync();
+            if (!_soloStorageIsMissing)
+            {
+                await _runtime.Storage.Nodes.ClearAllAsync(_cancellation.Token);
+                await _runtime.Storage.Admin.ReleaseAllOwnershipAsync();
+
+                // GH-5733: every store, not just the main one. A process that crashed left its envelopes owned by
+                // node 1 in its ancillary stores (and their tenant databases) too, and this process is node 1 again,
+                // so no recovery path would ever see them as anyone else's
+                if (_runtime.Stores != null) await _runtime.Stores.ReleaseAllOwnershipOfAncillaryStoresAsync();
+            }
 
             var current = WolverineNode.For(_runtime.Options);
 
@@ -106,12 +148,12 @@ public partial class NodeAgentController
         // restrictions" forever -- which is how the first cut of this fix changed nothing at all.
         // Storage.Nodes is where ApplyRestrictionsAsync writes the durable row, so it is the one source
         // that agrees with what the operator was told was persisted.
-        var paused = await loadPausedAgentUrisAsync();
+        var paused = await loadRestrictionsAsync();
 
         // GH-5458: a pause stops the agent, as the assignment grid does in Balanced. Skipping the start alone
         // was not enough: nothing else stops a paused agent in Solo -- ApplyRestrictionsAsync's evaluation has
         // no grid to detach it from -- so a shard paused while running kept advancing indefinitely.
-        foreach (var uri in AllRunningAgentUris().Where(paused.Contains))
+        foreach (var uri in AllRunningAgentUris().Where(paused.IsPaused))
         {
             try
             {
@@ -148,7 +190,7 @@ public partial class NodeAgentController
             {
                 // GH-4672: an operator's pause outranks the family's "everything I know about" answer.
                 // A running paused agent was stopped above (GH-5458).
-                if (paused.Contains(uri))
+                if (paused.IsPaused(uri))
                 {
                     continue;
                 }
@@ -173,7 +215,7 @@ public partial class NodeAgentController
     }
 
     /// <summary>
-    ///     GH-4672: the agent URIs an operator has paused, for the Solo startup loop.
+    ///     GH-4672: the agent restrictions, for the Solo startup loop to skip whatever an operator has paused, by exact URI or by pattern.
     /// </summary>
     /// <remarks>
     ///     A read that fails returns nothing rather than throwing, which deliberately degrades to the
@@ -181,17 +223,20 @@ public partial class NodeAgentController
     ///     nuisance they can repeat the pause for; refusing to start ANY agent because one query failed
     ///     takes a whole single-instance deployment down with it.
     /// </remarks>
-    private async Task<HashSet<Uri>> loadPausedAgentUrisAsync()
+    private async Task<AgentRestrictions> loadRestrictionsAsync()
     {
+        // GH-6964. No storage, so no restrictions table, and nothing could have been paused through it
+        if (_soloStorageIsMissing) return new AgentRestrictions([]);
+
         try
         {
             var state = await _runtime.Storage.Nodes.LoadNodeAgentStateAsync(_cancellation.Token);
-            return state.Restrictions.FindPausedAgentUris().ToHashSet();
+            return UseFamilyPatterns(state.Restrictions);
         }
         catch (Exception e)
         {
             _logger.LogError(e, "Error trying to load agent restrictions while starting agents locally");
-            return [];
+            return new AgentRestrictions([]);
         }
     }
 }

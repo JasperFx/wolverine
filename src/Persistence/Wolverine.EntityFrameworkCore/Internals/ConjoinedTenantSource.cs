@@ -232,7 +232,7 @@ internal class ConjoinedTenantSource<T> : IDynamicTenantSource<string> where T :
 
         lock (_ledger.SyncRoot)
         {
-            _active = _active.Remove(tenantId);
+            _active = _active.Without(tenantId);
             Disabled.Enable(tenantId);
             _ledger.RecordChange(tenantId);
         }

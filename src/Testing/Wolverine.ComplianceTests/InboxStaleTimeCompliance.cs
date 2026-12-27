@@ -116,6 +116,34 @@ public abstract class InboxStaleTimeCompliance : IAsyncLifetime
         (await theInboxRowFor(envelope)).OwnerId.ShouldBe(ClaimingNode);
     }
 
+    /// <summary>
+    /// Three parameters per envelope: on SQL Server (2,100 parameters a command) a reassignment of 700 or more
+    /// envelopes in one command was refused, so a busy listener releasing its rows at shutdown released none
+    /// </summary>
+    [Fact]
+    public async Task a_reassignment_of_more_rows_than_one_command_can_name()
+    {
+        var envelopes = new Envelope[1600];
+        for (var i = 0; i < envelopes.Length; i++)
+        {
+            envelopes[i] = ObjectMother.Envelope();
+            envelopes[i].Status = EnvelopeStatus.Incoming;
+
+            // Owned by another node, not by any node: the host listens at these envelopes' destination, and its
+            // inbox recovery would claim and run rows owned by any node while the test is reassigning them
+            envelopes[i].OwnerId = ClaimingNode + 1;
+        }
+
+        await theStore.Inbox.StoreIncomingAsync(envelopes);
+
+        await theStore.ReassignIncomingAsync(ClaimingNode, envelopes);
+
+        var ids = envelopes.Select(x => x.Id).ToHashSet();
+        var rows = (await theStore.Admin.AllIncomingAsync()).Where(x => ids.Contains(x.Id)).ToArray();
+        rows.Length.ShouldBe(envelopes.Length);
+        rows.Where(x => x.OwnerId != ClaimingNode).ShouldBeEmpty();
+    }
+
     [Fact]
     public async Task promoting_a_due_scheduled_envelope_restarts_the_stale_clock()
     {
@@ -197,6 +225,44 @@ public abstract class InboxStaleTimeCompliance : IAsyncLifetime
 
         (await theInboxRowFor(envelope)).OwnerId.ShouldBe(0);
     }
+
+    /// <summary>
+    /// A node that has fallen behind holds thousands of envelopes, and the heartbeat is handed every one of them.
+    /// Their ids were chunked, but every chunk was appended to the same command, so the chunks' parameters added up.
+    /// From 2,089 envelopes of one listener, SQL Server refused that command whole (2,100 parameters, two of them
+    /// the driver's own), on every tick, and no clock was restarted at all: the sweep released rows the node still
+    /// held, and another node ran them a second time. Each chunk is its own command now.
+    /// </summary>
+    [Fact]
+    public async Task the_heartbeat_restarts_the_clock_of_more_rows_than_one_command_can_name()
+    {
+        // The host's own stale sweep would release the backdated rows before the heartbeat
+        await TestScheduledPoll.StopTheHostsScheduledJobPollingAsync(theHost);
+
+        var envelopes = new Envelope[2500];
+        for (var i = 0; i < envelopes.Length; i++)
+        {
+            envelopes[i] = ObjectMother.Envelope();
+            envelopes[i].Status = EnvelopeStatus.Incoming;
+            envelopes[i].OwnerId = ClaimingNode;
+        }
+
+        await theStore.Inbox.StoreIncomingAsync(envelopes);
+
+        // One in each chunk of ids, the first and the last envelope among them
+        Envelope[] heldTooLong = [envelopes[0], envelopes[700], envelopes[1300], envelopes[1900], envelopes[^1]];
+        foreach (var envelope in heldTooLong)
+        {
+            await BackdateAsync(envelope, longerThanTheStaleTime);
+        }
+
+        await theHeartbeat.RestartStaleClockAsync(ClaimingNode, envelopes);
+        await runTheStaleSweepAsync();
+
+        var incoming = await theStore.Admin.AllIncomingAsync();
+        incoming.Count(x => x.OwnerId == ClaimingNode).ShouldBe(envelopes.Length);
+    }
+
     /// <summary>
     /// GH-6823. The inbox <c>timestamp</c> column is written on the database's clock (its default and the stale-clock
     /// restarts), so the stale cutoff is computed on that clock too, in SQL. An application clock that disagrees with

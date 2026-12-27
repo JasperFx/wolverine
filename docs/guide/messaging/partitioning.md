@@ -18,6 +18,8 @@ At this point, Wolverine supports this feature for:
    specific support for this feature
 3. "Partitioning" the processing of messages received from any external transport within a single process
 
+[Ordered Messaging Without the Locks: Wolverine's Global Partitioning and Re-Sequencer](https://jasperfx.net/news/ordered-messaging-without-the-locks-wolverine-global-partitioning-and-re-sequencer) introduces the model, and [Yes, You Can Have Ordered Messaging in a Cluster](https://jasperfx.net/news/wolverine-ordered-messaging-across-the-cluster) compares it with Wolverine's other ordering options.
+
 ## How It Works
 
 Let's jump right to a concrete example. Let's say your building an order management system, so you're processing 
@@ -735,6 +737,11 @@ Wolverine has direct support for partitioned routing to all ten of the transport
 | PostgreSQL | `PublishToShardedPostgresqlQueues()` |
 | Sql Server | `PublishToShardedSqlServerQueues()` |
 
+For RabbitMQ and GCP Pub/Sub, `PublishToShardedRabbitQueuesOnNamedBroker()` and
+`PublishToShardedPubsubTopicsOnNamedBroker()` take a `BrokerName` first and shard across a
+named broker ([RabbitMQ](/guide/messaging/transports/rabbitmq/multiple-brokers),
+[Pub/Sub](/guide/messaging/transports/gcp-pubsub/#multiple-named-brokers)) instead of the default one.
+
 Note that in both of the following examples, Wolverine is both setting up publishing rules out to these queues, and also configuring
 listeners for the queues. Beyond that, Wolverine is making each queue be "exclusive," meaning that only one node
 within a cluster is actively listening and processing messages from each partitioned queue at any one time.
@@ -868,6 +875,12 @@ Each supported transport has its own extension method for configuring the extern
 | Sql Server | `UseShardedSqlServerQueues()` | [Sql Server Global Partitioning](/guide/durability/sqlserver#global-partitioning) |
 
 All ten extension methods share the same signature, `(string baseName, int numberOfEndpoints)`, and create endpoints named `baseName1`, `baseName2`, and so on, with matching companion local queues. Swap the RabbitMQ call in the example below for any of the others to use a different transport, for example `topology.UseShardedAzureServiceBusQueues("sequenced", 5)` or `topology.UseShardedNatsSubjects("sequenced", 5)`.
+
+To put the slots on a named broker ([RabbitMQ](/guide/messaging/transports/rabbitmq/multiple-brokers), [Pub/Sub](/guide/messaging/transports/gcp-pubsub/#multiple-named-brokers)) instead of the default one, use `UseShardedRabbitQueuesOnNamedBroker()` or `UseShardedPubsubTopicsOnNamedBroker()`, which take the `BrokerName` first:
+
+```csharp
+topology.UseShardedRabbitQueuesOnNamedBroker(new BrokerName("internal"), "sequenced", 5);
+```
 
 A couple of transport-specific notes:
 
@@ -1070,6 +1083,22 @@ done by the node agent framework, which needs a message store to persist node re
 where *every* node starts *every* listener, so a multi-node storage-free deployment has to assign slots to
 nodes itself (each node listening only to the slots it owns). Single-node deployments are unaffected.
 :::
+
+### What a Re-Routed Message Keeps <Badge type="tip" text="7.5" />
+
+A message that matches a global partitioned topology but arrives on a listener outside it is re-routed to its slot,
+as described below. Wolverine routes it with everything that decides its slot, so it reaches the same slot as the
+same message published inside the application:
+
+* **Its group id**, when it came with one.
+* **Its tenant id**, corrected through `TenantIdStyle`. A rule that groups by tenant id, and an actor's identity,
+  both read it. A message that came without a tenant id stays without one.
+* **The tenant of the listener's endpoint.** When the listener's endpoint has a `TenantId`, which tags every message
+  the listener receives, the re-routed message takes that tenant, just as a message handled on that listener does.
+* **Its saga id.** A message with no saga id member of its own is grouped by the saga id it was sent with (see
+  [Inferred Grouping](#inferred-grouping-for-event-streams-or-sagas)), and a message for an
+  [actor](/guide/durability/actors) with no actor id member finds its actor by it. All of one saga's or one actor's
+  messages go to the same slot, wherever they arrived.
 
 ### Bounding Re-Routes <Badge type="tip" text="7.1" />
 
@@ -1301,6 +1330,7 @@ choice.
 | Amazon SQS | FIFO `MessageGroupId` | A FIFO queue plus [`EnableFairQueueMessageGroups()`](/guide/messaging/transports/sqs/) |
 | GCP Pub/Sub | Ordering keys | `EnableMessageOrdering`; Wolverine already maps the envelope's `GroupId` onto `OrderingKey` |
 | Pulsar | `KeyShared` subscription | `SubscriptionType(SubscriptionType.KeyShared)` on the listener |
+| Azure Event Hubs | Partitions + consumer group | One [event hub](/guide/messaging/transports/azureeventhubs/) with N partitions. Wolverine already uses the envelope's `GroupId` as the partition key |
 | Kafka | Partitions + consumer group | One topic with N partitions plus [`PropagateGroupIdToPartitionKey()`](/guide/messaging/transports/kafka) |
 
 The important difference is the **unit of ordering**:

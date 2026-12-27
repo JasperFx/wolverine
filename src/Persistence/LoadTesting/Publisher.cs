@@ -1,3 +1,4 @@
+using JasperFx.Core;
 using ImTools;
 using LoadTesting.Trips;
 using Microsoft.Extensions.Hosting;
@@ -72,7 +73,7 @@ public class Publisher
 
             if (stream.IsFinishedPublishing())
             {
-                _streams = _streams = _streams.Remove(id);
+                _streams = _streams = _streams.Without(id);
             }
         }
 

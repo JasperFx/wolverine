@@ -538,7 +538,9 @@ public class AmazonSqsTransport : BrokerTransport<AmazonSqsQueue>, IAsyncDisposa
             using var timer = new PeriodicTimer(KeepAliveInterval);
             while (await timer.WaitForNextTickAsync(cancellation))
             {
-                foreach (var queue in SystemQueues)
+                // GH-6927. A Balanced node with an SQS control queue connects, and so starts this loop, before it
+                // registers and before tryBuildSystemEndpoints adds the response queue, so iterate a copy
+                foreach (var queue in SystemQueues.ToArray())
                 {
                     if (queue.QueueUrl.IsNotEmpty())
                     {

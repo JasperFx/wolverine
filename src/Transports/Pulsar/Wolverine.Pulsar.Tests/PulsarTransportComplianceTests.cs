@@ -31,11 +31,6 @@ public class PulsarTransportFixture : TransportComplianceFixture, IAsyncLifetime
         });
     }
 
-    async ValueTask IAsyncDisposable.DisposeAsync()
-    {
-        await ((IAsyncDisposable)this).DisposeAsync();
-    }
-
     public override void BeforeEach()
     {
         // A cooldown makes these tests far more reliable
@@ -43,8 +38,11 @@ public class PulsarTransportFixture : TransportComplianceFixture, IAsyncLifetime
     }
 }
 
+// One sender/receiver pair for the whole class, reset before each test (TransportCompliance.InitializeAsync), instead of
+// a new pair and topic for every test
 [Collection("acceptance")]
-public class PulsarTransportComplianceTests : TransportCompliance<PulsarTransportFixture>
+public class PulsarTransportComplianceTests(PulsarTransportFixture fixture)
+    : TransportCompliance<PulsarTransportFixture>(fixture), IClassFixture<PulsarTransportFixture>
 {
     // GH-3797. will_requeue_and_increment_attempts, can_schedule_retry and the two dead-letter tests
     // carried a skip here (and in the two sibling Pulsar fixtures) reading "Pulsar does not implement

@@ -194,7 +194,7 @@ public class TenantedDbContextBuilderByConnectionString<T> : IDbContextBuilder<T
     {
         lock (_cacheLock)
         {
-            _connectionStrings = _connectionStrings.Remove(tenantId);
+            _connectionStrings = _connectionStrings.Without(tenantId);
         }
     }
 

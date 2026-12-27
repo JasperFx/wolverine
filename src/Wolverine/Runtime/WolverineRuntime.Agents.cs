@@ -169,10 +169,28 @@ public partial class WolverineRuntime : IAgentRuntime
         // paused (observed in the GH-3663 repro, where it also armed a pending-assignment ledger entry
         // for the doomed start), only for the merged evaluation below to stop it one beat later. With
         // the persist first, every evaluation that runs — the kickstart's included — sees the change.
-        var (nodes, assignments) = await Storage.Nodes.LoadNodeAgentStateAsync(cancellationToken);
-        assignments.MergeChanges(restrictions);
-        var changes = assignments.FindChanges();
-        await Storage.Nodes.PersistAgentRestrictionsAsync(changes, cancellationToken);
+        //
+        // A pattern restriction (a version-wide projection pause) also writes exact rows for the agents it covers
+        // now while any live node runs a Wolverine too old to read the pattern, and resuming it clears them; see
+        // AgentRestrictionPatternCompatibility.
+        var withPatterns = NodeController?.UseFamilyPatterns(restrictions) ?? restrictions;
+        var pausesAPattern = restrictions.Current.Any(x =>
+            x.Type == AgentRestrictionType.Paused && withPatterns.IsPattern(x.AgentUri));
+        var localAgents = NodeController == null || !pausesAPattern
+            ? []
+            : await NodeController.CurrentAgentsOfPatternFamiliesAsync();
+        var write = await AgentRestrictionPatternCompatibility.MergeAndPersistAsync(Storage.Nodes, restrictions,
+            r => NodeController?.UseFamilyPatterns(r) ?? r, localAgents,
+            (NodeController?.TimeProvider ?? TimeProvider.System).GetUtcNow().Subtract(Options.Durability.StaleNodeTimeout),
+            cancellationToken);
+        var (nodes, assignments, changes) = (write.Nodes, write.Merged, write.Changes);
+
+        if (write.Compatibility.CompatibilityRowsAdded > 0)
+        {
+            Logger.LogInformation(
+                "Node(s) {Nodes} do not understand pattern agent restrictions, so {Count} exact pause(s) were also written for the agents the pattern covers now",
+                string.Join(", ", write.Compatibility.NodesWithoutPatternSupport), write.Compatibility.CompatibilityRowsAdded);
+        }
 
         // Still worth doing before the explicit evaluation below: refreshes this node's heartbeat and,
         // on the leader, settles leadership/ejection state so the evaluation runs against a live grid.
@@ -230,7 +248,7 @@ public partial class WolverineRuntime : IAgentRuntime
                 failures);
         }
 
-        await assertReleasedAgentsAreRunningAsync(changes, NodeController.LastAssignments, cancellationToken);
+        await assertReleasedAgentsAreRunningAsync(changes, NodeController.LastAssignments, cancellationToken, assignments);
     }
 
     /// <summary>
@@ -268,7 +286,7 @@ public partial class WolverineRuntime : IAgentRuntime
     ///     </para>
     /// </summary>
     private async Task assertReleasedAgentsAreRunningAsync(IReadOnlyList<AgentRestriction> changes,
-        AssignmentGrid? grid, CancellationToken cancellationToken)
+        AssignmentGrid? grid, CancellationToken cancellationToken, AgentRestrictions? merged = null)
     {
         if (Options.Durability.Mode != DurabilityMode.Balanced)
         {
@@ -276,11 +294,15 @@ public partial class WolverineRuntime : IAgentRuntime
         }
 
         // None covers both a lifted pause and a removed pin; either way the agent should be running somewhere.
-        // The grid is the evaluation's own, built from every family's known agents.
+        // The grid is the evaluation's own, built from every family's known agents. The exact rows a resumed
+        // pattern had written for older nodes are released by that pattern, so they follow its rule below.
+        var resumedPatterns = resumedPatternsIn(changes, merged);
         var shouldRun = changes
             .Where(x => x.Type is AgentRestrictionType.None or AgentRestrictionType.Pinned)
+            .Where(x => !resumedPatterns.Any(p => x.Id == AgentRestrictions.CompatibilityIdFor(p, x.AgentUri)))
             .Select(x => x.AgentUri)
             .Where(x => grid == null || grid.HasAgent(x))
+            .Concat(releasedByPatterns(resumedPatterns, grid, merged))
             .Distinct()
             .ToArray();
 
@@ -310,6 +332,28 @@ public partial class WolverineRuntime : IAgentRuntime
             await Task.Delay(250.Milliseconds(), cancellationToken);
         }
     }
+
+    /// <summary>
+    ///     A resumed pattern restriction (a version-wide pause) names no agent, so the agents it released are the ones
+    ///     it covers that the evaluation has now placed. Only placed ones: a covered agent with no node that can run it
+    ///     (a blue/green version no node runs yet) was never going to start, and is not the resume's failure.
+    /// </summary>
+    private static IEnumerable<Uri> releasedByPatterns(Uri[] resumed, AssignmentGrid? grid, AgentRestrictions? merged)
+    {
+        if (grid == null || merged == null || resumed.Length == 0) return [];
+
+        return grid.AllAgents
+            .Where(x => !x.IsPaused && x.AssignedNode != null && resumed.Any(p => merged.Covers(p, x.Uri)))
+            .Select(x => x.Uri)
+            .ToArray();
+    }
+
+    private static Uri[] resumedPatternsIn(IReadOnlyList<AgentRestriction> changes, AgentRestrictions? merged)
+        => merged == null
+            ? []
+            : changes.Where(x => x.Type == AgentRestrictionType.None && merged.IsPattern(x.AgentUri))
+                .Select(x => x.AgentUri)
+                .ToArray();
 
     // Drains an AgentCommands cascade through the message bus. Commands can yield further commands,
     // so this keeps pumping until the queue is empty. The per-destination fan-out that makes this scale
@@ -403,23 +447,11 @@ public partial class WolverineRuntime : IAgentRuntime
         switch (Options.Durability.Mode)
         {
             case DurabilityMode.Balanced:
-                // GH-4569: every Balanced node polls the scheduled rows of its stores whether or not it was
-                // assigned anything, and executes what comes due on itself. A warm-up node must never run a
-                // production message, so it does not poll at all; the serving nodes keep doing it.
-                //
-                // GH-5601: nor does a node without the Messaging workload. Its scheduled sends are persisted rows that
-                // a messaging node's poller runs.
-                if (Options.Durability.NodeRole == NodeRole.Serving && Options.Durability.Runs(NodeWorkloads.Messaging))
-                {
-                    await startDurableScheduledJobs();
-                }
-
                 startNodeAgentController();
                 break;
 
 
             case DurabilityMode.Solo:
-                await startDurableScheduledJobs();
                 startNodeAgentController();
                 await NodeController!.StartSoloModeAsync();
                 break;
@@ -432,8 +464,34 @@ public partial class WolverineRuntime : IAgentRuntime
         }
     }
 
+    /// <summary>
+    /// GH-6931. Runs after the messaging transports have started, like startInMemoryScheduledJobs(). A scheduled retry
+    /// is parked at the address of the listener it came from, and one that is already due was promoted before that
+    /// listener existed. It then went to the endpoint's sending agent, and without an outbox behind that agent a send
+    /// that failed lost the message: its inbox row was already gone.
+    /// </summary>
     private async Task startDurableScheduledJobs()
     {
+        if (Storage is NullMessageStore) return;
+
+        // GH-6226. The running Solo application polls its own scheduled messages
+        if (Options.Durability.Mode == DurabilityMode.Solo && Options.Durability.StartedBesideTheRunningApplication)
+        {
+            return;
+        }
+
+        // GH-4569: every Balanced node polls the scheduled rows of its stores whether or not it was
+        // assigned anything, and executes what comes due on itself. A warm-up node must never run a
+        // production message, so it does not poll at all; the serving nodes keep doing it.
+        //
+        // GH-5601: nor does a node without the Messaging workload. Its scheduled sends are persisted rows that
+        // a messaging node's poller runs.
+        if (Options.Durability.Mode == DurabilityMode.Balanced &&
+            (Options.Durability.NodeRole != NodeRole.Serving || !Options.Durability.Runs(NodeWorkloads.Messaging)))
+        {
+            return;
+        }
+
         DurableScheduledJobs = await _stores.Value.StartScheduledJobProcessing(this);
     }
 
@@ -517,10 +575,19 @@ public partial class WolverineRuntime : IAgentRuntime
     /// line with it rather than inventing a new order. The dispatcher and the heartbeat / health-check loops
     /// stay AFTER the transports, because those do talk over the control endpoint.
     /// </para>
+    ///
+    /// <para>
+    /// GH-6927. The row this writes advertises the node's control endpoint, and the leader can send it a StartAgent the
+    /// moment it sees the row, so a broker control queue is created just before this, in
+    /// <c>provisionNodeControlEndpointAsync</c>.
+    /// </para>
     /// </summary>
     private async Task registerLocalNodeAsync()
     {
         if (NodeController == null) return;
+
+        // GH-6925: stopped before it had joined, so it joins as a node that is leaving
+        if (_stopSignalReceived) _ = beginLeavingCluster();
 
         _startupAgentCommands = await NodeController.StartLocalAgentProcessingAsync(Options);
         Replies.AssignedNodeNumber = Options.Durability.AssignedNodeNumber;
@@ -553,6 +620,10 @@ public partial class WolverineRuntime : IAgentRuntime
             // A node that has left the cluster takes its lane with it: nothing queued there can succeed, and
             // a command executing against it would otherwise wait out its whole reply window.
             NodeController.NodeDeparted = _dispatcher.AbandonLane;
+
+            // GH-6925
+            var dispatcher = _dispatcher;
+            NodeController.QuiesceCommands = dispatcher.QuiesceAsync;
 
             // GH-4734: registration itself moved ahead of the transports (see registerLocalNodeAsync), but
             // anything it asks to be PUBLISHED has to wait until there is a transport to publish over.
@@ -619,11 +690,18 @@ public partial class WolverineRuntime : IAgentRuntime
     // straight on to its next tick.
     private async Task executeHealthChecks()
     {
-        await Task.Delay(Options.Durability.FirstHealthCheckExecution, Cancellation);
+        // GH-6925: both waits end early when a node that is leaving asks for it. In a rolling deploy that is often just
+        // after this one has started
+        var requested = await _healthCheckRequested.WaitAsync(Options.Durability.FirstHealthCheckExecution, Cancellation);
 
         while (!Cancellation.IsCancellationRequested)
         {
-            await Task.Delay(Options.Durability.HealthCheckPollingTime, Cancellation);
+            if (!requested)
+            {
+                await _healthCheckRequested.WaitAsync(Options.Durability.HealthCheckPollingTime, Cancellation);
+            }
+
+            requested = false;
 
             if (NodeController != null)
             {
@@ -671,6 +749,7 @@ public partial class WolverineRuntime : IAgentRuntime
 
         controller.PendingDispatches = null;
         controller.NodeDeparted = null;
+        controller.QuiesceCommands = null;
 
         var deferredWork = controller.TakeDeferredWork();
         if (deferredWork != null)

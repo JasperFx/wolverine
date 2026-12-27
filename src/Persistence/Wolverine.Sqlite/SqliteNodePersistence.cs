@@ -270,10 +270,11 @@ internal class SqliteNodePersistence : DatabaseConstants, INodeAgentPersistence
                 var typeString = await reader.GetFieldValueAsync<string>(2, cancellationToken);
                 var nodeNumber = await reader.GetFieldValueAsync<long>(3, cancellationToken);
 
-                var restriction = new AgentRestriction(id, new Uri(uriString),
-                    Enum.Parse<AgentRestrictionType>(typeString), (int)nodeNumber);
-
-                restrictions.Add(restriction);
+                // A row this node can't read, such as a restriction type written by a newer node, is skipped
+                if (AgentRestriction.TryRead(id, uriString, typeString, (int)nodeNumber) is { } restriction)
+                {
+                    restrictions.Add(restriction);
+                }
             }
         }
 

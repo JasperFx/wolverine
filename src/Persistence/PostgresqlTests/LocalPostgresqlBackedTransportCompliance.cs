@@ -23,5 +23,8 @@ public class LocalPostgresqlBackedFixture : TransportComplianceFixture, IAsyncLi
 
 }
 
+// One sender/receiver pair for the whole class, reset before each test (TransportCompliance.InitializeAsync), instead of
+// a new pair for every test
 [Collection("marten")]
-public class LocalPostgresqlBackedTransportCompliance : TransportCompliance<LocalPostgresqlBackedFixture>;
+public class LocalPostgresqlBackedTransportCompliance(LocalPostgresqlBackedFixture fixture)
+    : TransportCompliance<LocalPostgresqlBackedFixture>(fixture), IClassFixture<LocalPostgresqlBackedFixture>;

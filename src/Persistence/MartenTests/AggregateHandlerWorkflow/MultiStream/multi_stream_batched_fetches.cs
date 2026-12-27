@@ -21,30 +21,17 @@ using Wolverine.Tracking;
 namespace MartenTests.AggregateHandlerWorkflow.MultiStream;
 
 /// <summary>
-///     GH-5625. Command handlers that write to several event streams at once, against Marten 10's batched fetches
-///     (marten#5799 reads an Async aggregate's events before its snapshot, and the batched fetches go through the
-///     same path). Wolverine batches the fetches whenever a handler takes more than one [WriteAggregate] or
-///     [ReadAggregate], so every handler here is a batched fetch. The async daemon runs throughout, moving the Async
-///     snapshots forward while the handlers read them.
+/// The host <see cref="multi_stream_batched_fetches" /> shares across its tests: one per class rather than one per
+/// test. Every test opens new streams, so none depends on the host being new.
 /// </summary>
-/// <remarks>
-///     The concurrency tests run several rounds of many commands at once, and check afterwards that nothing was lost
-///     or applied twice: money is conserved, no balance went below zero (which a stale aggregate with a current
-///     version would allow), every applied command left exactly its events, each stream's version is its event
-///     count, and the snapshot, the live aggregation of the raw events and FetchLatest all agree.
-/// </remarks>
-public class multi_stream_batched_fetches : IAsyncLifetime
+public class MultiStreamBatchedFetchesHost : IAsyncLifetime
 {
-    private const int Rounds = 3;
-
-    private IHost theHost = null!;
-    private IDocumentStore theStore = null!;
-
-    private static CancellationToken Token => TestContext.Current.CancellationToken;
+    public IHost TheHost { get; private set; } = null!;
+    public IDocumentStore TheStore { get; private set; } = null!;
 
     public async ValueTask InitializeAsync()
     {
-        theHost = await Host.CreateDefaultBuilder()
+        TheHost = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
                 opts.Discovery.DisableConventionalDiscovery().IncludeType(typeof(MsWalletHandlers));
@@ -69,7 +56,7 @@ public class multi_stream_batched_fetches : IAsyncLifetime
                 opts.CodeGeneration.TypeLoadMode = TypeLoadMode.Auto;
             }).StartAsync();
 
-        theStore = theHost.Services.GetRequiredService<IDocumentStore>();
+        TheStore = TheHost.Services.GetRequiredService<IDocumentStore>();
 
         // No cleaning: every test opens new streams, and wiping the events under a running daemon would leave its
         // high water mark ahead of the restarted sequence
@@ -77,9 +64,33 @@ public class multi_stream_batched_fetches : IAsyncLifetime
 
     public async ValueTask DisposeAsync()
     {
-        await theHost.StopAsync();
-        theHost.Dispose();
+        await TheHost.StopAsync();
+        TheHost.Dispose();
     }
+}
+
+/// <summary>
+///     GH-5625. Command handlers that write to several event streams at once, against Marten 10's batched fetches
+///     (marten#5799 reads an Async aggregate's events before its snapshot, and the batched fetches go through the
+///     same path). Wolverine batches the fetches whenever a handler takes more than one [WriteAggregate] or
+///     [ReadAggregate], so every handler here is a batched fetch. The async daemon runs throughout, moving the Async
+///     snapshots forward while the handlers read them.
+/// </summary>
+/// <remarks>
+///     The concurrency tests run several rounds of many commands at once, and check afterwards that nothing was lost
+///     or applied twice: money is conserved, no balance went below zero (which a stale aggregate with a current
+///     version would allow), every applied command left exactly its events, each stream's version is its event
+///     count, and the snapshot, the live aggregation of the raw events and FetchLatest all agree.
+/// </remarks>
+public class multi_stream_batched_fetches(MultiStreamBatchedFetchesHost fixture) : IClassFixture<MultiStreamBatchedFetchesHost>
+{
+    private const int Rounds = 3;
+
+    private readonly IHost theHost = fixture.TheHost;
+    private readonly IDocumentStore theStore = fixture.TheStore;
+
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
 
     [Fact]
     public async Task every_multi_stream_handler_fetches_in_one_batch()

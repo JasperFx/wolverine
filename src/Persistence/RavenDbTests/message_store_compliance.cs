@@ -26,7 +26,9 @@ public class DatabaseFixture : RavenTestDriver
     public IDocumentStore StartRavenStore()
     {
         EnsureServerConfigured();
-        return GetDocumentStore();
+        var store = GetDocumentStore();
+        RavenTestDatabases.ReleaseAfterThisTest(store);
+        return store;
     }
 
     /// <summary>
@@ -37,7 +39,8 @@ public class DatabaseFixture : RavenTestDriver
     /// CI runners it was most of the 113-201s between the last test and the supervisor killing the host. Every one of
     /// those databases lives in the embedded test server, which runs in memory and goes away with this process, so
     /// deleting them one by one buys nothing. A test that wants its database deleted earlier disposes its own store,
-    /// as several do.
+    /// as several do. A database handed out during a test is deleted in the background shortly after that test
+    /// instead (<see cref="RavenTestDatabases" />), which keeps the server under its open-file limit
     /// </summary>
     public override void Dispose()
     {
@@ -81,6 +84,12 @@ public class DatabaseFixture : RavenTestDriver
             GracefulShutdownTimeout = TimeSpan.Zero
         };
 
+        // The in-memory databases' scratch files go in the server's data directory and temp path. Give each test
+        // process its own, deleted when it exits, instead of the shared defaults in bin/ that grew without limit
+        var runDirectory = RavenTestServerDirectory.CreateForThisProcess();
+        options.DataDirectory = runDirectory;
+        options.CommandLineArgs.Add($"--Storage.TempPath={Path.Combine(runDirectory, "Temp")}");
+
         // Check for brew-installed .NET 8 which has newer runtime
         var brewDotNetPath = "/opt/homebrew/opt/dotnet@8/bin/dotnet";
         if (File.Exists(brewDotNetPath))
@@ -122,6 +131,7 @@ public class message_store_compliance : MessageStoreCompliance
         var host = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
+                opts.EnableActorStoreForCompliance();
                 // TODO -- TEMP!
                 opts.Durability.Mode = DurabilityMode.Solo;
 

@@ -2,6 +2,8 @@ using JasperFx.Core.Reflection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Wolverine.Attributes;
+using Wolverine.ComplianceTests;
+using Wolverine.Persistence.Durability;
 using Wolverine.Util;
 using Wolverine.Configuration.Capabilities;
 using Wolverine.Runtime;
@@ -112,6 +114,9 @@ public class handler_chain_api_and_identity_5139
     {
         using var host = await startHost(opts =>
         {
+            // A stand-in store: a durable listener refuses to start without one
+            opts.Services.AddSingleton<IMessageStore>(new InboxOutageMessageStore());
+
             opts.ListenAtPort(PortFinder.GetAvailablePort()).Named("api-identity-shipping").UseDurableInbox()
                 .AddStickyHandler(typeof(ApiIdentityShippingHandler));
             opts.ListenAtPort(PortFinder.GetAvailablePort()).Named("api-identity-billing").UseDurableInbox()
@@ -119,7 +124,7 @@ public class handler_chain_api_and_identity_5139
         });
         var handlers = handlersOf(host);
 
-        // No message store in this host, so startup does not run the check; ask it directly
+        // Ask the check directly rather than read the startup log
         var message = WolverineRuntime.DurableFanOutWithoutMessageIdentity(handlers.Groups, MessageIdentity.IdOnly);
 
         message.ShouldNotBeNull();

@@ -71,8 +71,11 @@ public class DurableComplianceFixture : TransportComplianceFixture, IAsyncLifeti
 
 }
 
+// One sender/receiver pair for the whole class, reset before each test (TransportCompliance.InitializeAsync), instead of
+// a new pair, topic and subscription for every test
 [Collection("acceptance")]
-public class DurableSendingAndReceivingCompliance : TransportCompliance<DurableComplianceFixture>
+public class DurableSendingAndReceivingCompliance(DurableComplianceFixture fixture)
+    : TransportCompliance<DurableComplianceFixture>(fixture), IClassFixture<DurableComplianceFixture>
 {
     [Fact]
     public virtual async Task dl_mechanics()

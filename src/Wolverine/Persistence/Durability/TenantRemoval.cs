@@ -1,3 +1,4 @@
+using JasperFx.Core;
 using System.Collections.Immutable;
 using ImTools;
 using JasperFx.MultiTenancy;
@@ -100,7 +101,7 @@ internal record TenantStoreRemoval(
     {
         if (!stores.TryFind(tenantId, out var store)) return Nothing;
 
-        stores = stores.Remove(tenantId);
+        stores = stores.Without(tenantId);
 
         if (stores.Enumerate().Any(x => ReferenceEquals(x.Value, store))) return new TenantStoreRemoval([], [], [store]);
 

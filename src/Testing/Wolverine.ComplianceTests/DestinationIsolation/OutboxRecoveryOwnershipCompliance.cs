@@ -36,6 +36,12 @@ public abstract class OutboxRecoveryOwnershipCompliance : IAsyncLifetime
     protected IHost theHost = null!;
     protected GatedEndpoint theDestination = null!;
 
+    /// <summary>GH-6996. A destination this node sends to inline, as a NativeAck or Inline listener of the same queue does</summary>
+    protected GatedEndpoint theInlineDestination = null!;
+
+    /// <summary>GH-6996. A destination this node sends to buffered in memory</summary>
+    protected GatedEndpoint theBufferedDestination = null!;
+
     protected static Uri DestinationUri => GatedTransport.ToUri(DestinationName);
 
     protected static CancellationToken Token => TestContext.Current.CancellationToken;
@@ -70,6 +76,12 @@ public abstract class OutboxRecoveryOwnershipCompliance : IAsyncLifetime
                 theDestination = transport.Endpoints[DestinationName];
                 theDestination.Mode = EndpointMode.Durable;
 
+                theInlineDestination = transport.Endpoints[DestinationName + "-inline"];
+                theInlineDestination.Mode = EndpointMode.Inline;
+
+                theBufferedDestination = transport.Endpoints[DestinationName + "-buffered"];
+                theBufferedDestination.Mode = EndpointMode.BufferedInMemory;
+
                 opts.Services.AddResourceSetupOnStartup();
             }).StartAsync(Token);
 
@@ -79,6 +91,8 @@ public abstract class OutboxRecoveryOwnershipCompliance : IAsyncLifetime
     public virtual async ValueTask DisposeAsync()
     {
         theDestination.SendGate.Open();
+        theInlineDestination.Unavailable = false;
+        theBufferedDestination.Unavailable = false;
 
         await theHost.StopAsync();
         theHost.Dispose();
@@ -91,13 +105,13 @@ public abstract class OutboxRecoveryOwnershipCompliance : IAsyncLifetime
     /// <summary>
     /// An outbox row for the destination written straight to the store, owned by <paramref name="ownerId"/>
     /// </summary>
-    protected async Task<Envelope> storeOutboxRowAsync(int ownerId)
+    protected async Task<Envelope> storeOutboxRowAsync(int ownerId, Uri? destination = null)
     {
         var message = new RecoveredOutboxMessage(Guid.NewGuid());
         var envelope = new Envelope(message)
         {
             Id = Guid.NewGuid(),
-            Destination = DestinationUri,
+            Destination = destination ?? DestinationUri,
             Status = EnvelopeStatus.Outgoing,
             OwnerId = ownerId,
             MessageType = message.GetType().ToMessageTypeName(),
@@ -187,6 +201,55 @@ public abstract class OutboxRecoveryOwnershipCompliance : IAsyncLifetime
         await theStore.Outbox.DiscardAndReassignOutgoingAsync([], [owned], TransportConstants.AnyNode);
 
         (await outboxRowAsync(owned.Id))!.OwnerId.ShouldBe(TransportConstants.AnyNode);
+    }
+
+    /// <summary>
+    /// GH-6996. A dead node's rows, once released to any node, recovered here through a sending agent with no outbox
+    /// behind it. While the destination refuses them they stay in the outbox for a later pass; once it takes messages
+    /// again each one is sent exactly once and its row is retired
+    /// </summary>
+    [Theory]
+    [InlineData(EndpointMode.Inline)]
+    [InlineData(EndpointMode.BufferedInMemory)]
+    public async Task a_row_recovered_through_a_non_durable_agent_is_not_lost_when_the_send_fails(EndpointMode mode)
+    {
+        var destination = mode == EndpointMode.Inline ? theInlineDestination : theBufferedDestination;
+
+        var rows = new List<Envelope>();
+        for (var i = 0; i < 3; i++)
+        {
+            rows.Add(await storeOutboxRowAsync(TransportConstants.AnyNode, destination.Uri));
+        }
+
+        var runtime = theHost.GetRuntime();
+        var sendingAgent = DestinationRecovery.SendingAgentForRecovery(runtime, destination.Uri);
+        sendingAgent.IsDurable.ShouldBeFalse("Precondition: the application configured this destination non-durable");
+
+        destination.Unavailable = true;
+        await DestinationRecovery.RecoverOutgoingAsync(theStore, sendingAgent, thisNode, NullLogger.Instance, null,
+            Token, runtime);
+
+        // Long enough for the sending agent's in-memory retries to give up on anything it was handed
+        await Task.Delay(1.Seconds(), Token);
+
+        destination.Sent.ShouldBeEmpty();
+        foreach (var row in rows)
+        {
+            var stored = await outboxRowAsync(row.Id);
+            stored.ShouldNotBeNull($"The outbox row of {row.Id} was deleted although the destination never took it");
+            stored.OwnerId.ShouldBe(TransportConstants.AnyNode);
+        }
+
+        destination.Unavailable = false;
+        await DestinationRecovery.RecoverOutgoingAsync(theStore, sendingAgent, thisNode, NullLogger.Instance, null,
+            Token, runtime);
+        await DestinationRecovery.RecoverOutgoingAsync(theStore, sendingAgent, thisNode, NullLogger.Instance, null,
+            Token, runtime);
+
+        destination.Sent.OrderBy(x => x).ShouldBe(rows.Select(x => x.Id).OrderBy(x => x));
+
+        var left = await theStore.Admin.AllOutgoingAsync();
+        left.ShouldNotContain(x => rows.Any(r => r.Id == x.Id));
     }
 
     /// <summary>
