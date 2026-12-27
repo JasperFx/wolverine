@@ -226,7 +226,7 @@ public partial class NodeAgentController
     private async Task<AgentRestrictions> loadRestrictionsAsync()
     {
         // GH-6964. No storage, so no restrictions table, and nothing could have been paused through it
-        if (_soloStorageIsMissing) return [];
+        if (_soloStorageIsMissing) return new AgentRestrictions([]);
 
         try
         {
