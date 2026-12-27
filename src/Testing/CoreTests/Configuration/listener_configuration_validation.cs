@@ -475,6 +475,32 @@ public class listener_configuration_validation
     }
 
     [Fact]
+    public void a_durable_listener_without_a_message_store_is_valid_when_listeners_never_start()
+    {
+        // ServerlessWithOutbox makes every endpoint Durable, but never starts a listener, so nothing is acknowledged to a
+        // broker before it is stored (GH-6560)
+        var endpoint = compiledEndpoint(opts =>
+        {
+            opts.Durability.Mode = DurabilityMode.ServerlessWithOutbox;
+            opts.ListenForMessagesFrom("stub://one").UseDurableInbox();
+        });
+
+        ListenerConfigurationValidator.Validate(endpoint, hasMessageStore: false).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task a_host_whose_listeners_never_start_does_not_need_a_message_store_for_them()
+    {
+        using var host = await Host.CreateDefaultBuilder().UseWolverine(opts =>
+        {
+            opts.Durability.Mode = DurabilityMode.ServerlessWithOutbox;
+            opts.ListenForMessagesFrom("stub://serverless-storeless");
+        }).StartAsync(TestContext.Current.CancellationToken);
+
+        await host.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
     public async Task the_durable_inbox_policy_without_a_message_store_stops_the_host_from_starting()
     {
         var ex = await Should.ThrowAsync<InvalidListenerConfigurationException>(async () =>
