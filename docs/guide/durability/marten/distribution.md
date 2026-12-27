@@ -676,7 +676,7 @@ Wolverine doesn't assign a held version to any node. Every node looks for releas
 release the version, it starts on a node that has it, without a restart. That also works for warm-up nodes, and in a
 cluster where only the green nodes know the version.
 
-## Building a New Projection Version on the Same Nodes <Badge type="tip" text="7.5" /> {#building-a-new-projection-version-on-the-same-nodes}
+## Building a New Projection Version on the Same Nodes {#building-a-new-projection-version-on-the-same-nodes}
 
 With Marten's [`KeepPriorVersion()`](https://martendb.io/events/projections/rebuilding) one deployment runs two versions
 of a projection: the one your users read, and the next one that is being built from history. You don't need warm-up nodes
