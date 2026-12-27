@@ -15,9 +15,10 @@ internal class ProtobufMessageSerializer(ProtobufSerializerOptions options) : IM
         Justification = "messageType is a Wolverine-handler-discovered IMessage type — statically rooted via HandlerDiscovery + the registration boundary. Generated protobuf message classes have a public parameterless constructor by design (Google.Protobuf code-gen contract).")]
     public object ReadFromData(Type messageType, Envelope envelope)
     {
-        if (envelope?.Data == null || envelope.Data.Length == 0)
+        // GH-7031. No bytes at all is a valid message: Protobuf leaves out every field that has its default value
+        if (envelope?.Data == null)
         {
-            throw new ArgumentNullException(nameof(envelope), "Envelope data cannot be null or empty");
+            throw new ArgumentNullException(nameof(envelope), "Envelope data cannot be null");
         }
 
         if (!typeof(Google.Protobuf.IMessage).IsAssignableFrom(messageType))
