@@ -69,7 +69,7 @@ public class event_sourced_actors(FlightSpecHost app) : FlightSpec(app), IClassF
         await WhenReceived(new ScheduleFlight(theFlight, "Oslo"));
 
         ThenEvents(new FlightScheduled(theFlight, "Oslo"));
-        await ThenFlightIs(theFlight, "Oslo", "");
+        await ThenRegisteredAs(typeof(Flight), theFlight, ActorStatus.Active);
     }
 
     [BobcatSpec(Rule = "An event-sourced actor stays in memory between messages")]
