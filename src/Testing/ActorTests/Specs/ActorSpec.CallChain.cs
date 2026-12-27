@@ -2,7 +2,7 @@ using Bobcat;
 using JasperFx.Core;
 using Wolverine;
 using Wolverine.Actors;
-using Wolverine.Tracking;
+using Wolverine.Transports;
 
 namespace ActorTests.Specs;
 
@@ -22,10 +22,15 @@ public abstract partial class ActorSpec
         options.Headers[EnvelopeConstants.ActorIdKey] = identity;
         options.Headers[ActorCallChain.HeaderName] = chain;
 
-        // A database queue slot is polled, and a broker takes its time too, so this waits longer than the usual step
-        await App.Host.TrackActivity().Timeout(30.Seconds()).IncludeExternalTransports()
-            .ExecuteAndWaitAsync((Func<IMessageContext, Task>)(c =>
-                c.EndpointFor(slot.External.Uri).SendAsync(new PutCallThrough(id), options).AsTask()));
+        // The slot's listener starts after the application does, and may empty its queue as it starts (AutoPurgeOnStartup),
+        // so a message sent before it owns the slot could be lost to the purge
+        await SpecAssert.EventuallyAsync("the slot's listener", () =>
+                slot.IsOwned && theRuntime.Endpoints.FindListeningAgent(slot.External.Uri)?.Status == ListeningStatus.Accepting,
+            true, timeout: 60.Seconds());
+
+        // Not a tracked session: a slot on a polled transport, a database queue or a Redis stream, can take long under load,
+        // so the next step waits for what the switchboard saw instead
+        await App.Host.MessageBus().EndpointFor(slot.External.Uri).SendAsync(new PutCallThrough(id), options);
     }
 
     [Then("the switchboard {id} saw the call chains {chains}")]
@@ -33,6 +38,6 @@ public abstract partial class ActorSpec
     {
         await SpecAssert.EventuallyAsync("call chains",
             async () => string.Join(" | ", (await theRegistry.StateAsync<Switchboard>(id))?.CallChains ?? []),
-            chains, timeout: 30.Seconds());
+            chains, timeout: 60.Seconds());
     }
 }
