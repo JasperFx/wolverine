@@ -223,12 +223,34 @@ public sealed class LeadershipSteps : IAsyncDisposable
         return StartNodeAsync(o => o.Durability.RunAsHttpOnlyNode());
     }
 
-    /// <summary>GH-6994. A node with opt-in newest-first leader succession</summary>
-    [Given("a node starts with newest-first leader succession")]
-    public Task<ClusterNode> ANodeStartsWithNewestFirstSuccession()
+    /// <summary>
+    ///     GH-6994. A node with opt-in newest-first leader succession. Its health check period also sets how long it leaves
+    ///     the leadership to a newer node (at least five seconds); a node with a long one only looks at the cluster when it
+    ///     is told to
+    /// </summary>
+    [Given("a node starts with newest-first leader succession and a {heartbeatSeconds}-second heartbeat")]
+    public Task<ClusterNode> ANodeStartsWithNewestFirstSuccession(int heartbeatSeconds)
     {
         Telemetry.AttachToScenario();
-        return StartNodeAsync(o => o.Durability.LeaderSuccession = LeaderSuccession.NewestFirst);
+        return StartNodeAsync(o =>
+        {
+            o.Durability.LeaderSuccession = LeaderSuccession.NewestFirst;
+            o.Durability.HealthCheckPollingTime = heartbeatSeconds.Seconds();
+            if (heartbeatSeconds.Seconds() * 2 > o.Durability.StaleNodeTimeout)
+            {
+                o.Durability.StaleNodeTimeout = (heartbeatSeconds * 2).Seconds();
+            }
+        });
+    }
+
+    /// <summary>GH-6994. Read where it is used, so a node that runs can switch</summary>
+    [When("node {node} switches to newest-first leader succession")]
+    public void NodeSwitchesToNewestFirstSuccession(int node)
+    {
+        var subject = nodeNumbered(node);
+
+        Telemetry.AttachToScenario();
+        subject.Host.GetRuntime().Options.Durability.LeaderSuccession = LeaderSuccession.NewestFirst;
     }
 
     /// <summary>GH-6925. The node leaves the cluster while it still runs, as IAgentRuntime.LeaveClusterAsync() asks</summary>

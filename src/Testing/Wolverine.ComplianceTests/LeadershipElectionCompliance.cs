@@ -371,18 +371,22 @@ public abstract class LeadershipElectionCompliance : IAsyncLifetime
         await the.NodeBecomesTheLeader(third);
     }
 
-    // GH-6994. The leader leaves; the newest node that stays succeeds it, and the older one lets it
+    // GH-6994. The leader leaves; the newest node that stays succeeds it, and the older one lets it. The newest node only
+    // looks at the cluster when it is told to, and the older one has a fifteen-second health check, so the older one would
+    // take the leadership as soon as it is told to under oldest-first succession, and leaves it to the newest for fifteen
+    // seconds under newest-first
     [BobcatSpec(Rule = "With newest-first leader succession, the newest node that stays succeeds a leader that leaves the cluster")]
     public async Task with_newest_first_succession_the_newest_node_succeeds_a_leader_that_leaves()
     {
         await the.NodeBecomesTheLeader(_first);
-        var second = await the.ANodeStartsWithNewestFirstSuccession();
-        var third = await the.ANodeStartsWithNewestFirstSuccession();
+        the.NodeSwitchesToNewestFirstSuccession(_first);
+        var older = await the.ANodeStartsWithNewestFirstSuccession(15);
+        var newest = await the.ANodeStartsWithNewestFirstSuccession(600);
 
         await the.NodeLeavesTheCluster(_first);
 
-        await the.NodeBecomesTheLeader(third);
-        the.NodeIsNotTheLeader(second);
+        await the.NodeBecomesTheLeader(newest);
+        the.NodeIsNotTheLeader(older);
     }
 
     [BobcatSpec]
