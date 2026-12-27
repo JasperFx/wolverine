@@ -663,7 +663,7 @@ warm-up node, so you'll want to walk through this checklist yourself:
 * **Inline side effects in an `EventProjection`.** Rebuild mode stops `RaiseSideEffects()`, but anything your own
   projection code does directly inside an `Apply()` method runs regardless of the mode.
 
-## Deploying a Projection Version Without Starting It <Badge type="tip" text="7.5" /> {#deploying-a-projection-version-without-starting-it}
+## Deploying a Projection Version Without Starting It {#deploying-a-projection-version-without-starting-it}
 
 A projection version registered with Marten's `StartWhenReleased()` is deployed, but doesn't build until you
 [release it](https://martendb.io/events/projections/rebuilding#deploying-a-new-version-without-starting-it).
