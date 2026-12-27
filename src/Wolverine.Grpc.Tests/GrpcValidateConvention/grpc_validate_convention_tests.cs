@@ -127,6 +127,14 @@ public class grpc_validate_convention_tests : IClassFixture<ValidateConventionFi
         _fixture.Sink.Contains(ValidateGreeterStub.NormalizeMarker).ShouldBeFalse();
     }
 
+    [Fact]
+    public async Task a_hook_that_returns_the_call_context_leaves_the_hooks_of_other_rpcs_alone()
+    {
+        await _fixture.CreateClient().GreetAsync(new ValidateGreetRequest { Name = "Erik" }, cancellationToken: TestContext.Current.CancellationToken);
+
+        _fixture.Sink.CountOf("called with Greet").ShouldBe(1);
+    }
+
     // The Load of another RPC returns this request type, which doesn't rule out the Validate of this one
     [Fact]
     public async Task a_hook_that_returns_a_request_type_leaves_the_validate_of_that_rpc_alone()

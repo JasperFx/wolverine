@@ -59,6 +59,14 @@ public abstract class ValidateGreeterStub : ValidatorGreeterTest.ValidatorGreete
     }
 
     public const string NormalizeMarker = "ValidateGreeterStub.Normalize";
+
+    // Every call has a ServerCallContext of its own, whatever this one returns for Wave
+    [WolverineBefore]
+    public static ServerCallContext LoadContext(ValidateWaveRequest request, ServerCallContext context) => context;
+
+    [WolverineBefore]
+    public static void RecordMethod(ValidateGreetRequest request, ServerCallContext context, MiddlewareInvocationSink sink)
+        => sink.Record($"called with {context.Method.Split('/').Last()}");
 }
 
 public record ValidateWave(string Name);

@@ -427,7 +427,8 @@ public partial class GrpcServiceChain : Chain<GrpcServiceChain, ModifyGrpcServic
         var applicable = befores.Where(x => !parameterTypesOf(x).Any(otherRequestTypes.Contains)).ToList();
 
         // What the call has without any of these hooks
-        var given = Middleware.SelectMany(x => x.Creates).Select(x => x.VariableType).Append(requestType).ToArray();
+        var given = Middleware.SelectMany(x => x.Creates).Select(x => x.VariableType)
+            .Concat(rpc.Method.GetParameters().Select(x => x.ParameterType)).ToArray();
 
         // Leaving out one hook can rule out another, whatever the order they are listed in
         int removed;
