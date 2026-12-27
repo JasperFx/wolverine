@@ -11,7 +11,7 @@ public class EventHubEnvelopeMapper : EnvelopeMapper<EventData, EventData>, IEve
         Justification = "Inherits EnvelopeMapper<,> reflective property mapping; AOT consumers supply their own mapper or preserve the closed type. See AOT guide.")]
     [UnconditionalSuppressMessage("AOT", "IL3050",
         Justification = "Inherits EnvelopeMapper<,> reflective property mapping; AOT consumers supply their own mapper or preserve the closed type. See AOT guide.")]
-    public EventHubEnvelopeMapper(Endpoint endpoint) : base(endpoint)
+    internal EventHubEnvelopeMapper(Endpoint endpoint) : base(endpoint)
     {
         MapProperty(x => x.Data!, (e, m) => e.CopyBodyFrom(m.EventBody.ToMemory().Span),
             (e, m) => m.EventBody = new BinaryData(e.Data!));

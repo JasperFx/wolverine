@@ -10,11 +10,11 @@ namespace Wolverine.AzureEventHubs;
 public class AzureEventHubListenerConfiguration : InteroperableListenerConfiguration<
     AzureEventHubListenerConfiguration, AzureEventHub, IEventHubEnvelopeMapper, EventHubEnvelopeMapper>
 {
-    public AzureEventHubListenerConfiguration(AzureEventHub endpoint) : base(endpoint)
+    internal AzureEventHubListenerConfiguration(AzureEventHub endpoint) : base(endpoint)
     {
     }
 
-    public AzureEventHubListenerConfiguration(Func<AzureEventHub> source) : base(source)
+    internal AzureEventHubListenerConfiguration(Func<AzureEventHub> source) : base(source)
     {
     }
 
