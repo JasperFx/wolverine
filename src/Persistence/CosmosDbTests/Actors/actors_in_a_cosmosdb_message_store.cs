@@ -113,8 +113,39 @@ public class CosmosDbActorHost : IAsyncLifetime
         BobcatClock.Reset();
         await Host.StopAsync();
         Host.Dispose();
+        await deleteThermostatsAsync();
         Client.Dispose();
     }
+
+    // Actors are sagas, so a thermostat's document carries lastModified and no docType, like any saga document. The
+    // store's reset clears the registry but not actor state, and a thermostat left in the "cosmosdb" collection's
+    // shared container would be read by another class's idle saga queries as a saga of its own type
+    private async Task deleteThermostatsAsync()
+    {
+        var query = new QueryDefinition(
+            "SELECT c.id, c.partitionKey FROM c WHERE IS_DEFINED(c.readings) AND IS_DEFINED(c.lastModified)");
+
+        using var iterator = Container.GetItemQueryIterator<ThermostatDocumentKey>(query);
+        while (iterator.HasMoreResults)
+        {
+            foreach (var key in await iterator.ReadNextAsync())
+            {
+                var partition = key.PartitionKey is null ? PartitionKey.None : new PartitionKey(key.PartitionKey);
+                try
+                {
+                    await Container.DeleteItemAsync<object>(key.Id, partition);
+                }
+                catch (CosmosException e) when (e.StatusCode == HttpStatusCode.NotFound)
+                {
+                    // Already gone
+                }
+            }
+        }
+    }
+
+    private record ThermostatDocumentKey(
+        [property: Newtonsoft.Json.JsonProperty("id")] string Id,
+        [property: Newtonsoft.Json.JsonProperty("partitionKey")] string? PartitionKey);
 }
 
 // GH-6951. Actors stored in CosmosDB, with the registry and reminders in the same container. The registry itself is held
