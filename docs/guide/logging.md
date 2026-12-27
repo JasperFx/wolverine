@@ -1227,6 +1227,7 @@ which sets Wolverine users up for being able to export their system’s performa
 | wolverine.duplicates.suppressed | Counter | `Messages` | Number of duplicate deliveries dropped by the [in-memory idempotency guard](/guide/messaging/listeners#in-memory-idempotency-guard). Tagged by `message.destination` only |
 | wolverine.idempotency.early_rotation | Counter | `Rotations` <Badge type="tip" text="7.1" /> | Number of in-memory idempotency guard rotations forced by its `maxTracked` ceiling rather than by the window elapsing. Tagged by `message.destination` only |
 | wolverine.recurring.occurrences_skipped | Counter | `Messages` | Number of occurrences of a `SkipWhileRunning()` [recurring schedule](/guide/messaging/recurring) skipped because the previous occurrence was still running. Tagged by `schedule.name` only |
+| wolverine.sending.envelopes_dropped | Counter | `Messages` <Badge type="tip" text="7.5" /> | Number of messages a buffered (in memory) endpoint dropped, oldest first, from what it held for retry while its [sending circuit](/guide/messaging/sending-error-handling#sending-circuit-breaker) was open, past the endpoint's `MaximumEnvelopeRetryStorage`. Tagged by `message.destination` and `source` only |
 
 All of these are published on the single `Wolverine` meter. Every tag listed for an observable gauge is on each
 measurement the gauge reports, so it reaches an OpenTelemetry exporter as a series attribute. Before 7.0.1 the inbox,

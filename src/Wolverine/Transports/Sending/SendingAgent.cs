@@ -250,11 +250,37 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
 
     // Send again what was set aside for retry while the agent was latched. Each envelope is taken out of what is set
     // aside before it is sent, so replays that overlap never send one twice
-    private Task replaySetAsideAsync()
+    private async Task replaySetAsideAsync()
     {
-        // Nothing is left to send through once disposed, and the retries would otherwise never end
-        return executeWithRetriesAsync(() => _disposed ? Task.CompletedTask : afterRestartingAsync(_sender));
+        var attempts = 0;
+
+        // Nothing is left to send through once the runtime is stopping or the agent is disposed, and the retries would
+        // otherwise never end
+        while (!isStopping())
+        {
+            try
+            {
+                await afterRestartingAsync(_sender).ConfigureAwait(false);
+                return;
+            }
+            catch (Exception e)
+            {
+                // A replay that DisposeAsync or the shutdown raced, sending through a sender or send loop that is going
+                // away. That is the shutdown, not a failure worth an error in the log
+                if (isStopping())
+                {
+                    _logger.LogDebug(e, "Stopped resending what was set aside for retry to {Destination} because the application is shutting down", Destination);
+                    return;
+                }
+
+                _logger.LogError(e, "Unexpected failure resending what was set aside for retry to {Destination}", Destination);
+                attempts++;
+                await Task.Delay(attempts * 100).ConfigureAwait(false);
+            }
+        }
     }
+
+    private bool isStopping() => _disposed || _settings.Cancellation.IsCancellationRequested;
 
     // For a caller that may be running inside the sender's own block, like the callbacks of a BatchedSender. The blocks
     // of a sender are bounded, so posting to them from inside one, and waiting for room, could wait forever
