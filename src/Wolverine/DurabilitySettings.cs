@@ -1934,6 +1934,36 @@ public class DurabilitySettings : IDescribeMyself
     public TimeSpan? NodeAssignmentHealthCheckTraceSamplingPeriod { get; set; }
 
     /// <summary>
+    /// GH-6925. Opt in to a node leaving the cluster before it stops: on the host's stop signal it gives up the
+    /// leadership, takes no new agents, and hands the agents it runs over to the other nodes, one group (a shard database)
+    /// at a time, before the rest of the shutdown goes on. Bounded by <see cref="NodeHandOverTimeout" />. Default is
+    /// false, which stops a node exactly as before. Only applies to <see cref="DurabilityMode.Balanced" />.
+    /// <see cref="Wolverine.Runtime.IAgentRuntime.LeaveClusterAsync" /> does the same on demand, with or without this
+    /// setting.
+    /// </summary>
+    public bool HandOverAgentsOnShutdown { get; set; }
+
+    /// <summary>
+    /// GH-6925. How long a node that leaves the cluster (see <see cref="HandOverAgentsOnShutdown" /> and
+    /// <see cref="Wolverine.Runtime.IAgentRuntime.LeaveClusterAsync" />) may take to hand its agents over to the other
+    /// nodes, all of it included, before it goes on with its shutdown. It keeps running what has not been handed over
+    /// yet, and it does not wait when there is nothing to hand over or no node to hand it to. Default is null, which is
+    /// two thirds of the host's <c>HostOptions.ShutdownTimeout</c>: 20 seconds unless the application changed it, which
+    /// leaves the rest of the shutdown its share. Zero or less means the node does not leave first at all.
+    /// </summary>
+    public TimeSpan? NodeHandOverTimeout { get; set; }
+
+    /// <summary>
+    /// GH-6925. How long a node that said it is leaving the cluster may go without a health check before the other nodes
+    /// count it as gone and place its agents elsewhere, where <see cref="StaleNodeTimeout" /> applies to every other node.
+    /// A leaving node writes its health check several times as often until its row is gone, so one that falls silent has
+    /// most likely been killed at the end of its grace period. Its row is then ejected after
+    /// <see cref="StaleNodeEjectionThreshold" /> checks like any stale node's. Default is 20 seconds, and it is never
+    /// longer than <see cref="StaleNodeTimeout" />.
+    /// </summary>
+    public TimeSpan LeavingNodeStaleTimeout { get; set; } = 20.Seconds();
+
+    /// <summary>
     /// Maximum time to wait for in-flight message handlers to complete during graceful
     /// shutdown before proceeding with the shutdown sequence. Default is 30 seconds.
     /// </summary>
@@ -1998,6 +2028,9 @@ public class DurabilitySettings : IDescribeMyself
         desc.AddValue(nameof(AgentReleaseCooldown), AgentReleaseCooldown);
         desc.AddValue(nameof(SendingAgentIdleTimeout), SendingAgentIdleTimeout);
         desc.AddValue(nameof(AgentRestrictionConfirmationTimeout), AgentRestrictionConfirmationTimeout);
+        desc.AddValue(nameof(HandOverAgentsOnShutdown), HandOverAgentsOnShutdown);
+        desc.AddValue(nameof(NodeHandOverTimeout), NodeHandOverTimeout?.ToString() ?? "Two thirds of HostOptions.ShutdownTimeout");
+        desc.AddValue(nameof(LeavingNodeStaleTimeout), LeavingNodeStaleTimeout);
         desc.AddValue(nameof(DrainTimeout), DrainTimeout);
         desc.AddValue(nameof(EnableInboxPartitioning), EnableInboxPartitioning);
         desc.AddValue(nameof(MessageDeduplicationMode), MessageDeduplicationMode);

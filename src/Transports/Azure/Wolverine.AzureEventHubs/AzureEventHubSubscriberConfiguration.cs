@@ -8,7 +8,7 @@ namespace Wolverine.AzureEventHubs;
 public class AzureEventHubSubscriberConfiguration : InteroperableSubscriberConfiguration<
     AzureEventHubSubscriberConfiguration, AzureEventHub, IEventHubEnvelopeMapper, EventHubEnvelopeMapper>
 {
-    public AzureEventHubSubscriberConfiguration(AzureEventHub endpoint) : base(endpoint)
+    internal AzureEventHubSubscriberConfiguration(AzureEventHub endpoint) : base(endpoint)
     {
     }
 

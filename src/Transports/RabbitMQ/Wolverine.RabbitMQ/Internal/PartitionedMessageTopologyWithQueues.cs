@@ -20,7 +20,7 @@ public class PartitionedMessageTopologyWithQueues : PartitionedMessageTopology<R
     }
 
     /// <summary>
-    /// GH-6992. Declare every sharded queue with <c>x-single-active-consumer: true</c>, so RabbitMQ delivers each
+    /// GH-6992 / GH-6945. Declare every sharded queue with <c>x-single-active-consumer: true</c>, so RabbitMQ delivers each
     /// slot's messages to one consumer at a time. A node that keeps reading a slot after the leader moved it (a long
     /// GC pause, a node cut off from the leader but not from the broker) then waits as a standby instead of reading
     /// beside the new owner. Off by default.

@@ -327,11 +327,13 @@ A few things to know:
 * The actor topology has to be durable, and can't use `ProcessInParallelWithNativeAcks()`, which takes away the local
   queues the actors' mailboxes run on
 * `UseActors()` adds two tables to your main message store, `wolverine_actors` and `wolverine_actor_reminders`, on
-  PostgreSQL, SQL Server, MySQL <Badge type="tip" text="7.0" /> and SQLite. Applications that don't use actors get no
-  schema change at all <!-- Jeremy to review -->
-* A MySQL message store has no sharded MySQL queues, so its actors' slots go on a message broker, such as Rabbit MQ
-  ([#6953](https://github.com/JasperFx/wolverine/issues/6953)). An Oracle message store has no actor tables yet
-  ([#6954](https://github.com/JasperFx/wolverine/issues/6954)) <!-- Jeremy to review -->
+  PostgreSQL, SQL Server, MySQL <Badge type="tip" text="7.0" />, SQLite and Oracle <Badge type="tip" text="7.5" />
+  (`WOLVERINE_ACTORS` and `WOLVERINE_ACTOR_REMINDERS`). A RavenDB or CosmosDB message store <Badge type="tip" text="7.5" />
+  keeps the registry and the reminders as documents instead. Applications that don't use actors get no schema change
+  at all <!-- Jeremy to review -->
+* A MySQL or Oracle message store has no sharded queues of its own, and RavenDB and CosmosDB have no queues at all, so
+  their actors' slots go on a message broker, such as Rabbit MQ ([#6953](https://github.com/JasperFx/wolverine/issues/6953),
+  [#6954](https://github.com/JasperFx/wolverine/issues/6954)) <!-- Jeremy to review -->
 * Wolverine checks your actor types and their topology at startup, and refuses anything it can't run as an actor with
   an [InvalidActorException](/errors/invalid-actor-exception) that names the type and the rule it broke <!-- Jeremy to review -->
 
@@ -359,6 +361,354 @@ opts.UseActors(actors =>
     actors.GlobalPartitioned(t => t.UseShardedSqliteQueues("actors", 4));
 });
 ```
+
+
+### Actors in RavenDB and CosmosDB <Badge type="tip" text="7.5" /> {#actors-in-ravendb-and-cosmosdb}
+
+<!-- Jeremy to review -->
+An actor can be kept as a RavenDB or CosmosDB document, with the registry and its reminders as documents of the same
+store. CosmosDB documents are known by strings, so a CosmosDB actor needs a `string` identity.
+
+Neither database has a version on the document itself, so Wolverine keeps the one the database gave the actor's last
+save beside the copy its slot holds in memory: RavenDB's change vector, or CosmosDB's ETag. The next save from that
+copy is refused if anything else saved the actor since, and Wolverine throws the stale copy away and retries the
+message once against a fresh read, as it does on every other store. A copy whose version Wolverine doesn't know is
+never used, so that message reads the actor from the database first.
+
+The two differ in how a reminder change is saved:
+
+* In RavenDB, a reminder change commits in the same `SaveChangesAsync()` as the actor's state when both are in the
+  message store's database. When the actor's state is kept in another database, the reminder change is written right
+  after the state is saved
+* In CosmosDB, an actor's reminders are kept in a partition of their own, and a CosmosDB transaction can't span two
+  partitions, so a reminder change is always written right after the actor's state is saved
+
+Neither has queues, so the actors' slots go on a message broker:
+
+```cs
+builder.UseWolverine(opts =>
+{
+    opts.UseRavenDbPersistence(); // or opts.UseCosmosDbPersistence("databaseName")
+
+    opts.UseRabbitMq().AutoProvision();
+    opts.UseActors(actors =>
+    {
+        actors.GlobalPartitioned(t => t.UseShardedRabbitQueues("actors", 8));
+    });
+});
+```
+
+::: details The specifications for RavenDB
+<!-- spec: Actors in a RavenDB message store -->
+**Rule: An actor type stored in RavenDB is accepted when the application starts**
+
+*an application with a ravendb actor starts*
+
+- **Given** `InstallThermostat(ThermostatId: #theThermostat)` has already been received
+- **When** `RecordTemperature(ThermostatId: #theThermostat, Degrees: 20.5)` is received
+- **Then** the thermostat `#theThermostat` has saved the readings `20.5`, in that order
+- **And** the thermostat `#theThermostat` is held in memory
+
+**Rule: An actor served from memory saves against the document version it was last saved at, without loading it again**
+
+*the copy in memory saves without being loaded again*
+
+- **Given** `InstallThermostat(ThermostatId: #theThermostat)` has already been received
+- **And** `RecordTemperature(ThermostatId: #theThermostat, Degrees: 20.5)` has already been received
+- **And** the thermostat `#theThermostat` is held in memory
+- **When** `RecordTemperature(ThermostatId: #theThermostat, Degrees: 21)` is received
+- **Then** the reading ran against the copy in memory: RavenDB was not asked for the thermostat `#theThermostat`
+- **And** the thermostat `#theThermostat` has saved the readings `20.5, 21`, in that order
+
+**Rule: A save from a stale copy of an actor is refused as a concurrency failure**
+
+*two copies of one actor never both save*
+
+- **Given** `InstallThermostat(ThermostatId: #theThermostat)` has already been received
+- **And** `RecordTemperature(ThermostatId: #theThermostat, Degrees: 20.5)` has already been received
+- **And** two copies of the thermostat `#theThermostat`, each loaded from RavenDB with the change vector it was saved at
+- **When** the first copy saves a reading of `21`, and then the second copy saves a reading of `21.5`
+- **Then** the second save is refused as a concurrency failure
+- **And** the thermostat `#theThermostat` has saved the readings `20.5, 21`, in that order
+
+*a stale copy in memory is thrown away and its message retried*
+
+- **Given** `InstallThermostat(ThermostatId: #theThermostat)` has already been received
+- **And** `RecordTemperature(ThermostatId: #theThermostat, Degrees: 20.5)` has already been received
+- **And** something outside the thermostat `#theThermostat`'s mailbox saves a reading of `21` to it
+- **When** `RecordTemperature(ThermostatId: #theThermostat, Degrees: 21.5)` is received
+- **Then** the refused copy was thrown away, and the retry read the thermostat `#theThermostat` from RavenDB once
+- **And** the thermostat `#theThermostat` has saved the readings `20.5, 21, 21.5`, in that order
+- **And** the thermostat `#theThermostat` is held in memory
+
+**Rule: The registry in a RavenDB message store does everything the registry does elsewhere**
+
+*an actor is registered after its first message and can be found*
+
+- **When** `InstallThermostat(ThermostatId: #theThermostat)` is received
+- **Then** the thermostat `#theThermostat` is registered as `Active`
+- **And** a query for `Active` thermostats finds the thermostat `#theThermostat`
+
+**Rule: A reminder change commits with the actor's state when both are kept in the same RavenDB database**
+
+*a reminder change and the state commit together in one database*
+
+- **Given** the application's clock reads `09:00`
+- **And** `InstallThermostat(ThermostatId: #theThermostat)` has already been received
+- **When** `RecordTemperature(ThermostatId: #theThermostat, Degrees: 20.5)` is received
+- **Then** the thermostat `#theThermostat` has saved the readings `20.5`, in that order
+- **And** the thermostat `#theThermostat` has a `went-quiet` reminder due in `15 minutes`
+
+**Rule: Reminders in a RavenDB message store fire in the actor's own mailbox, on the application's clock**
+
+*a one time reminder fires once and is gone*
+
+- **Given** the application's clock reads `09:00`
+- **And** `InstallThermostat(ThermostatId: #theThermostat)` has already been received
+- **And** `RecordTemperature(ThermostatId: #theThermostat, Degrees: 20.5)` has already been received
+- **When** `15 minutes` passes
+- **Then** the thermostat `#theThermostat` has gone quiet
+- **And** the thermostat `#theThermostat` has no reminders
+
+**Rule: The registry in a RavenDB message store does everything the registry does elsewhere**
+
+*a pause is kept in the registry and survives a handover* (planned, not built yet)
+
+- **Given** device A is paused with the reason "INC-4211"
+- **When** device A's slot moves to another node
+- **Then** the registry still shows device A as Paused, with the reason "INC-4211"
+- **And** the new owner holds device A's messages
+
+**Rule: A declared actor is started once, however many nodes start at the same time**
+
+*two nodes racing to register a declared actor start it once* (planned, not built yet)
+
+- **Given** an application that declares a backfill of orders, which has never run
+- **When** two nodes start at the same moment
+- **Then** the backfill of orders is registered once, and started once
+
+**Rule: A reminder change is written right after the commit when the message store and the actor's state are in different databases**
+
+*a reminder change is written after the commit across two databases* (planned, not built yet)
+
+- **Given** the message store is kept in one RavenDB database and the thermostats in another
+- **When** a thermostat handles a reading that schedules a "went quiet" check 15 minutes later
+- **Then** the reading is saved first, and the reminder right after
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/RavenDbTests/Actors/actors_in_a_ravendb_message_store.cs' title='Specification source'>actors_in_a_ravendb_message_store.cs</a></sup>
+<!-- endSpec -->
+:::
+
+::: details The specifications for CosmosDB
+<!-- spec: Actors in a CosmosDB message store -->
+**Rule: An actor type stored in CosmosDB is accepted when the application starts**
+
+*an application with a cosmosdb actor starts*
+
+- **Given** `InstallThermostat(ThermostatId: #theThermostat)` has already been received
+- **When** `RecordTemperature(ThermostatId: #theThermostat, Degrees: 20.5)` is received
+- **Then** the thermostat `#theThermostat` has saved the readings `20.5`, in that order
+- **And** the thermostat `#theThermostat` is held in memory
+
+**Rule: An actor served from memory saves against the ETag it was last saved at, without reading it again**
+
+*the copy in memory saves without being read again*
+
+- **Given** `InstallThermostat(ThermostatId: #theThermostat)` has already been received
+- **And** `RecordTemperature(ThermostatId: #theThermostat, Degrees: 20.5)` has already been received
+- **And** the thermostat `#theThermostat` is held in memory
+- **When** `RecordTemperature(ThermostatId: #theThermostat, Degrees: 21)` is received
+- **Then** the reading ran against the copy in memory: CosmosDB was not asked for the thermostat `#theThermostat`
+- **And** the thermostat `#theThermostat` has saved the readings `20.5, 21`, in that order
+
+**Rule: A save from a stale copy of an actor is refused as a concurrency failure**
+
+*two copies of one actor never both save*
+
+- **Given** `InstallThermostat(ThermostatId: #theThermostat)` has already been received
+- **And** `RecordTemperature(ThermostatId: #theThermostat, Degrees: 20.5)` has already been received
+- **And** two copies of the thermostat `#theThermostat`, each read from CosmosDB with the ETag it was saved at
+- **When** the first copy saves a reading of `21`, and then the second copy saves a reading of `21.5`
+- **Then** the second save is refused as a concurrency failure
+- **And** the thermostat `#theThermostat` has saved the readings `20.5, 21`, in that order
+
+*a stale copy in memory is thrown away and its message retried*
+
+- **Given** `InstallThermostat(ThermostatId: #theThermostat)` has already been received
+- **And** `RecordTemperature(ThermostatId: #theThermostat, Degrees: 20.5)` has already been received
+- **And** something outside the thermostat `#theThermostat`'s mailbox saves a reading of `21` to it
+- **When** `RecordTemperature(ThermostatId: #theThermostat, Degrees: 21.5)` is received
+- **Then** the refused copy was thrown away, and the retry read the thermostat `#theThermostat` from CosmosDB once
+- **And** the thermostat `#theThermostat` has saved the readings `20.5, 21, 21.5`, in that order
+- **And** the thermostat `#theThermostat` is held in memory
+
+**Rule: An actor is created only if it does not exist yet**
+
+*a second create of the same actor is refused*
+
+- **Given** `InstallThermostat(ThermostatId: #theThermostat)` has already been received
+- **When** a second thermostat `#theThermostat` is created
+- **Then** the second save is refused as a concurrency failure
+- **And** the thermostat `#theThermostat` has saved the readings , in that order
+
+**Rule: The registry in a CosmosDB message store does everything the registry does elsewhere**
+
+*an actor is registered after its first message and can be found*
+
+- **When** `InstallThermostat(ThermostatId: #theThermostat)` is received
+- **Then** the thermostat `#theThermostat` is registered as `Active`
+- **And** a query for `Active` thermostats finds the thermostat `#theThermostat`
+
+**Rule: A reminder change is written right after the actor's state is saved: CosmosDB keeps them in different partitions, which cannot share a transaction**
+
+*a reminder change is written right after the state*
+
+- **Given** the application's clock reads `09:00`
+- **And** `InstallThermostat(ThermostatId: #theThermostat)` has already been received
+- **When** `RecordTemperature(ThermostatId: #theThermostat, Degrees: 20.5)` is received
+- **Then** the thermostat `#theThermostat` has saved the readings `20.5`, in that order
+- **And** the thermostat `#theThermostat` has a `went-quiet` reminder due in `15 minutes`
+
+**Rule: Reminders in a CosmosDB message store fire in the actor's own mailbox, on the application's clock**
+
+*a one time reminder fires once and is gone*
+
+- **Given** the application's clock reads `09:00`
+- **And** `InstallThermostat(ThermostatId: #theThermostat)` has already been received
+- **And** `RecordTemperature(ThermostatId: #theThermostat, Degrees: 20.5)` has already been received
+- **When** `15 minutes` passes
+- **Then** the thermostat `#theThermostat` has gone quiet
+- **And** the thermostat `#theThermostat` has no reminders
+
+**Rule: Reminders in a CosmosDB message store are durable and fire on the node that owns the actor**
+
+*a reminder survives a restart and fires once* (planned, not built yet)
+
+- **Given** device A has a "went quiet" reminder due at 09:15
+- **When** the application restarts at 09:05, and the clock reaches 09:15
+- **Then** device A handles "went quiet" once
+
+**Rule: The registry in a CosmosDB message store does everything the registry does elsewhere**
+
+*a pause is kept in the registry and survives a handover* (planned, not built yet)
+
+- **Given** device A is paused with the reason "INC-4211"
+- **When** device A's slot moves to another node
+- **Then** the registry still shows device A as Paused, with the reason "INC-4211"
+- **And** the new owner holds device A's messages
+
+**Rule: A declared actor is started once, however many nodes start at the same time**
+
+*two nodes racing to register a declared actor start it once* (planned, not built yet)
+
+- **Given** an application that declares a backfill of orders, which has never run
+- **When** two nodes start at the same moment
+- **Then** the backfill of orders is registered once, and started once
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/CosmosDbTests/Actors/actors_in_a_cosmosdb_message_store.cs' title='Specification source'>actors_in_a_cosmosdb_message_store.cs</a></sup>
+<!-- endSpec -->
+:::
+
+::: details The specifications for Oracle
+<!-- spec: Actors in an Oracle message store -->
+**Rule: An application whose message store is Oracle turns actors on, and records every actor right after its first successful message**
+
+*an actor is registered after its first message and can be found*
+
+- **When** `RegisterTruck(Plate: "TX-100")` is received
+- **Then** the truck `TX-100` is registered as `Active`
+- **And** a query for the `truck` actors lists `"TX-100"`, in the order of their identities
+
+**Rule: A query of an Oracle registry reads a page at a time**
+
+*a query pages through the actors*
+
+- **Given** `RegisterTruck(Plate: "TX-100")` has already been received
+- **And** `RegisterTruck(Plate: "TX-200")` has already been received
+- **When** `RegisterTruck(Plate: "TX-300")` is received
+- **Then** page `1` of the `truck` actors, `2` to a page, lists `"TX-100", "TX-200"` out of `3` in all
+- **And** page `2` of the `truck` actors, `2` to a page, lists `"TX-300"` out of `3` in all
+
+**Rule: A Oracle registry stores and reads back the application's time as the same moment**
+
+*times are stored and read back as the same moment*
+
+- **Given** the application's clock reads `12:00`
+- **When** `ShipParcel(ParcelId: #theParcel, Destination: "Austin")` is received
+- **Then** the registry shows the last activity of the `Parcel` `#theParcel` at `12:00`
+
+**Rule: A Oracle registry counts actors by type and status**
+
+*the registry counts actors by type and status*
+
+- **Given** `RegisterTruck(Plate: "TX-100")` has already been received
+- **And** `RegisterTruck(Plate: "TX-200")` has already been received
+- **When** `RetireTruck(Plate: "TX-200")` is received
+- **Then** the registry counts `1` `Active` `truck` actor(s)
+- **And** the registry counts `1` `Completed` `truck` actor(s)
+
+**Rule: Reminders in an Oracle message store fire in the actor's own mailbox, on the application's clock**
+
+*an interval reminder fires once a minute*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** `5 minutes` passes
+- **Then** the device `#theDevice` has run `5` health check(s)
+- **And** the `Device` `#theDevice` has a `health-check` reminder that is next due in `1 minute`
+
+*a one time reminder fires once and is gone*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **When** `15 minutes` passes
+- **Then** the device `#theDevice` is marked offline
+- **And** the `Device` `#theDevice` has no `went-quiet` reminder
+
+**Rule: The registry in an Oracle message store does everything the registry does elsewhere**
+
+*registering an actor again updates its row*
+
+- **Given** `RegisterTruck(Plate: "TX-100")` has already been received
+- **When** `RetireTruck(Plate: "TX-100")` is received
+- **Then** the truck `TX-100` is registered as `Completed`
+- **And** the registry has one row for the truck `TX-100`
+
+**Rule: A starting slot loads only its own actors from the registry**
+
+*a slot reads only its own actors*
+
+- **Given** `RegisterTruck(Plate: "TX-100")` has already been received
+- **And** `RegisterTruck(Plate: "TX-200")` has already been received
+- **And** `RegisterTruck(Plate: "TX-300")` has already been received
+- **And** `RegisterTruck(Plate: "TX-400")` has already been received
+- **When** each of the two slots loads its trucks from the registry, as a node taking the slot over does
+- **Then** each of the trucks `"TX-100", "TX-200", "TX-300", "TX-400"` is loaded by one slot only: the one its placement names
+
+**Rule: Reminders in an Oracle message store are durable and fire on the node that owns the actor**
+
+*a reminder is loaded by the node that takes its slot over*
+
+- **Given** the truck `TX-100` has a `inspection` reminder due at `09:15`
+- **When** each of the two slots loads its reminders from the message store, as a node taking the slot over does
+- **Then** the slot that owns the truck `TX-100` holds its `inspection` reminder, due at `09:15`, and the other slot does not
+
+**Rule: On Oracle a reminder change commits in the same transaction as the actor's state**
+
+*a reminder change rolls back with its message*
+
+- **When** the truck `TX-100`'s `inspection` reminder, due at `09:15`, is written in a message's transaction, and the transaction rolls back
+- **Then** the truck `TX-100` has no reminders
+
+*a reminder change commits with its message*
+
+- **When** the truck `TX-100`'s `inspection` reminder, due at `09:15`, is written in a message's transaction, and the transaction commits
+- **Then** the truck `TX-100` has a `inspection` reminder due at `09:15`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_in_an_oracle_message_store.cs' title='Specification source'>actors_in_an_oracle_message_store.cs</a></sup>
+<!-- endSpec -->
+:::
 
 ## Writing an Actor
 
@@ -534,15 +884,119 @@ rather keep all of a tenant's actors on the same node (each one still in its own
 `[Actor("device", TenantPlacement = true)]`.
 
 <!-- Jeremy to review -->
+### Placing Related Actors Together <Badge type="tip" text="7.5" /> {#placing-related-actors-together}
+
+An actor type can be placed by a key worked out from its id instead of by its whole identity, so related actors share a
+slot, and a message from one to another is handled on the same node:
+
+```cs
+opts.UseActors(actors =>
+{
+    actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues("actors", 16));
+
+    // An order line, "order-123/line-4", lives in the slot of its order, "order-123"
+    actors.ForActor<OrderLine>(x => x.PlaceWith<PurchaseOrder>(id => id.Split('/')[0]));
+
+    // Every actor of any type placed by the key "order" with the same key shares a slot
+    actors.ForActor<Shipment>(x => x.PlaceBy("order", id => id.Split('/')[0]));
+});
+```
+
+* `PlaceWith<T>(id => ...)` works out the id of an actor of type `T` and places the actor wherever that one is placed.
+  Both types have to be on the same topology, and `T` can't itself be placed with another type. The host refuses to
+  start otherwise
+* `PlaceBy(name, id => ...)` places the actor by a key under that name. Two actor types placed by the same name and key
+  share a slot
+* The key is worked out from the id on every node, so a message is still routed without a lookup, and the registry
+  finds each actor in its slot as before. Each actor still has a mailbox of its own
+* An actor type can't be placed both by its tenant and by a key
+* The placement, `with:purchase-order` or `key:order`, is part of [the topology's layout](#nodes-agree-on-a-topologys-layout),
+  and is shown by `saga-flow` and the service capabilities. Changing it needs every node stopped
+
+Keeping a topology's slots on chosen nodes, pins that outlast a node, and preferring the newest nodes during a rolling
+deploy aren't offered yet.
+
+<!-- spec: Placing actors by a key -->
+**Rule: An actor placed with an actor of another type lives in that actor's slot**
+
+*the lines of an order live in the slot of the order*
+
+- **Given** `OpenPurchaseOrder(OrderId: "order-123")` has already been received
+- **When** `AddOrderLine(LineId: "order-123/line-4")` is received
+- **And** `AddOrderLine(LineId: "order-123/line-7")` is received
+- **And** `AddOrderLine(LineId: "order-123/line-9")` is received
+- **Then** the `purchase-order order-123, order-line order-123/line-4, order-line order-123/line-7, order-line order-123/line-9` are held in memory in one slot
+
+**Rule: Actors placed by the same key always share a slot**
+
+*shipments placed by the order key share a slot*
+
+- **When** `PlanShipment(ShipmentId: "order-555/ship-1")` is received
+- **And** `PlanShipment(ShipmentId: "order-555/ship-2")` is received
+- **And** `PlanShipment(ShipmentId: "order-555/ship-3")` is received
+- **Then** the `shipment order-555/ship-1, shipment order-555/ship-2, shipment order-555/ship-3` are held in memory in one slot
+
+*actors of different orders are spread over the slots*
+
+- **Given** a shipment is planned for each of the orders order-1 to order-12
+- **Then** the shipments of the twelve orders are spread over more than one slot
+
+**Rule: The registry still finds actors that are placed by a key**
+
+*the registry finds each line in the slot of its order*
+
+- **Given** `OpenPurchaseOrder(OrderId: "order-321")` has already been received
+- **And** `AddOrderLine(LineId: "order-321/line-1")` has already been received
+- **And** `AddOrderLine(LineId: "order-321/line-2")` has already been received
+- **Then** the registry names one slot for the `purchase-order order-321, order-line order-321/line-1, order-line order-321/line-2`
+
+**Rule: Every node agrees on how an actor type is placed: its placement is recorded in the topology's layout**
+
+*the placement is described and recorded in the layout*
+
+- **Then** the `OrderLine` actor type is described as placed by `with:purchase-order`
+- **And** the `Shipment` actor type is described as placed by `key:order`
+- **And** the topology's layout records `order-line=with:purchase-order` and `shipment=key:order`
+
+**Rule: An actor type can only be placed with an actor type on the same topology**
+
+*placing a type with one on another topology is refused at startup*
+
+- **When** a service starts in which order lines have slots of their own, and are placed with their orders
+- **Then** the service is refused at startup because the type it is placed with `is on another topology`
+
+**Rule: A message between actors that share a slot never leaves the node**
+
+*an order line reaches its order without leaving the node* (planned, not built yet)
+
+- **Given** two nodes that share the slots between them
+- **And** order "order-123" and its line "order-123/line-4" are placed by the same key
+- **When** the line, while handling a message, sends a message to its order
+- **Then** the order handles the message on the same node as the line
+- **And** the message was never sent through the slot's queue on the transport
+
+**Rule: The slot of an actor is still worked out from its identity alone, on every node**
+
+*every sender works out the same slot without a lookup* (planned, not built yet)
+
+- **Given** two nodes that share the slots between them
+- **And** an order line is placed with its order
+- **When** a message for line "order-123/line-4" is sent from each of the two nodes
+- **Then** both messages arrive in the same slot, in the line's one mailbox
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/placing_actors_by_a_key.cs' title='Specification source'>placing_actors_by_a_key.cs</a></sup>
+<!-- endSpec -->
+
+<!-- Jeremy to review -->
 ### Changes That Need Every Node Stopped {#changes-that-need-every-node-stopped}
 
-Every node works out an actor's slot by itself, from the actor's identity and the number of slots, and nothing checks
-that the nodes agree with each other. That means a few changes can't be rolled out one node at a time. For as long as
+Every node works out an actor's slot by itself, from the actor's identity and the number of slots. That means a few
+changes can't be rolled out one node at a time. For as long as
 old and new nodes run side by side, they'd send the same actor's messages to different slots, and two nodes could each
 load that actor:
 
 * The number of slots in an actor topology
-* `TenantPlacement` on an actor type
+* `TenantPlacement` on an actor type, or its `PlaceBy()` or `PlaceWith<T>()` placement
 * Moving an actor type onto slots of its own with `ForActor<T>(x => x.GlobalPartitioned(...))`, or back again
 * The alias in `[Actor("...")]`. The alias is part of every actor's identity, so on top of the above, the registry rows
   and reminders already stored under the old alias are left behind
@@ -550,7 +1004,139 @@ load that actor:
 For any of these, let the slot queues empty out, stop every node, deploy, and start again. A message still sitting in
 a slot's queue was put there by the old layout. If you do get it wrong, the optimistic concurrency check still keeps
 two copies of an actor from overwriting each other's state, but that actor's messages are no longer handled in one
-place, in order. A startup check for this is on the list ([#6946](https://github.com/JasperFx/wolverine/issues/6946)).
+place, in order. Since Wolverine 7.5 a starting node checks itself against the layout the other nodes use, see below.
+
+<!-- Jeremy to review -->
+### Nodes Agree on a Topology's Layout <Badge type="tip" text="7.5" /> {#nodes-agree-on-a-topologys-layout}
+
+Wolverine records the layout of every actor topology in the message store: its slot count, the version of the hashing
+that places an identity in a slot, and how each actor type on it is placed (by its whole identity, or by its tenant). The
+first node to start records it. Every node after that checks itself against the record as it starts, before any of its
+slots can start:
+
+* A node that agrees starts as usual. A node that adds an actor type agrees too, since a new type moves no actor, and the
+  type is added to the record
+* A node that disagrees while another node is alive starts anyway and logs an error that names the topology and what
+  differs, such as "12 slots where 8 are recorded". The record isn't changed
+* With `actors.RefuseLayoutMismatch = true`, that node doesn't start at all: its startup fails with the same message
+* A node that disagrees while no other node is alive is the deliberate change described above. It records its own layout
+  and logs a warning. A node in Solo mode is the only node there is, so it always does this
+
+A node counts as alive while its last health check is newer than `Durability.StaleNodeTimeout`, so a node that crashed
+within that time still counts. Renaming an actor type's alias isn't caught: the old and the new alias are simply two
+different actor types. The check reads and writes a `wolverine_actor_layouts` table on the relational stores, and a
+document of its own on RavenDB and CosmosDB. If the record can't be read, the node logs a warning and starts without the
+check.
+
+Changing a layout while keeping the messages waiting in the old slots (a "relayout" step) isn't offered yet.
+
+<!-- spec: Nodes agree on an actor topology's layout -->
+**Rule: The first node to start with a layout records it**
+
+*the first node records the layout of the topology*
+
+- **When** a node starts with `8` slots on the topology
+- **Then** the node has started
+- **And** the recorded layout is `8` slots, with the placement `device=identity;sensor=identity`
+
+**Rule: A node that agrees with the recorded layout starts as usual**
+
+*a single node restarting with the same layout is unaffected*
+
+- **Given** a node started with `8` slots on the topology, and has stopped
+- **When** a node starts with `8` slots on the topology
+- **Then** the node has started
+- **And** nothing is logged about the layout
+- **And** the recorded layout is `8` slots, with the placement `device=identity;sensor=identity`
+
+*a second node with the same layout joins*
+
+- **Given** a node runs with `8` slots on the topology
+- **When** a node starts with `8` slots on the topology
+- **Then** the node has started
+- **And** nothing is logged about the layout
+
+**Rule: A node that adds an actor type agrees with the recorded layout, and the type is added to it**
+
+*a node that adds an actor type joins*
+
+- **Given** a node runs with `8` slots on the topology, and devices but no sensors
+- **When** a node starts with `8` slots on the topology
+- **Then** the node has started
+- **And** nothing is logged about the layout
+- **And** the recorded layout is `8` slots, with the placement `device=identity;sensor=identity`
+
+**Rule: A node that disagrees with the recorded layout while another node is alive starts, and logs an error**
+
+*a node with a different slot count starts and logs an error*
+
+- **Given** a node runs with `8` slots on the topology
+- **When** a node starts with `12` slots on the topology
+- **Then** the node has started
+- **And** an error is logged that names `'layout'` and says `12 slots where 8 are recorded`
+- **And** the recorded layout is `8` slots, with the placement `device=identity;sensor=identity`
+
+**Rule: With RefuseLayoutMismatch, a node that disagrees with the recorded layout while another node is alive does not start**
+
+*a node with a different slot count refuses*
+
+- **Given** a node runs with `8` slots on the topology
+- **When** a node that refuses a layout it disagrees with starts with `12` slots on the topology
+- **Then** the node did not start, and its failure names `'layout'` and says `12 slots where 8 are recorded`
+- **And** the recorded layout is `8` slots, with the placement `device=identity;sensor=identity`
+
+*a node that moves a type onto slots of its own refuses*
+
+- **Given** a node runs with `8` slots on the topology
+- **When** a node that refuses a layout it disagrees with starts with the sensors on 4 slots of their own
+- **Then** the node did not start, and its failure names `'layout'` and says `actor type 'sensor' placed on topology 'sensors'`
+
+*a node that places a type by a key when the others do not refuses*
+
+- **Given** a node runs with `8` slots on the topology
+- **When** a node that refuses a layout it disagrees with starts with the sensors placed by the key 'site'
+- **Then** the node did not start, and its failure names `'layout'` and says `actor type 'sensor' placed by key:site where placement by identity is recorded`
+
+**Rule: A node that disagrees with the recorded layout while no other node is alive records its own, and logs a warning**
+
+*a node with a new layout records it when every other node is stopped*
+
+- **Given** a node started with `8` slots on the topology, and has stopped
+- **When** a node starts with `12` slots on the topology
+- **Then** the node has started
+- **And** a warning is logged that names `'layout'` and says `12 slots where 8 are recorded`
+- **And** the recorded layout is `12` slots, with the placement `device=identity;sensor=identity`
+
+**Rule: LATER (9.4): the layout is changed deliberately, with every other node stopped**
+
+*the change of layout is refused while another node is alive* (planned, not built yet)
+
+- **Given** two running nodes whose actors live on a topology of 8 slots, recorded as 8 slots
+- **When** the deliberate change of that topology to 12 slots is asked for
+- **Then** the change is refused, because another node is alive
+- **And** the recorded layout is still 8 slots
+
+**Rule: LATER (9.4): a deliberate change of layout loses no actor and no reminder**
+
+*every actor and reminder is found by its new slot after the change* (planned, not built yet)
+
+- **Given** every node is stopped
+- **And** 100 devices are registered on a topology recorded as 8 slots, each with a reminder due in 15 minutes
+- **When** the topology is deliberately changed to 12 slots, a node starts, and 15 minutes pass
+- **Then** each device is held in memory in the slot its identity gives among 12
+- **And** each device handles its reminder once
+
+**Rule: LATER (9.4): a deliberate change of layout loses no message waiting in the old slots**
+
+*messages waiting in the old slots are not lost* (planned, not built yet)
+
+- **Given** every node is stopped
+- **And** 50 numbered readings for devices are still waiting, unhandled, in the slots of a topology recorded as 8 slots
+- **When** the topology is deliberately changed to 12 slots, and a node starts
+- **Then** every one of the 50 readings is handled exactly once, by the device it was sent to
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/nodes_agree_on_a_topology_layout.cs' title='Specification source'>nodes_agree_on_a_topology_layout.cs</a></sup>
+<!-- endSpec -->
 
 <!-- Jeremy to review -->
 ### Pinning and Pausing a Slot <Badge type="tip" text="7.0" /> {#pinning-and-pausing-a-slot}
@@ -608,9 +1194,46 @@ other. That's why Wolverine refuses an actor type at startup if its storage does
 * An [actor stored through EF Core](#actors-in-ef-core) must have a concurrency token mapped on its entity type, such as
   `Version` with `.IsConcurrencyToken()` <Badge type="tip" text="7.0" />
 * An [event-sourced actor](#event-sourced-actors) always checks its stream version
-* RavenDB and CosmosDB saga storage can't hold actors yet, so an actor type stored in either one is refused the same
-  way ([#6952](https://github.com/JasperFx/wolverine/issues/6952),
-  [#6951](https://github.com/JasperFx/wolverine/issues/6951)) <!-- Jeremy to review -->
+* The lightweight saga tables for Oracle <Badge type="tip" text="7.5" /> check the saga's version just the same <!-- Jeremy to review -->
+* A RavenDB actor <Badge type="tip" text="7.5" /> saves against the change vector of the document it was last read or
+  saved at, and a CosmosDB actor <Badge type="tip" text="7.5" /> against its ETag. Neither needs anything on the actor
+  type. See [Actors in RavenDB and CosmosDB](#actors-in-ravendb-and-cosmosdb) <!-- Jeremy to review -->
+
+<!-- Jeremy to review -->
+An event-sourced actor needs an event store, Marten, Polecat or Fisher, so one in an application without one is refused
+at startup too, whether or not it's also mapped in a `DbContext`: EF Core can't hold an event-sourced actor.
+
+<!-- spec: Actor types refused at startup -->
+**Rule: An actor type is refused at startup when its storage has no optimistic concurrency check: a Marten document actor must implement IRevisioned**
+
+*a marten document actor without a revision is refused*
+
+- **When** a service starts `with Ledger, an actor kept as a Marten document that does not implement IRevisioned`
+- **Then** the service refuses to start: `Add IRevisioned to the actor type so a stale copy of it cannot overwrite a newer one`
+
+**Rule: Actors are opt-in: an application with an actor type that never calls UseActors() is refused at startup**
+
+*an actor type without use actors is refused*
+
+- **When** a service starts `with Turnstile, an actor type, and no call to UseActors()`
+- **Then** the service refuses to start: `actors are not turned on. Call opts.UseActors(...)`
+
+**Rule: Actors are placed on slots that one node owns at a time, so a durability mode that runs no slot owners is refused at startup**
+
+*a durability mode that cannot own slots is refused*
+
+- **When** a service starts `in MediatorOnly mode with Turnstile, an actor type, and UseActors()`
+- **Then** the service refuses to start: `Durability.Mode MediatorOnly runs none. Run this host in Solo or Balanced mode`
+
+**Rule: An event-sourced actor needs an event store, so one with none, mapped in a DbContext or not, is refused at startup**
+
+*an event sourced actor through ef core is refused*
+
+- **When** a service starts `with Tally, an event-sourced actor mapped in a DbContext, and no event store`
+- **Then** the service refuses to start: `it is event sourced, and its storage`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actor_types_refused_at_startup.cs' title='Specification source'>actor_types_refused_at_startup.cs</a></sup>
+<!-- endSpec -->
 
 If a message for an actor fails for any reason, Wolverine throws away the copy in memory, and the retry (or the next
 message) loads the actor from the database again. If something outside the actor's mailbox changed the actor, the
@@ -708,6 +1331,167 @@ needs in the state that gets saved.
 <!-- endSpec -->
 
 <!-- Jeremy to review -->
+### Testing Actors <Badge type="tip" text="7.5" /> {#testing-actors}
+
+`WolverineFx.Actors` has three things to help catch that mistake in a test, and to unit test a handler.
+
+**Reload for every message.** Turn on `ReloadOnEveryMessage` in a test host, and no actor is kept in memory between
+messages: every message runs against the actor freshly loaded from storage, or rebuilt from its stream for an
+event-sourced actor. A member that isn't saved is then lost by the very next message, as it would be with a plain
+saga. Every message pays for a load, so it's meant for tests, and Wolverine logs a warning at startup when it's on
+outside the `Development` environment:
+
+```cs
+opts.UseActors(actors =>
+{
+    actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues("actors", 4));
+    actors.ReloadOnEveryMessage = true;
+});
+```
+
+<!-- spec: Reloading an actor for every message -->
+**Rule: With the reload switch on, every message runs against the actor freshly loaded from storage**
+
+*no copy is kept in memory between messages*
+
+- **Given** `InstallGauge(GaugeId: #theGauge)` has already been received
+- **And** `RecordPressure(GaugeId: #theGauge, Value: 20.5)` has already been received
+- **When** `RecordPressure(GaugeId: #theGauge, Value: 21)` is received
+- **Then** the gauge `#theGauge` has stored the pressures `20.5, 21.0`
+- **And** the `Gauge` `#theGauge` is not held in memory
+
+*a member that is not saved is lost by the very next message*
+
+- **Given** `InstallGauge(GaugeId: #theGauge)` has already been received
+- **And** `RecordPressure(GaugeId: #theGauge, Value: 20.5)` has already been received
+- **When** `NoteLastSeen(GaugeId: #theGauge)` is received
+- **Then** the gauge `#theGauge` wrote down `nothing` as the pressure it last saw
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/testing_actors.cs' title='Specification source'>testing_actors.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Reloading an event-sourced actor for every message -->
+**Rule: With the reload switch on, an event-sourced actor is rebuilt from its stream for every message**
+
+*each message rebuilds the flight from its stream*
+
+- **Given** `ScheduleFlight(FlightId: #theFlight, Destination: "Oslo")` has already been received
+- **And** `BoardPassenger(FlightId: #theFlight, Name: "Ann")` has already been received
+- **When** `BoardPassenger(FlightId: #theFlight, Name: "Cy")` is received
+- **Then** `PassengerBoarded(Number: 2, Name: "Cy")` are emitted
+- **And** the flight `#theFlight` is bound for `Oslo` with `Ann, Cy` on board
+- **And** the `Flight` `#theFlight` is not held in memory
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/testing_actors.cs' title='Specification source'>testing_actors.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Reloading an actor for every message outside Development -->
+**Rule: The reload switch is meant for tests: outside the Development environment it logs a warning at startup**
+
+*the switch in production logs a warning*
+
+- **When** a host with the reload switch on starts in the `Production` environment
+- **Then** a warning naming `ReloadOnEveryMessage` and `Production` is logged
+
+*the switch in development logs nothing*
+
+- **When** a host with the reload switch on starts in the `Development` environment
+- **Then** no warning naming `ReloadOnEveryMessage` is logged
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/testing_actors.cs' title='Specification source'>testing_actors.cs</a></sup>
+<!-- endSpec -->
+
+**Check that an actor survives a reload.** `CheckActorRoundTripAsync<T>(id)` compares the copy of a document actor in
+memory on this node with the same actor freshly loaded from storage, member by member, and names every member that
+differs. It compares the public properties and fields the actor type declares, and leaves out the bookkeeping members
+of Wolverine's own base classes. Pass `ignoring` to leave out a member the actor rebuilds on its own. The actor has to be
+held in memory on this node:
+
+```cs
+var roundTrip = await host.CheckActorRoundTripAsync<Gauge>(gaugeId);
+
+// Throws, naming each member that differs, e.g.
+// "LastSeen is 20.5 in memory and null after the reload"
+roundTrip.AssertPassed();
+```
+
+The check doesn't cover event-sourced actors yet.
+
+**Read the reminders a handler asked for.** In a unit test that calls an actor's handler directly, with no host
+running, `RequestedReminders()` lists the reminders the handler scheduled or cancelled, with their due time, interval
+or cron, message and [policy](#reminder-policies):
+
+```cs
+var sensor = new Sensor { Id = sensorId };
+sensor.Handle(new WarnOwnerAt(sensorId, warnAt));
+
+var reminder = sensor.RequestedReminders().Single();
+reminder.Name.ShouldBe("warn");
+reminder.DueAt.ShouldBe(warnAt);
+reminder.IsCancelled.ShouldBeFalse();
+```
+
+<!-- spec: Checking that an actor survives a reload -->
+**Rule: Without the reload switch, a member that is not saved goes unnoticed while the actor stays in memory**
+
+*without the switch the same mistake goes unnoticed*
+
+- **Given** `InstallGauge(GaugeId: #theGauge)` has already been received
+- **And** `RecordPressure(GaugeId: #theGauge, Value: 20.5)` has already been received
+- **When** `NoteLastSeen(GaugeId: #theGauge)` is received
+- **Then** the gauge `#theGauge` wrote down `20.5` as the pressure it last saw
+
+**Rule: The round-trip check passes only when a saved and reloaded actor equals the one in memory**
+
+*an actor whose whole state is saved passes the check*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21)` has already been received
+- **When** the test checks that the device `#theDevice` survives a reload
+- **Then** the check passes
+
+*a lost member fails the check with a readable difference*
+
+- **Given** `InstallGauge(GaugeId: #theGauge)` has already been received
+- **And** `RecordPressure(GaugeId: #theGauge, Value: 20.5)` has already been received
+- **When** the test checks that the gauge `#theGauge` survives a reload
+- **Then** the check fails on `LastSeen`, which is `20.5` in memory and `null` after the reload
+
+*a member the check is told to ignore is not compared*
+
+- **Given** `InstallGauge(GaugeId: #theGauge)` has already been received
+- **And** `RecordPressure(GaugeId: #theGauge, Value: 20.5)` has already been received
+- **When** the test checks that the gauge `#theGauge` survives a reload, ignoring its `LastSeen`
+- **Then** the check passes
+
+**Rule: LATER: the round-trip check rebuilds an event-sourced actor from its stream and compares it**
+
+*an event sourced actor is rebuilt from its stream and compared* (planned, not built yet)
+
+- **Given** an event-sourced device A whose stream holds readings 20.5 and 21.0
+- **And** device A's copy in memory holds a reading count that none of its events record
+- **When** the test checks that device A survives a reload
+- **Then** the check fails, naming the reading count as the difference
+
+**Rule: A unit test of a handler can read the reminders the handler scheduled and cancelled**
+
+*a unit test reads the reminder a handler scheduled*
+
+- **Given** a sensor, with no host running
+- **When** the test calls the sensor's handler that warns its owner at `12:15`
+- **Then** the sensor asked for a `warn` reminder, due at `12:15`
+
+*a unit test reads the reminder a handler cancelled*
+
+- **Given** a subscription, with no host running
+- **When** the test calls the subscription's handler that stops billing
+- **Then** the subscription cancelled its `billing` reminder, and scheduled none
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/testing_actors.cs' title='Specification source'>testing_actors.cs</a></sup>
+<!-- endSpec -->
+
+<!-- Jeremy to review -->
 ::: tip
 `InvokeAsync()` on a message for an actor still works, but it runs right there and then, on whichever node you called
 it from, outside the actor's mailbox. It loads a copy of the actor of its own from storage and saves that, which
@@ -776,6 +1560,40 @@ and it's off by default. See
 [Fencing Exclusive Database Queues](/guide/messaging/exclusive-node-processing#fencing-exclusive-database-queues).
 
 <!-- Jeremy to review -->
+Because it's off by default, a node in `Balanced` mode whose actor slots are on PostgreSQL, SQL Server, MySQL or
+Oracle queues logs a warning at startup <Badge type="tip" text="7.5" /> when the fence isn't on. A `Solo` node shares its
+slots with no one and isn't warned about.
+
+<!-- Jeremy to review -->
+A process that's frozen outright (a `SIGSTOP`, a VM suspended with its connections still open) keeps its database
+session, so it keeps the lock: its slots are never read twice, but they stand still until the process either wakes up or
+dies and the database drops its session. There's no lease that expires underneath a frozen owner. That's a deliberate
+trade: safe but stalled, and visible, since the waiting node's health for the slot is degraded.
+
+<!-- spec: An unfenced actor cluster is warned about -->
+**Rule: A Balanced cluster with actor slots on database queues and the fence off logs a warning at startup**
+
+*an unfenced balanced cluster logs a warning*
+
+- **When** a `Balanced` node starts with actor slots on PostgreSQL queues and the fence `off`
+- **Then** a warning naming `'fence-warning'` and `FenceExclusiveDatabaseQueueListeners` is logged
+
+*a fenced balanced cluster logs nothing*
+
+- **When** a `Balanced` node starts with actor slots on PostgreSQL queues and the fence `on`
+- **Then** no warning naming `FenceExclusiveDatabaseQueueListeners` is logged
+
+**Rule: A single node shares its slots with no one, so it needs no fence**
+
+*a solo node logs nothing*
+
+- **When** a `Solo` node starts with actor slots on PostgreSQL queues and the fence `off`
+- **Then** no warning naming `FenceExclusiveDatabaseQueueListeners` is logged
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/an_unfenced_cluster_is_warned_about.cs' title='Specification source'>an_unfenced_cluster_is_warned_about.cs</a></sup>
+<!-- endSpec -->
+
+<!-- Jeremy to review -->
 With the fence on, a slot also stops on its own the moment its listener loses that lock -- when the connection
 holding it fails, say -- without waiting for the leader to tell it anything. Until it has the lock back the slot
 hands nothing more from its actors' mailboxes to a handler, and keeps none of its actors in memory. A message that was
@@ -784,10 +1602,11 @@ they are: when the slot gets its lock back they carry on, in order, loading thei
 moves to another node instead, they go back to the inbox for the new owner, just as a paused actor's do. A slot whose
 listener hasn't taken its lock yet, right after it starts on a node, waits the same way before it loads its actors.
 
-The fence only exists for database queues. On a message broker the only thing keeping a second node off a slot is the
-leader's assignment. Wolverine's RabbitMQ slot queues, for one, don't ask the broker for a single active consumer, so
-a node that wakes up still listening to a slot gets some of that slot's messages next to the new owner
-([#6945](https://github.com/JasperFx/wolverine/issues/6945)).
+The fence only exists for database queues. On a message broker, what keeps a second node off a slot is whatever the
+broker itself does with a second reader, and on most of them that's nothing but the leader's assignment. By default
+Wolverine's RabbitMQ slot queues don't ask the broker for a single active consumer, so a node that wakes up still
+listening to a slot gets some of that slot's messages next to the new owner. See
+[what each transport does](#what-keeps-a-second-node-off-a-slot) below.
 
 <!-- spec: The hung-owner fence of a database queue slot -->
 **Rule: By default no database lock fences the owner of a slot**
@@ -844,6 +1663,76 @@ a node that wakes up still listening to a slot gets some of that slot's messages
 - **Then** both nodes handled some of the `100` registrations, `100` in all
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_rabbitmq_slot_read_by_two_nodes.cs' title='Specification source'>a_rabbitmq_slot_read_by_two_nodes.cs</a></sup>
+<!-- endSpec -->
+
+<!-- Jeremy to review -->
+### A Single Active Consumer on RabbitMQ <Badge type="tip" text="7.5" /> {#a-single-active-consumer-on-rabbitmq}
+
+To have RabbitMQ keep a second reader off a slot, declare the slot queues with a single active consumer:
+
+```cs
+opts.UseActors(actors =>
+{
+    actors.GlobalPartitioned(t => t.UseShardedRabbitQueues("actors", 8, queues => queues.SingleActiveConsumer()));
+});
+```
+
+The broker then hands a queue's messages to one consumer at a time. A second node listening to the queue gets
+nothing until the first consumer goes away, and then takes over. It works for any global partitioned topology on
+sharded RabbitMQ queues, not only actors.
+
+::: warning
+RabbitMQ only takes `x-single-active-consumer` when a queue is first declared, and refuses to declare an existing queue
+again with different arguments. To turn it on for slot queues that already exist, stop every node, let the queues
+drain, delete them, and start the nodes again with `SingleActiveConsumer()` so they're declared afresh. The same is
+true of turning it off again.
+:::
+
+<!-- spec: A RabbitMQ slot with a single active consumer -->
+**Rule: With SingleActiveConsumer(), the broker hands a slot's messages to only one of the nodes listening to it**
+
+*only one node reads a rabbitmq slot*
+
+- **Given** two nodes, each listening to every slot queue of one actor topology on RabbitMQ queues declared with a single active consumer
+- **When** `100` devices are registered through the first slot's queue
+- **Then** one node handled all `100` registrations, and the other none
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_rabbitmq_slot_read_by_two_nodes.cs' title='Specification source'>a_rabbitmq_slot_read_by_two_nodes.cs</a></sup>
+<!-- endSpec -->
+
+<!-- Jeremy to review -->
+### What Keeps a Second Node off a Slot {#what-keeps-a-second-node-off-a-slot}
+
+When a node hangs and wakes up after its slots were given away, the leader's assignment can't stop it from reading a
+slot until it hears of the move. What can is the transport underneath. Written from reading each transport's code,
+with the ones a specification checks marked:
+
+| Slots on | Kept to one reader by the transport? | Notes |
+|----------|--------------------------------------|-------|
+| PostgreSQL, SQL Server, MySQL, Oracle queues | **Yes, with the fence on** | `opts.Durability.FenceExclusiveDatabaseQueueListeners = true`. Off by default, with a startup warning in `Balanced` mode. Checked by a specification |
+| SQLite queues | Not needed | A single node only |
+| RabbitMQ queues | **Yes, with `SingleActiveConsumer()`** | Off by default: both nodes get some of the slot's messages. Both are checked by specifications |
+| Kafka topics | **Yes, through the consumer group**, for a slot topic with one partition | Every node joins the same consumer group (the service name by default), and Kafka gives a partition to one member of the group at a time. A slot topic with more than one partition is split between the nodes. A consumer that was hung can still finish messages it fetched before the group took the partition away. Checked by a specification |
+| Pulsar topics | **Yes, by default** | Wolverine subscribes `Exclusive` unless told otherwise, so the broker refuses a second consumer. `Failover` also keeps to one reader; `Shared` and `KeyShared` don't |
+| Azure Service Bus queues | No | Competing consumers. Sessions would hold a lock per session, but slot queues don't use them |
+| Amazon SQS queues | No | Competing consumers |
+| Google Cloud Pub/Sub topics | No | Subscribers of one subscription share its messages |
+| NATS subjects | No | A queue group shares a subject's messages between its members |
+| Redis streams | No | A consumer group shares a stream's entries between its consumers |
+
+Where the transport doesn't keep a slot to one reader, the version check still keeps each actor's saved state right,
+but for that window both nodes run handlers for the same actor.
+
+<!-- spec: A Kafka slot read by two nodes -->
+**Rule: On Kafka the consumer group keeps a second node off a slot topic with one partition**
+
+*only one node in the group reads a kafka slot*
+
+- **Given** two nodes in one consumer group, each listening to every slot topic of one actor topology on Kafka
+- **When** `100` devices are registered through the first slot's topic
+- **Then** one node handled all `100` registrations, and the other none
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_kafka_slot_read_by_two_nodes.cs' title='Specification source'>a_kafka_slot_read_by_two_nodes.cs</a></sup>
 <!-- endSpec -->
 
 ## The Registry
@@ -958,6 +1847,113 @@ that isn't assigned to any node right now, and for every slot outside of `Balanc
 the actor types your application has today, so registry rows left behind by an actor type you've since removed show up
 in `CountAsync()` but not in the counts by slot.
 
+### Reading an Actor's State <Badge type="tip" text="7.5" />
+
+<!-- Jeremy to review -->
+`StateAsync<TActor>(id)` reads an actor's last saved state from its storage, on any node, without going through the
+actor's mailbox. It doesn't wait for the messages queued for the actor, or for a long-running step, so a dashboard or a
+query endpoint can read an actor that's busy:
+
+```cs
+var registry = host.Services.GetRequiredService<IActorRegistry>();
+
+// null when no state is stored for the device
+var device = await registry.StateAsync<Device>(deviceId);
+
+// An actor that belongs to a tenant is read from that tenant's storage
+var other = await registry.StateAsync<Device>(deviceId, tenantId: "red");
+```
+
+* The answer is a copy of its own. It's never the actor its slot holds in memory, and changing it changes nothing
+* Reading an actor doesn't load it into memory or register it, so a passivated actor stays passivated
+* The answer is behind the actor by at most the message it's handling right now, which hasn't been saved yet
+* An event-sourced actor's state is its event stream, so `StateAsync()` refuses it with an
+  [InvalidActorException](/errors/invalid-actor-exception). Read its stream from the event store instead
+
+::: details The specifications
+<!-- spec: Reading an actor's state -->
+**Rule: An actor's last saved state can be read without going through its mailbox**
+
+*the saved state is read on the node that owns the actor*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21)` has already been received
+- **When** the device `#theDevice`'s state is read
+- **Then** the answer has the readings `20.5, 21`
+
+*reading an actor that does not exist answers with nothing*
+
+- **When** the device `#theDevice`'s state is read
+- **Then** the answer is that there is no such device
+- **And** the `Device` `#theDevice` is not in the registry
+- **And** the `Device` `#theDevice` is not held in memory
+
+**Rule: A read hands back a copy of its own that is never the actor in the slot**
+
+*changing what a read returned does not change the actor*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **And** the device `#theDevice`'s state was read, and the caller added the reading `99` to what it was given
+- **When** `DeviceReading(DeviceId: #theDevice, Value: 21)` is received
+- **Then** the device `#theDevice` has handled the readings `20.5, 21`, in that order
+
+*reading a passivated actor does not bring it into memory*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **And** an operator has dropped the `Device` `#theDevice` from memory
+- **When** the device `#theDevice`'s state is read
+- **Then** the answer has the readings `20.5`
+- **And** the `Device` `#theDevice` is not held in memory
+- **And** the `Device` `#theDevice` is registered as `Passivated`
+
+**Rule: A read of the saved state never waits behind the actor's mailbox**
+
+*a read is answered while a long step runs*
+
+- **Given** `StartReindex(ReindexId: #theReindex)` has already been received
+- **And** the reindex `#theReindex` is running a step over `5` pages, and has reported page `2`
+- **When** the reindex `#theReindex`'s state is read
+- **Then** the step of the `Reindex` `#theReindex` is still running
+- **And** the answer says the reindex is `not finished`
+
+**Rule: A read of the saved state is behind by at most the message that is running right now**
+
+*a read sees a message once it has finished*
+
+- **Given** `StartReindex(ReindexId: #theReindex)` has already been received
+- **And** the reindex `#theReindex` is running a step over `5` pages, and has reported page `2`
+- **And** the reindex `#theReindex`'s state was read
+- **Then** the answer says the reindex is `not finished`
+- **When** the step of the reindex `#theReindex` runs to its end, and its state is read again
+- **Then** the answer says the reindex is `finished`
+
+**Rule: A tenant's actor is read from that tenant's storage**
+
+*the same id in two tenants reads two different actors* (planned, not built yet)
+
+- **Given** tenants "red" and "blue", each with a database of its own
+- **And** device "sensor-42" of tenant "red" has the reading 20.5
+- **And** device "sensor-42" of tenant "blue" has the reading 30.0
+- **When** the state of device "sensor-42" of tenant "blue" is read
+- **Then** the answer has the reading 30.0
+
+**Rule: An actor's last saved state can be read without going through its mailbox**
+
+*the saved state is read on a node that does not own the actor* (planned, not built yet)
+
+- **Given** two nodes that share the slots between them
+- **And** a device with the readings 20.5 and 21.0 whose slot the second node owns
+- **When** the device's state is read on the first node
+- **Then** the answer has the readings 20.5 and 21.0
+- **And** the device is not held in memory on the first node
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/reading_an_actors_state.cs' title='Specification source'>reading_an_actors_state.cs</a></sup>
+<!-- endSpec -->
+:::
+
 ### Pausing and Resuming an Actor <Badge type="tip" text="7.0" />
 
 <!-- Jeremy to review -->
@@ -1042,6 +2038,162 @@ A few choices worth knowing about:
 By default every registered actor stays in memory. An idle timeout (`ForActor<T>(x => x.IdleTimeout = ...)`, above)
 passivates actors of that type after they've sat idle that long. A passivated actor stays registered, its reminders keep
 firing, and its next message loads it again.
+
+### A Limit on the Actors a Slot Keeps in Memory <Badge type="tip" text="7.5" />
+
+<!-- Jeremy to review -->
+`MaxLoadedActorsPerSlot` caps how many actors one slot keeps in memory. It's off by default:
+
+```cs
+opts.UseActors(actors =>
+{
+    actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues("actors", 8));
+    actors.MaxLoadedActorsPerSlot = 20_000;
+
+    // An actor type with slots of its own can have a limit of its own
+    actors.ForActor<FileImport>(x =>
+    {
+        x.GlobalPartitioned(t => t.UseShardedPostgresqlQueues("imports", 4));
+        x.MaxLoadedActorsPerSlot = 100;
+    });
+});
+```
+
+* When an actor coming into memory puts a slot over its limit, the slot passivates the actors that have gone longest
+  without a message until it's back at the limit. They're passivated just like idle actors: they stay registered as
+  `Passivated`, their reminders keep firing, and their next message or reminder loads them again
+* An actor that's running a message, has messages waiting or is paused is never dropped. A slot whose actors are all busy
+  stays over its limit until some of them are idle
+* A starting slot loads no more actors than its limit, the most recently active first. On a relational message store it
+  reads only that many registry rows
+* A passivation caused by the limit is counted under the reason `limit` on `wolverine.actors.passivations`, apart from
+  `idle` and `requested`
+
+`EagerLoad = false` turns off loading a slot's registered actors as the slot starts. Each actor is then loaded by its
+first message instead, which spreads the reads out over time.
+
+::: details The specifications
+<!-- spec: A limit on the actors a slot keeps in memory -->
+**Rule: A slot at its limit drops the actor that has been idle the longest**
+
+*the least recently active actor is dropped at the limit*
+
+- **Given** the devices `#deviceA, #deviceB, #deviceC` each handled the reading 20.5, one minute apart, in that order
+- **When** `RegisterDevice(DeviceId: #deviceD)` is received
+- **Then** the device `#deviceA` is no longer held in memory
+- **And** the `Device` `#deviceB` is held in memory
+- **And** the `Device` `#deviceC` is held in memory
+- **And** the `Device` `#deviceD` is held in memory
+- **And** the `Device` `#deviceA` is registered as `Passivated`
+
+*a slot of 12 actors with a limit of 3 keeps the 3 most recently active*
+
+- **When** the devices `#devices` each handle the reading 20.5, one minute apart, in that order
+- **Then** the devices held in memory are `devices[^3..]`, and no others
+
+*an actor dropped by the limit is loaded again by its next message*
+
+- **Given** the devices `#deviceA, #deviceB, #deviceC, #deviceD` each handled the reading 20.5, one minute apart, in that order
+- **And** the device `#deviceA` was dropped from memory by the limit
+- **When** `DeviceReading(DeviceId: #deviceA, Value: 21)` is received
+- **Then** the device `#deviceA` has handled the readings `20.5, 21`, in that order
+- **And** the `Device` `#deviceA` is held in memory
+
+**Rule: An actor that is running, has messages waiting or is paused is never dropped by the limit**
+
+*an actor with a message running is not dropped*
+
+- **Given** `StartReindex(ReindexId: #theReindex)` has already been received
+- **And** the reindex `#theReindex` is running a step over `5` pages, and has reported page `2`
+- **And** the devices `#deviceB, #deviceC, #deviceD` each handled the reading 20.5, one minute apart, in that order
+- **When** `RegisterDevice(DeviceId: #deviceE)` is received
+- **Then** the device `#deviceB` is no longer held in memory
+- **And** the step of the `Reindex` `#theReindex` is still running
+- **And** the `Device` `#deviceE` is held in memory
+
+*a paused actor is not dropped*
+
+- **Given** the devices `#deviceA, #deviceB, #deviceC` each handled the reading 20.5, one minute apart, in that order
+- **And** an operator has paused the `Device` `#deviceA` because `INC-4211`
+- **When** `RegisterDevice(DeviceId: #deviceD)` is received
+- **Then** the device `#deviceB` is no longer held in memory
+- **And** the `Device` `#deviceA` is held in memory
+- **And** the `Device` `#deviceA` is registered as `Paused`
+
+**Rule: A starting slot loads no more actors than its limit, the most recently active first**
+
+*a slot with 8 registered actors and a limit of 3 loads the 3 most recent*
+
+- **Given** the devices `#devices` each handled the reading 20.5, one minute apart, in that order
+- **And** the devices `devices[5], devices[1], devices[7], devices[0], devices[3], devices[6], devices[2], devices[4]` are registered as active, last active in that order
+- **When** the listener of the device `#deviceA`'s slot is stopped, and started again
+- **Then** the devices held in memory are `devices[6], devices[2], devices[4]`, and no others
+
+*an actor the slot did not load is loaded by its next message*
+
+- **Given** the devices `#deviceA, #deviceB, #deviceC, #deviceD` each handled the reading 20.5, one minute apart, in that order
+- **And** the devices `#deviceA, #deviceB, #deviceC, #deviceD` are registered as active, last active in that order
+- **And** the listener of the device `#deviceA`'s slot was stopped, and started again
+- **Then** the `Device` `#deviceA` is not held in memory
+- **When** `DeviceReading(DeviceId: #deviceA, Value: 21)` is received
+- **Then** the device `#deviceA` has handled the readings `20.5, 21`, in that order
+- **And** the `Device` `#deviceA` is held in memory
+
+**Rule: An actor dropped by the limit keeps its reminders**
+
+*a dropped actors reminder still fires and loads it again*
+
+- **Given** the application's clock reads `09:00`
+- **And** the devices `#deviceA, #deviceB, #deviceC, #deviceD` each handled the reading 20.5, one minute apart, in that order
+- **And** the device `#deviceA` was dropped from memory by the limit
+- **When** `15 minutes` passes
+- **Then** the device `#deviceA` is marked offline
+- **And** the `Device` `#deviceA` is held in memory
+
+**Rule: A passivation caused by the limit is counted apart from an idle one and a requested one**
+
+*the limit shows as its own reason on the passivation count*
+
+- **Given** the devices `#deviceA, #deviceB, #deviceC` each handled the reading 20.5, one minute apart, in that order
+- **When** `RegisterDevice(DeviceId: #deviceD)` is received
+- **Then** the passivation is counted with the reason `limit`
+
+**Rule: With the eager load turned off, a starting slot loads none of its actors, and each one is loaded by its first message**
+
+*a slot without the eager load loads each actor with its first message*
+
+- **Given** the devices `#deviceA, #deviceB` each handled the reading 20.5, one minute apart, in that order
+- **And** the application's actors are not loaded as their slot starts (EagerLoad = false)
+- **And** the listener of the device `#deviceA`'s slot was stopped, and started again
+- **When** `DeviceReading(DeviceId: #deviceA, Value: 21)` is received
+- **Then** the `Device` `#deviceA` is held in memory
+- **And** the `Device` `#deviceB` is not held in memory
+- **And** the device `#deviceA` has handled the readings `20.5, 21`, in that order
+
+**Rule: An actor that is running, has messages waiting or is paused is never dropped by the limit**
+
+*an actor with messages waiting is not dropped* (planned, not built yet)
+
+- **Given** a slot that may keep at most 3 actors in memory, and runs one actor at a time
+- **And** devices A, B and C are in memory, A handled its last message first
+- **And** a reading for device A is waiting in its mailbox
+- **When** device D, in the same slot, receives a reading
+- **Then** device A is still held in memory
+- **And** device B is not held in memory
+
+**Rule: A slot at its limit drops the actor that has been idle the longest**
+
+*event sourced actors count toward the limit* (planned, not built yet)
+
+- **Given** a slot that may keep at most 3 actors in memory
+- **And** event-sourced flights A, B and C are in memory, A handled its last message first
+- **When** event-sourced flight D, in the same slot, receives a message
+- **Then** flight D is held in memory
+- **And** flight A is not held in memory
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_limit_on_loaded_actors.cs' title='Specification source'>a_limit_on_loaded_actors.cs</a></sup>
+<!-- endSpec -->
+:::
 
 <!-- Jeremy to review -->
 `PurgeTenantAsync(tenantId)` forgets every actor of one tenant <Badge type="tip" text="7.0" />: their registry rows and
@@ -1223,7 +2375,7 @@ since nothing about a reminder change completes the actor's state. Cancelling a 
 created.
 
 If your whole cluster was down when a reminder came due, it fires once when its actor's slot starts again, not once for
-every occurrence it missed. A reminder whose message fails is tried again after `ReminderRetryDelay`, and completing an
+every occurrence it missed, unless [its policy](#reminder-policies) says to skip them. A reminder whose message fails is tried again after `ReminderRetryDelay`, and completing an
 actor deletes its reminders. Plain scheduled messages and saga `TimeoutMessage`s work for actors exactly as they do for
 any saga.
 
@@ -1556,6 +2708,264 @@ The rules for reminders as specifications:
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/reminder_controls.cs' title='Specification source'>reminder_controls.cs</a></sup>
 <!-- endSpec -->
 
+### Reminder Policies <Badge type="tip" text="7.5" />
+
+<!-- Jeremy to review -->
+A reminder can carry an `ActorReminderPolicy` that says what to do about the occurrences it missed, when it ends, how
+far its occurrences are spread out, and how late one may still be delivered. A reminder without one behaves exactly as
+reminders always have, and so does every reminder stored before Wolverine 7.5:
+
+```cs
+public void Handle(StartPolling command)
+{
+    ScheduleReminder("poll", new PollSensor(), TimeSpan.FromMinutes(5), null, new ActorReminderPolicy
+    {
+        // Nothing for the occurrences missed while the slot had no owner or the actor was paused
+        Missed = MissedReminders.Skip,
+
+        // Delete the reminder after its 100th firing, or once this time has passed, whichever comes first
+        Times = 100,
+        Until = command.ContractEnds,
+
+        // Spread out many sensors polling on the same schedule
+        Jitter = TimeSpan.FromSeconds(30),
+
+        // An occurrence found more than 15 minutes late is skipped
+        DeliverWithin = TimeSpan.FromMinutes(15)
+    });
+}
+```
+
+Every `ScheduleReminder()` overload, on `Actor` and on `EventSourcedActor`, takes a policy, and `[ActorReminder]` takes
+the same settings as `SkipMissed`, `Times`, `JitterSeconds` and `DeliverWithinSeconds`:
+
+```cs
+[ActorReminder("ping", typeof(PingBeacon), IntervalSeconds = 300, SkipMissed = true)]
+public class Beacon : Actor
+```
+
+* `Missed = MissedReminders.FireOnce`, the default, fires once for all the occurrences a reminder missed and carries on
+  from now. `MissedReminders.Skip` fires nothing for them and carries on from the first occurrence of the reminder's own
+  schedule after now. An occurrence counts as missed once the occurrence after it has come due too, so a reminder that's
+  only a poll or two late still fires
+* `Until` deletes the reminder once that time has passed, whether it fires its last time before then or is found after
+  it, and `Times` deletes it after it has fired that many times. A reminder counts its firings, and the count is saved
+  with it, so a slot moving to another node doesn't reset it. A skipped occurrence isn't counted
+* `Jitter` moves each occurrence later by a random amount up to the bound. The amount is worked out from the reminder
+  and the occurrence, so one occurrence of one reminder always comes due at the same moment, even after a restart. The
+  reminder's `NextDue` stays on its schedule, and `ActorReminder.DueAt` is the moment the slot delivers it
+* `DeliverWithin` skips an occurrence found later than that. A one-time reminder skipped this way is deleted without
+  firing; a recurring one carries on from its next occurrence. A one-time reminder without it fires however late it's
+  found
+* `IActorRegistry.RemindersAsync()` returns each reminder with its `Policy` and its `Fired` count, and `saga-flow` adds
+  a declared reminder's policy to its description, such as "reminder ping, every 5 minutes, skips missed occurrences"
+
+The policy and the count are kept in one new nullable `policy` column of the reminder table (JSON), and in a `policy`
+field of the RavenDB and CosmosDB reminder documents. The column is added by the usual schema migration.
+
+`ActorOptions.MaxRemindersPerPoll` caps how many due reminders one slot delivers at each poll, the earliest first. A slot
+that starts with a large backlog of overdue reminders, after an outage, then spreads them over several polls instead of
+handling them all at once. It's off by default.
+
+Catching up on every missed occurrence and a time zone for cron reminders aren't offered: a handler that needs to know
+how many occurrences it missed can work that out from its own state and the clock.
+
+<!-- spec: Reminder policies -->
+**Rule: A reminder with no policy fires once for all the occurrences it missed**
+
+*a reminder with no policy fires once after its slot was without an owner*
+
+- **Given** the application's clock reads `12:00`
+- **And** `InstallSensor(SensorId: #theSensor)` has already been received
+- **And** `PollSensorEvery(SensorId: #theSensor, Minutes: 5, SkipMissed: false, Times: 0, JitterSeconds: 0, DeliverWithinMinutes: 0, Until: null)` has already been received
+- **When** the slot of the sensor `#theSensor` has no owner from `12:01` to `12:23`, then starts again and looks for due reminders
+- **Then** the sensor `#theSensor` has been polled `1` time(s)
+- **And** the sensor `#theSensor`'s poll reminder is next due at `12:28`
+
+*a reminder with no policy fires once when its paused actor is resumed*
+
+- **Given** the application's clock reads `12:00`
+- **And** `InstallSensor(SensorId: #theSensor)` has already been received
+- **And** `PollSensorEvery(SensorId: #theSensor, Minutes: 5, SkipMissed: false, Times: 0, JitterSeconds: 0, DeliverWithinMinutes: 0, Until: null)` has already been received
+- **And** the sensor `#theSensor` is paused from `12:01` to `12:23`
+- **When** the sensor `#theSensor` is resumed, and the slots look for due reminders
+- **Then** the sensor `#theSensor` has been polled `1` time(s)
+
+**Rule: A reminder that skips missed occurrences fires nothing for them, and carries on from the first occurrence of its schedule after now**
+
+*a skipping reminder fires nothing for the occurrences missed while its slot had no owner*
+
+- **Given** the application's clock reads `12:00`
+- **And** `InstallSensor(SensorId: #theSensor)` has already been received
+- **And** `PollSensorEvery(SensorId: #theSensor, Minutes: 5, SkipMissed: true, Times: 0, JitterSeconds: 0, DeliverWithinMinutes: 0, Until: null)` has already been received
+- **When** the slot of the sensor `#theSensor` has no owner from `12:01` to `12:23`, then starts again and looks for due reminders
+- **Then** the sensor `#theSensor` has been polled `0` time(s)
+- **And** the sensor `#theSensor`'s poll reminder is next due at `12:25`
+
+*a skipping reminder fires nothing for the occurrences missed while its actor was paused*
+
+- **Given** the application's clock reads `12:00`
+- **And** `InstallSensor(SensorId: #theSensor)` has already been received
+- **And** `PollSensorEvery(SensorId: #theSensor, Minutes: 5, SkipMissed: true, Times: 0, JitterSeconds: 0, DeliverWithinMinutes: 0, Until: null)` has already been received
+- **And** the sensor `#theSensor` is paused from `12:01` to `12:23`
+- **When** the sensor `#theSensor` is resumed, and the slots look for due reminders
+- **Then** the sensor `#theSensor` has been polled `0` time(s)
+- **And** the sensor `#theSensor`'s poll reminder is next due at `12:25`
+
+*a skipping reminder still fires every occurrence it does not miss*
+
+- **Given** the application's clock reads `12:00`
+- **And** `InstallSensor(SensorId: #theSensor)` has already been received
+- **And** `PollSensorEvery(SensorId: #theSensor, Minutes: 5, SkipMissed: true, Times: 0, JitterSeconds: 0, DeliverWithinMinutes: 0, Until: null)` has already been received
+- **When** `20 minutes` passes
+- **Then** the sensor `#theSensor` has been polled `4` time(s)
+
+**Rule: A reminder with an end time deletes itself once that time has passed**
+
+*a reminder stops and is deleted after its end time*
+
+- **Given** the application's clock reads `12:00`
+- **And** `InstallSensor(SensorId: #theSensor)` has already been received
+- **And** `PollSensorEvery(SensorId: #theSensor, Minutes: 5, SkipMissed: false, Times: 0, JitterSeconds: 0, DeliverWithinMinutes: 0, Until: DateTimeOffset(Year: 2027, Month: 3, Day: 1, Hour: time.Hour, Minute: time.Minute, Second: 0, Offset: TimeSpan.Zero))` has already been received
+- **When** `1 hour` passes
+- **Then** the sensor `#theSensor` has been polled `6` time(s)
+- **And** the sensor `#theSensor` has no poll reminder
+
+*a reminder whose end time passed while its slot had no owner is deleted*
+
+- **Given** the application's clock reads `11:50`
+- **And** `InstallSensor(SensorId: #theSensor)` has already been received
+- **And** `PollSensorEvery(SensorId: #theSensor, Minutes: 5, SkipMissed: false, Times: 0, JitterSeconds: 0, DeliverWithinMinutes: 0, Until: DateTimeOffset(Year: 2027, Month: 3, Day: 1, Hour: time.Hour, Minute: time.Minute, Second: 0, Offset: TimeSpan.Zero))` has already been received
+- **When** the slot of the sensor `#theSensor` has no owner from `11:58` to `12:30`, then starts again and looks for due reminders
+- **Then** the sensor `#theSensor` has been polled `0` time(s)
+- **And** the sensor `#theSensor` has no poll reminder
+
+**Rule: A reminder with a limit on how many times it fires deletes itself after that many firings**
+
+*a reminder is deleted after its last allowed firing*
+
+- **Given** the application's clock reads `12:00`
+- **And** `InstallSensor(SensorId: #theSensor)` has already been received
+- **And** `PollSensorEvery(SensorId: #theSensor, Minutes: 5, SkipMissed: false, Times: 3, JitterSeconds: 0, DeliverWithinMinutes: 0, Until: null)` has already been received
+- **When** `30 minutes` passes
+- **Then** the sensor `#theSensor` has been polled `3` time(s)
+- **And** the sensor `#theSensor` has no poll reminder
+
+**Rule: A reminder with jitter moves each occurrence later by a random amount, never more than its bound**
+
+*each occurrence is moved by no more than the jitter*
+
+- **Given** the application's clock reads `12:00`
+- **And** `20` sensors are installed, each polled every `5` minutes with a jitter of `30` seconds
+- **When** the next occurrence of each sensor's poll reminder is worked out
+- **Then** every sensor's poll comes due between `12:05` and `30` seconds later, and not all at the same moment
+
+**Rule: The jitter of one occurrence of one reminder is always the same, so a restart does not reshuffle it**
+
+*the jitter of an occurrence is the same after the slot restarts*
+
+- **Given** the application's clock reads `12:00`
+- **And** `InstallSensor(SensorId: #theSensor)` has already been received
+- **And** `PollSensorEvery(SensorId: #theSensor, Minutes: 5, SkipMissed: false, Times: 0, JitterSeconds: 30, DeliverWithinMinutes: 0, Until: null)` has already been received
+- **And** the next occurrence of the sensor `#theSensor`'s poll reminder was worked out
+- **When** the slot of the sensor `#theSensor` has no owner from `12:01` to `12:02`, then starts again and looks for due reminders
+- **Then** the next occurrence of the sensor `#theSensor`'s poll reminder is still the same
+
+**Rule: A one-time reminder found later than its delivery window is dropped, not fired**
+
+*a one time reminder that is too late is not fired*
+
+- **Given** the application's clock reads `11:40`
+- **And** `InstallSensor(SensorId: #theSensor)` has already been received
+- **And** `WarnOwnerAt(SensorId: #theSensor, At: DateTimeOffset(Year: 2027, Month: 3, Day: 1, Hour: time.Hour, Minute: time.Minute, Second: 0, Offset: TimeSpan.Zero), DeliverWithinMinutes: 15)` has already been received
+- **When** the slot of the sensor `#theSensor` has no owner from `11:50` to `13:00`, then starts again and looks for due reminders
+- **Then** the owner of the sensor `#theSensor` has been warned `0` time(s)
+- **And** the `Sensor` `#theSensor` has no reminders
+
+*a one time reminder found inside its delivery window still fires*
+
+- **Given** the application's clock reads `11:40`
+- **And** `InstallSensor(SensorId: #theSensor)` has already been received
+- **And** `WarnOwnerAt(SensorId: #theSensor, At: DateTimeOffset(Year: 2027, Month: 3, Day: 1, Hour: time.Hour, Minute: time.Minute, Second: 0, Offset: TimeSpan.Zero), DeliverWithinMinutes: 15)` has already been received
+- **When** the slot of the sensor `#theSensor` has no owner from `11:50` to `12:10`, then starts again and looks for due reminders
+- **Then** the owner of the sensor `#theSensor` has been warned `1` time(s)
+
+**Rule: A one-time reminder with no delivery window fires however late it is found**
+
+*a late one time reminder with no delivery window still fires*
+
+- **Given** the application's clock reads `11:40`
+- **And** `InstallSensor(SensorId: #theSensor)` has already been received
+- **And** `WarnOwnerAt(SensorId: #theSensor, At: DateTimeOffset(Year: 2027, Month: 3, Day: 1, Hour: time.Hour, Minute: time.Minute, Second: 0, Offset: TimeSpan.Zero), DeliverWithinMinutes: 0)` has already been received
+- **When** the slot of the sensor `#theSensor` has no owner from `11:50` to `23:50`, then starts again and looks for due reminders
+- **Then** the owner of the sensor `#theSensor` has been warned `1` time(s)
+
+**Rule: An occurrence of a recurring reminder found later than its delivery window is skipped, and the reminder carries on**
+
+*a late occurrence of a recurring reminder is skipped*
+
+- **Given** the application's clock reads `11:00`
+- **And** `InstallSensor(SensorId: #theSensor)` has already been received
+- **And** `PollSensorEvery(SensorId: #theSensor, Minutes: 60, SkipMissed: false, Times: 0, JitterSeconds: 0, DeliverWithinMinutes: 15, Until: null)` has already been received
+- **When** the slot of the sensor `#theSensor` has no owner from `11:50` to `12:40`, then starts again and looks for due reminders
+- **Then** the sensor `#theSensor` has been polled `0` time(s)
+- **And** the sensor `#theSensor`'s poll reminder is next due at `13:00`
+
+**Rule: A slot delivers no more due reminders per poll than its limit, the earliest first**
+
+*a backlog of overdue reminders is spread over several polls*
+
+- **Given** the application's clock reads `12:00`
+- **And** `5` sensors are installed, each with a warning to its owner due at `12:05`
+- **And** the slots deliver at most `2` due reminders per poll
+- **And** the application's clock reads `12:30`
+- **When** the slots look for due reminders three times
+- **Then** no slot delivered more than `2` reminders at one poll, and the `5` reminders were delivered over more than one poll
+- **And** the owner of every sensor has been warned once
+
+*a slot with no limit delivers every due reminder at its first poll*
+
+- **Given** the application's clock reads `12:00`
+- **And** `5` sensors are installed, each with a warning to its owner due at `12:05`
+- **And** the application's clock reads `12:30`
+- **When** the slots look for due reminders three times
+- **Then** the first poll delivered all `5` reminders
+
+**Rule: A reminder declared on the actor type takes the same policies as one a handler schedules**
+
+*a declared reminder carries its policies to every actor of the type*
+
+- **When** `InstallBeacon(BeaconId: #theBeacon)` is received
+- **Then** the beacon `#theBeacon`'s ping reminder is listed as: `skips missed occurrences`
+
+**Rule: An actor's reminders are listed with their policies**
+
+*the registry lists a reminders policies*
+
+- **Given** the application's clock reads `12:00`
+- **And** `InstallSensor(SensorId: #theSensor)` has already been received
+- **When** `PollSensorEvery(SensorId: #theSensor, Minutes: 5, SkipMissed: true, Times: 100, JitterSeconds: 30, DeliverWithinMinutes: 0, Until: Elapsed.At("12:00").AddDays(30))` is received
+- **Then** the sensor `#theSensor`'s poll reminder is listed as: `skips missed occurrences, until 2027-03-31 12:00:00Z, at most 100 times, jitter of 00:00:30`
+
+*the description of an actor type shows the policies of its declared reminders*
+
+- **When** the description of the Beacon actor type is read
+- **Then** the beacon's reminder is described as: `skips missed occurrences`
+
+**Rule: A reminder stored before policies existed behaves as it always did**
+
+*a reminder stored before the upgrade keeps firing once for missed occurrences*
+
+- **Given** the application's clock reads `12:00`
+- **And** `InstallSensor(SensorId: #theSensor)` has already been received
+- **And** a poll reminder of the sensor `#theSensor`, due at `12:05` and every `5` minutes, stored by a version without reminder policies
+- **When** the slot of the sensor `#theSensor` has no owner from `12:01` to `12:23`, then starts again and looks for due reminders
+- **Then** the sensor `#theSensor` has been polled `1` time(s)
+- **And** the sensor `#theSensor`'s poll reminder is listed as: `no policy`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/reminder_policies.cs' title='Specification source'>reminder_policies.cs</a></sup>
+<!-- endSpec -->
+
 ## Event-Sourced Actors
 
 Derive from `EventSourcedActor` instead to keep the actor's state as its own event stream in Marten, Polecat or Fisher.
@@ -1654,6 +3064,14 @@ The same rules as specifications:
 - **Then** `FlightLanded, SagaCompleted` are emitted
 - **And** the `Flight` `#theFlight` is not in the registry
 - **And** the `Flight` `#theFlight` has no reminders
+
+**Rule: An event-sourced actor's state is its event stream, so a read of an actor's saved state refuses it**
+
+*reading an event sourced actors saved state is refused*
+
+- **Given** `ScheduleFlight(FlightId: #theFlight, Destination: "Oslo")` has already been received
+- **When** the flight `#theFlight`'s saved state is read
+- **Then** the read is refused, and the refusal says to read the flight's stream from the event store
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/event_sourced_actors.cs' title='Specification source'>event_sourced_actors.cs</a></sup>
 <!-- endSpec -->
@@ -2174,12 +3592,18 @@ Everything else on `UseActors()` has a default you rarely need to change:
 | `MaxConcurrentActorsPerSlot` | 50         | How many different actors one slot runs at the same time. `ForActor<T>()` can override it for an actor type with slots of its own |
 | `PassivationPollingTime`     | 30 seconds | How often a slot looks for actors that have sat idle longer than their type's `IdleTimeout`      |
 | `LoadBatchSize`              | 100        | How many registered actors a slot loads into memory at a time when it starts                    |
+| `MaxLoadedActorsPerSlot` <Badge type="tip" text="7.5" /> | none | How many actors one slot keeps in memory. See [the limit](#a-limit-on-the-actors-a-slot-keeps-in-memory) |
+| `EagerLoad` <Badge type="tip" text="7.5" /> | `true` | Whether a slot loads its registered actors into memory as it starts |
+| `RefuseLayoutMismatch` <Badge type="tip" text="7.5" /> | `false` | Whether a node that disagrees with the recorded topology layout, while another node is alive, refuses to start. See [the layout check](#nodes-agree-on-a-topologys-layout) |
+| `ReloadOnEveryMessage` <Badge type="tip" text="7.5" /> | `false` | A testing switch: keep no actor in memory between messages, so every message loads its actor from storage. Logs a warning outside `Development`. See [testing actors](#testing-actors) |
 | `ReminderPollingTime`        | 1 second   | How often a slot looks for reminders that have come due, which is also a reminder's resolution  |
 | `ReminderRetryDelay`         | 30 seconds | How long after a failed reminder message the reminder is delivered again                         |
+| `MaxRemindersPerPoll` <Badge type="tip" text="7.5" /> | none | How many due reminders one slot delivers at each poll, the earliest first. See [reminder policies](#reminder-policies) |
 | `ExpectProgressWithin`       | none       | The default for how long a [long-running step](#long-running-work) may go without reporting progress |
 
 And per actor type, through `ForActor<T>(x => ...)`: `IdleTimeout`, `KeepCompletedFor`, `ExpectProgressWithin`,
-`MaxConcurrentActorsPerSlot` and `GlobalPartitioned(...)` for slots of its own.
+`MaxConcurrentActorsPerSlot`, `MaxLoadedActorsPerSlot` <Badge type="tip" text="7.5" /> and `GlobalPartitioned(...)` for
+slots of its own.
 
 ## Describing Actor Types <Badge type="tip" text="7.0" />
 
@@ -2248,7 +3672,7 @@ The actor runtime publishes these instruments on Wolverine's own `Wolverine` met
 |---------------------------------------|------------------|------------------------------------------------------------|
 | `wolverine.actors.loaded`             | Observable gauge | `wolverine.actor.alias`, `wolverine.actor.topology`        |
 | `wolverine.actors.activations`        | Counter          | `wolverine.actor.alias`                                    |
-| `wolverine.actors.passivations`       | Counter          | `wolverine.actor.alias`, `wolverine.actor.passivation.reason` (`idle` or `requested`) |
+| `wolverine.actors.passivations`       | Counter          | `wolverine.actor.alias`, `wolverine.actor.passivation.reason` (`idle`, `requested`, or `limit` <Badge type="tip" text="7.5" />) |
 | `wolverine.actors.completions`        | Counter          | `wolverine.actor.alias`                                    |
 | `wolverine.actors.load_failures`      | Counter          | `wolverine.actor.alias`, `exception.type`                  |
 | `wolverine.actors.mailbox.depth`      | Observable gauge | `wolverine.actor.topology`, `wolverine.actor.slot`, for the slots this node owns |
@@ -2272,6 +3696,9 @@ because one series per actor would be unbounded; the id is on spans only.
   of the actor loaded from storage, as described in [How the State Is Kept](#how-the-state-is-kept), so it can't
   deadlock and it doesn't wait its turn either. When the calls form a cycle, though, the first actor's message fails
   its version check and ends up dead-lettered. Send messages between actors instead <!-- Jeremy to review -->
+* <!-- Jeremy to review --> Neither the application's execution timeout nor the timeout you pass to `InvokeAsync()` applies
+  to an invoked actor message: it runs right there, inline, to the end. The same is true of any inline invoke. Put a
+  timeout inside the handler, with a `CancellationToken`, if it needs one
 * There are no read-only handlers that run beside an actor's mailbox
 * A message type handled by an actor can't also be handled by anything else
 * There are no streams and no supervision trees. Publish messages (or use a Marten <!-- Jeremy to review -->
@@ -2345,6 +3772,30 @@ What `InvokeAsync()` does with an actor's message, as specifications:
 - **Then** both invokes succeed
 - **And** the RecordPressureSlowly handler of the gauge `#theGauge` ran `3` times
 - **And** the gauge `#theGauge` has stored the pressures `21.0, 21.5`, in either order
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/invoking_an_actors_message.cs' title='Specification source'>invoking_an_actors_message.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: An invoked message for an actor, and timeouts -->
+**Rule: The application's execution timeout does not apply to an invoked message for an actor**
+
+*an invoke outlasts the execution timeout*
+
+- **Given** `InstallGauge(GaugeId: #theGauge)` has already been received
+- **When** `RecordPressureAfter(GaugeId: #theGauge, Value: 21, Milliseconds: 2000)` is invoked
+- **Then** the invoke succeeds
+- **And** the invoke took at least `2 seconds`
+- **And** the gauge `#theGauge` has stored the pressures `21.0`
+
+**Rule: The timeout given to InvokeAsync() is ignored for an actor's message**
+
+*an invoke outlasts the timeout it was given*
+
+- **Given** `InstallGauge(GaugeId: #theGauge)` has already been received
+- **When** `RecordPressureAfter(GaugeId: #theGauge, Value: 21, Milliseconds: 2000)` is invoked with a timeout of `1 second`
+- **Then** the invoke succeeds
+- **And** the invoke took at least `2 seconds`
+- **And** the gauge `#theGauge` has stored the pressures `21.0`
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/invoking_an_actors_message.cs' title='Specification source'>invoking_an_actors_message.cs</a></sup>
 <!-- endSpec -->

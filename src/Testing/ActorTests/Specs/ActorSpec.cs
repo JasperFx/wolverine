@@ -33,7 +33,10 @@ public class ActorSpecHost : IAsyncLifetime
     /// <summary>The database schema of this application. A host with its own configuration takes its own schema</summary>
     protected virtual string Schema => "actor_specs";
 
-    /// <summary>Settings for the actors beyond the two slots every specification host has</summary>
+    /// <summary>How many slots the actors are placed on. Two, unless a host says otherwise (GH-6944: one, so its actors share a slot)</summary>
+    protected virtual int Slots => 2;
+
+    /// <summary>Settings for the actors beyond the slots every specification host has</summary>
     protected virtual void ConfigureActors(WolverineOptions opts, ActorOptions actors)
     {
     }
@@ -77,7 +80,7 @@ public class ActorSpecHost : IAsyncLifetime
 
                 opts.UseActors(actors =>
                 {
-                    actors.GlobalPartitioned(t => Backend.UseSlots(opts, t, Schema, "specs", 2));
+                    actors.GlobalPartitioned(t => Backend.UseSlots(opts, t, Schema, "specs", Slots));
 
                     // Only a specification's own "time passes" step delivers a reminder
                     actors.ReminderPollingTime = 1.Hours();

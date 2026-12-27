@@ -8,14 +8,14 @@ namespace Wolverine.AzureEventHubs.Internal;
 /// <summary>
 /// Sends each envelope on its own and waits for the service to accept it
 /// </summary>
-public class InlineEventHubSender : ISender
+internal class InlineEventHubSender : ISender
 {
     private readonly AzureEventHub _hub;
     private readonly IOutgoingMapper<EventData> _mapper;
     private readonly EventHubProducerClient _producer;
     private readonly CancellationToken _cancellation;
 
-    public InlineEventHubSender(AzureEventHub hub, IOutgoingMapper<EventData> mapper, EventHubProducerClient producer,
+    internal InlineEventHubSender(AzureEventHub hub, IOutgoingMapper<EventData> mapper, EventHubProducerClient producer,
         CancellationToken cancellation)
     {
         _hub = hub;

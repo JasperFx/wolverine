@@ -289,6 +289,14 @@ using var host = await Host.CreateDefaultBuilder()
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/PersistenceTests/Samples/DocumentationSamples.cs#L98-L113' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_configuring_durable_inbox' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+<Badge type="tip" text="7.5" /> The durable inbox needs a message store, such as `PersistMessagesWithPostgresql()`,
+`PersistMessagesWithSqlServer()` or Marten's `IntegrateWithWolverine()`. Without one, a durable listener on an external
+transport refuses to start with an [`InvalidListenerConfigurationException`](/errors/invalid-listener-configuration-exception).
+Before 7.5 it started, stored nothing, and still acknowledged each message to its broker as soon as it was received, so
+a crash or restart lost every message that had not been handled yet. Anything that turns on the durable inbox counts,
+including `UseDurableInboxOnAllListeners()` and the `ProcessConcurrentlyByKey()` option of the Kafka and Azure Event Hubs
+transports. Durable [local queues](#local-queues) are not affected.
+
 ### Batched Inbox Writes <Badge type="tip" text="6.30" />
 
 The durable inbox costs two database writes per message: the `INSERT` when the message arrives, and
@@ -667,10 +675,8 @@ var host = await Host.CreateDefaultBuilder()
         
         // This setting changes the internal message storage identity
         opts.Durability.MessageIdentity = MessageIdentity.IdAndDestination;
-    })
-    .StartAsync();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/SqlServerTests/Persistence/SqlServerMessageStore_with_IdAndDestination_Identity.cs#L54-L65' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_configuring_message_identity_to_use_id_and_destination' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/SqlServerTests/Persistence/SqlServerMessageStore_with_IdAndDestination_Identity.cs#L54-L63' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_configuring_message_identity_to_use_id_and_destination' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 This might be an important setting for [modular monolith architectures](/tutorials/modular-monolith). 

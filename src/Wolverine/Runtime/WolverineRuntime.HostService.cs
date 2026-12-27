@@ -169,6 +169,8 @@ public partial class WolverineRuntime
         // Make this idempotent because the AddResourceSetupOnStartup() can cause it to bootstrap twice
         if (_hasStarted) return;
 
+        rememberShutdownWindow();
+
         // Auto-detect codegen and OpenAPI generation tools; suppress persistence/transport init
         applyMetadataOnlyModeIfDetected();
 
@@ -368,6 +370,13 @@ public partial class WolverineRuntime
 
             await tryMigrateStorage();
 
+            // GH-6946. Every node has to agree on where an actor lives. After the storage exists, before any slot starts
+            if (Actors != null && !Options.LightweightMode &&
+                Options.Durability.Mode is DurabilityMode.Solo or DurabilityMode.Balanced)
+            {
+                await Actors.RunStartupChecksAsync(Cancellation);
+            }
+
             // Has to be done before initializing the storage
             Handlers.AddMessageHandler(typeof(IAgentCommand), new AgentCommandHandler(this));
             
@@ -378,6 +387,19 @@ public partial class WolverineRuntime
                 {
                     store.Initialize(this);
                 }
+            }
+
+            // Subscribe to the host shutdown signal the moment SIGTERM/ApplicationStopping fires, rather than waiting
+            // until our IHostedService.StopAsync is called (which may be delayed by other hosted services)
+            // GH-6925: before this node joins the cluster, so a signal that comes during startup is not missed
+            try
+            {
+                var lifetime = _container.Services.GetService(typeof(IHostApplicationLifetime)) as IHostApplicationLifetime;
+                lifetime?.ApplicationStopping.Register(OnApplicationStopping);
+            }
+            catch (Exception e)
+            {
+                Logger.LogDebug(e, "Could not subscribe to IHostApplicationLifetime.ApplicationStopping");
             }
 
             // This MUST be done before the messaging transports are started up
@@ -542,19 +564,6 @@ public partial class WolverineRuntime
             // mutated from runtime code after host startup completes. All bootstrap
             // callbacks (UseWolverine + per-type PublishFault calls) have run by now.
             Options.FaultPublishing.Freeze();
-
-            // Subscribe to the host shutdown signal so we can immediately latch all receivers
-            // the moment SIGTERM/ApplicationStopping fires, rather than waiting until our
-            // IHostedService.StopAsync is called (which may be delayed by other hosted services)
-            try
-            {
-                var lifetime = _container.Services.GetService(typeof(IHostApplicationLifetime)) as IHostApplicationLifetime;
-                lifetime?.ApplicationStopping.Register(OnApplicationStopping);
-            }
-            catch (Exception e)
-            {
-                Logger.LogDebug(e, "Could not subscribe to IHostApplicationLifetime.ApplicationStopping");
-            }
         }
         catch (Exception? e)
         {
@@ -566,6 +575,11 @@ public partial class WolverineRuntime
     internal void OnApplicationStopping()
     {
         Logger.LogInformation("Application stopping signal received");
+
+        // GH-6925: other hosted services may take a while to stop before this one gets its turn, and this node still
+        // runs everything it has
+        _stopSignalReceived = true;
+        _ = beginLeavingCluster();
     }
 
     /// <summary>
@@ -854,6 +868,11 @@ public partial class WolverineRuntime
 
     private async Task shutdownAsync()
     {
+        // GH-6925. While everything still runs, so an agent is only down for its own move
+#pragma warning disable VSTHRD003 // Started on the stop signal, and never throws
+        await beginLeavingCluster();
+#pragma warning restore VSTHRD003
+
         // GH-5257. Before the endpoints drain, so a retry cooldown still in progress gives up its wait
         await _stopping.CancelAsync();
 
@@ -1211,8 +1230,13 @@ public partial class WolverineRuntime
         // GH-5133: through every chain, so a requeue policy on a Separated handler's own chain counts too.
         var requeuePoliciesConfigured = Handlers.AnyRequeuePolicies();
 
+        // A durable broker listener needs somewhere to put its messages. Ancillary stores count: an endpoint can be
+        // mapped to one even when the main store is NullMessageStore. The exact type, not "is": a test double that
+        // derives from NullMessageStore to stand in for a store is one
+        var hasMessageStore = Storage.GetType() != typeof(NullMessageStore) || Stores.HasAnyAncillaryStores();
+
         ListenerConfigurationValidator.AssertValid(listeners, Logger, requeuePoliciesConfigured,
-            Handlers.AnyPausePolicies());
+            Handlers.AnyPausePolicies(), hasMessageStore);
 
         // GH-5139. Needs the compiled endpoints above, because endpoint policies are what settle the durable mode.
         // A warning rather than a startup failure: the envelope ids only collide when the BROKER copies one message

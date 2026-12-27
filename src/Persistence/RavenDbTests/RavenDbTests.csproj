@@ -20,6 +20,9 @@
         <!-- GH-5932: the [Entity] HTTP scenarios need an Alba host -->
         <PackageReference Include="Alba" />
         <PackageReference Include="xunit.v3"/>
+        <!-- GH-6952. The specifications of actors stored in RavenDB, in Actors/, rendered into the documentation -->
+        <PackageReference Include="Bobcat.Xunit" />
+        <PackageReference Include="Bobcat.Generators" />
         <PackageReference Include="xunit.runner.visualstudio">
             <PrivateAssets>all</PrivateAssets>
             <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
@@ -34,6 +37,9 @@
       <ProjectReference Include="..\..\Http\Wolverine.Http\Wolverine.Http.csproj" />
       <ProjectReference Include="..\..\Testing\Wolverine.ComplianceTests\Wolverine.ComplianceTests.csproj" />
       <ProjectReference Include="..\Wolverine.RavenDb\Wolverine.RavenDb.csproj" />
+      <ProjectReference Include="..\..\Wolverine.Actors\Wolverine.Actors.csproj" />
+      <ProjectReference Include="..\..\Bobcat\Wolverine.Bobcat\Wolverine.Bobcat.csproj" />
+      <ProjectReference Include="..\..\Transports\RabbitMQ\Wolverine.RabbitMQ\Wolverine.RabbitMQ.csproj" />
     </ItemGroup>
 
 </Project>

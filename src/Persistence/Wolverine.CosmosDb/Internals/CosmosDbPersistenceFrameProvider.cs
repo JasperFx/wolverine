@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using JasperFx;
@@ -15,7 +16,7 @@ using MethodCall = JasperFx.CodeGeneration.Frames.MethodCall;
 
 namespace Wolverine.CosmosDb.Internals;
 
-public class CosmosDbPersistenceFrameProvider : IPersistenceFrameProvider
+public class CosmosDbPersistenceFrameProvider : IPersistenceFrameProvider, IActorPersistenceSupport
 {
     public Frame[] DetermineFrameToNullOutMaybeSoftDeleted(Variable entity) => [];
 
@@ -100,8 +101,56 @@ public class CosmosDbPersistenceFrameProvider : IPersistenceFrameProvider
         return new LoadDocumentFrame(sagaType, sagaId, PartitionsById(sagaType, container));
     }
 
+    // GH-6951. Every write of an actor is conditional: a create for a new one, and a write against the ETag its copy
+    // was read or last saved at for any other, so a stale copy is always refused
+    public string? WhyActorIsNotSupported(Type actorType, IServiceContainer container) => null;
+
+    public Frame DetermineActorLoadFrame(IServiceContainer container, Type actorType, Variable actorId)
+    {
+        return new LoadDocumentFrame(actorType, actorId, PartitionsById(actorType, container)) { InMemoryActor = true };
+    }
+
+    // GH-6951. Read an actor document, with its ETag, for a slot loading its actors at start
+    [UnconditionalSuppressMessage("AOT", "IL3050",
+        Justification = "Actor types are classes rooted by handler discovery, and a generic method closed over a reference type shares canonical code.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2060",
+        Justification = "Actor types are rooted by handler discovery.")]
+    public async Task<Saga?> LoadActorAsync(IWolverineRuntime runtime, Type actorType, object id, string? tenantId,
+        CancellationToken token)
+    {
+        if (runtime.Services.GetService(typeof(Container)) is not Container cosmos) return null;
+
+        var partitionById = runtime.Services.GetService<CosmosDbConfiguration>() is { SagasArePartitionedById: true };
+        var method = typeof(CosmosDbPersistenceFrameProvider)
+            .GetMethod(nameof(loadActorAsync), BindingFlags.Static | BindingFlags.NonPublic)!
+            .MakeGenericMethod(actorType);
+
+        return await ((Task<Saga?>)method.Invoke(null, [cosmos, id.ToString()!, partitionById, token])!)
+            .ConfigureAwait(false);
+    }
+
+    private static async Task<Saga?> loadActorAsync<TActor>(Container container, string id, bool partitionById,
+        CancellationToken token) where TActor : Saga
+    {
+        try
+        {
+            var response = await container.ReadItemAsync<TActor>(id,
+                partitionById ? new PartitionKey(id) : PartitionKey.None, cancellationToken: token).ConfigureAwait(false);
+            CosmosDbActorMemory.Remember(response.Resource, response.ETag);
+            return response.Resource;
+        }
+        catch (CosmosException e) when (e.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+    }
+
+    private static bool isActor(Variable saga) => saga.VariableType.CanBeCastTo<Wolverine.Actors.IActorSaga>();
+
     public Frame DetermineInsertFrame(Variable saga, IServiceContainer container)
     {
+        if (isActor(saga)) return new CosmosDbActorWriteFrame(saga, true, PartitionsById(saga.VariableType, container));
+
         // A brand new saga has no ETag to match against, but it must not already exist. Without a
         // conditional create, a second start message for the same saga id would blindly overwrite the
         // saga that is already running
@@ -123,6 +172,11 @@ public class CosmosDbPersistenceFrameProvider : IPersistenceFrameProvider
 
     public Frame DetermineUpdateFrame(Variable saga, IServiceContainer container)
     {
+        if (isActor(saga) && LoadDocumentFrame.UsesOptimisticConcurrency(saga))
+        {
+            return new CosmosDbActorWriteFrame(saga, false, PartitionsById(saga.VariableType, container));
+        }
+
         // Updating a saga document is a compare-and-swap against the ETag captured by LoadDocumentFrame
         // when the saga was read. Without it, two messages for the same saga id racing on separate nodes
         // both upsert blindly and the second one silently overwrites the first. See GH-3414.

@@ -35,6 +35,7 @@ public class message_store_compliance_with_message_identity_using_id_and_destina
         var host = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
+                opts.EnableActorStoreForCompliance();
                 // TODO -- TEMP!
                 opts.Durability.Mode = DurabilityMode.Solo;
 

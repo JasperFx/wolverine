@@ -17,7 +17,7 @@ namespace Wolverine.AzureEventHubs;
 /// </summary>
 public class AzureEventHub : Endpoint<IEventHubEnvelopeMapper, EventHubEnvelopeMapper>, IBrokerEndpoint
 {
-    public AzureEventHub(AzureEventHubsTransport parent, string hubName, EndpointRole role = EndpointRole.Application)
+    internal AzureEventHub(AzureEventHubsTransport parent, string hubName, EndpointRole role = EndpointRole.Application)
         : base(new Uri($"{parent.Protocol}://{AzureEventHubsTransport.HubHost}/{hubName}"), role)
     {
         Parent = parent;
@@ -27,7 +27,7 @@ public class AzureEventHub : Endpoint<IEventHubEnvelopeMapper, EventHubEnvelopeM
     }
 
     [IgnoreDescription]
-    public AzureEventHubsTransport Parent { get; }
+    internal AzureEventHubsTransport Parent { get; }
 
     public string HubName { get; }
 
@@ -43,7 +43,7 @@ public class AzureEventHub : Endpoint<IEventHubEnvelopeMapper, EventHubEnvelopeM
     /// time this consumer group started listening
     /// </summary>
     [IgnoreDescription]
-    public EventPosition StartingPosition { get; set; } = EventPosition.Latest;
+    internal EventPosition StartingPosition { get; set; } = EventPosition.Latest;
 
     /// <summary>
     /// When to save this listener's position. The default is once per <see cref="CheckpointInterval" />

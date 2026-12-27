@@ -220,8 +220,6 @@ partial class Build
             WaitForAzureServiceBusEmulatorToBeReady();
         if (services.Contains("asb-emulator-2"))
             WaitForAzureServiceBusEmulatorToBeReady("asb-emulator-2", 5674, 5301);
-        if (services.Contains("eventhubs-emulator"))
-            WaitForEventHubsEmulatorToBeReady();
         if (services.Contains("kafka"))
             WaitForKafkaToBeReady();
         if (services.Contains("rabbitmq"))
@@ -716,21 +714,6 @@ partial class Build
     }
 
     /// <summary>
-    /// The Azure Event Hubs emulator. Its health endpoint answers 200 only once it has created the hubs in
-    /// docker/eventhubs/Config.json, while its AMQP port accepts connections as soon as the container exists
-    /// </summary>
-    void WaitForEventHubsEmulatorToBeReady()
-    {
-        using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-
-        awaitService("Azure Event Hubs emulator", "eventhubs-emulator", TimeSpan.FromMinutes(2), () =>
-        {
-            var response = http.GetAsync("http://localhost:5302/health").GetAwaiter().GetResult();
-            return response.IsSuccessStatusCode ? null : $"the health endpoint answered {(int)response.StatusCode}";
-        });
-    }
-
-    /// <summary>
     /// Builds specific test projects (not the entire solution).
     /// </summary>
     void BuildTestProjects(params AbsolutePath[] projects)
@@ -877,6 +860,9 @@ partial class Build
 
     // GH-6953. Actors in a MySQL message store, with their slots on RabbitMQ
     Target CIActorsMySql => _ => _.ProceedAfterFailure().Executes(() => runActorSlotTransport("MySql", "mysql", "rabbitmq"));
+
+    // GH-6954. Actors in an Oracle message store, with their slots on RabbitMQ
+    Target CIActorsOracle => _ => _.ProceedAfterFailure().Executes(() => runActorSlotTransport("Oracle", "oracle", "rabbitmq"));
 
     /// <summary>
     /// GH-6938. The actor specifications that run on RabbitMQ slots, on Azure Service Bus slots in the emulator. The
@@ -1443,7 +1429,9 @@ partial class Build
             var tests = RootDirectory / "src" / "Transports" / "Azure" / "Wolverine.AzureEventHubs.Tests" / "Wolverine.AzureEventHubs.Tests.csproj";
 
             BuildTestProjects(tests);
-            StartDockerServices("eventhubs-emulator", "postgresql");
+
+            // The suite starts the Event Hubs emulator and its Azurite itself, with Testcontainers (EventHubsEmulator)
+            StartDockerServices("postgresql");
 
             RunTestProject(tests);
         });
@@ -1693,7 +1681,10 @@ partial class Build
             var cosmosDbTests = RootDirectory / "src" / "Persistence" / "CosmosDbTests" / "CosmosDbTests.csproj";
             var leaderElectionTests = RootDirectory / "src" / "Persistence" / "LeaderElection" / "CosmosDbTests.LeaderElection" / "CosmosDbTests.LeaderElection.csproj";
 
+            // GH-6951. The actor specifications put their slots on RabbitMQ
+            LaunchDockerServices("rabbitmq");
             BuildTestProjects(cosmosDbTests, leaderElectionTests);
+            AwaitDockerServices("rabbitmq");
 
             RunTestProjects([cosmosDbTests, leaderElectionTests]);
         });
@@ -1705,7 +1696,10 @@ partial class Build
             var ravenDbTests = RootDirectory / "src" / "Persistence" / "RavenDbTests" / "RavenDbTests.csproj";
             var leaderElectionTests = RootDirectory / "src" / "Persistence" / "LeaderElection" / "RavenDbTests.LeaderElection" / "RavenDbTests.LeaderElection.csproj";
 
+            // GH-6952. The actor specifications put their slots on RabbitMQ
+            LaunchDockerServices("rabbitmq");
             BuildTestProjectsWithFramework("net10.0", ravenDbTests, leaderElectionTests);
+            AwaitDockerServices("rabbitmq");
 
             RunTestProjects([ravenDbTests, leaderElectionTests], frameworkOverride: "net10.0");
         });

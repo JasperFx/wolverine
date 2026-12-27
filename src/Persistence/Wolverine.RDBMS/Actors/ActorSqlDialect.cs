@@ -1,0 +1,44 @@
+using System.Data.Common;
+
+namespace Wolverine.RDBMS.Actors;
+
+/// <summary>
+///     GH-6954. What <see cref="RdbmsActorStore" /> writes differently from one database to another. The defaults are
+///     the SQL PostgreSQL, SQL Server, MySQL and SQLite all read; Oracle differs in its bind variables, its modulo, its
+///     booleans and its LIKE escapes
+/// </summary>
+internal sealed class ActorSqlDialect
+{
+    public static readonly ActorSqlDialect Default = new();
+
+    /// <summary>
+    ///     Paging with <c>limit ... offset ...</c> (MySQL, SQLite) instead of <c>offset ... rows fetch next ... rows only</c>
+    /// </summary>
+    public bool PageWithLimit { get; init; }
+
+    /// <summary>The prefix of a bind variable in the SQL: <c>@</c>, or <c>:</c> on Oracle</summary>
+    public char ParameterPrefix { get; init; } = '@';
+
+    /// <summary>Oracle has no <c>%</c> operator: <c>MOD(a, b)</c></summary>
+    public bool ModuloAsFunction { get; init; }
+
+    /// <summary>Oracle has no boolean column type: booleans are bound as 1 or 0</summary>
+    public bool BooleansAsNumbers { get; init; }
+
+    /// <summary>
+    ///     SQL Server reads <c>[</c> as the start of a character class in a LIKE pattern, so it is escaped there.
+    ///     Oracle refuses an escape character in front of anything but a wildcard or itself
+    /// </summary>
+    public bool EscapeBrackets { get; init; } = true;
+
+    /// <summary>Applied to every command before parameters are added, such as binding by name on Oracle</summary>
+    public Action<DbCommand>? PrepareCommand { get; init; }
+
+    public string Modulo(string column, string parameter) =>
+        ModuloAsFunction ? $"MOD({column}, {parameter})" : $"{column} % {parameter}";
+
+    public object Boolean(bool value) => BooleansAsNumbers ? value ? 1 : 0 : value;
+
+    /// <summary>The SQL as written with <c>@</c> bind variables, in this dialect</summary>
+    public string Sql(string sql) => ParameterPrefix == '@' ? sql : sql.Replace('@', ParameterPrefix);
+}

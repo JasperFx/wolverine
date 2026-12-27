@@ -42,6 +42,15 @@ private static async Task publish_by_tenant(IMessageBus bus)
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/MultiTenantedTodoService/Tests/messaging_by_tenant.cs#L25-L32' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_publish_by_tenant' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+A tenant id in `DeliveryOptions` is corrected through the application's
+[`TenantIdStyle`](https://shared-libs.jasperfx.net/configuration/tenant-id-case) before the message is routed, as
+a tenant id set on `IMessageBus.TenantId` is <Badge type="tip" text="7.5" />. With `TenantIdStyle.ForceLowerCase`,
+`new DeliveryOptions { TenantId = "Contoso" }` sends the message for the tenant `contoso`, so a
+[partitioning rule that groups by tenant id](/guide/messaging/partitioning#specifying-grouping-rules) gives every
+message of one tenant the same group id whichever casing it was sent with. Before 7.5 the tenant id was only corrected
+when the message was handled, after its group id had been worked out. A tenant's own broker (a tenant-specific
+transport) is found by the corrected tenant id too, so register it in the casing your `TenantIdStyle` produces.
+
 The full sample is [MultiTenantedTodoService](https://github.com/JasperFx/CritterStackSamples/tree/main/MultiTenantedTodoService) in the CritterStackSamples repository.
 
 ::: tip

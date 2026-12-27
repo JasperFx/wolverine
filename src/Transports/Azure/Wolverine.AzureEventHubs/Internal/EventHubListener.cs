@@ -20,7 +20,7 @@ namespace Wolverine.AzureEventHubs.Internal;
 /// events that finish while the receiver drains still count. <see cref="DisposeAsync" /> saves the final checkpoints
 /// while this node still owns the partitions, then lets go of them.</para>
 /// </summary>
-public class EventHubListener : IListener, ISettlesAfterHandlingListener, IPausesForBackPressure,
+internal class EventHubListener : IListener, ISettlesAfterHandlingListener, IPausesForBackPressure,
     IReportConnectionState, ISupportDeadLetterQueue, IEventHubProcessorHandler
 {
     /// <summary>

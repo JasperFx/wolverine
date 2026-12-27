@@ -128,4 +128,54 @@ public class actors_in_a_mysql_message_store(MySqlSpecHost app)
         await ThenDeviceIsOffline(theDevice);
         await ThenNoReminder(typeof(Device), theDevice, "went-quiet");
     }
+
+    [BobcatSpec(Rule = "The registry in a MySQL message store does everything the registry does elsewhere")]
+    public async Task registering_an_actor_again_updates_its_row()
+    {
+        await GivenReceived(new RegisterTruck("TX-100"));
+
+        await WhenReceived(new RetireTruck("TX-100"));
+
+        await ThenTruckRegisteredAs("TX-100", ActorStatus.Completed);
+        await ThenOneRowForTruck("TX-100");
+    }
+
+    [BobcatSpec(Rule = "A starting slot loads only its own actors from the registry")]
+    public async Task a_slot_reads_only_its_own_actors()
+    {
+        await GivenReceived(new RegisterTruck("TX-100"));
+        await GivenReceived(new RegisterTruck("TX-200"));
+        await GivenReceived(new RegisterTruck("TX-300"));
+        await GivenReceived(new RegisterTruck("TX-400"));
+
+        await WhenEachSlotLoadsItsTrucks();
+
+        await ThenEachTruckLoadedByItsOwnSlot("TX-100", "TX-200", "TX-300", "TX-400");
+    }
+
+    [BobcatSpec(Rule = "Reminders in a MySQL message store are durable and fire on the node that owns the actor")]
+    public async Task a_reminder_is_loaded_by_the_node_that_takes_its_slot_over()
+    {
+        await GivenTruckReminder("TX-100", "inspection", "09:15");
+
+        await WhenEachSlotLoadsItsReminders();
+
+        ThenTheOwningSlotHoldsTheReminder("TX-100", "inspection", "09:15");
+    }
+
+    [BobcatSpec(Rule = "On MySQL a reminder change commits in the same transaction as the actor's state")]
+    public async Task a_reminder_change_rolls_back_with_its_message()
+    {
+        await WhenReminderWrittenAndRolledBack("TX-100", "inspection", "09:15");
+
+        await ThenTruckHasNoReminders("TX-100");
+    }
+
+    [BobcatSpec(Rule = "On MySQL a reminder change commits in the same transaction as the actor's state")]
+    public async Task a_reminder_change_commits_with_its_message()
+    {
+        await WhenReminderWrittenAndCommitted("TX-100", "inspection", "09:15");
+
+        await ThenTruckHasReminder("TX-100", "inspection", "09:15");
+    }
 }

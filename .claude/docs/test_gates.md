@@ -190,14 +190,14 @@ own projects.
 | `CIEfCore` / `CIEfCoreMultiTenancy` | EfCoreTests; EfCoreTests.MultiTenancy (net10.0, own job) | postgresql, sqlserver, rabbitmq | |
 | `CIMartenDistribution` / `CIMartenNaturalKeys` / `CIMartenTenancy` / `CIMarten` | MartenTests shards (+ MartenSubscriptionTests in `CIMarten`) | postgresql | |
 | `CIPolecat` / `CIPolecatWorkflow` / `CIPolecatSagas` | PolecatTests shards (+ PolecatIncidentService.Tests in `CIPolecat`) | sqlserver | net10.0 |
-| `CICosmosDb` | CosmosDbTests, CosmosDbTests.LeaderElection | none from compose | starts its own emulator through Testcontainers (Docker required, dynamic ports) |
-| `CIRavenDb` | RavenDbTests, RavenDbTests.LeaderElection | none | embedded RavenDB server; net10.0 |
+| `CICosmosDb` | CosmosDbTests, CosmosDbTests.LeaderElection | rabbitmq (GH-6951: the actor specifications' slots) | starts its own emulator through Testcontainers (Docker required, dynamic ports) |
+| `CIRavenDb` | RavenDbTests, RavenDbTests.LeaderElection | rabbitmq (GH-6952: the actor specifications' slots) | embedded RavenDB server; net10.0 |
 | `CIClaimCheck` | Wolverine.ClaimCheck.*.Tests | postgresql, sqlserver, fake-gcs-server, nats | |
 | `CIAmazonS3` | Wolverine.AmazonS3.Tests | localstack | |
 | `CIAzureBlobStorage` | Wolverine.AzureBlobStorage.Tests | azurite | |
 | `CIAWSSqs` / `CIAWSSqsCompliance` / `CIAWSSns` (`CIAWS` runs all three) | Wolverine.AmazonSqs.Tests, Wolverine.AmazonSns.Tests | localstack, postgresql | |
 | `CIAzureServiceBusLeader` / `CIAzureServiceBusRouting` / `CIAzureServiceBus` | Wolverine.AzureServiceBus.Tests shards | asb-emulator, asb-emulator-2, postgresql | each emulator brings its SQL backend; asb-emulator-2 is a tenant namespace for GH-5196 |
-| `CIAzureEventHubs` | Wolverine.AzureEventHubs.Tests | eventhubs-emulator, postgresql | the emulator brings its own Azurite; its hubs are fixed in docker/eventhubs/Config.json |
+| `CIAzureEventHubs` | Wolverine.AzureEventHubs.Tests | postgresql | starts the Event Hubs emulator and its Azurite with Testcontainers (`EventHubsEmulator`), unless `WOLVERINE_AZURE_EVENT_HUBS` points at one |
 | `CIRabbitMQ` | Wolverine.RabbitMQ.Tests | rabbitmq, postgresql, sqlserver | |
 | `CICircuitBreaking` | CircuitBreakingTests | rabbitmq, postgresql | |
 | `CIKafka` | Wolverine.Kafka.Tests | kafka, postgresql | |
@@ -363,7 +363,7 @@ For Stoat's resource declarations (JasperFx/stoat#101):
 - **The per-lane databases are shared too.** `CISqlServer` runs four workers against `wolverine_w0..3`
   on SQL Server (the Postgres equivalent, `postgresDatabasePerLane`, is not used by any target today),
   so two runs that use lanes collide on those names.
-- **Suites with no service** (`CoreTests`, `CISqlite`, `CIFisher`, `CIRavenDb`, `CIGrpc`,
+- **Suites with no service** (`CoreTests`, `CISqlite`, `CIFisher`, `CIGrpc`,
   `CIHttpAspVersioning`, `CIHttpCompat`, `CIExtensions`) only compete for CPU and memory. `CICosmosDb` starts its own
   emulator on dynamic ports, so it does not collide either, but the emulator is heavy. `CIAspireHosting` is the
   same: Aspire starts each broker and emulator itself, on random host ports.

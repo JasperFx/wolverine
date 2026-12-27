@@ -1,3 +1,4 @@
+using Azure.Messaging.EventHubs;
 using Azure.Messaging.EventHubs.Primitives;
 using Azure.Messaging.EventHubs.Processor;
 using Azure.Storage.Blobs;
@@ -49,8 +50,10 @@ public class operating_on_the_emulator : IAsyncLifetime
             opts.PublishMessage<Numbered>().ToAzureEventHub("no-such-hub");
         }));
 
+        // Wherever the emulator runs: Testcontainers reports its host, which need not be localhost
+        var host = EventHubsConnectionStringProperties.Parse(Servers.AzureEventHubsConnectionString).Endpoint.Host;
         ex.InnerException.ShouldBeOfType<InvalidOperationException>().Message
-            .ShouldStartWith("Event hub 'no-such-hub' does not exist in localhost, and Wolverine cannot create it.");
+            .ShouldStartWith($"Event hub 'no-such-hub' does not exist in {host}, and Wolverine cannot create it.");
     }
 
     [Fact]

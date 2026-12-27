@@ -9,7 +9,7 @@ namespace Wolverine.AzureEventHubs.Internal;
 /// <summary>
 /// Sends an outgoing batch as one Event Hubs batch per partition key, or several when a key's events do not fit in one
 /// </summary>
-public class EventHubSenderProtocol : ISenderProtocolWithPing
+internal class EventHubSenderProtocol : ISenderProtocolWithPing
 {
     /// <summary>
     /// How many partition keys are sent at once. Within one outgoing batch, events with the same key always go one
@@ -23,7 +23,7 @@ public class EventHubSenderProtocol : ISenderProtocolWithPing
     private readonly ILogger _logger;
     private readonly CancellationToken _cancellation;
 
-    public EventHubSenderProtocol(AzureEventHub hub, IOutgoingMapper<EventData> mapper,
+    internal EventHubSenderProtocol(AzureEventHub hub, IOutgoingMapper<EventData> mapper,
         EventHubProducerClient producer, ILogger logger, CancellationToken cancellation)
     {
         _hub = hub;
