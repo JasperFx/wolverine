@@ -413,6 +413,11 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
             10.Seconds(), 30.Seconds()
         ];
 
+        // jasperfx#1544 turned RetryWhileDraining on by default. With int.MaxValue attempts that would make DrainAsync
+        // wait out a whole store outage, and the drain is what releases this node's ownership of the row. Draining
+        // gives the item up instead, as it did before JasperFx 3.39, and the released row is recovered elsewhere.
+        _markAsHandled.RetryWhileDraining = false;
+
         if (_settings.MarkAsHandledBatchSize > 1)
         {
             _completionCoalescer = new InboxCompletionCoalescer(
@@ -433,6 +438,8 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
             _settings.Cancellation)
         {
             MaximumAttempts = int.MaxValue,
+            // Unbounded, so a drain must not wait out the outage (jasperfx#1544); see _markAsHandled above
+            RetryWhileDraining = false,
             Pauses =
             [
                 50.Milliseconds(), 100.Milliseconds(), 250.Milliseconds(), 1.Seconds(), 2.Seconds(), 5.Seconds(),
@@ -447,6 +454,8 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
             _settings.Cancellation)
         {
             MaximumAttempts = int.MaxValue,
+            // Unbounded, so a drain must not wait out the outage (jasperfx#1544); see _markAsHandled above
+            RetryWhileDraining = false,
             Pauses =
             [
                 50.Milliseconds(), 100.Milliseconds(), 250.Milliseconds(), 1.Seconds(), 2.Seconds(), 5.Seconds(),
