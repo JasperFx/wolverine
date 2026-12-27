@@ -153,9 +153,7 @@ public partial class NodeAgentController
             await ensureLocalNodeRegisteredAsync(token);
             await _persistence.ReregisterNodeAsync(buildLocalNode(), token);
 
-            var heartbeat = new CancellationTokenSource();
-            _leavingHeartbeat = heartbeat;
-            _leavingHeartbeatLoop = DetachedTask.Run(() => heartbeatUntilGoneAsync(heartbeat.Token));
+            startHeartbeatUntilGone();
 
             while (await lookAtTheClusterAsync(began, handOverTime, token))
             {
@@ -364,6 +362,40 @@ public partial class NodeAgentController
                 await Task.Delay(leavingInterval(), CancellationToken.None);
             }
         }
+    }
+
+    /// <summary>
+    ///     GH-7021. A node that stops cleanly is still alive while it drains its endpoints and stops its agents, however long
+    ///     a running handler takes. Its ordinary heartbeat ends when the shutdown begins, so a drain longer than
+    ///     <see cref="DurabilitySettings.StaleNodeTimeout" /> got the node ejected: the leader gave its agents away and
+    ///     released its messages while it was still running one of them, and another node ran that message next to it.
+    ///     This keeps writing the heartbeat until the node row is deleted at the end of <see cref="StopAsync" />.
+    ///     Only in Balanced mode, once this node has joined the cluster; a leaving node (GH-6925) already does it.
+    /// </summary>
+    internal void KeepHeartbeatWhileStopping()
+    {
+        if (!HasStartedLocalAgentWorkflowForBalancedMode) return;
+        startHeartbeatUntilGone();
+    }
+
+    /// <summary>
+    ///     GH-7021. Stops what <see cref="KeepHeartbeatWhileStopping" /> started, for a shutdown that did not get as far as
+    ///     <see cref="StopAsync" />: a node that has stopped must not go on looking alive. Does nothing once it has stopped.
+    /// </summary>
+    internal Task StopHeartbeatWhileStoppingAsync() => stopLeavingHeartbeatAsync();
+
+    // Once, whichever began it: a leave (GH-6925) or a shutdown (GH-7021)
+    private void startHeartbeatUntilGone()
+    {
+        var heartbeat = new CancellationTokenSource();
+        if (Interlocked.CompareExchange(ref _leavingHeartbeat, heartbeat, null) != null)
+        {
+            heartbeat.Dispose();
+            return;
+        }
+
+        var token = heartbeat.Token;
+        _leavingHeartbeatLoop = DetachedTask.Run(() => heartbeatUntilGoneAsync(token));
     }
 
     // Before the node row is deleted, so no heartbeat can follow it

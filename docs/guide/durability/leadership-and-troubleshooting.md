@@ -73,6 +73,12 @@ A node in a cluster (`DurabilityMode.Balanced`) that gets its stop signal stops 
 it is handling (`opts.Durability.DrainTimeout`), releases what it owns in the message stores, stops its agents, releases
 the leadership if it had it, and deletes its node row. Its agents are placed on the other nodes once it is gone.
 
+<!-- Jeremy to review -->
+The node goes on writing its heartbeat until its row is deleted, however long the drain takes. Before 7.5 the
+heartbeat stopped as soon as the shutdown began, so a drain that took longer than `opts.Durability.StaleNodeTimeout`
+got the node ejected as stale while it was still finishing a message: the leader gave its agents to another node and
+released its messages, and the same message could run there at the same time (GH-7021).
+
 From 7.5 you can opt in to having the node **leave the cluster first**, while it still runs: it gives up the leadership
 and hands its agents over to the other nodes, one shard database at a time, before the rest of the shutdown goes on:
 
