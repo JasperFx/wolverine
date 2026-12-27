@@ -309,7 +309,8 @@ public partial class NodeAgentController
     ///     produce a leader by the next round. Who succeeds a leader is unchanged: whichever node takes the leadership
     ///     lock first leads, as it always did, and the oldest is asked first.
     /// </summary>
-    internal static WolverineNode[] NodesToNudge(IReadOnlyList<WolverineNode> staying, bool nudgedBefore)
+    internal static WolverineNode[] NodesToNudge(IReadOnlyList<WolverineNode> staying, bool nudgedBefore,
+        LeaderSuccession succession = LeaderSuccession.OldestFirst)
     {
         var leader = staying.FirstOrDefault(x => x.IsLeader());
         if (leader != null) return [leader];

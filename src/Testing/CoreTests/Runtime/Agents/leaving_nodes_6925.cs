@@ -583,6 +583,123 @@ public class who_succeeds_a_leaving_leader
 }
 
 /// <summary>
+///     GH-6994. Opt-in newest-first succession: when the leader leaves the cluster, the newest node that stays takes
+///     over, which in a rolling deploy is usually one with the new release. An older node lets the newest one have the
+///     leadership for one health check period (at least five seconds), in case the newest cannot lead. Nothing changes
+///     when nobody is leaving, or with the default <see cref="LeaderSuccession.OldestFirst" /> (see
+///     <see cref="who_succeeds_a_leaving_leader" />).
+/// </summary>
+public class newest_first_succession_6994
+{
+    private readonly WolverineOptions _options = new() { ApplicationAssembly = typeof(newest_first_succession_6994).Assembly };
+    private readonly INodeAgentPersistence _persistence = Substitute.For<INodeAgentPersistence>();
+    private readonly FakeTimeProvider _clock = new(DateTimeOffset.UtcNow);
+    private readonly NodeAgentController _controller;
+
+    public newest_first_succession_6994()
+    {
+        _options.Transports.NodeControlEndpoint = new FakeEndpoint("fake://self".ToUri(), EndpointRole.System);
+        _options.Durability.DurabilityAgentEnabled = false;
+        _options.Durability.LeaderSuccession = LeaderSuccession.NewestFirst;
+
+        var runtime = Substitute.For<IWolverineRuntime>();
+        runtime.Options.Returns(_options);
+        runtime.DurabilitySettings.Returns(_options.Durability);
+        runtime.Observer.Returns(Substitute.For<IWolverineObserver>());
+
+        _persistence.MarkHealthCheckAsync(Arg.Any<WolverineNode>(), Arg.Any<CancellationToken>()).Returns(true);
+
+        _controller = new NodeAgentController(runtime, _persistence, [], NullLogger<NodeAgentController>.Instance,
+            CancellationToken.None) { TimeProvider = _clock };
+    }
+
+    private WolverineNode node(int number, Guid? id = null) => new()
+    {
+        NodeId = id ?? Guid.NewGuid(), AssignedNodeNumber = number, ControlUri = new Uri($"fake://{number}"),
+        LastHealthCheck = _clock.GetUtcNow()
+    };
+
+    private async Task lookAsync(int ownNumber, int otherNumber, bool someoneLeaves, bool stillRecordedAsLeader = false)
+    {
+        var gone = node(1);
+        if (someoneLeaves) gone.Capabilities.AddRange(NodeAgentController.LeavingCapabilities());
+        if (stillRecordedAsLeader) gone.ActiveAgents.Add(NodeAgentController.LeaderUri);
+
+        _persistence.LoadNodeAgentStateAsync(Arg.Any<CancellationToken>()).Returns(new NodeAgentState(
+            [gone, node(ownNumber, _options.UniqueNodeId), node(otherNumber)], new AgentRestrictions([])));
+
+        _persistence.ClearReceivedCalls();
+        await _controller.DoHealthChecksAsync();
+    }
+
+    private Task triedToLead(int times) => _persistence.Received(times).TryAttainLeadershipLockAsync(Arg.Any<CancellationToken>());
+
+    [Fact]
+    public void oldest_first_is_the_default()
+    {
+        new DurabilitySettings().LeaderSuccession.ShouldBe(LeaderSuccession.OldestFirst);
+    }
+
+    [Fact]
+    public async Task the_newest_tries_to_lead_right_away()
+    {
+        await lookAsync(3, 2, true);
+        await triedToLead(1);
+    }
+
+    [Fact]
+    public async Task an_older_one_only_when_the_newest_did_not_take_it_within_a_health_check_period()
+    {
+        await lookAsync(2, 3, true);
+        await triedToLead(0);
+
+        _clock.Advance(_options.Durability.HealthCheckPollingTime);
+        await lookAsync(2, 3, true);
+        await triedToLead(1);
+    }
+
+    // The leaving leader lets go of the lock before the other nodes see that it no longer leads
+    [Fact]
+    public async Task not_an_older_one_while_the_leaving_leader_is_still_recorded_as_such()
+    {
+        await lookAsync(2, 3, true, stillRecordedAsLeader: true);
+        await triedToLead(0);
+
+        _clock.Advance(_options.Durability.HealthCheckPollingTime);
+        await lookAsync(2, 3, true, stillRecordedAsLeader: true);
+        await triedToLead(1);
+    }
+
+    [Fact]
+    public async Task any_node_as_ever_when_nobody_is_leaving()
+    {
+        await lookAsync(2, 3, false);
+        await triedToLead(1);
+    }
+
+    [Fact]
+    public void a_leaving_node_tells_the_newest_that_can_lead_first_and_then_all_of_them()
+    {
+        var warmup = node(5);
+        warmup.Capabilities.Add(NodeAgentController.WarmupRoleUri);
+        var older = node(3);
+        var newer = node(4);
+
+        NodeAgentController.NodesToNudge([older, warmup, newer], false, LeaderSuccession.NewestFirst).ShouldBe([newer]);
+        NodeAgentController.NodesToNudge([older, warmup, newer], true, LeaderSuccession.NewestFirst).ShouldBe([newer, older]);
+    }
+
+    [Fact]
+    public void the_leader_is_told_when_there_is_one_whatever_the_succession()
+    {
+        var leader = node(2);
+        leader.ActiveAgents.Add(NodeAgentController.LeaderUri);
+
+        NodeAgentController.NodesToNudge([leader, node(3)], false, LeaderSuccession.NewestFirst).ShouldBe([leader]);
+    }
+}
+
+/// <summary>
 ///     GH-6925. Leaving is opt-in for 7.5: without configuration a node stops as it always did.
 /// </summary>
 public class leaving_the_cluster_is_opt_in

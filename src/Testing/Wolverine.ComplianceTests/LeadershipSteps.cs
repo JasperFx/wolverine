@@ -223,6 +223,28 @@ public sealed class LeadershipSteps : IAsyncDisposable
         return StartNodeAsync(o => o.Durability.RunAsHttpOnlyNode());
     }
 
+    /// <summary>GH-6994. A node with opt-in newest-first leader succession</summary>
+    [Given("a node starts with newest-first leader succession")]
+    public Task<ClusterNode> ANodeStartsWithNewestFirstSuccession()
+    {
+        Telemetry.AttachToScenario();
+        return StartNodeAsync(o => o.Durability.LeaderSuccession = LeaderSuccession.NewestFirst);
+    }
+
+    /// <summary>GH-6925. The node leaves the cluster while it still runs, as IAgentRuntime.LeaveClusterAsync() asks</summary>
+    [When("node {node} leaves the cluster")]
+    public async Task NodeLeavesTheCluster(int node)
+    {
+        var subject = nodeNumbered(node);
+
+        Telemetry.AttachToScenario();
+        Telemetry.Note(subject.Number, $"{subject} leaves the cluster");
+
+        await subject.Host.GetRuntime().Agents.LeaveClusterAsync(CancellationToken.None);
+
+        SpecLog.Write($"{subject} left the cluster");
+    }
+
     [When("node {node} stops")]
     public async Task NodeStops(int node)
     {

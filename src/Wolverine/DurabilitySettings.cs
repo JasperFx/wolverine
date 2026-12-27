@@ -68,6 +68,27 @@ public enum NodeRole
 }
 
 /// <summary>
+/// GH-6994. Which node succeeds a leader that leaves the cluster (see
+/// <see cref="DurabilitySettings.HandOverAgentsOnShutdown" /> and <see cref="Wolverine.Runtime.IAgentRuntime.LeaveClusterAsync" />)
+/// </summary>
+public enum LeaderSuccession
+{
+    /// <summary>
+    /// The default, and the behaviour before 7.5: whichever node takes the leadership lock first. A node that leaves tells
+    /// the oldest node that can lead first, so in practice that one usually succeeds it
+    /// </summary>
+    OldestFirst,
+
+    /// <summary>
+    /// The newest node that stays and can lead succeeds a leader that leaves the cluster. In a rolling deploy that is
+    /// usually a node with the new release. An older node leaves the leadership to it for one health check period (at
+    /// least five seconds) before it tries to take it, in case the newest node cannot lead. A leader that stops without
+    /// leaving the cluster, or dies, is still succeeded by whichever node takes the leadership lock first
+    /// </summary>
+    NewestFirst
+}
+
+/// <summary>
 /// Controls how Wolverine chooses to identify received message uniqueness in message storage
 /// </summary>
 public enum MessageIdentity
@@ -1964,6 +1985,14 @@ public class DurabilitySettings : IDescribeMyself
     public TimeSpan LeavingNodeStaleTimeout { get; set; } = 20.Seconds();
 
     /// <summary>
+    /// GH-6994. Which node succeeds a leader that leaves the cluster. Default is <see cref="Wolverine.LeaderSuccession.OldestFirst" />,
+    /// whichever node takes the leadership lock first, as before 7.5. <see cref="Wolverine.LeaderSuccession.NewestFirst" />
+    /// hands the leadership to the newest node that stays, which in a rolling deploy usually runs the new release. Set it
+    /// the same way on every node of the cluster
+    /// </summary>
+    public LeaderSuccession LeaderSuccession { get; set; } = LeaderSuccession.OldestFirst;
+
+    /// <summary>
     /// Maximum time to wait for in-flight message handlers to complete during graceful
     /// shutdown before proceeding with the shutdown sequence. Default is 30 seconds.
     /// </summary>
@@ -2031,6 +2060,7 @@ public class DurabilitySettings : IDescribeMyself
         desc.AddValue(nameof(HandOverAgentsOnShutdown), HandOverAgentsOnShutdown);
         desc.AddValue(nameof(NodeHandOverTimeout), NodeHandOverTimeout?.ToString() ?? "Two thirds of HostOptions.ShutdownTimeout");
         desc.AddValue(nameof(LeavingNodeStaleTimeout), LeavingNodeStaleTimeout);
+        desc.AddValue(nameof(LeaderSuccession), LeaderSuccession);
         desc.AddValue(nameof(DrainTimeout), DrainTimeout);
         desc.AddValue(nameof(EnableInboxPartitioning), EnableInboxPartitioning);
         desc.AddValue(nameof(MessageDeduplicationMode), MessageDeduplicationMode);
