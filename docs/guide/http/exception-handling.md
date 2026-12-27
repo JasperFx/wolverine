@@ -942,6 +942,11 @@ On an HTTP endpoint, the method can return:
 | anything else, or the other members of a tuple                         | Sent as messages, straight away                                                                                                 |
 | nothing (`void`, `Task`)                                               | Nothing is answered. The commit's exception goes on to the endpoint's other exception handling, such as the 409 conflict mapping |
 
+An endpoint that returns a `CreationResponse` or an `AcceptResponse` has already set its 201 or 202 status and its
+`Location` header when the commit runs. <Badge type="tip" text="7.5" /> When the commit fails, Wolverine takes both back
+before the `OnCommitFailed` methods run, so the answer to a failed commit has no `Location` for what was never created,
+as with `TypedResults.Created`. Before 7.5 the 409 kept that `Location`.
+
 On a message handler, what the method returns is cascaded as messages, and `ISideEffect` values with an `Execute` or `ExecuteAsync` method run. The message is
 then complete: it is not retried or dead lettered. To let the error policies take the message from there, throw from
 the method.

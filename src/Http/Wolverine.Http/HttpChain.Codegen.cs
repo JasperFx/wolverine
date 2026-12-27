@@ -462,7 +462,8 @@ public partial class HttpChain
             AnswersWithResponses = true,
             Filter = ErrorPolicies == null
                 ? null
-                : $"{typeof(HttpErrorPolicyExecution).FullNameInCode()}.{nameof(HttpErrorPolicyExecution.ShouldHandleInEndpoint)}"
+                : $"{typeof(HttpErrorPolicyExecution).FullNameInCode()}.{nameof(HttpErrorPolicyExecution.ShouldHandleInEndpoint)}",
+            ResetResponse = resetHttpAwareAfterFailedCommit()
         };
 
         foreach (var frame in Wolverine.Middleware.CommitFailureFrame.Wrap(this, Postprocessors, rules, commitFailures))
@@ -472,6 +473,19 @@ public partial class HttpChain
 
         // GH-3975: after EVERY postprocessor, including the persistence provider's commit frame.
         foreach (var frame in PostCommitPostprocessors) yield return frame;
+    }
+
+    // GH-7035. A CreationResponse or AcceptResponse sets the status and its Location ahead of the commit, so a failed
+    // commit's answer would carry the Location of what was never created. The catch clauses take that back first
+    private Func<IEnumerable<Frame>>? resetHttpAwareAfterFailedCommit()
+    {
+        var firstCommit = Postprocessors.FindIndex(x => x is Wolverine.Persistence.ICommitFrame);
+        if (firstCommit < 0) return null;
+
+        var apply = Postprocessors.Take(firstCommit).OfType<ApplyHttpAware>().FirstOrDefault();
+        if (apply == null) return null;
+
+        return () => [new ResetHttpAwareAfterFailedCommit(apply.Target)];
     }
 
     /// <summary>
