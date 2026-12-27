@@ -148,7 +148,7 @@ internal sealed class ActorRuntime : IActorsRuntime
             // GH-6255 / C2. A stale copy fails the version check. The copy is evicted with the failure, so one immediate
             // retry loads the actor from storage and normally succeeds; anything after that is the application's own
             // error handling
-            chain.OnException<ConcurrencyException>().RetryOnce();
+            chain.OnException<ConcurrencyException>().RetryOnce().Then.ContinueWith(new ApplicationRulesDecide());
         }
 
         // GH-6947. Once every actor type is known, since an actor type may be placed with another

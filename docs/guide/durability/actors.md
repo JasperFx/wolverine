@@ -1240,6 +1240,13 @@ message) loads the actor from the database again. If something outside the actor
 version check fails, the stale copy is thrown away, and Wolverine retries the message once against a fresh load.
 
 <!-- Jeremy to review -->
+If that retry fails its version check too, your own [error handling](/guide/handlers/error-handling) rules that match a
+`ConcurrencyException` are asked. Without one, the message is a dead letter. The built-in retry takes the place of the
+first step of your rule, because attempts are counted across all rules: `RetryTimes(5)` has four more retries left after
+the built-in one, and a rule with a single step, such as `Discard()`, has nothing left, so the message is a dead letter.
+Give such a rule a step for the first attempt: `RetryOnce().Then.Discard()`.
+
+<!-- Jeremy to review -->
 The same rules as specifications, where `Device` is an actor that keeps every reading it is sent:
 
 <!-- spec: An actor keeps its state -->
