@@ -112,10 +112,12 @@ public class served_agents_start_before_builds_6420
         order.Skip(1).ShouldBe([start, both, again]);
     }
 
-    [Fact]
-    public async Task the_leader_never_puts_what_is_served_in_one_batch_with_a_build()
+    // Every tenant has both versions, side by side as a store lists them
+    private static readonly Uri[] BothVersions = Enumerable.Range(0, 8).SelectMany(x => new[] { agent(2, x), agent(1, x) }).ToArray();
+
+    private static (NodeAgentController Leader, WolverineNode Self) theLeader()
     {
-        var options = new WolverineOptions { ApplicationAssembly = GetType().Assembly };
+        var options = new WolverineOptions { ApplicationAssembly = typeof(served_agents_start_before_builds_6420).Assembly };
         options.Transports.NodeControlEndpoint = new FakeEndpoint("fake://self".ToUri(), EndpointRole.System);
         options.Durability.DurabilityAgentEnabled = false;
         options.Durability.AgentStartBatchSize = 5;
@@ -125,18 +127,23 @@ public class served_agents_start_before_builds_6420
         runtime.DurabilitySettings.Returns(options.Durability);
         runtime.Observer.Returns(Substitute.For<IWolverineObserver>());
 
-        // Every tenant has both versions, side by side as a store lists them
-        var all = Enumerable.Range(0, 8).SelectMany(x => new[] { agent(2, x), agent(1, x) }).ToArray();
         var controller = new NodeAgentController(runtime, Substitute.For<INodeAgentPersistence>(),
-            [new Family(all)], NullLogger<NodeAgentController>.Instance, CancellationToken.None);
+            [new Family(BothVersions)], NullLogger<NodeAgentController>.Instance, CancellationToken.None);
 
         var self = new WolverineNode
         {
             NodeId = options.UniqueNodeId, AssignedNodeNumber = 1, ControlUri = options.Transports.NodeControlEndpoint!.Uri
         };
-        self.Capabilities.AddRange(all);
+        self.Capabilities.AddRange(BothVersions);
         self.Capabilities.Add(new Uri("wolverine://projection-building/marten/main/trip/all/v2"));
 
+        return (controller, self);
+    }
+
+    [Fact]
+    public async Task the_leader_never_puts_what_is_served_in_one_batch_with_a_build()
+    {
+        var (controller, self) = theLeader();
         var commands = await controller.EvaluateAssignmentsAsync([self], new AgentRestrictions());
 
         var batches = commands.OfType<AssignAgents>().ToArray();
@@ -144,6 +151,22 @@ public class served_agents_start_before_builds_6420
         batches.ShouldAllBe(x => x.AgentIds.Select(controller.IsBuilding).Distinct().Count() == 1);
         controller.IsBuilding(agent(2, 1)).ShouldBeTrue();
         controller.IsBuilding(agent(1, 1)).ShouldBeFalse();
+    }
+
+    // A node that leaves hands its agents over one by one, so there it matters most what goes first
+    [Fact]
+    public async Task a_leaving_node_hands_over_what_is_served_before_what_it_builds()
+    {
+        var (controller, self) = theLeader();
+        var leaving = new WolverineNode { NodeId = Guid.NewGuid(), AssignedNodeNumber = 2, ControlUri = "fake://leaving".ToUri() };
+        leaving.Capabilities.AddRange(NodeAgentController.LeavingCapabilities());
+        leaving.ActiveAgents.AddRange(BothVersions);
+
+        var commands = await controller.EvaluateAssignmentsAsync([self, leaving], new AgentRestrictions());
+
+        var handOvers = commands.OfType<HandOver>().ToArray();
+        handOvers.SelectMany(x => x.AgentUris).ShouldBe(BothVersions, ignoreOrder: true);
+        handOvers.Select(x => x.AgentUris.Select(controller.IsBuilding).Distinct().ShouldHaveSingleItem()).ShouldBe([false, true]);
     }
 
     private class Family(Uri[] agents) : IAgentFamily
