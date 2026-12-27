@@ -162,6 +162,8 @@ public partial class GrpcGraph : ICodeFileCollectionWithServices, IDescribeMysel
             }
         }
 
+        warnAboutOverridesThatNeverRun(logger);
+
         // Apply policy-registered middleware and IChainPolicy implementations.
         var chainableChains = (IReadOnlyList<IChain>)[.._chains, .._codeFirstChains, .._handWrittenChains];
 
@@ -180,6 +182,21 @@ public partial class GrpcGraph : ICodeFileCollectionWithServices, IDescribeMysel
         // GH-4156 / GH-6422. The pre-built types are NOT asserted here: this runs from MapWolverineGrpcServices() in
         // Program.cs, before RunJasperFxCommands() hands over to the command, and most commands never need the
         // generated code. MapWolverineGrpcServices() hands AssertPreBuiltTypesExist() to Wolverine's startup instead.
+    }
+
+    // GH-7029. Only a warning, because an override with a body may still be there for its attributes, which do reach the
+    // endpoint
+    private void warnAboutOverridesThatNeverRun(ILogger logger)
+    {
+        foreach (var chain in _chains)
+        {
+            var overrides = chain.FindOverridesThatNeverRun();
+            if (overrides.Count == 0) continue;
+
+            logger.LogWarning(
+                "The proto-first gRPC stub {StubType} overrides {Methods}, but that code never runs: Wolverine generates its own override of every RPC, which sends the request to a message handler. Move the code to a message handler. If the override is only there for its attributes, declare it as 'public abstract override' without a body",
+                chain.StubType.FullNameInCode(), overrides.Select(x => x.Name).Join(", "));
+        }
     }
 
     // Wolverine generates the implementation of a contract that is attributed or registered.

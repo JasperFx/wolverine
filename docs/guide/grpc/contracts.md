@@ -240,7 +240,9 @@ and HTTP chains -- it shows up in `dotnet run -- describe` and `describe-routing
 ::: warning
 The stub **must be abstract**. Making it concrete short-circuits the code-generation pipeline -- 
 Wolverine throws `InvalidOperationException` with a diagnostic message pointing at the offending
-type. Proto-first handlers must live on separate classes, not on the stub itself.
+type. Proto-first handlers must live on separate classes, not on the stub itself. If the stub overrides an
+RPC, that code never runs, and Wolverine logs a warning when it maps the services. To put an attribute such as
+`[Authorize]` on one RPC, declare the override as `public abstract override`, without a body.
 :::
 
 ## Server streaming

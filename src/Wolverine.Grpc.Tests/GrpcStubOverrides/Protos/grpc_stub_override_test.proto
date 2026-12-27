@@ -1,0 +1,19 @@
+syntax = "proto3";
+
+option csharp_namespace = "Wolverine.Grpc.Tests.GrpcStubOverrides.Generated";
+
+package wolverine.grpc.tests.stub_overrides;
+
+// Test-only service for GH-7029: a proto-first stub that overrides RPCs itself.
+service StubOverrideTest {
+  rpc WithBody (StubOverrideRequest) returns (StubOverrideReply);
+  rpc AttributesOnly (StubOverrideRequest) returns (StubOverrideReply);
+  rpc NotOverridden (StubOverrideRequest) returns (StubOverrideReply);
+}
+
+message StubOverrideRequest {
+}
+
+message StubOverrideReply {
+  string answered_by = 1;
+}
