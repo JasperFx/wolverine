@@ -51,7 +51,10 @@ listener check feeds only readiness.
 ```csharp
 builder.Services.AddHealthChecks()
     .AddWolverine(tags: new[] { "live", "ready" })
-    .AddWolverineListeners(tags: new[] { "ready" });
+    .AddWolverineListeners(tags: new[] { "ready" })
+
+    // Only with a global partitioned topology or sharded actors (7.5): ready once every slot has an owner
+    .AddWolverineGlobalPartitions(tags: new[] { "ready" });
 
 app.MapHealthChecks("/health/live", new HealthCheckOptions
 {
@@ -63,6 +66,10 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions
     Predicate = check => check.Tags.Contains("ready")
 });
 ```
+
+Keep [`AddWolverineGlobalPartitions()`](#global-partition-slots) <Badge type="tip" text="7.5" /> off the liveness probe.
+It reports `Unhealthy` for a few seconds whenever a slot moves to another node, and a liveness probe that fails
+restarts the pod, which moves more slots.
 
 ## Listener status mapping
 
