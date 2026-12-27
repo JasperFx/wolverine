@@ -1537,6 +1537,11 @@ how the node went:
 * A node that **crashes** or is killed can't say goodbye. The other nodes give up on it when its last health check is
   older than `opts.Durability.StaleNodeTimeout`, so with the defaults its slots start somewhere else a little over a
   minute later. See [Node Health Checks and Hosts That Pause](/guide/durability/leadership-and-troubleshooting#node-health-checks-and-hosts-that-pause)
+* A **new cluster** has no owner for any slot until the first node is elected leader and assigns them, several seconds
+  after it starts. <Badge type="tip" text="7.5" /> To keep a readiness probe from letting traffic in before then, add
+  the opt-in [global partition health check](/guide/health-checks#global-partition-slots),
+  `AddWolverineGlobalPartitions()`. Wolverine's other health checks only see listeners that exist, so they say
+  `Healthy` while a slot has no owner anywhere
 
 <!-- Jeremy to review -->
 ### A Node That Hangs {#a-node-that-hangs}

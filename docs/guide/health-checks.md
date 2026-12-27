@@ -3,13 +3,14 @@
 The `WolverineFx.HealthChecks` package adds Wolverine-aware
 [`IHealthCheck`](https://learn.microsoft.com/aspnet/core/host-and-deploy/health-checks)
 implementations so you can plug Wolverine straight into the standard
-ASP.NET Core health-check pipeline. Three checks ship in the box:
+ASP.NET Core health-check pipeline. Four checks ship in the box:
 
 | Check | What it covers |
 | --- | --- |
 | `WolverineBusHealthCheck` | The Wolverine runtime itself -- has it started? Is it cancelling? |
 | `WolverineListenerHealthCheck` | Listening agents -- are they accepting, too busy, latched, or stopped? |
 | `WolverineTransportsHealthCheck` | Broker connections of every transport that reports its health (RabbitMQ, Kafka, Azure Service Bus...) |
+| `WolverineGlobalPartitionHealthCheck` <Badge type="tip" text="7.5" /> | Opt in. Does every slot of a global partitioned topology, actors' slots included, have an owner in the cluster? |
 
 ## Install
 
@@ -129,6 +130,40 @@ builder.Services.AddHealthChecks()
 
 The [`WolverineFx.ServiceDefaults`](/guide/aspire#wolverinefx-servicedefaults) package registers all three Wolverine
 checks, tagged for Aspire's `/health` and `/alive` endpoints.
+
+## Global partition slots <Badge type="tip" text="7.5" />
+
+A [global partitioned topology](/guide/messaging/partitioning#global-partitioning), and so a sharded
+[actor](/guide/durability/actors) topology, spreads its slots over the nodes of the cluster. Under
+`DurabilityMode.Balanced` the leader assigns each slot to a node, and until it has, that slot has no listener on any
+node. The listener check only sees listeners that exist, so it says `Healthy` while a message for one of that slot's
+groups or actors waits for the assignment. On a fresh cluster that is several seconds after the first node starts.
+
+`AddWolverineGlobalPartitions()` registers a check, named `wolverine-global-partitions`, that waits for every slot to
+have an owner somewhere in the cluster. It is not registered by default. Put it on a readiness probe, so a load balancer
+or Aspire's `WithHttpHealthCheck("/health")` holds traffic back until an actor can answer:
+
+```csharp
+builder.Services.AddHealthChecks()
+    .AddWolverine(tags: new[] { "live", "ready" })
+    .AddWolverineListeners(tags: new[] { "ready" })
+    .AddWolverineGlobalPartitions(tags: new[] { "ready" });
+```
+
+| Slot ownership | Reported status |
+| --- | --- |
+| Every slot has an owner | `Healthy` |
+| The application has no global partitioned topology | `Healthy` (with a note) |
+| Any slot has no owner yet | `Unhealthy` (uses the registered failure status) |
+| The Wolverine runtime hasn't started yet, or the node assignments can't be read | `Unhealthy` (uses the registered failure status) |
+
+Under `Balanced`, a slot has an owner when this node runs it, or when the persisted agent assignments of a live node
+include it, so each run of the check reads the node assignments from the message store. Under `DurabilityMode.Solo` the
+one node owns every slot as soon as it has started. `HealthCheckResult.Data` has the slot count, the slots with no
+owner (`unowned`) and the node number that owns each of the others (`owners`).
+
+A slot can lose its owner later too, while the leader moves it after a node leaves or crashes, so the check can go back
+to `Unhealthy` for a few seconds then. That is what a readiness probe should see.
 
 ## Filtering listeners
 
