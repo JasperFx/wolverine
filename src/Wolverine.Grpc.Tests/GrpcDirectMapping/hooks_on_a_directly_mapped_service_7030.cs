@@ -90,6 +90,11 @@ public class DirectlyMappedGrpcService : EntryPointsTest.EntryPointsTestBase
     {
     }
 
+    [WolverineBefore(MiddlewareScoping.MessageHandlers)]
+    public static void OnlyForMessages()
+    {
+    }
+
     [WolverineIgnore]
     public static void PostProcess()
     {

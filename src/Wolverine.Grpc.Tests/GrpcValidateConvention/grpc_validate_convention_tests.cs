@@ -110,9 +110,38 @@ public class grpc_validate_convention_tests : IClassFixture<ValidateConventionFi
 
         await client.WaveAsync(new ValidateWaveRequest { Name = "Erik" }, cancellationToken: TestContext.Current.CancellationToken);
         _fixture.Sink.CountOf("wave from Erik").ShouldBe(1);
+        _fixture.Sink.CountOf("before the wave from Erik").ShouldBe(1);
 
         _fixture.Sink.Clear();
         await client.GreetAsync(new ValidateGreetRequest { Name = "Erik" }, cancellationToken: TestContext.Current.CancellationToken);
         _fixture.Sink.CountOf("wave from ").ShouldBe(0);
+    }
+
+    // The app didn't start: the hook counted as the source of the value that it needs itself
+    [Fact]
+    public async Task a_hook_that_takes_and_returns_the_same_type_is_no_source_of_it()
+    {
+        var reply = await _fixture.CreateClient().GreetAsync(new ValidateGreetRequest { Name = "Erik" }, cancellationToken: TestContext.Current.CancellationToken);
+
+        reply.Message.ShouldBe("Hello, Erik");
+        _fixture.Sink.Contains(ValidateGreeterStub.NormalizeMarker).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task a_hook_that_returns_the_call_context_leaves_the_hooks_of_other_rpcs_alone()
+    {
+        await _fixture.CreateClient().GreetAsync(new ValidateGreetRequest { Name = "Erik" }, cancellationToken: TestContext.Current.CancellationToken);
+
+        _fixture.Sink.CountOf("called with Greet").ShouldBe(1);
+    }
+
+    // The Load of another RPC returns this request type, which doesn't rule out the Validate of this one
+    [Fact]
+    public async Task a_hook_that_returns_a_request_type_leaves_the_validate_of_that_rpc_alone()
+    {
+        var ex = await Should.ThrowAsync<RpcException>(async () =>
+            await _fixture.CreateClient().GreetAsync(new ValidateGreetRequest(), cancellationToken: TestContext.Current.CancellationToken));
+
+        ex.StatusCode.ShouldBe(StatusCode.InvalidArgument);
     }
 }

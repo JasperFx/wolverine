@@ -418,29 +418,47 @@ public partial class GrpcServiceChain : Chain<GrpcServiceChain, ModifyGrpcServic
     // GH-7028. A hook that takes the request of another RPC doesn't apply to this one: a Validate(Hello) must not run for
     // a Goodbye, on a Hello that nobody sent. Nor does a hook that needs what such a hook returns. Every other parameter
     // is a service or a value that the generated code can find, so it doesn't rule a hook out
-    private IEnumerable<MethodInfo> beforesFor(GrpcRpcMethod rpc, IReadOnlyList<MethodInfo> befores)
+    private IReadOnlyList<MethodInfo> beforesFor(GrpcRpcMethod rpc, IReadOnlyList<MethodInfo> befores)
     {
         var requestType = requestTypeOf(rpc);
         var otherRequestTypes = SupportedMethods.Select(requestTypeOf)
             .Where(x => !x.IsAssignableFrom(requestType)).ToHashSet();
 
-        var available = new HashSet<Type>();
-        var unavailable = new HashSet<Type>();
+        var applicable = befores.Where(x => !parameterTypesOf(x).Any(otherRequestTypes.Contains)).ToList();
 
-        foreach (var before in befores)
+        // What the call has without any of these hooks
+        var given = Middleware.SelectMany(x => x.Creates).Select(x => x.VariableType)
+            .Concat(rpc.Method.GetParameters().Select(x => x.ParameterType)).ToArray();
+
+        // Leaving out one hook can rule out another, whatever the order they are listed in
+        int removed;
+        do
         {
-            var applies = before.GetParameters()
-                .Where(x => !x.HasAttribute<WolverineParameterAttribute>())
-                .All(x => !otherRequestTypes.Contains(x.ParameterType) &&
-                          (!unavailable.Contains(x.ParameterType) || available.Contains(x.ParameterType)));
+            var missing = befores.Except(applicable).SelectMany(createdBy).Except(given).ToHashSet();
 
-            foreach (var created in new MethodCall(StubType, before).Creates)
+            // Another hook can still make up for one of these, but only if it doesn't need a missing one itself: a hook that
+            // takes and returns the same type is no source of it
+            var resolved = new HashSet<MethodInfo>();
+            while (applicable.FirstOrDefault(x => !resolved.Contains(x) && !parameterTypesOf(x).Any(missing.Contains)) is { } hook)
             {
-                (applies ? available : unavailable).Add(created.VariableType);
+                resolved.Add(hook);
+                missing.ExceptWith(createdBy(hook));
             }
 
-            if (applies) yield return before;
-        }
+            removed = applicable.RemoveAll(x => !resolved.Contains(x));
+        } while (removed > 0);
+
+        return applicable;
+    }
+
+    private static IEnumerable<Type> parameterTypesOf(MethodInfo hook)
+    {
+        return hook.GetParameters().Where(x => !x.HasAttribute<WolverineParameterAttribute>()).Select(x => x.ParameterType);
+    }
+
+    private IEnumerable<Type> createdBy(MethodInfo hook)
+    {
+        return new MethodCall(StubType, hook).Creates.Select(x => x.VariableType);
     }
 
     // The message type itself, also when the client streams it
