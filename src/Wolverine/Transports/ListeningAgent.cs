@@ -1008,7 +1008,7 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
                  && Endpoint.Uri.Scheme != "local"
                  && _receiver is not GlobalPartitionedInterceptor)
         {
-            _receiver = new GlobalPartitionedInterceptor(_receiver, _runtime);
+            _receiver = new GlobalPartitionedInterceptor(_receiver, _runtime, Endpoint);
         }
 
         // A durable receiver counts as working at its address from before its listener can claim a single row there

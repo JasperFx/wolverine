@@ -13,6 +13,7 @@ using Wolverine.Runtime.Routing;
 using Wolverine.Runtime.WorkerQueues;
 using Wolverine.Transports;
 using Wolverine.Transports.Sending;
+using Wolverine.Transports.Tcp;
 using Xunit;
 
 namespace CoreTests.Runtime.Partitioning;
@@ -503,6 +504,11 @@ public class GlobalPartitionedInterceptorTests
 
     private GlobalPartitionedInterceptor CreateInterceptor(params Type[] matchingTypes)
     {
+        return CreateInterceptor(null, matchingTypes);
+    }
+
+    private GlobalPartitionedInterceptor CreateInterceptor(Endpoint? endpoint, params Type[] matchingTypes)
+    {
         foreach (var type in matchingTypes)
         {
             var topology = new GlobalPartitionedMessageTopology(_runtime.Options);
@@ -510,7 +516,7 @@ public class GlobalPartitionedInterceptorTests
             _runtime.Options.MessagePartitioning.GlobalPartitionedTopologies.Add(topology);
         }
 
-        return new GlobalPartitionedInterceptor(_inner, _runtime);
+        return new GlobalPartitionedInterceptor(_inner, _runtime, endpoint);
     }
 
     private void ArrangeRouter<T>(Func<DeliveryOptions?, Envelope[]>? routeFactory = null)
@@ -872,6 +878,59 @@ public class GlobalPartitionedInterceptorTests
         await interceptor.ReceivedAsync(_listener, envelope);
 
         sagaId.ShouldBe("saga-7");
+    }
+
+    // GH-7006. Endpoint.TenantId tags every message the listener receives, through a rule the receiver behind this
+    // interceptor runs. A re-routed message never reaches that receiver, so the interceptor applies the tenant itself
+    [Theory]
+    [InlineData(null)]
+    [InlineData("other")]
+    public async Task routes_the_message_with_the_tenant_of_the_listeners_endpoint(string? inboundTenantId)
+    {
+        var interceptor = CreateInterceptor(new TcpEndpoint(5582) { TenantId = "acme" }, typeof(GlobalTestMessage));
+
+        string? tenantId = null;
+        ArrangeRouter<GlobalTestMessage>(options =>
+        {
+            tenantId = options?.TenantId;
+            return [new Envelope(new GlobalTestMessage("123"))
+            {
+                Sender = NoopSendingAgent.Instance,
+                Destination = NoopSendingAgent.Instance.Destination,
+                Status = EnvelopeStatus.Outgoing,
+            }];
+        });
+
+        var envelope = ObjectMother.Envelope();
+        envelope.Message = new GlobalTestMessage("123");
+        envelope.TenantId = inboundTenantId;
+
+        await interceptor.ReceivedAsync(_listener, envelope);
+
+        // The endpoint's tenant wins over the one the message came with, as it does for a message handled here
+        tenantId.ShouldBe("acme");
+        _routedEnvelopes.ShouldHaveSingleItem().TenantId.ShouldBe("acme");
+    }
+
+    [Fact]
+    public async Task routes_the_message_with_its_own_tenant_when_the_endpoint_has_none()
+    {
+        var interceptor = CreateInterceptor(new TcpEndpoint(5582), typeof(GlobalTestMessage));
+
+        string? tenantId = null;
+        ArrangeRouter<GlobalTestMessage>(options =>
+        {
+            tenantId = options?.TenantId;
+            return [];
+        });
+
+        var envelope = ObjectMother.Envelope();
+        envelope.Message = new GlobalTestMessage("123");
+        envelope.TenantId = "tenant-42";
+
+        await interceptor.ReceivedAsync(_listener, envelope);
+
+        tenantId.ShouldBe("tenant-42");
     }
 
     [Fact]

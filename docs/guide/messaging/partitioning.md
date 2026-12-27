@@ -1091,6 +1091,8 @@ same message published inside the application:
 * **Its group id**, when it came with one.
 * **Its tenant id**, corrected through `TenantIdStyle`. A rule that groups by tenant id, and an actor's identity,
   both read it. A message that came without a tenant id stays without one.
+* **The tenant of the listener's endpoint.** When the listener's endpoint has a `TenantId`, which tags every message
+  the listener receives, the re-routed message takes that tenant, just as a message handled on that listener does.
 * **Its saga id.** A message with no saga id member of its own is grouped by the saga id it was sent with (see
   [Inferred Grouping](#inferred-grouping-for-event-streams-or-sagas)), and a message for an
   [actor](/guide/durability/actors) with no actor id member finds its actor by it. All of one saga's or one actor's

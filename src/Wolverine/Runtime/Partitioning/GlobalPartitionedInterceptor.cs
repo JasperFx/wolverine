@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using JasperFx.Core;
 using Microsoft.Extensions.Logging;
+using Wolverine.Configuration;
 using Wolverine.Runtime.WorkerQueues;
 using Wolverine.Transports;
 using Wolverine.Transports.Sending;
@@ -24,10 +25,14 @@ internal class GlobalPartitionedInterceptor : IReceiver, IHasQueueDepth, IReceiv
     // is skipped
     private readonly TimeSpan? _uniformReRouteTimeout;
 
-    public GlobalPartitionedInterceptor(IReceiver inner, IWolverineRuntime runtime)
+    // GH-7006. The listener's endpoint, whose TenantId tags every message it receives
+    private readonly Endpoint? _endpoint;
+
+    public GlobalPartitionedInterceptor(IReceiver inner, IWolverineRuntime runtime, Endpoint? endpoint = null)
     {
         _inner = inner;
         _runtime = runtime;
+        _endpoint = endpoint;
         _topologies = runtime.Options.MessagePartitioning.GlobalPartitionedTopologies;
         _logger = runtime.LoggerFactory.CreateLogger<GlobalPartitionedInterceptor>();
         _coolDowns = runtime.Options.MessagePartitioning.ReRouteCoolDowns;
@@ -111,6 +116,16 @@ internal class GlobalPartitionedInterceptor : IReceiver, IHasQueueDepth, IReceiv
                     // (it will apply normal error handling)
                     return false;
                 }
+            }
+
+            // GH-7006. The endpoint's tenant tags every message its listener receives, through a rule the receiver
+            // behind this interceptor runs. A re-routed message never reaches that receiver, so the tenant is applied
+            // here, before routing reads it. It wins over the message's own tenant, as it does for a message handled
+            // on this listener
+            var endpointTenantId = _endpoint?.TenantId;
+            if (endpointTenantId.IsNotEmpty())
+            {
+                envelope.TenantId = endpointTenantId;
             }
 
             // The bus is seeded with the inbound envelope so PropagateHeadersRule and
