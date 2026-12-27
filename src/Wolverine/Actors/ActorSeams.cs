@@ -84,6 +84,12 @@ internal interface IActorsRuntime
     /// <summary>Is this message type handled by an actor?</summary>
     bool HandlesMessage(Type messageType);
 
+    /// <summary>
+    ///     GH-6940. A message sent by a handler of an actor's request-then-continue request is its reply when the asking
+    ///     actor's type handles it: address it to the asking actor, with the request's id. Anything else is unchanged
+    /// </summary>
+    DeliveryOptions? AddressReply(Envelope incoming, Type messageType, DeliveryOptions? options);
+
     ActorDescriptor? Describe(Type actorType);
 
     Task DeclareWellKnownActorsAsync(CancellationToken token);

@@ -54,6 +54,12 @@ public static class EnvelopeConstants
     public const string ActorCallChainKey = "actor-call-chain";
 
     /// <summary>
+    ///     GH-6940. The id of an actor's request-then-continue request, on the request and on the reply that answers it,
+    ///     so the asking actor can tell which request a reply belongs to
+    /// </summary>
+    public const string ActorRequestIdKey = "actor-request-id";
+
+    /// <summary>
     ///     The W3C id of the failed processing attempt that an error handling continuation retried, requeued or
     ///     rescheduled. The next attempt's span carries it as an <see cref="System.Diagnostics.ActivityLink" />.
     ///     Deliberately a loose <see cref="Envelope.Headers" /> entry rather than a mapped envelope property, so an

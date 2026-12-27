@@ -16,7 +16,7 @@ namespace Wolverine;
 ///     Actors are opt-in: an application with actor types must call <c>opts.UseActors(...)</c>. Name the actor with
 ///     <see cref="Actors.ActorAttribute" /> so renaming the class does not orphan the actors already stored.
 /// </remarks>
-public abstract class Actor : Saga, IActorReminderSource, IActorSaga
+public abstract class Actor : Saga, IActorReminderSource, IActorRequestSource, IActorSaga
 {
     // Deliberately a private field: never serialized with the actor's state
     private readonly ActorReminderRequests _reminders = new();
@@ -70,10 +70,32 @@ public abstract class Actor : Saga, IActorReminderSource, IActorSaga
     /// </summary>
     public void CancelReminder(string name) => _reminders.Cancel(name);
 
+    // GH-6940. Also a private field, never serialized with the actor's state
+    private readonly ActorOutgoingRequests _requests = new();
+
+    /// <summary>
+    ///     GH-6940. Request-then-continue: send <paramref name="request" /> once the current message succeeds, and carry
+    ///     on without waiting. The reply, which is any message the receiving handler sends back that this actor type
+    ///     handles, is delivered to this actor's own mailbox as a new message, even when it carries no id for this
+    ///     actor. If no reply comes within <paramref name="timeout" />, this actor gets a
+    ///     <see cref="RequestTimedOut{TRequest}" /> in its mailbox instead. The request and its timeout are written with
+    ///     this actor's state, or not at all if the message fails, and nothing about them is held in memory
+    /// </summary>
+    /// <returns>
+    ///     The request's id, which the reply (<see cref="ActorRequests.RequestIdOf" />) and the
+    ///     <see cref="RequestTimedOut{TRequest}" /> carry
+    /// </returns>
+    public Guid Request<TRequest>(TRequest request, TimeSpan timeout) where TRequest : notnull =>
+        _requests.Add(request, timeout);
+
     List<ActorReminderRequest>? IActorReminderSource.TakeReminderRequests() => _reminders.Take();
+
+    List<ActorOutgoingRequest>? IActorRequestSource.TakeOutgoingRequests() => _requests.Take();
 
     // GH-6949. For ActorTesting.RequestedReminders()
     internal IReadOnlyList<ActorReminderRequest> PeekReminderRequests() => _reminders.Peek();
+
+    internal IReadOnlyList<ActorOutgoingRequest> PeekOutgoingRequests() => _requests.Peek();
 }
 
 /// <summary>
@@ -82,7 +104,7 @@ public abstract class Actor : Saga, IActorReminderSource, IActorSaga
 ///     snapshot is written with the events) and everything an <see cref="Actor" /> gets: one slot, its own mailbox, the
 ///     registry and reminders. The stream version is the fence: an append from a stale state fails.
 /// </summary>
-public abstract class EventSourcedActor : EventSourcedSaga, IActorReminderSource, IActorSaga
+public abstract class EventSourcedActor : EventSourcedSaga, IActorReminderSource, IActorRequestSource, IActorSaga
 {
     // Deliberately a private field: never serialized with the snapshot
     private readonly ActorReminderRequests _reminders = new();
@@ -115,8 +137,19 @@ public abstract class EventSourcedActor : EventSourcedSaga, IActorReminderSource
     /// <inheritdoc cref="Actor.CancelReminder(string)" />
     public void CancelReminder(string name) => _reminders.Cancel(name);
 
+    // GH-6940. Never serialized with the snapshot
+    private readonly ActorOutgoingRequests _requests = new();
+
+    /// <inheritdoc cref="Actor.Request{TRequest}(TRequest, TimeSpan)" />
+    public Guid Request<TRequest>(TRequest request, TimeSpan timeout) where TRequest : notnull =>
+        _requests.Add(request, timeout);
+
     List<ActorReminderRequest>? IActorReminderSource.TakeReminderRequests() => _reminders.Take();
+
+    List<ActorOutgoingRequest>? IActorRequestSource.TakeOutgoingRequests() => _requests.Take();
 
     // GH-6949. For ActorTesting.RequestedReminders()
     internal IReadOnlyList<ActorReminderRequest> PeekReminderRequests() => _reminders.Peek();
+
+    internal IReadOnlyList<ActorOutgoingRequest> PeekOutgoingRequests() => _requests.Peek();
 }

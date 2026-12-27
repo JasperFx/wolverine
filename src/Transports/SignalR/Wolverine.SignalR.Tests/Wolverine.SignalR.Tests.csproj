@@ -40,6 +40,8 @@
 
     <ItemGroup>
       <ProjectReference Include="..\Wolverine.SignalR\Wolverine.SignalR.csproj" />
+      <!-- GH-6958: the documentation's sample of pushing an actor's changes over SignalR -->
+      <ProjectReference Include="..\..\..\Wolverine.Actors\Wolverine.Actors.csproj" />
     </ItemGroup>
 
     <ItemGroup>

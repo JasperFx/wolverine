@@ -1853,6 +1853,12 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
 
     private protected override DeliveryOptions? applySagaGrouping(DeliveryOptions? options, Type messageType)
     {
+        // GH-6940. The reply to an actor's request-then-continue request goes to the actor that asked
+        if (Envelope is { HasHeaders: true } incoming && Runtime is WolverineRuntime { Actors: { } replies })
+        {
+            options = replies.AddressReply(incoming, messageType, options);
+        }
+
         // GH-6255. A message for an actor that carries no actor id of its own is for the actor handling this message,
         // as with any saga, and its route needs that id to find the actor's slot
         var forActor = Runtime is WolverineRuntime { Actors: { } actors } && actors.HandlesMessage(messageType);

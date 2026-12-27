@@ -3956,12 +3956,318 @@ The specifications of the other slot transports, under "Actors on ..." in [Slot 
 include the call chain too.
 :::
 
+### Request, Then Continue <Badge type="tip" text="7.5" /> {#request-then-continue}
+
+<!-- Jeremy to review -->
+The safe way for one actor to get an answer from another is not to wait for it. Send the request, finish the message
+you're handling, and handle the reply as a new message when it comes. Nothing waits, so nothing can deadlock, and a
+request in flight survives a restart or a slot moving to another node. `Request()` on `Actor` and `EventSourcedActor`
+does the bookkeeping:
+
+```cs
+[Actor("shop-order")]
+public class ShopOrder : Actor
+{
+    public Guid Id { get; set; }
+    public Dictionary<Guid, Guid> Pending { get; set; } = new();
+    public string Credit { get; set; } = "unknown";
+
+    public void Handle(SubmitOrder command)
+    {
+        // Sent when this message succeeds. If no reply comes in 30 seconds, this order gets a
+        // RequestTimedOut<CheckCredit> in its mailbox instead
+        var requestId = Request(new CheckCredit(command.CustomerId), 30.Seconds());
+        Pending[requestId] = command.CustomerId;
+    }
+
+    // The reply comes to this order's own mailbox, though CreditDecision has no id for the order
+    public void Handle(CreditDecision decision, Envelope envelope)
+    {
+        // Which request this answers
+        var requestId = ActorRequests.RequestIdOf(envelope);
+
+        // A reply can arrive after its timeout was already handled
+        if (requestId is not { } id || !Pending.Remove(id)) return;
+
+        Credit = decision.Approved ? "approved" : "refused";
+    }
+
+    // No reply in time
+    public void Handle(RequestTimedOut<CheckCredit> timedOut)
+    {
+        Pending.Remove(timedOut.RequestId);
+        Credit = "no answer";
+    }
+}
+```
+
+* `Request()` returns the request's id. The request carries it in its `actor-request-id` header, the reply carries it
+  back, and `RequestTimedOut<TRequest>` carries it with the original request. Read it from a reply with
+  `ActorRequests.RequestIdOf(envelope)`
+* The reply is any message the handler of the request sends back, or cascades, that your actor type handles. Wolverine
+  addresses it to the actor that asked, whose identity rides in the request's [call chain](#the-call-chain), so the
+  reply needs no id of its own. The handler that answers doesn't have to be an actor
+* The request is sent, and its timeout written as a one-time reminder, in the actor's own transaction when the message
+  succeeds. A message that fails sends no request and sets no timeout. A handler that completes its actor sends none
+  of its requests
+* Handling the reply cancels the timeout in the same transaction as the reply's change to the actor, so for a reply
+  that comes in time, the actor handles exactly one of the reply or the timeout
+* A reply that comes after the timeout was handled is still delivered. Nothing is dropped, so a reply's handler has to
+  allow for coming late, and decide whether to ignore it or make up for it
+* Nothing about a request is held in memory. The request, the reply and the timeout are ordinary durable messages and
+  a reminder, so a handover between the request and the reply changes nothing
+* If the request is dead-lettered, an actor with a `Handle(Fault<CheckCredit>)` method is told, as it is for any
+  message it sends
+* Generic: call `Request()` with the request's own type, so the timeout is a `RequestTimedOut<CheckCredit>` and not a
+  `RequestTimedOut<object>`
+
+#### Asking Several Actors at Once
+
+There's no built-in fan-out. Call `Request()` once for each actor you need to hear from, keep the ids in the actor's
+state, and tick each one off as its reply or its `RequestTimedOut` arrives. When none are left, carry on:
+
+```cs
+public void Handle(CheckAllCustomers command)
+{
+    foreach (var customer in command.Customers)
+    {
+        Pending[Request(new CheckCredit(customer), 30.Seconds())] = customer;
+    }
+}
+
+public void Handle(CreditDecision decision, Envelope envelope)
+{
+    if (ActorRequests.RequestIdOf(envelope) is not { } id || !Pending.Remove(id)) return;
+
+    Approvals += decision.Approved ? 1 : 0;
+    if (Pending.Count == 0) Decided = true;
+}
+```
+
+::: details The specifications
+<!-- spec: Request, then continue -->
+**Rule: The reply to an actor's request is delivered to that actor's own mailbox**
+
+*the reply finds the asking actor though it does not carry its id*
+
+- **Given** the customer `#theCustomer` has a credit account that will `Approve`
+- **When** `PlaceOrder(OrderId: #theOrder, CustomerId: #theCustomer)` is received
+- **Then** the order `#theOrder` has the log `approved for the customer`
+- **And** the order `#theOrder` is waiting on `0` credit decision(s)
+
+*the one who answers does not have to be an actor*
+
+- **When** `PlaceOrderThroughTheBureau(OrderId: #theOrder, CustomerId: #theCustomer)` is received
+- **Then** `CheckCreditWithTheBureau` is handled
+- **And** the order `#theOrder` has the log `approved for the customer`
+
+*asker and answerer in one slot*
+
+- **Given** the customer `#customer` has a credit account that will `Approve`
+- **When** `PlaceOrder(OrderId: #theOrder, CustomerId: #customer)` is received
+- **Then** the order `#theOrder` and the credit account of `#customer` are in `the same` slot(s)
+- **And** the order `#theOrder` has the log `approved for the customer`
+
+*asker and answerer in different slots*
+
+- **Given** the customer `#customer` has a credit account that will `Approve`
+- **When** `PlaceOrder(OrderId: #theOrder, CustomerId: #customer)` is received
+- **Then** the order `#theOrder` and the credit account of `#customer` are in `different` slot(s)
+- **And** the order `#theOrder` has the log `approved for the customer`
+
+**Rule: The asking actor does not wait for the reply**
+
+*the asker handles other messages between the request and the reply*
+
+- **Given** the customer `#theCustomer` has a credit account that will `ApproveSlowly`
+- **And** `PlaceOrder(OrderId: #theOrder, CustomerId: #theCustomer)` was sent, and nobody waited for it to be handled
+- **And** the credit account of `#theCustomer` has started on a credit check
+- **When** `ChangeDeliveryAddress(OrderId: #theOrder, Address: "12 Elm Street")` is received
+- **Then** the order `#theOrder` has the log `address changed`
+- **And** the order `#theOrder` is waiting on `1` credit decision(s)
+
+**Rule: A request and its timeout are saved with the asking actor's state, or not at all**
+
+*a failed message sends no request and sets no timeout*
+
+- **Given** the customer `#theCustomer` has a credit account that will `Approve`
+- **And** `PlaceOrder(OrderId: #theOrder, CustomerId: #theCustomer)` has already been received
+- **When** `RecheckCreditAndFail(OrderId: #theOrder)` is received
+- **Then** no `CheckCredit` is sent
+- **And** the order `#theOrder` has `0` timeout(s) set for a credit decision
+
+**Rule: Nothing about a request in flight is held in memory**
+
+*the reply finds the asker after its slot stops and starts again*
+
+- **Given** the customer `#theCustomer` has a credit account that will `ApproveSlowly`
+- **And** `PlaceOrder(OrderId: #theOrder, CustomerId: #theCustomer)` was sent, and nobody waited for it to be handled
+- **And** the credit account of `#theCustomer` has started on a credit check
+- **And** the slot of the `ShopOrder` `#theOrder` has stopped on this node
+- **And** the slot of the `ShopOrder` `#theOrder` has started again
+- **When** the credit account of `#theCustomer` is let through, and its answer is handled
+- **Then** the order `#theOrder` has the log `approved for the customer`
+
+*the timeout finds the asker after its slot stops and starts again*
+
+- **Given** the application's clock reads `09:00`
+- **And** the customer `#theCustomer` has a credit account that will `Silent`
+- **And** `PlaceOrder(OrderId: #theOrder, CustomerId: #theCustomer)` has already been received
+- **And** the slot of the `ShopOrder` `#theOrder` has stopped on this node
+- **And** the slot of the `ShopOrder` `#theOrder` has started again
+- **When** `30 seconds` passes
+- **Then** the order `#theOrder` has the log `no credit decision in time for the customer`
+
+**Rule: The asking actor handles exactly one of the reply or the news that none came in time, for a reply in time**
+
+*no reply in time is told to the asker once*
+
+- **Given** the application's clock reads `09:00`
+- **And** the customer `#theCustomer` has a credit account that will `Silent`
+- **And** `PlaceOrder(OrderId: #theOrder, CustomerId: #theCustomer)` has already been received
+- **When** `5 minutes` passes
+- **Then** the order `#theOrder` has the log `no credit decision in time for the customer`
+- **And** the order `#theOrder` has `0` timeout(s) set for a credit decision
+
+*a reply in time cancels the timeout*
+
+- **Given** the application's clock reads `09:00`
+- **And** the customer `#theCustomer` has a credit account that will `Approve`
+- **And** `PlaceOrder(OrderId: #theOrder, CustomerId: #theCustomer)` has already been received
+- **When** `5 minutes` passes
+- **Then** the order `#theOrder` has the log `approved for the customer`
+- **And** the order `#theOrder` has `0` timeout(s) set for a credit decision
+
+*the timeout is cancelled together with the replys change to the state*
+
+- **Given** the customer `#theCustomer` has a credit account that will `ApproveWithAPoisonedDecision`
+- **When** `PlaceOrder(OrderId: #theOrder, CustomerId: #theCustomer)` is received
+- **Then** `CreditDecision` is dead-lettered
+- **And** the order `#theOrder` has the log 
+- **And** the order `#theOrder` has `1` timeout(s) set for a credit decision
+
+**Rule: An actor is still told when the request it sent was dead-lettered**
+
+*the asker is told of a request that failed*
+
+- **Given** the customer `#theCustomer` has a credit account that will `Fail`
+- **When** `PlaceOrder(OrderId: #theOrder, CustomerId: #theCustomer)` is received
+- **Then** `CheckCredit` is dead-lettered
+- **And** the order `#theOrder` has the log `the credit check failed`
+
+**Rule: The asking actor is told which request a reply or a missed timeout belongs to**
+
+*two requests of one kind in flight are told apart*
+
+- **Given** the customer `#customerA` has a credit account that will `Silent`
+- **And** the customer `#customerB` has a credit account that will `Refuse`
+- **When** `PlaceOrderWithChecks(OrderId: #theOrder, Customers: [#customerA, #customerB])` is received
+- **Then** the order `#theOrder` has the log `refused for B`
+- **And** the order `#theOrder` is waiting on `1` credit decision(s)
+
+**Rule: A reply that arrives after its timeout was handled is still delivered, and the actor decides what to do with it**
+
+*a late reply is still handled by the asker*
+
+- **Given** the application's clock reads `09:00`
+- **And** the customer `#theCustomer` has a credit account that will `ApproveSlowly`
+- **And** `PlaceOrder(OrderId: #theOrder, CustomerId: #theCustomer)` was sent, and nobody waited for it to be handled
+- **And** the credit account of `#theCustomer` has started on a credit check
+- **And** `30 seconds` has passed
+- **When** the credit account of `#theCustomer` is let through, and its answer is handled
+- **Then** the order `#theOrder` has the log `no credit decision in time for the customer; approved for the customer, late`
+
+**Rule: Fan-in is a recipe on top of Request(): ask each, keep the ids, continue when every one is answered**
+
+*an order continues once every credit check is answered*
+
+- **Given** the customer `#customerA` has a credit account that will `Approve`
+- **And** the customer `#customerB` has a credit account that will `Approve`
+- **And** the customer `#customerC` has a credit account that will `Approve`
+- **When** `PlaceOrderWithChecks(OrderId: #theOrder, Customers: [#customerA, #customerB, #customerC])` is received
+- **Then** the order `#theOrder` is waiting on `0` credit decision(s)
+- **And** the order `#theOrder`'s log ends with `every check answered`
+
+**Rule: The reply to an actor's request is delivered to that actor's own mailbox**
+
+*asker and answerer on different nodes* (planned, not built yet)
+
+- **Given** two nodes that share the slots between them
+- **And** an order on the first node asks a credit account on the second node for a credit check
+- **When** the credit account answers with an approval
+- **Then** the approval is handled by the order, in its own mailbox on the first node
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/request_then_continue.cs' title='Specification source'>request_then_continue.cs</a></sup>
+<!-- endSpec -->
+:::
+
+#### Pushing an Actor's Changes to Browsers
+
+<!-- Jeremy to review -->
+Wolverine doesn't have its own push from an actor to a browser or a mobile app, because the pieces are already there.
+The actor publishes its change as a cascaded message, which goes through the outbox and so is only sent once the actor's
+state was saved, and Wolverine's [SignalR transport](/guide/messaging/transports/signalr) delivers it to a SignalR group
+named for the actor. A client joins the group with a message of its own:
+
+<!-- snippet: sample_actor_client_push_messages -->
+<a id='snippet-sample_actor_client_push_messages'></a>
+```cs
+// Sent by a browser over SignalR to follow one order
+public record WatchOrder(Guid OrderId) : WebSocketMessage;
+
+// Pushed to every browser following the order
+public record OrderStatusChanged(Guid OrderId, string Status) : WebSocketMessage;
+
+public record ShipOrder([property: SagaIdentity] Guid OrderId);
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/SignalR/Wolverine.SignalR.Tests/Samples/actor_client_push_sample.cs#L12-L22' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_client_push_messages' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+<!-- snippet: sample_actor_client_push -->
+<a id='snippet-sample_actor_client_push'></a>
+```cs
+[WolverineIgnore] // Only the documentation's sample: keeps this test assembly's own discovery away from it
+[Actor("watched-order")]
+public class WatchedOrder : Actor
+{
+    public Guid Id { get; set; }
+    public string Status { get; set; } = "placed";
+
+    public static string GroupFor(Guid orderId) => $"order:{orderId}";
+
+    public SignalRMessage<OrderStatusChanged> Handle(ShipOrder command)
+    {
+        Status = "shipped";
+
+        // Cascaded, so it goes out only if the order's new state was saved
+        return new OrderStatusChanged(Id, Status).ToWebSocketGroup(GroupFor(Id));
+    }
+}
+
+[WolverineIgnore]
+public static class WatchOrderHandler
+{
+    // Received from the browser's own SignalR connection, which joins the order's group. Check that the user may see
+    // the order before letting the connection in: nobody should follow an actor by guessing its id
+    public static AddConnectionToGroup Handle(WatchOrder command) => new(WatchedOrder.GroupFor(command.OrderId));
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/SignalR/Wolverine.SignalR.Tests/Samples/actor_client_push_sample.cs#L24-L52' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_client_push' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+* Check that the user may see the actor before you add their connection to its group. Nobody should be able to follow
+  an actor by guessing its id
+* The actor keeps no state about who's watching. Delivery is best effort to whoever is connected right now, so a client
+  that reconnects should read the actor's current state, with [`StateAsync()`](#reading-an-actors-state) behind an
+  endpoint, and then carry on following it
+
 ## What Actors Don't Do (Yet)
 
 * Request/reply between actors with `InvokeAsync()` doesn't go through a mailbox. It runs against its own copy
   of the actor loaded from storage, as described in [How the State Is Kept](#how-the-state-is-kept), so it can't
   deadlock and it doesn't wait its turn either. When the calls form a cycle, though, the first actor's message fails
-  its version check and ends up dead-lettered. Send messages between actors instead <!-- Jeremy to review -->
+  its version check and ends up dead-lettered. Send messages between actors instead, or use
+  [request, then continue](#request-then-continue) <!-- Jeremy to review -->
 * <!-- Jeremy to review --> Neither the application's execution timeout nor the timeout you pass to `InvokeAsync()` applies
   to an invoked actor message: it runs right there, inline, to the end. The same is true of any inline invoke. Put a
   timeout inside the handler, with a `CancellationToken`, if it needs one

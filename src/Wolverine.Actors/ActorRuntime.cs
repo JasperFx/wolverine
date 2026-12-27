@@ -82,6 +82,28 @@ internal sealed class ActorRuntime : IActorsRuntime
 
     public bool HandlesMessage(Type messageType) => TypesHandling(messageType).Length != 0;
 
+    public DeliveryOptions? AddressReply(Envelope incoming, Type messageType, DeliveryOptions? options)
+    {
+        if (!incoming.Headers.TryGetValue(EnvelopeConstants.ActorRequestIdKey, out var requestId) || requestId.IsEmpty())
+        {
+            return options;
+        }
+
+        // A message that already says which request it belongs to, such as a request of the handler's own, is left alone
+        if (options != null && options.Headers.ContainsKey(EnvelopeConstants.ActorRequestIdKey)) return options;
+
+        // Only the request carries the asking actor as its call chain; a reply carries none
+        var origin = ActorCallChain.OriginOf(incoming);
+        if (origin == null || !TryResolve(origin, out var type, out var id, out var tenantId)) return options;
+        if (Array.IndexOf(TypesHandling(messageType), type) < 0) return options;
+
+        options ??= new DeliveryOptions();
+        options.SagaId ??= id;
+        if (tenantId != null) options.TenantId ??= tenantId;
+        options.Headers[EnvelopeConstants.ActorRequestIdKey] = requestId;
+        return options;
+    }
+
     public ActorType[] TypesHandling(Type messageType) =>
         _byMessageType.TryFind(messageType, out var types) ? types : [];
 
