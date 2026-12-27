@@ -96,8 +96,20 @@ public class MiddlewarePolicy : IChainPolicy
 
         var position = 0;
 
-        // GH-7032. Counts across all the middleware of the chain, so that two of them can each return messages
+        // GH-7032. Counts across all the middleware of the chain, so that two of them can each return messages. That
+        // includes middleware that the chain already has: [Middleware] attributes and policies are applied one by one
+        var taken = chain.Middleware.SelectMany(x => x.Creates).Select(x => x.Usage).ToHashSet();
         var start = 200;
+
+        string uniqueName(Variable outgoing)
+        {
+            do
+            {
+                start++;
+            } while (taken.Contains(outgoing.Usage + start));
+
+            return outgoing.Usage + start;
+        }
 
         foreach (var before in befores)
         {
@@ -111,7 +123,7 @@ public class MiddlewarePolicy : IChainPolicy
                 var outgoings = frame.Creates.Where(x => x.VariableType == typeof(OutgoingMessages)).ToArray();
                 foreach (var outgoing in outgoings)
                 {
-                    outgoing.OverrideName(outgoing.Usage + (++start));
+                    outgoing.OverrideName(uniqueName(outgoing));
                     chain.Middleware.Insert(++position, new CaptureCascadingMessages(outgoing));
                 }
 
@@ -127,7 +139,7 @@ public class MiddlewarePolicy : IChainPolicy
                 // enqueued in there too, ahead of the stop
                 foreach (var outgoing in wrapped.Creates.Where(x => x.VariableType == typeof(OutgoingMessages)).ToArray())
                 {
-                    wrapper.CaptureCascadingMessages(outgoing, outgoing.Usage + (++start));
+                    wrapper.CaptureCascadingMessages(outgoing, uniqueName(outgoing));
                 }
             }
 
