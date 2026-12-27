@@ -60,7 +60,9 @@ public partial class AssignmentGrid
 
         if (builds.Count == 0) return null;
 
-        // Node numbers only go up, so the last node to join has the release that is on its way in
+        // Node numbers only go up, so the last node to join has the release that is on its way in. That is wrong when a node
+        // of the old release restarts halfway, which looks the same as the first node of a release that is put back. Then
+        // what is served can move once more than needed, until the next new node joins. Nothing else depends on it
         var building = builds.SelectMany(x => x.CandidateNodes).ToHashSet();
         var arriving = building.Contains(nodes.MaxBy(x => x.AssignedId)!);
 
