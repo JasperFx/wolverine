@@ -14,6 +14,10 @@ For additional context and real-world examples, see Jeremy Miller's blog post
 [Multi-Tenancy in the Critter Stack](https://jeremydmiller.com/2026/04/01/multi-tenancy-in-the-critter-stack/).
 :::
 
+The live stream of the same name covers storage, messaging, HTTP tenant detection and EF Core:
+
+@[youtube](u53mAICPCcI)
+
 ## How Tenant IDs Flow Through Wolverine
 
 At its core, Wolverine treats the **tenant id** as message-level metadata. When a message is published or sent,

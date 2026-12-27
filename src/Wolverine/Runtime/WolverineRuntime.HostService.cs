@@ -963,7 +963,9 @@ public partial class WolverineRuntime
     {
         if (Storage is NullMessageStore) return;
         var state = await Storage.Nodes.LoadNodeAgentStateAsync(Cancellation);
-        Restrictions = state.Restrictions;
+
+        // The pattern grammar of this node's own agent families, on top of the built-in version pattern
+        Restrictions = NodeController?.UseFamilyPatterns(state.Restrictions) ?? state.Restrictions;
     }
 
     /// <summary>

@@ -106,6 +106,9 @@ public partial class NodeAgentController
             capabilities.Add(marker);
         }
 
+        // Every node of this version understands pattern agent restrictions; see PatternRestrictionsCapabilityUri
+        capabilities.Add(PatternRestrictionsCapabilityUri);
+
         return capabilities;
     }
 
@@ -189,6 +192,8 @@ public partial class NodeAgentController
         {
             self.Capabilities.Add(marker);
         }
+
+        self.Capabilities.Add(PatternRestrictionsCapabilityUri);
 
         return self;
     }

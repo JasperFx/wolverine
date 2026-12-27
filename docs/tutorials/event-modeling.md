@@ -23,6 +23,12 @@ next to the code. In practice that means:
 
 This tutorial walks through that whole loop in order, using one running example all the way through.
 
+Two articles cover this in shorter form: [describe-event-model: your code as an Event Model](https://jasperfx.net/news/describe-event-model) and [From an Event Model board to running specs](https://jasperfx.net/news/event-model-board-to-running-specs).
+
+The live stream below is a loose demonstration of the same tools, recorded in October 2026 while some were still in development:
+
+@[youtube](cGLAy2BS5kQ)
+
 ## The Pieces
 
 Event Modeling support cuts across most of the Critter Stack, so it's worth knowing up front which tool does what:

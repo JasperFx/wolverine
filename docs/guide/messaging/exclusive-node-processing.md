@@ -2,6 +2,8 @@
 
 Sometimes you need to ensure that only one node in your cluster processes messages from a specific queue or topic, but you still want to take advantage of parallel processing for better throughput. This is different from strict ordering, which processes messages one at a time.
 
+[Yes, You Can Have Ordered Messaging in a Cluster](https://jasperfx.net/news/wolverine-ordered-messaging-across-the-cluster) compares this with Wolverine's other ordering options.
+
 ## When to Use Exclusive Node Processing
 
 Use exclusive node processing when you need:

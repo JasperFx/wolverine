@@ -110,8 +110,10 @@ public interface IWolverineObserver
     /// the listener for <paramref name="endpoint" /> for <paramref name="pauseTime" />. <paramref name="exception" />
     /// is the failure that matched the error policy, and null for a rate limit pause. Raised as the pause begins, so
     /// always before the matching <see cref="ListenerResumed" />. Not raised for a circuit breaker's pause, which has
-    /// <see cref="CircuitBreakerTripped" />, nor for a pause through the listener's own API. Default no-op so
-    /// existing observers are unaffected. See GH-5945.
+    /// <see cref="CircuitBreakerTripped" />, nor for a pause through the listener's own API. Also raised when an inline
+    /// or native-ack listener pauses because the message store is down (GH-6932): then <paramref name="exception" /> is
+    /// the store's failure and <paramref name="pauseTime" /> is <see cref="Timeout.InfiniteTimeSpan" />, because the
+    /// pause lasts until the store answers. Default no-op so existing observers are unaffected. See GH-5945.
     /// </summary>
     Task ListenerPaused(Endpoint endpoint, TimeSpan pauseTime, Exception? exception) => Task.CompletedTask;
 

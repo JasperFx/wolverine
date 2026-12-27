@@ -36,6 +36,12 @@ New to sagas, or coming from Temporal, Restate, Dapr Workflow or Durable Functio
 agent loops.
 :::
 
+[Long Running Workflows with the Critter Stack](https://jasperfx.net/news/wolverine-for-long-running-workflows) puts sagas next to compensation, actors and scheduled messages, and [Drawing a Saga with saga-flow](https://jasperfx.net/news/drawing-a-saga-with-saga-flow) shows how to get a diagram of a saga from the command line.
+
+A saga that waits for a message that never comes is stuck for good. This four minute video shows why every wait needs a timeout:
+
+@[youtube](k0VkA6BO2IQ)
+
 ## Your First Saga
 
 *See the [OrderSagaSample](https://github.com/JasperFx/CritterStackSamples/tree/main/OrderSagaSample) project in GitHub for all the

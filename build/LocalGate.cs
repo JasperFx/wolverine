@@ -305,6 +305,7 @@ partial class Build
         new("src/Persistence/SqliteTests/SqliteTests.csproj", "CISqlite"),
         new("src/Persistence/FisherTests/FisherTests.csproj", "CIFisher"),
         new("src/Persistence/InMemoryTests/InMemoryTests.csproj", "CIFisher"),
+        new("src/Samples/ExtendingWolverine/ExtendingWolverine.Tests/ExtendingWolverine.Tests.csproj", "CIFisher"),
         new("src/Persistence/CosmosDbTests/CosmosDbTests.csproj", "CICosmosDb") { Holds = ["cosmos-emulator"] },
         new("src/Persistence/LeaderElection/CosmosDbTests.LeaderElection/CosmosDbTests.LeaderElection.csproj", "CICosmosDb")
         {
@@ -372,10 +373,15 @@ partial class Build
                 ["azureservicebus-management"] = lane => azureServiceBusEmulatorForLane(lane, management: true)
             },
             // Jeremy 2026-11-17: opt-in. The emulators are slow and contended, so the suite runs only when a change
-            // touches src/Transports/Azure: --gate-with AzureServiceBus, or --gate-only AzureServiceBus alone, and
+            // touches src/Transports/Azure/Wolverine.AzureServiceBus*: --gate-with AzureServiceBus, or --gate-only AzureServiceBus alone, and
             // --affected brings it in on its own for exactly that change
             OptIn = true,
-            JoinsWhenChanged = ["src/Transports/Azure/"]
+            JoinsWhenChanged = ["src/Transports/Azure/Wolverine.AzureServiceBus"]
+        },
+        new("src/Transports/Azure/Wolverine.AzureEventHubs.Tests/Wolverine.AzureEventHubs.Tests.csproj", "CIAzureEventHubs")
+        {
+            // Starts its own Event Hubs emulator and Azurite with Testcontainers, on random ports
+            Postgres = ServerUse.OwnDatabase
         },
         new("src/Transports/Kafka/Wolverine.Kafka.Tests/Wolverine.Kafka.Tests.csproj", "CIKafka")
         {

@@ -98,6 +98,8 @@ registration wires three things:
    occurrence's envelope points at, so each firing is its own trace rather than a child of whatever
    activity happened to be current when the agent started.
 
+[Recurring Jobs with Wolverine and CritterWatch](https://jasperfx.net/news/recurring-jobs-with-wolverine-and-critterwatch) shows a schedule from code through to monitoring it in production.
+
 ## Short cadences: timer agents <Badge type="tip" text="6.52" />
 
 On the path described above, every occurrence waits in the durable inbox until the scheduled-job
