@@ -15,6 +15,8 @@ public record BoardPassenger([property: SagaIdentity] Guid FlightId, string Name
 
 public record LandFlight([property: SagaIdentity] Guid FlightId);
 
+public record CloseBoarding([property: SagaIdentity] Guid FlightId);
+
 // A reminder's message is always for the actor whose reminder it is, so it needs no id of its own
 public class CheckFlightStatus;
 
@@ -27,6 +29,8 @@ public record PassengerBoarded(int Number, string Name);
 public record FlightStatusChecked(int Number);
 
 public record FlightLanded;
+
+public record FlightBoardingClosed;
 
 /// <summary>
 ///     One flight, kept as its own event stream. Every passenger is numbered from the passengers already on board,
@@ -42,13 +46,21 @@ public class Flight : EventSourcedActor
     public string Destination { get; set; } = "";
     public List<string> Passengers { get; set; } = [];
     public int StatusChecks { get; set; }
+    public bool BoardingIsClosed { get; set; }
 
     public static FlightScheduled Start(ScheduleFlight command) => new(command.FlightId, command.Destination);
+
+    // GH-7022. Checks a message against the flight's own state, once the flight is loaded and before its handler runs.
+    // A Validate method applies to every message of the actor, so it looks at which message it was given
+    public HandlerContinuation Validate(Envelope envelope) =>
+        envelope.Message is BoardPassenger && BoardingIsClosed ? HandlerContinuation.Stop : HandlerContinuation.Continue;
 
     // Decided from the flight's state, so the event says how many passengers the handler knew of
     public PassengerBoarded Handle(BoardPassenger command) => new(Passengers.Count + 1, command.Name);
 
     public FlightStatusChecked Handle(CheckFlightStatus reminder) => new(StatusChecks + 1);
+
+    public FlightBoardingClosed Handle(CloseBoarding command) => new();
 
     public FlightLanded Handle(LandFlight command)
     {
@@ -65,6 +77,8 @@ public class Flight : EventSourcedActor
     public void Apply(PassengerBoarded e) => Passengers.Add(e.Name);
 
     public void Apply(FlightStatusChecked e) => StatusChecks++;
+
+    public void Apply(FlightBoardingClosed e) => BoardingIsClosed = true;
 
     public void Apply(FlightLanded e)
     {

@@ -156,6 +156,45 @@ sends; see [Drawing a Saga's Flow](/guide/durability/sagas#drawing-a-sagas-flow)
 a single returned event or a tuple member, is drawn. Events in an `IEnumerable<object>` are only known at run time, so
 return them as a tuple where you want them in the picture.
 
+## Checking a message against the saga's state <Badge type="tip" text="7.5" />
+
+<!-- Jeremy to review -->
+A `Validate`, `Before` or other [middleware method](/guide/handlers/middleware) declared on the saga itself as an
+instance method runs once the saga is loaded and before the saga's handler, so it can check the message against the
+saga's own state. A `HandlerContinuation.Stop` from it stops the message before anything is appended to the stream. The
+same goes for a static middleware method that takes the saga as an argument.
+
+<!-- snippet: sample_instance_validate_on_an_event_sourced_saga -->
+<a id='snippet-sample_instance_validate_on_an_event_sourced_saga'></a>
+```cs
+[WolverineIgnore]
+public class ParcelDelivery : EventSourcedSaga
+{
+    public Guid Id { get; set; }
+    public bool Dispatched { get; set; }
+
+    public static ParcelDeliveryOpened Start(OpenParcelDelivery command) => new(command.Id);
+
+    // Runs once the saga is loaded, before Handle(DispatchParcel), and checks the message against the saga's own
+    // state. A Validate method on the saga applies to every message the saga handles, but it is never called for a
+    // message that finds no saga, such as the one that starts it
+    public HandlerContinuation Validate()
+        => Dispatched ? HandlerContinuation.Stop : HandlerContinuation.Continue;
+
+    public ParcelDispatched Handle(DispatchParcel command) => new();
+
+    public void Apply(ParcelDeliveryOpened e) => Id = e.Id;
+    public void Apply(ParcelDispatched e) => Dispatched = true;
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/Saga/instance_before_methods_on_event_sourced_sagas_7022.cs#L26-L48' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_instance_validate_on_an_event_sourced_saga' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+Such a method is never called for a message that finds no saga, such as the one that starts it, or for a saga that has
+completed: there is no state to check yet, or any more. Like any middleware method on a handler class, it applies to
+every message the saga handles, so take an `Envelope` and look at `envelope.Message` when it should only check some of
+them. Before 7.5, an instance middleware method on an event-sourced saga ran after the handler and the commit.
+
 ## Completing an event-sourced saga
 
 A saga is completed once Wolverine's own `SagaCompleted` event is in its stream. There are two ways to get it there,
