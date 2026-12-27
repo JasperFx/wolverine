@@ -866,7 +866,7 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         // A restriction or a faulted receiver means the listener must not simply carry on: tear the paused one down
         // and let the start below decide, exactly as it would for a listener back pressure had stopped
         var restricted = _runtime.DurabilitySettings.Mode == DurabilityMode.Balanced
-                         && _runtime.Restrictions.FindPausedAgentUris().Any(u => u == Uri);
+                         && _runtime.Restrictions.IsPaused(Uri);
         var faulted = _receiver?.Unwrap() is IFaultTrackingReceiver { HasFaulted: true };
 
         if (!restricted && !faulted && ReferenceEquals(Listener, paused))
@@ -916,7 +916,7 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         _pipeline.ResetStopping();
 
         if (_runtime.DurabilitySettings.Mode == DurabilityMode.Balanced
-            && _runtime.Restrictions.FindPausedAgentUris().Any(u => u == Uri))
+            && _runtime.Restrictions.IsPaused(Uri))
         {
             Status = ListeningStatus.GloballyLatched;
             _runtime.Tracker.Publish(new ListenerState(Uri, Endpoint.EndpointName, Status));
