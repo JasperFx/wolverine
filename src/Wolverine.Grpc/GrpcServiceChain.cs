@@ -348,7 +348,7 @@ public partial class GrpcServiceChain : Chain<GrpcServiceChain, ModifyGrpcServic
                     generatedMethod.Frames.Add(frame);
 
                 // Inline before-hooks declared directly on the stub class.
-                foreach (var before in befores)
+                foreach (var before in beforesFor(rpc, befores))
                 {
                     var call = new MethodCall(StubType, before);
 
@@ -413,6 +413,41 @@ public partial class GrpcServiceChain : Chain<GrpcServiceChain, ModifyGrpcServic
                     generatedMethod.Frames.Add(frame);
             }
         }
+    }
+
+    // GH-7028. A hook that takes the request of another RPC doesn't apply to this one: a Validate(Hello) must not run for
+    // a Goodbye, on a Hello that nobody sent. Nor does a hook that needs what such a hook returns. Every other parameter
+    // is a service or a value that the generated code can find, so it doesn't rule a hook out
+    private IEnumerable<MethodInfo> beforesFor(GrpcRpcMethod rpc, IReadOnlyList<MethodInfo> befores)
+    {
+        var requestType = requestTypeOf(rpc);
+        var otherRequestTypes = SupportedMethods.Select(requestTypeOf)
+            .Where(x => !x.IsAssignableFrom(requestType)).ToHashSet();
+
+        var available = new HashSet<Type>();
+        var unavailable = new HashSet<Type>();
+
+        foreach (var before in befores)
+        {
+            var applies = before.GetParameters()
+                .Where(x => !x.HasAttribute<WolverineParameterAttribute>())
+                .All(x => !otherRequestTypes.Contains(x.ParameterType) &&
+                          (!unavailable.Contains(x.ParameterType) || available.Contains(x.ParameterType)));
+
+            foreach (var created in new MethodCall(StubType, before).Creates)
+            {
+                (applies ? available : unavailable).Add(created.VariableType);
+            }
+
+            if (applies) yield return before;
+        }
+    }
+
+    // The message type itself, also when the client streams it
+    private static Type requestTypeOf(GrpcRpcMethod rpc)
+    {
+        var type = rpc.Method.GetParameters()[0].ParameterType;
+        return type.IsGenericType ? type.GetGenericArguments()[0] : type;
     }
 
     Task<bool> ICodeFile.AttachTypes(GenerationRules rules, Assembly assembly, IServiceProvider? services,
