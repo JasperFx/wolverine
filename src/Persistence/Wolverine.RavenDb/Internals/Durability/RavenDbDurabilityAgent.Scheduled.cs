@@ -51,7 +51,8 @@ public partial class RavenDbDurabilityAgent
         // GH-6181: due as the application's clock reads it, the clock every scheduled time was computed from
         var now = _settings.Clock.GetUtcNow();
 
-        using var session = _store.OpenAsyncSession();
+        using var session = _store.OpenAsyncSession(new SessionOptions { NoCaching = true });
+        session.Advanced.UseOptimisticConcurrency = true;
         var query = session.Query<IncomingMessage>();
 
         // The batch before this one was just promoted, and the index this query reads may not have caught up with
@@ -69,7 +70,7 @@ public partial class RavenDbDurabilityAgent
 
         // The documents themselves are current even when the index is not, so anything another batch already
         // promoted is skipped here rather than promoted twice
-        var incoming = fetched.Where(x => x.Status == EnvelopeStatus.Scheduled).ToList();
+        var incoming = fetched.Where(x => x.Status == EnvelopeStatus.Scheduled && x.ExecutionTime <= now).ToList();
         if (!incoming.Any())
         {
             return new ScheduledBatch(fetched.Count, []);
@@ -106,6 +107,12 @@ public partial class RavenDbDurabilityAgent
     private async Task<IReadOnlyList<Envelope>> locallyPublishScheduledMessages(List<IncomingMessage> incoming,
         IAsyncDocumentSession session)
     {
+        foreach (var message in incoming)
+        {
+            message.Status = EnvelopeStatus.Incoming;
+            message.Assign(_settings.AssignedNodeNumber, _settings.Clock.GetUtcNow());
+        }
+
         var envelopes = incoming.Select(x => x.Read()).ToList();
 
         // GH-4216. Stamp the envelope's owning store on each promoted message so the rest of the
@@ -118,13 +125,7 @@ public partial class RavenDbDurabilityAgent
             envelope.Store = _parent;
         }
 
-        foreach (var message in incoming)
-        {
-            message.Status = EnvelopeStatus.Incoming;
-            message.OwnerId = _settings.AssignedNodeNumber;
-        }
-            
-        await session.SaveChangesAsync();
+        await session.SaveChangesAsync(_combined.Token);
 
         // This is very low risk
         foreach (var envelope in envelopes)

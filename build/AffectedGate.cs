@@ -28,7 +28,7 @@ using Serilog;
 //   - The F# compile gates build their fixture by shelling `dotnet build`, not by ProjectReference, so those
 //     suites declare the fixture's directory in GateSuite.Watches.
 //   - An opt-in suite joins an --affected run when a change touches its own area (GateSuite.JoinsWhenChanged):
-//     the Azure Service Bus suite runs when a change touches src/Transports/Azure, not whenever core moves.
+//     the Azure Service Bus suite runs when a change touches src/Transports/Azure/Wolverine.AzureServiceBus*, not whenever core moves.
 //
 // The base is the merge base with origin/main unless --affected-from names one. Uncommitted and untracked
 // changes count, so the gate can run before the commit it gates.

@@ -13,7 +13,7 @@ public class IncomingMessage
         Id = store.IdentityFor(envelope);
         EnvelopeId = envelope.Id;
         Status = envelope.Status;
-        OwnerId = envelope.OwnerId;
+        Assign(envelope.OwnerId, store.Clock.GetUtcNow());
         ExecutionTime = envelope.ScheduledTime?.ToUniversalTime();
         Attempts = envelope.Attempts;
         // When storing as Handled, don't persist the body - it's just for idempotency checks
@@ -36,6 +36,14 @@ public class IncomingMessage
     public string Id { get; set; } = null!;
     public EnvelopeStatus Status { get; set; } = EnvelopeStatus.Incoming;
     public int OwnerId { get; set; }
+    public DateTimeOffset? LastOwnershipAt { get; set; }
+
+    internal void Assign(int owner, DateTimeOffset now)
+    {
+        OwnerId = owner;
+        LastOwnershipAt = owner != 0 && Status == EnvelopeStatus.Incoming ? now : null;
+    }
+
     public DateTimeOffset? ExecutionTime { get; set; }
     public int Attempts { get; set; }
     public byte[] Body { get; set; } = [];

@@ -401,6 +401,7 @@ public partial class WolverineRuntime
                     await registerLocalNodeAsync();
 
                     await startMessagingTransportsAsync();
+                    await startDurableScheduledJobs();
                     startInMemoryScheduledJobs();
                     await startNodeAgentWorkflowAsync();
                     _idleAgentCleanupLoop = Task.Run(executeIdleSendingAgentCleanup, Cancellation);
@@ -409,6 +410,7 @@ public partial class WolverineRuntime
                     // Solo has always registered before the transports start, from inside startAgentsAsync
                     // above -- see NodeAgentController.StartSoloModeAsync
                     await startMessagingTransportsAsync();
+                    await startDurableScheduledJobs();
                     startInMemoryScheduledJobs();
                     _idleAgentCleanupLoop = Task.Run(executeIdleSendingAgentCleanup, Cancellation);
                     break;

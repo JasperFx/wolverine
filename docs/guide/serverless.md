@@ -15,6 +15,8 @@ If you're choosing to use Wolverine HTTP endpoints or message handling as part o
 3. If you are using `ServerlessWithOutbox`, set up something outside of your function to periodically trigger a "durability pass"
 4. If you need to receive messages from a broker, have the broker push them to your function over HTTP instead of trying to listen
 
+[Serverless Wolverine, Outbox Included](https://jasperfx.net/news/wolverine-serverless-with-outbox) explains the problem that led to the `ServerlessWithOutbox` mode.
+
 ## Which Mode Do I Want?
 
 You've got two choices:
@@ -219,12 +221,13 @@ row while the request that wrote it is still waiting on its send. Set it to `nul
 `ServerlessWithOutbox` makes your listening endpoints durable too, and a durable listener stamps each inbox row with the number of the process
 that received it before it acknowledges the message to the broker. If that process dies after the acknowledgement but before the handler finishes,
 nothing else would ever claim that row. To cover that, `DurabilitySettings.InboxStaleTime` defaults to 5 minutes under `ServerlessWithOutbox`,
-and a durability pass recovers any inbox row whose stale clock has run out, along with the rows that no process ever claimed. Again, a value you
-set explicitly always wins.
+including when you explicitly set it to `null`. A durability pass recovers unowned rows and rows whose stale clock has expired
+on relational stores and [RavenDb](/guide/durability/ravendb#inbox-recovery). RavenDb skips owned documents without an ownership
+timestamp. Cosmos DB only recovers unowned rows.
 
-Make sure the stale time is longer than your longest running handler, or a durability pass can start a second copy of a message that's still
-being handled. The relational message stores support this. RavenDb and Cosmos DB don't have an inbox stale clock, so a pass only recovers the
-inbox rows that no process ever claimed with those two stores.
+Set the timeout above your longest request, including the time spent waiting for earlier messages in a pass. There is no receiver
+heartbeat during inline execution. Use a separate RavenDb database for long-running receivers and serverless passes. The database
+lock serializes passes with one another, but regular recovery agents do not take that lock.
 
 ### The Outgoing Timestamp Index
 

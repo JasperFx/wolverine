@@ -100,7 +100,7 @@ tenth after it, and goes back to normal as soon as a receive succeeds.
 ## Transport connections <Badge type="tip" text="7.0" />
 
 `AddWolverineTransports()` registers one check, named `wolverine-transports`, over every transport that reports its
-broker connection (RabbitMQ, Kafka, Azure Service Bus, Amazon SQS, NATS, Redis, Pulsar, MQTT...). The worst
+broker connection (RabbitMQ, Kafka, Azure Service Bus, Azure Event Hubs, Amazon SQS, NATS, Redis, Pulsar, MQTT...). The worst
 transport wins:
 
 | Transport mix | Reported status |

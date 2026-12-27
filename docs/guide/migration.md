@@ -1,5 +1,7 @@
 # Migration Guide
 
+[Upgrading to Wolverine 7](https://jasperfx.net/news/upgrading-to-wolverine-7) gives a recommended path through the 7.0 upgrade. If you would like help with yours, see the [JasperFx support plans](https://jasperfx.net/support-plans/).
+
 ## Key Changes in 7.5
 
 * **Named broker names are lower cased.** A `BrokerName` with an upper case letter, such as `new BrokerName("Internal")`,
