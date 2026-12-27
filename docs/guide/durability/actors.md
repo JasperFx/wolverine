@@ -1240,6 +1240,16 @@ message) loads the actor from the database again. If something outside the actor
 version check fails, the stale copy is thrown away, and Wolverine retries the message once against a fresh load.
 
 <!-- Jeremy to review -->
+That one retry, on the first attempt, is the only error handling Wolverine adds to an actor's messages. After it, your
+own error handling for a `ConcurrencyException` decides, as it does for any other message. Without a rule of your own,
+a message that loses its version check a second time is dead-lettered. Attempts are counted across all rules, so a
+message that already failed once for another reason does not get the actor's own retry. Before 7.5, the actor's retry
+hid your own rules for a `ConcurrencyException`, and a second conflict was always dead-lettered.
+
+<!-- spec: An actor's version conflicts -->
+<!-- endSpec -->
+
+<!-- Jeremy to review -->
 The same rules as specifications, where `Device` is an actor that keeps every reading it is sent:
 
 <!-- spec: An actor keeps its state -->
