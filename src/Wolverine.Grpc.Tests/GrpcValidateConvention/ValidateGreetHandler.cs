@@ -12,4 +12,8 @@ public static class ValidateGreetHandler
         sink.Record(Marker);
         return new ValidateGreetReply { Message = $"Hello, {request.Name}" };
     }
+
+    public static ValidateGreetReply Handle(ValidatePartRequest request) => new() { Message = $"Goodbye, {request.Name}" };
+
+    public static ValidateGreetReply Handle(ValidateWaveRequest request) => new() { Message = $"{request.Name} waves" };
 }

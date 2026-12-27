@@ -1,4 +1,6 @@
 using Grpc.Core;
+using Wolverine.Attributes;
+using Wolverine.Grpc.Tests.GrpcMiddlewareScoping;
 using Wolverine.Grpc.Tests.GrpcValidateConvention.Generated;
 
 namespace Wolverine.Grpc.Tests.GrpcValidateConvention;
@@ -25,4 +27,21 @@ public abstract class ValidateGreeterStub : ValidatorGreeterTest.ValidatorGreete
 
         return null;
     }
+
+    // GH-7028. A second Validate, for another request type, that also takes a service
+    public static Status? Validate(ValidatePartRequest request, MiddlewareInvocationSink sink)
+    {
+        sink.Record(PartMarker);
+        return request.Name == "nobody" ? new Status(StatusCode.NotFound, "Nobody to part from") : null;
+    }
+
+    public const string PartMarker = "ValidateGreeterStub.Validate(ValidatePartRequest)";
+
+    // GH-7028. ValidateLoaded takes no request, but it needs what Load made of one
+    public static ValidateWave Load(ValidateWaveRequest request) => new(request.Name);
+
+    [WolverineBefore]
+    public static void ValidateLoaded(ValidateWave wave, MiddlewareInvocationSink sink) => sink.Record($"wave from {wave.Name}");
 }
+
+public record ValidateWave(string Name);
