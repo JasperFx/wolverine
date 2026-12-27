@@ -135,6 +135,13 @@ nodes and the rest of your queues in mind.
 - **When** `15 minutes` passes
 - **Then** the device `#theDevice` is marked offline
 
+**Rule: On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged**
+
+*the call chain survives kafka slots*
+
+- **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41 actor://customer/7`
+- **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 actor://customer/7 | (none)`
+
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
 <!-- endSpec -->
 
@@ -159,6 +166,13 @@ nodes and the rest of your queues in mind.
 - **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
 - **When** `15 minutes` passes
 - **Then** the device `#theDevice` is marked offline
+
+**Rule: On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged**
+
+*the call chain survives sqs slots*
+
+- **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41 actor://customer/7`
+- **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 actor://customer/7 | (none)`
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
 <!-- endSpec -->
@@ -185,6 +199,13 @@ nodes and the rest of your queues in mind.
 - **When** `15 minutes` passes
 - **Then** the device `#theDevice` is marked offline
 
+**Rule: On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged**
+
+*the call chain survives nats slots*
+
+- **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41 actor://customer/7`
+- **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 actor://customer/7 | (none)`
+
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
 <!-- endSpec -->
 
@@ -209,6 +230,13 @@ nodes and the rest of your queues in mind.
 - **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
 - **When** `15 minutes` passes
 - **Then** the device `#theDevice` is marked offline
+
+**Rule: On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged**
+
+*the call chain survives redis slots*
+
+- **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41 actor://customer/7`
+- **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 actor://customer/7 | (none)`
 
 **Rule: On Redis slots, a node that stops lets go of a slot at once, without waiting for the next scheduled-message poll**
 
@@ -254,6 +282,13 @@ nodes and the rest of your queues in mind.
 - **When** `15 minutes` passes
 - **Then** the device `#theDevice` is marked offline
 
+**Rule: On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged**
+
+*the call chain survives pulsar slots*
+
+- **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41 actor://customer/7`
+- **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 actor://customer/7 | (none)`
+
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
 <!-- endSpec -->
 
@@ -279,6 +314,13 @@ nodes and the rest of your queues in mind.
 - **When** `15 minutes` passes
 - **Then** the device `#theDevice` is marked offline
 
+**Rule: On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged**
+
+*the call chain survives pubsub slots*
+
+- **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41 actor://customer/7`
+- **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 actor://customer/7 | (none)`
+
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
 <!-- endSpec -->
 
@@ -303,6 +345,13 @@ nodes and the rest of your queues in mind.
 - **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
 - **When** `15 minutes` passes
 - **Then** the device `#theDevice` is marked offline
+
+**Rule: On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged**
+
+*the call chain survives azure service bus slots*
+
+- **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41 actor://customer/7`
+- **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 actor://customer/7 | (none)`
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_azure_service_bus_slots.cs' title='Specification source'>actors_on_azure_service_bus_slots.cs</a></sup>
 <!-- endSpec -->
@@ -3829,6 +3878,83 @@ actor.
 
 Every metric tag is bounded by your configuration. The actor id and the tenant are deliberately never metric tags,
 because one series per actor would be unbounded; the id is on spans only.
+
+## Actors Talking to Actors <Badge type="tip" text="7.5" /> {#actors-talking-to-actors}
+
+### The Call Chain <Badge type="tip" text="7.5" /> {#the-call-chain}
+
+<!-- Jeremy to review -->
+When one actor asks another actor something, or sends it a request and carries on, the envelope says which actors it
+acts for in its `actor-call-chain` header. Wolverine uses the call chain to send a reply back to the actor that asked,
+and to refuse an ask that would leave actors waiting on each other in a circle.
+
+* The value is a list of actor identities (`actor://{name}/{id}`), oldest first, separated by a single space. The last
+  one is the actor that sent the envelope
+* An envelope with no actor behind it carries no call chain at all
+* An ask lists every actor that is waiting on its answer. A request lists only the actor that sent it, which doesn't
+  wait
+* The header is never copied onto the messages a handler sends or cascades. Only an ask or a request writes it
+* It's an ordinary envelope header, so it travels through every slot transport and every serializer as it is
+
+To read it, say in a log message or a diagnostic endpoint, use `ActorCallChain`:
+
+```cs
+public void Handle(CheckCredit command, Envelope envelope, ILogger logger)
+{
+    // The identities of the actors this envelope acts for, oldest first
+    IReadOnlyList<string> chain = ActorCallChain.Of(envelope);
+
+    // The actor that sent it, or null
+    string? origin = ActorCallChain.OriginOf(envelope);
+
+    logger.LogInformation("Credit check for {Origin}, on behalf of {Chain}", origin, string.Join(" > ", chain));
+}
+```
+
+::: details The specifications
+<!-- spec: The call chain an actor's message carries -->
+**Rule: On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged**
+
+*the call chain survives postgresql slots*
+
+- **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41 actor://customer/7`
+- **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 actor://customer/7 | (none)`
+
+**Rule: The call chain is never copied onto the messages a handler sends**
+
+*a message an actor sends does not carry its call chain on*
+
+- **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41`
+- **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 | (none)`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/an_actors_call_chain.cs' title='Specification source'>an_actors_call_chain.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: The call chain an actor's message carries, on RabbitMQ slots -->
+**Rule: On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged**
+
+*the call chain survives rabbitmq slots*
+
+- **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41 actor://customer/7`
+- **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 actor://customer/7 | (none)`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/an_actors_call_chain.cs' title='Specification source'>an_actors_call_chain.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: The call chain an actor's message carries, on SQL Server slots -->
+**Rule: On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged**
+
+*the call chain survives sql server slots*
+
+- **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41 actor://customer/7`
+- **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 actor://customer/7 | (none)`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/an_actors_call_chain.cs' title='Specification source'>an_actors_call_chain.cs</a></sup>
+<!-- endSpec -->
+
+The specifications of the other slot transports, under "Actors on ..." in [Slot transports](#turning-actors-on), each
+include the call chain too.
+:::
 
 ## What Actors Don't Do (Yet)
 

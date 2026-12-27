@@ -51,6 +51,17 @@ public class actors_on_kafka_slots(KafkaSlotsSpecHost app) : ActorSpec(app), ICl
 
         await ThenDeviceIsOffline(theDevice);
     }
+
+    // Actors wave 2: the call chain header shared by the ask (GH-6939) and request-then-continue (GH-6940)
+    [BobcatSpec(Rule = "On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged")]
+    public async Task the_call_chain_survives_kafka_slots()
+    {
+        var theSwitchboard = Guid.NewGuid();
+
+        await WhenCallSentThroughTheSlotQueue(theSwitchboard, "actor://order/41 actor://customer/7");
+
+        await ThenTheSwitchboardSawTheCallChains(theSwitchboard, $"actor://order/41 actor://customer/7 | {Switchboard.NoChain}");
+    }
 }
 
 /// <summary>The application of <see cref="ActorSpecHost" />, with its slots on Amazon SQS queues</summary>
@@ -91,6 +102,17 @@ public class actors_on_sqs_slots(AmazonSqsSlotsSpecHost app) : ActorSpec(app), I
 
         await ThenDeviceIsOffline(theDevice);
     }
+
+    // Actors wave 2: the call chain header shared by the ask (GH-6939) and request-then-continue (GH-6940)
+    [BobcatSpec(Rule = "On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged")]
+    public async Task the_call_chain_survives_sqs_slots()
+    {
+        var theSwitchboard = Guid.NewGuid();
+
+        await WhenCallSentThroughTheSlotQueue(theSwitchboard, "actor://order/41 actor://customer/7");
+
+        await ThenTheSwitchboardSawTheCallChains(theSwitchboard, $"actor://order/41 actor://customer/7 | {Switchboard.NoChain}");
+    }
 }
 
 /// <summary>The application of <see cref="ActorSpecHost" />, with its slots on NATS subjects</summary>
@@ -130,6 +152,17 @@ public class actors_on_nats_slots(NatsSlotsSpecHost app) : ActorSpec(app), IClas
         await WhenElapsed("15 minutes");
 
         await ThenDeviceIsOffline(theDevice);
+    }
+
+    // Actors wave 2: the call chain header shared by the ask (GH-6939) and request-then-continue (GH-6940)
+    [BobcatSpec(Rule = "On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged")]
+    public async Task the_call_chain_survives_nats_slots()
+    {
+        var theSwitchboard = Guid.NewGuid();
+
+        await WhenCallSentThroughTheSlotQueue(theSwitchboard, "actor://order/41 actor://customer/7");
+
+        await ThenTheSwitchboardSawTheCallChains(theSwitchboard, $"actor://order/41 actor://customer/7 | {Switchboard.NoChain}");
     }
 }
 
@@ -185,6 +218,17 @@ public class actors_on_redis_slots(RedisSlotsSpecHost app) : ActorSpec(app), ICl
         await WhenElapsed("15 minutes");
 
         await ThenDeviceIsOffline(theDevice);
+    }
+
+    // Actors wave 2: the call chain header shared by the ask (GH-6939) and request-then-continue (GH-6940)
+    [BobcatSpec(Rule = "On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged")]
+    public async Task the_call_chain_survives_redis_slots()
+    {
+        var theSwitchboard = Guid.NewGuid();
+
+        await WhenCallSentThroughTheSlotQueue(theSwitchboard, "actor://order/41 actor://customer/7");
+
+        await ThenTheSwitchboardSawTheCallChains(theSwitchboard, $"actor://order/41 actor://customer/7 | {Switchboard.NoChain}");
     }
 
     // GH-6986. Stopping a Redis stream listener waited out its scheduled-message poll (5 seconds by default), and a node
@@ -254,6 +298,17 @@ public class actors_on_pulsar_slots(PulsarSlotsSpecHost app) : ActorSpec(app), I
 
         await ThenDeviceIsOffline(theDevice);
     }
+
+    // Actors wave 2: the call chain header shared by the ask (GH-6939) and request-then-continue (GH-6940)
+    [BobcatSpec(Rule = "On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged")]
+    public async Task the_call_chain_survives_pulsar_slots()
+    {
+        var theSwitchboard = Guid.NewGuid();
+
+        await WhenCallSentThroughTheSlotQueue(theSwitchboard, "actor://order/41 actor://customer/7");
+
+        await ThenTheSwitchboardSawTheCallChains(theSwitchboard, $"actor://order/41 actor://customer/7 | {Switchboard.NoChain}");
+    }
 }
 
 /// <summary>The application of <see cref="ActorSpecHost" />, with its slots on GCP Pub/Sub topics</summary>
@@ -293,5 +348,16 @@ public class actors_on_pubsub_slots(PubsubSlotsSpecHost app) : ActorSpec(app), I
         await WhenElapsed("15 minutes");
 
         await ThenDeviceIsOffline(theDevice);
+    }
+
+    // Actors wave 2: the call chain header shared by the ask (GH-6939) and request-then-continue (GH-6940)
+    [BobcatSpec(Rule = "On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged")]
+    public async Task the_call_chain_survives_pubsub_slots()
+    {
+        var theSwitchboard = Guid.NewGuid();
+
+        await WhenCallSentThroughTheSlotQueue(theSwitchboard, "actor://order/41 actor://customer/7");
+
+        await ThenTheSwitchboardSawTheCallChains(theSwitchboard, $"actor://order/41 actor://customer/7 | {Switchboard.NoChain}");
     }
 }

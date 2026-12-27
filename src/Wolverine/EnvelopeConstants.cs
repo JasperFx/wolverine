@@ -44,6 +44,16 @@ public static class EnvelopeConstants
     public const string ActorReminderKey = "actor-reminder";
 
     /// <summary>
+    ///     Actors wave 2 (GH-6939 / GH-6940). The actors an envelope acts for, as their identities
+    ///     (<c>actor://{name}/{id}</c>), oldest first and separated by a single space. The last one is the envelope's
+    ///     origin, the actor that sent it. On an ask through an actor's mailbox every listed actor is waiting on the
+    ///     answer; on a request-then-continue request the one listed actor is the asker, which does not wait. A loose
+    ///     <see cref="Envelope.Headers" /> entry like <see cref="ActorIdKey" />, so it travels through every transport
+    ///     and the envelope serializer unchanged. It is never copied onto the messages a handler sends
+    /// </summary>
+    public const string ActorCallChainKey = "actor-call-chain";
+
+    /// <summary>
     ///     The W3C id of the failed processing attempt that an error handling continuation retried, requeued or
     ///     rescheduled. The next attempt's span carries it as an <see cref="System.Diagnostics.ActivityLink" />.
     ///     Deliberately a loose <see cref="Envelope.Headers" /> entry rather than a mapped envelope property, so an
