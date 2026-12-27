@@ -1,10 +1,12 @@
 using System.Collections.Concurrent;
+using IntegrationTests;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Exceptions;
 using Shouldly;
+using Wolverine.Postgresql;
 using Wolverine.RabbitMQ.Internal;
 using Xunit;
 
@@ -230,6 +232,9 @@ public class single_active_consumer_6992
                 opts.Durability.Mode = DurabilityMode.Solo;
                 opts.Discovery.DisableConventionalDiscovery();
                 opts.UseRabbitMq().AutoProvision();
+
+                // The sharded queues are durable listeners, which refuse to start without a message store
+                opts.PersistMessagesWithPostgresql(Servers.PostgresConnectionString, "sac6992");
 
                 opts.MessagePartitioning.ByMessage<Sac6992Message>(x => x.RunId.ToString());
                 opts.MessagePartitioning.GlobalPartitioned(topology =>
