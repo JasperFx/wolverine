@@ -2,13 +2,17 @@ using System.Reflection;
 using Grpc.AspNetCore.Server;
 using JasperFx;
 using JasperFx.CodeGeneration;
+using JasperFx.Core;
 using JasperFx.Core.Reflection;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Wolverine.Attributes;
 using Wolverine.Configuration;
 using Wolverine.Configuration.Capabilities;
+using Wolverine.Middleware;
 using Wolverine.Runtime;
 
 namespace Wolverine.Grpc;
@@ -159,6 +163,7 @@ public static class WolverineGrpcExtensions
         // the pre-generated manifest instead of scanning assemblies (GH-2907).
         foreach (var type in ResolveDirectMappedServiceTypes(runtime, assemblies, graph))
         {
+            warnAboutIgnoredHooks(runtime.LoggerFactory.CreateLogger<GrpcGraph>(), type);
             MapGrpcServiceMethod.MakeGenericMethod(type).Invoke(null, [endpoints]);
         }
 
@@ -311,6 +316,38 @@ public static class WolverineGrpcExtensions
             .Where(t => t.IsClass && !t.IsAbstract
                         && IsCodeFirstGrpcServiceType(t)
                         && (graph == null || !isClaimedByGraph(graph, t)));
+    }
+
+    /// <summary>
+    ///     GH-7030. A service class over a proto-generated base class is mapped as it is, so there is no generated class to
+    ///     call its <c>Validate</c>, <c>Before</c> or <c>After</c>. These are the methods that would be hooks on the other
+    ///     kinds of service. The RPC methods are not, whatever their name.
+    /// </summary>
+    internal static IReadOnlyList<MethodInfo> FindIgnoredHooks(Type serviceType)
+    {
+        var protoServiceBase = GrpcServiceChain.FindProtoServiceBase(serviceType);
+        if (protoServiceBase == null) return [];
+
+        var methods = serviceType.GetMethods()
+            .Where(x => x.GetBaseDefinition().DeclaringType != protoServiceBase)
+            .ToArray();
+
+        return MiddlewarePolicy
+            .FilterMethods<WolverineBeforeAttribute>(null, methods, MiddlewarePolicy.BeforeMethodNames)
+            .Concat(MiddlewarePolicy.FilterMethods<WolverineAfterAttribute>(null, methods,
+                MiddlewarePolicy.AfterMethodNames))
+            .OrderBy(x => x.Name, StringComparer.Ordinal)
+            .ToArray();
+    }
+
+    private static void warnAboutIgnoredHooks(ILogger logger, Type serviceType)
+    {
+        var hooks = FindIgnoredHooks(serviceType);
+        if (hooks.Count == 0) return;
+
+        logger.LogWarning(
+            "Wolverine never calls {Methods} on the gRPC service {ServiceType}. The class inherits a proto-generated base class and is mapped as it is, without a generated class that could call them. Call them from the RPC methods and mark them with [WolverineIgnore], or use an abstract [WolverineGrpcService] stub with message handlers",
+            hooks.Select(x => x.Name).Distinct().Join(", "), serviceType.FullNameInCode());
     }
 
     // Mapping a class that is already wrapped, or that implements a contract with a generated

@@ -201,6 +201,9 @@ public Task<OrderReply> PlaceOrder(PlaceOrderRequest request, CallContext contex
 - Validate is not woven for **bidirectional or client streaming** methods -- there is no single
   request instance in scope before the stream is consumed.
 - Validation runs **before** any `[WolverineBefore]` middleware that is not itself a validate hook.
+- Validate never runs on a **concrete class over a proto-generated base class**, such as
+  `public class GreeterGrpcService : Greeter.GreeterBase`. Wolverine maps that class as it is, without a generated
+  wrapper, and logs a warning if it finds a hook there. Check the request in the RPC method instead.
 
 ::: tip
 For `InvalidArgument` rejections that carry field-level detail, consider returning a
@@ -217,8 +220,9 @@ how targeted or structural the concern is.
 
 The lightest-weight option. Add a static `Validate`, `Before`, or `After` method directly to your
 proto-first stub or hand-written service class. Wolverine weaves it into the generated wrapper for
-that one service automatically -- no registration required. See [Validate convention](#validate-convention)
-for the full rules and an example.
+that one service automatically -- no registration required. A concrete class over a proto-generated base class gets no
+wrapper, so none of these hooks run on it. See [Validate convention](#validate-convention) for the full rules and an
+example.
 
 An RPC method is never one of these hooks, whatever its name <Badge type="tip" text="7.3" />. A service whose contract
 has an RPC called `Authorize`, `Validate` or `Load` serves that RPC and nothing else: Wolverine doesn't run it in front
