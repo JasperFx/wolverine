@@ -850,6 +850,30 @@ public class GlobalPartitionedInterceptorTests
         tenantId.ShouldBeNull();
     }
 
+    // GH-7005. A message grouped by the saga id header, or for an actor, that has no id member of its own is placed by
+    // the inbound saga id, so routing has to see it. TrackEnvelopeCorrelation copies it onto the envelope too late
+    [Fact]
+    public async Task routes_the_message_with_the_inbound_saga_id()
+    {
+        var interceptor = CreateInterceptor(typeof(GlobalTestMessage));
+
+        string? sagaId = null;
+        ArrangeRouter<GlobalTestMessage>(options =>
+        {
+            sagaId = options?.SagaId;
+            return [];
+        });
+
+        var envelope = ObjectMother.Envelope();
+        envelope.Message = new GlobalTestMessage("123");
+        envelope.SagaId = "saga-7";
+        envelope.GroupId = null;
+
+        await interceptor.ReceivedAsync(_listener, envelope);
+
+        sagaId.ShouldBe("saga-7");
+    }
+
     [Fact]
     public async Task continues_inbound_distributed_trace_on_re_routed_envelope()
     {

@@ -120,11 +120,16 @@ internal class GlobalPartitionedInterceptor : IReceiver, IHasQueueDepth, IReceiv
             // ConversationId, TenantId, UserName, ParentId, SagaId) happens in the bus's
             // overridden TrackEnvelopeCorrelation via Envelope.CopyContextCorrelationFrom,
             // so we don't need to re-state any of those fields on DeliveryOptions here.
-            // The routing layer itself reads GroupId, given here, and TenantId, which the bus
-            // carries.
+            // The routing layer itself reads GroupId and SagaId, given here, and TenantId,
+            // which the bus carries.
             var options = new DeliveryOptions
             {
                 GroupId = envelope.GroupId,
+
+                // GH-7005. A message grouped by the saga id header, or for an actor, with no id member of its own is
+                // placed by the saga id it came with. TrackEnvelopeCorrelation copies it onto the outgoing envelope
+                // only after the message is routed, too late to pick the slot
+                SagaId = envelope.SagaId,
             };
 
             // GH-6480. Route through the bus exactly as before -- correlation, metadata rules and all -- but

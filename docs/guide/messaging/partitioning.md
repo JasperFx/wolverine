@@ -1082,6 +1082,20 @@ where *every* node starts *every* listener, so a multi-node storage-free deploym
 nodes itself (each node listening only to the slots it owns). Single-node deployments are unaffected.
 :::
 
+### What a Re-Routed Message Keeps <Badge type="tip" text="7.5" />
+
+A message that matches a global partitioned topology but arrives on a listener outside it is re-routed to its slot,
+as described below. Wolverine routes it with everything that decides its slot, so it reaches the same slot as the
+same message published inside the application:
+
+* **Its group id**, when it came with one.
+* **Its tenant id**, corrected through `TenantIdStyle`. A rule that groups by tenant id, and an actor's identity,
+  both read it. A message that came without a tenant id stays without one.
+* **Its saga id.** A message with no saga id member of its own is grouped by the saga id it was sent with (see
+  [Inferred Grouping](#inferred-grouping-for-event-streams-or-sagas)), and a message for an
+  [actor](/guide/durability/actors) with no actor id member finds its actor by it. All of one saga's or one actor's
+  messages go to the same slot, wherever they arrived.
+
 ### Bounding Re-Routes <Badge type="tip" text="7.1" />
 
 A message that matches a global partitioned topology but arrives on some *other* listener -- an ordinary queue, a
