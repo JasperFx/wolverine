@@ -330,6 +330,8 @@ public static class WolverineGrpcExtensions
 
         var methods = serviceType.GetMethods()
             .Where(x => x.GetBaseDefinition().DeclaringType != protoServiceBase)
+            .Where(x => !x.TryGetAttribute<ScopedMiddlewareAttribute>(out var att) ||
+                        att.Scoping is MiddlewareScoping.Anywhere or MiddlewareScoping.Grpc)
             .ToArray();
 
         return MiddlewarePolicy

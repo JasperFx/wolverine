@@ -418,29 +418,38 @@ public partial class GrpcServiceChain : Chain<GrpcServiceChain, ModifyGrpcServic
     // GH-7028. A hook that takes the request of another RPC doesn't apply to this one: a Validate(Hello) must not run for
     // a Goodbye, on a Hello that nobody sent. Nor does a hook that needs what such a hook returns. Every other parameter
     // is a service or a value that the generated code can find, so it doesn't rule a hook out
-    private IEnumerable<MethodInfo> beforesFor(GrpcRpcMethod rpc, IReadOnlyList<MethodInfo> befores)
+    private IReadOnlyList<MethodInfo> beforesFor(GrpcRpcMethod rpc, IReadOnlyList<MethodInfo> befores)
     {
         var requestType = requestTypeOf(rpc);
         var otherRequestTypes = SupportedMethods.Select(requestTypeOf)
             .Where(x => !x.IsAssignableFrom(requestType)).ToHashSet();
 
-        var available = new HashSet<Type>();
-        var unavailable = new HashSet<Type>();
+        var applicable = befores.Where(x => !parameterTypesOf(x).Any(otherRequestTypes.Contains)).ToList();
 
-        foreach (var before in befores)
+        // What the call has without any of these hooks
+        var given = Middleware.SelectMany(x => x.Creates).Select(x => x.VariableType).Append(requestType).ToArray();
+
+        // Leaving out one hook can rule out another, whatever the order they are listed in
+        int removed;
+        do
         {
-            var applies = before.GetParameters()
-                .Where(x => !x.HasAttribute<WolverineParameterAttribute>())
-                .All(x => !otherRequestTypes.Contains(x.ParameterType) &&
-                          (!unavailable.Contains(x.ParameterType) || available.Contains(x.ParameterType)));
+            var available = given.Concat(applicable.SelectMany(createdBy)).ToHashSet();
+            var missing = befores.Except(applicable).SelectMany(createdBy).Where(x => !available.Contains(x)).ToHashSet();
 
-            foreach (var created in new MethodCall(StubType, before).Creates)
-            {
-                (applies ? available : unavailable).Add(created.VariableType);
-            }
+            removed = applicable.RemoveAll(x => parameterTypesOf(x).Any(missing.Contains));
+        } while (removed > 0);
 
-            if (applies) yield return before;
-        }
+        return applicable;
+    }
+
+    private static IEnumerable<Type> parameterTypesOf(MethodInfo hook)
+    {
+        return hook.GetParameters().Where(x => !x.HasAttribute<WolverineParameterAttribute>()).Select(x => x.ParameterType);
+    }
+
+    private IEnumerable<Type> createdBy(MethodInfo hook)
+    {
+        return new MethodCall(StubType, hook).Creates.Select(x => x.VariableType);
     }
 
     // The message type itself, also when the client streams it

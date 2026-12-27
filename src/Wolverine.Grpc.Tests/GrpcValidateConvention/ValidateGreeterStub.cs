@@ -42,6 +42,13 @@ public abstract class ValidateGreeterStub : ValidatorGreeterTest.ValidatorGreete
 
     [WolverineBefore]
     public static void ValidateLoaded(ValidateWave wave, MiddlewareInvocationSink sink) => sink.Record($"wave from {wave.Name}");
+
+    // Needs it too, and comes before Load in the alphabet
+    public static void Before(ValidateWave wave, MiddlewareInvocationSink sink) => sink.Record($"before the wave from {wave.Name}");
+
+    // Returns the request type of another RPC, which must still get its own Validate
+    [WolverineBefore]
+    public static ValidateGreetRequest LoadGreeting(ValidateWaveRequest request) => new() { Name = request.Name };
 }
 
 public record ValidateWave(string Name);
