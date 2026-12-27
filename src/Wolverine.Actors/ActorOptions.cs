@@ -170,6 +170,18 @@ public sealed class ActorOptions
     ///     Carried as <see cref="ActorProgress.ExpectedProgressWithin" />. Null (the default) declares nothing
     /// </summary>
     public TimeSpan? ExpectProgressWithin { get; set; }
+
+    /// <summary>
+    ///     GH-6939. How long <c>AskActorAsync()</c> waits for an answer when the caller names no timeout. Default 5
+    ///     seconds, like <c>DefaultRemoteInvocationTimeout</c>. There is no ask without a timeout
+    /// </summary>
+    public TimeSpan DefaultAskTimeout { get; set; } = 5.Seconds();
+
+    /// <summary>
+    ///     GH-6939. The most actors one chain of asks through actors' mailboxes may span, the actor asked included: with
+    ///     the default of 8, an ask that would make a ninth actor wait is refused before it is sent
+    /// </summary>
+    public int MaxAskChainLength { get; set; } = 8;
 }
 
 /// <summary>

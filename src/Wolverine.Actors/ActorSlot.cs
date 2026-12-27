@@ -268,7 +268,12 @@ internal sealed class ActorSlot : IActorSlot
         while (true)
         {
             var activation = Activate(actorUri);
-            if (activation.Pause(reason)) return activation;
+            if (activation.Pause(reason))
+            {
+                // GH-6939 / 2.3. Asks already waiting are refused now, not run after the resume
+                Mailbox?.RefuseHeldAsks(activation);
+                return activation;
+            }
         }
     }
 
@@ -501,12 +506,21 @@ internal sealed class ActorActivation : IActorActivation
     /// <summary>
     ///     Queue a message for this actor. True when the caller should start running the mailbox
     /// </summary>
-    public bool Enqueue(Envelope envelope, out bool dropped)
+    public bool Enqueue(Envelope envelope, out bool dropped, out ActorAskRefusalNotice? refusal)
     {
         lock (_locker)
         {
+            refusal = null;
             dropped = _dropped;
             if (_dropped) return false;
+
+            // GH-6939 / 2.3. Checked under the lock the pause is set under, so an ask is either refused here or held and
+            // then refused by the pause (TakeHeldAsks)
+            if (_paused && ActorAskExtensions.IsAsk(envelope))
+            {
+                refusal = askRefusal();
+                return false;
+            }
 
             _mailbox.Enqueue((envelope, System.Diagnostics.Stopwatch.GetTimestamp()));
             Interlocked.Increment(ref _stamp);
@@ -596,6 +610,39 @@ internal sealed class ActorActivation : IActorActivation
     public void MarkPurged()
     {
         lock (_locker) _purgedWhileRunning = true;
+    }
+
+    // GH-6939. What an ask to this paused actor is told
+    private ActorAskRefusalNotice askRefusal() => new(nameof(ActorAskRefusal.Paused),
+        PausedReason == null ? $"actor {ActorUri} is paused" : $"actor {ActorUri} is paused: {PausedReason}");
+
+    /// <summary>
+    ///     GH-6939. A paused actor's held asks, taken out of its mailbox with the refusal they get. The other held
+    ///     messages keep their order
+    /// </summary>
+    public (IReadOnlyList<Envelope> Asks, ActorAskRefusalNotice? Refusal) TakeHeldAsks()
+    {
+        lock (_locker)
+        {
+            if (!_paused || _mailbox.Count == 0) return ([], null);
+
+            List<Envelope>? asks = null;
+            var kept = new Queue<(Envelope Envelope, long EnqueuedAt)>(_mailbox.Count);
+            while (_mailbox.TryDequeue(out var queued))
+            {
+                if (ActorAskExtensions.IsAsk(queued.Envelope))
+                {
+                    (asks ??= []).Add(queued.Envelope);
+                }
+                else
+                {
+                    kept.Enqueue(queued);
+                }
+            }
+
+            while (kept.TryDequeue(out var queued)) _mailbox.Enqueue(queued);
+            return (asks ?? (IReadOnlyList<Envelope>)[], askRefusal());
+        }
     }
 
     /// <summary>

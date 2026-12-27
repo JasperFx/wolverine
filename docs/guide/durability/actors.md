@@ -1588,7 +1588,9 @@ leaves the copy in the owning node's memory one version behind, so the actor's n
 the version check and gets its one retry against a fresh load. Two calls for the same actor at the same time run
 side by side, and the one that loses the version check runs its handler a second time against a fresh load. It never
 waits on a mailbox, so it can't hang, but it isn't a way to talk to an actor either. Send messages to actors
-instead. The specifications under [What Actors Don't Do (Yet)](#what-actors-don-t-do-yet) spell all of this out.
+instead, [ask one through its mailbox](#asking-an-actor-through-its-mailbox) <Badge type="tip" text="7.5" />, or use
+[request, then continue](#request-then-continue) between actors. The specifications under
+[What Actors Don't Do (Yet)](#what-actors-don-t-do-yet) spell all of this out.
 :::
 
 ::: warning A generated gRPC service invokes
@@ -1596,7 +1598,8 @@ A [Wolverine gRPC service](/guide/grpc/handlers) forwards each call with `Invoke
 request type is an actor's own message bypasses the mailbox in the same way. One call at a time looks fine, but
 overlapping calls to one actor run side by side, fail the version check and come back to the callers as `Aborted`.
 Write the gRPC service by hand instead, send the actor's message from it, and return a reply that says the message was
-accepted. See [gRPC and actors](/guide/grpc/handlers#grpc-and-actors).
+accepted. See [gRPC and actors](/guide/grpc/handlers#grpc-and-actors). Since 7.5 a hand-written service can also
+[ask the actor through its mailbox](#asking-an-actor-through-its-mailbox) and return its answer. <!-- Jeremy to review -->
 :::
 
 When a slot moves to another node, the old owner stops taking messages, waits for the running messages to finish (up
@@ -3955,6 +3958,235 @@ public void Handle(CheckCredit command, Envelope envelope, ILogger logger)
 
 The specifications of the other slot transports, under "Actors on ..." in [Slot transports](#turning-actors-on), each
 include the call chain too.
+:::
+
+### Asking an Actor Through Its Mailbox <Badge type="tip" text="7.5" /> {#asking-an-actor-through-its-mailbox}
+
+<!-- Jeremy to review -->
+`AskActorAsync<T>()` asks an actor a question and waits for the answer. Unlike `InvokeAsync()`, the message goes through
+the actor's mailbox: it waits its turn behind the messages already there, runs on the node that owns the actor against
+the copy of the actor in memory, and the answer is sent back once the actor's state was saved. It's an extension method
+on `IMessageBus` and `IMessageContext` in `Wolverine.Actors`, and the message names its actor the same way a sent message
+does:
+
+```cs
+public static async Task<IResult> Get(Guid id, IMessageBus bus)
+{
+    try
+    {
+        var readings = await bus.AskActorAsync<ThermostatReadings>(new WhatAreYourReadings(id), 2.Seconds());
+        return Results.Ok(readings);
+    }
+    catch (ActorAskRefusedException e) when (e.Reason == ActorAskRefusal.Paused)
+    {
+        return Results.Problem("The thermostat is paused", statusCode: 503);
+    }
+    catch (ActorAskTimeoutException)
+    {
+        return Results.Problem("The thermostat didn't answer in time", statusCode: 504);
+    }
+}
+```
+
+A caller can tell the four outcomes apart:
+
+| Outcome | What the caller gets |
+|---------|----------------------|
+| Answered | The handler ran, the actor's state was saved, and here's the answer |
+| Failed | `ActorAskFailedException`, a `WolverineRequestReplyException`, with the handler's failure. Nothing the handler did was saved. A failed ask isn't retried, apart from the one retry after a stale copy of the actor, and never goes to the dead letter queue: the failure is the caller's to handle |
+| Refused | `ActorAskRefusedException`, also a `WolverineRequestReplyException`, with its `Reason`: the actor is `Paused` (or `Parked`), the ask would close a `Cycle` of waiting actors or make the chain of them too long (`ChainTooLong`), or no actor handles the message (`UnknownActorType`). Nothing ran |
+| Timed out | `ActorAskTimeoutException`, a `TimeoutException`. The message may still have been handled, or may be handled later unless it expired first |
+
+* There's no ask without a timeout. With none of its own, an ask waits `ActorOptions.DefaultAskTimeout`, 5 seconds
+* An ask that has expired by the time it reaches the front of the mailbox is thrown away, not run. One that is running
+  when the caller's time is up has its `CancellationToken` cancelled
+* An ask to a paused actor is refused at once, by the node that owns it, so the caller doesn't wait out its timeout. It
+  isn't kept either, so it doesn't run after the actor is resumed. Ordinary messages sent to a paused actor are still held
+  and run on resume
+* When the actor's slot is on another node, the answer comes back through this node's control endpoint, so asking an
+  actor on another node needs `DurabilityMode.Balanced`
+* `InvokeAsync()` on an actor's message is unchanged: it still runs inline, outside the mailbox
+
+#### Actors Asking Actors
+
+An actor's handler may ask another actor too, and Wolverine keeps that from stalling or deadlocking the actors:
+
+* The ask's [call chain](#the-call-chain) lists every actor waiting on it. An ask whose actor is already in the chain
+  (A asks B, and B asks A back, or A asks itself) is refused as a `Cycle` before anything is sent
+* A chain longer than `ActorOptions.MaxAskChainLength` actors, 8 by default and counting the actor asked, is refused as
+  `ChainTooLong` the same way
+* A handler that is waiting on an ask gives its place under the slot's `MaxConcurrentActorsPerSlot` back for the wait,
+  and takes one again before it carries on, so handlers waiting on actors in their own slot can't take every place in
+  the slot. Its own mailbox stays blocked while it waits
+
+Prefer [request, then continue](#request-then-continue) between actors when you don't need the answer before the
+handler can finish: nothing waits at all.
+
+There's no generated HTTP endpoint or gRPC method for an ask yet. Write one by hand, like the endpoint above, that calls
+`AskActorAsync<T>()` and turns the exceptions into the responses you want.
+
+::: details The specifications
+<!-- spec: Asking an actor through its mailbox -->
+**Rule: An ask waits its turn in the actor's mailbox and is answered from the actor's state**
+
+*an ask is answered after the messages ahead of it*
+
+- **Given** the thermostat `#theThermostat` is installed with the readings `20.5`
+- **And** the thermostat `#theThermostat` is in the middle of recording `21` slowly
+- **And** the reading `21.5` is waiting in the thermostat `#theThermostat`'s mailbox
+- **When** a caller outside any actor asks `WhatAreYourReadings(ThermostatId: #theThermostat)`, and the thermostat `#theThermostat` is let through once the ask waits behind its other messages
+- **Then** the caller is answered with the readings `20.5, 21, 21.5`
+
+*an ask that changes the actor is saved and kept in memory*
+
+- **Given** the thermostat `#theThermostat` is installed with the readings `20.5`
+- **When** a caller outside any actor asks `TakeTemperature(ThermostatId: #theThermostat, Value: 21)`
+- **Then** the caller is answered with the readings `20.5, 21`
+- **And** the thermostat `#theThermostat` has the saved readings `20.5, 21`
+- **And** the `Thermostat` `#theThermostat` is held in memory
+
+**Rule: A handler's failure comes back to the caller as a failure, not as a timeout**
+
+*a handler that throws is reported to the caller*
+
+- **Given** the thermostat `#theThermostat` is installed with the readings `20.5`
+- **When** a caller outside any actor asks `TakeTemperature(ThermostatId: #theThermostat, Value: -1)`, waiting at most `5 seconds`
+- **Then** the caller is told the ask failed, with the handler's failure `A thermostat cannot read -1`
+- **And** the caller was told within `4 seconds`
+
+**Rule: A failed ask is the caller's to handle: it is not retried, and never dead-lettered**
+
+*a failed ask is not retried and never dead lettered*
+
+- **Given** the thermostat `#theThermostat` is installed with the readings `20.5`
+- **When** a caller outside any actor asks `TakeTemperature(ThermostatId: #theThermostat, Value: -1)`
+- **Then** the caller is told the ask failed, with the handler's failure `A thermostat cannot read -1`
+- **And** the thermostat `#theThermostat`'s TakeTemperature handler ran `1` time(s)
+- **And** no TakeTemperature is in the dead letter queue
+
+**Rule: There is no ask without a timeout**
+
+*an ask with no timeout of its own gives up after 5 seconds*
+
+- **Given** the thermostat `#theThermostat` is installed with the readings `20.5`
+- **And** the thermostat `#theThermostat` is in the middle of recording `21` slowly
+- **When** a caller outside any actor asks `WhatAreYourReadings(ThermostatId: #theThermostat)`
+- **Then** the caller is told the ask timed out after `5 seconds`
+
+**Rule: An ask that has expired before its turn comes is thrown away, not run**
+
+*an expired ask is not run*
+
+- **Given** the thermostat `#theThermostat` is installed with the readings `20.5`
+- **And** the thermostat `#theThermostat` is in the middle of recording `21` slowly
+- **When** a caller outside any actor asks `TakeTemperature(ThermostatId: #theThermostat, Value: 22)`, waiting at most `1 second`
+- **Then** the caller is told the ask timed out after `1 second`
+- **When** the caller's `1 second` have passed
+- **And** the thermostat `#theThermostat` is let through
+- **Then** the thermostat `#theThermostat` has the saved readings `20.5, 21`
+- **And** the thermostat `#theThermostat`'s TakeTemperature handler ran `0` time(s)
+
+**Rule: An ask that is running is told to stop at the caller's deadline**
+
+*a running ask is told to stop when the callers time is up*
+
+- **Given** the thermostat `#theThermostat` is installed with the readings `20.5`
+- **When** a caller outside any actor asks `ThinkHardAboutIt(ThermostatId: #theThermostat)`, waiting at most `1 second`
+- **Then** the caller is told the ask timed out after `1 second`
+- **And** the thermostat `#theThermostat`'s long answer was told to stop
+
+**Rule: An ask to a paused actor is refused at once, and does not run after the actor is resumed**
+
+*an ask to a paused actor is refused without waiting*
+
+- **Given** the thermostat `#theThermostat` is installed with the readings `20.5`
+- **And** an operator has paused the `Thermostat` `#theThermostat` because `The sensor is being recalibrated`
+- **When** a caller outside any actor asks `TakeTemperature(ThermostatId: #theThermostat, Value: 21)`, waiting at most `5 seconds`
+- **Then** the caller is told the ask was refused because the actor is `Paused`
+- **And** the caller was told within `4 seconds`
+
+*a refused ask does not run after the resume*
+
+- **Given** the thermostat `#theThermostat` is installed with the readings `20.5`
+- **And** an operator has paused the `Thermostat` `#theThermostat` because `The sensor is being recalibrated`
+- **When** a caller outside any actor asks `TakeTemperature(ThermostatId: #theThermostat, Value: 21)`, waiting at most `5 seconds`
+- **And** an operator resumes the `Thermostat` `#theThermostat`
+- **Then** the thermostat `#theThermostat` has the saved readings `20.5`
+- **And** the thermostat `#theThermostat`'s TakeTemperature handler ran `0` time(s)
+
+**Rule: A message no actor handles cannot be asked**
+
+*asking with a message no actor handles is refused*
+
+- **When** a caller outside any actor asks `InstallThermostatOfAnotherKind(ThermostatId: #theThermostat)`
+- **Then** the caller is told the ask was refused because the actor is `UnknownActorType`
+
+**Rule: An actor may ask another actor from inside its own handler**
+
+*an actor asks another actor from its handler*
+
+- **When** `PassAlong(RelayId: #relayA, Onward: [#relayB])` is sent to start the line
+- **Then** the relay `#relayA` wrote down `answered`
+- **And** the relay `#relayB` wrote down `the end`
+
+**Rule: An ask that would close a circle of waiting actors is refused before it is sent**
+
+*an ask back to an actor that is already waiting is refused*
+
+- **When** `PassAlong(RelayId: #relayA, Onward: [#relayB, #relayA])` is sent to start the line
+- **Then** the relay `#relayB` wrote down `refused: Cycle`
+- **And** the relay `#relayA` wrote down `answered`
+
+*an actor asking itself is refused*
+
+- **When** `PassAlong(RelayId: #relayA, Onward: [#relayA])` is sent to start the line
+- **Then** the relay `#relayA` wrote down `refused: Cycle`
+
+**Rule: A chain of waiting actors longer than the maximum is refused before it is sent**
+
+*a chain of waiting actors longer than eight is refused*
+
+- **When** `PassAlong(RelayId: line[0], Onward: line[1..])` is sent to start the line
+- **Then** the relay `line[7]` wrote down `refused: ChainTooLong`
+- **And** the relay `line[6]` wrote down `answered`
+- **And** the relay `line[0]` wrote down `answered`
+
+**Rule: An actor waiting on an ask does not hold one of its slot's places**
+
+*four actors asking their neighbours all complete in a slot that runs two at a time*
+
+- **When** `PassAlong(RelayId: relays[i], Onward: [relays[i + 4]])` is sent, and nobody waits for it to be handled
+- **Then** the relay `relays[i]` wrote down `answered`
+
+**Rule: An ask reaches the actor on whichever node owns its slot, and the answer comes back to the caller**
+
+*an ask from another node is answered by the owner* (planned, not built yet)
+
+- **Given** two nodes that share the slots between them
+- **And** a thermostat with the reading 20.5 whose slot the second node owns
+- **When** a caller on the first node asks the thermostat for its readings
+- **Then** the caller on the first node is answered with the reading 20.5
+
+**Rule: An ask that would close a circle of waiting actors is refused before it is sent**
+
+*a cycle is caught when the actors are on different nodes* (planned, not built yet)
+
+- **Given** two nodes that share the slots between them
+- **And** a relay on the first node that asks a relay on the second node, which asks the first one back
+- **When** the first relay's message is handled
+- **Then** the second relay's ask is refused at once as a cycle, on the second node
+
+**Rule: A failed ask is the caller's to handle: it is not retried, and never dead-lettered**
+
+*an ask against a stale copy is run once more against a fresh load* (planned, not built yet)
+
+- **Given** a thermostat held in memory with the reading 20.5
+- **And** something outside its mailbox has since saved the reading 21.0 to it
+- **When** a caller asks the thermostat for its readings
+- **Then** the ask is run once more against the thermostat loaded from storage, and answered with 20.5 and 21
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/ask_through_the_mailbox.cs' title='Specification source'>ask_through_the_mailbox.cs</a></sup>
+<!-- endSpec -->
 :::
 
 ### Request, Then Continue <Badge type="tip" text="7.5" /> {#request-then-continue}

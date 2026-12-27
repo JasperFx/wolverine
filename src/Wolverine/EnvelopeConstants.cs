@@ -60,6 +60,21 @@ public static class EnvelopeConstants
     public const string ActorRequestIdKey = "actor-request-id";
 
     /// <summary>
+    ///     GH-6939. Marks an ask through an actor's mailbox: the caller waits for the answer, and every actor in the
+    ///     envelope's <see cref="ActorCallChainKey" /> waits with it
+    /// </summary>
+    public const string ActorAskKey = "actor-ask";
+
+    /// <summary>
+    ///     GH-6939. On the failure acknowledgement of an ask that the actor's node refused without running it: why
+    ///     (Paused, Parked)
+    /// </summary>
+    public const string ActorAskRefusedKey = "actor-ask-refused";
+
+    /// <summary>GH-6939. On the failure acknowledgement of an ask whose handler failed</summary>
+    public const string ActorAskFailedKey = "actor-ask-failed";
+
+    /// <summary>
     ///     The W3C id of the failed processing attempt that an error handling continuation retried, requeued or
     ///     rescheduled. The next attempt's span carries it as an <see cref="System.Diagnostics.ActivityLink" />.
     ///     Deliberately a loose <see cref="Envelope.Headers" /> entry rather than a mapped envelope property, so an

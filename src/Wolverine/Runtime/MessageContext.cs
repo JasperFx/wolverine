@@ -1386,6 +1386,35 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
         }
     }
 
+    /// <summary>
+    ///     GH-6939. The failure acknowledgement of an ask through an actor's mailbox, marked with
+    ///     <paramref name="header" /> so the caller can tell a refused ask from a failed one
+    /// </summary>
+    internal async ValueTask SendActorAskFailureAsync(string header, string value, string failureDescription)
+    {
+        if (Envelope!.ReplyUri == null || Envelope.HasSentFailureAcknowledgement) return;
+        Envelope.HasSentFailureAcknowledgement = true;
+
+        var acknowledgement = new FailureAcknowledgement { RequestId = Envelope.Id, Message = failureDescription };
+        var options = new DeliveryOptions();
+        options.Headers[header] = value;
+
+        var envelope = Runtime.RoutingFor(typeof(FailureAcknowledgement))
+            .RouteToDestination(acknowledgement, Envelope.ReplyUri, options);
+
+        TrackEnvelopeCorrelation(envelope, Activity.Current);
+        envelope.SagaId = Envelope.SagaId;
+
+        try
+        {
+            await envelope.StoreAndForwardAsync().ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            Runtime.Logger.LogError(e, "Failure while sending the failure acknowledgement of actor ask {Id}", Envelope.Id);
+        }
+    }
+
     public async ValueTask SendFailureAcknowledgementAsync(string failureDescription)
     {
         if (Envelope!.ReplyUri == null || Envelope.HasSentFailureAcknowledgement)

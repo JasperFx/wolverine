@@ -181,6 +181,11 @@ internal interface IActorActivation
 }
 
 /// <summary>
+///     GH-6939. Why an actor's node refused an ask without running it, and what to tell the caller
+/// </summary>
+internal sealed record ActorAskRefusalNotice(string Reason, string Message);
+
+/// <summary>
 ///     Called by the generated handler code of actor types. Not meant for application code.
 /// </summary>
 public static class ActorMemory

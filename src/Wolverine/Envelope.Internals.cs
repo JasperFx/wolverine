@@ -167,6 +167,12 @@ public partial class Envelope
     internal Actors.ActorReminder? ActorReminderTick { get; set; }
 
     /// <summary>
+    ///     GH-6939. Set by an actor's mailbox on an ask it refuses without running, such as one to a paused actor: the
+    ///     executor answers the caller with the refusal instead of running the handler
+    /// </summary>
+    internal Actors.ActorAskRefusalNotice? ActorAskRefusal { get; set; }
+
+    /// <summary>
     /// Set to <c>true</c> by <see cref="Runtime.WolverineRuntime.AcquireInternalEnvelope"/>
     /// when this envelope was pulled from <see cref="Runtime.WolverineRuntime.EnvelopePool"/>.
     /// Consumers downstream of the acquire site (e.g. the outgoing send path's
@@ -858,6 +864,7 @@ public partial class Envelope
         BatchGroupId = null;
         ActorActivation = null;
         ActorReminderTick = null;
+        ActorAskRefusal = null;
         FromPool = false;
         Sender = null;
         Listener = null;

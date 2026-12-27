@@ -171,6 +171,9 @@ internal sealed class ActorRuntime : IActorsRuntime
             // retry loads the actor from storage and normally succeeds; anything after that is the application's own
             // error handling (GH-7023)
             chain.Failures.Add(ConflictRetry.Build());
+
+            // GH-6939. A failed ask is answered with its failure, ahead of every other rule: the caller handles it
+            chain.Failures.InsertFirst(ActorAskExtensions.FailureRule());
         }
 
         // GH-6947. Once every actor type is known, since an actor type may be placed with another

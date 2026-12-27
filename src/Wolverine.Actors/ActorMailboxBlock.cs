@@ -81,8 +81,15 @@ internal sealed class ActorMailboxBlock : BlockBase<Envelope>
         while (true)
         {
             var activation = _slot.Activate(actorId!);
-            var start = activation.Enqueue(item, out var dropped);
+            var start = activation.Enqueue(item, out var dropped, out var refusal);
             if (dropped) continue;
+
+            // GH-6939 / 2.3. An ask to a paused actor is refused at once and not kept
+            if (refusal != null)
+            {
+                refuse(item, refusal);
+                return;
+            }
 
             if (start)
             {
@@ -191,6 +198,53 @@ internal sealed class ActorMailboxBlock : BlockBase<Envelope>
             _slot.Reminders.Finished(reminder, _slot.Clock.GetUtcNow().Add(_reminderRetryDelay));
         }
     }
+
+    // GH-6939. Answered with the refusal by the executor, out of the actor's mailbox: it never waits behind the actor
+    private void refuse(Envelope envelope, ActorAskRefusalNotice refusal)
+    {
+        envelope.ActorAskRefusal = refusal;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await _execute(envelope, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                try
+                {
+                    _onError(envelope, e);
+                }
+                catch
+                {
+                    // Nothing may escape here
+                }
+            }
+            finally
+            {
+                finishOne();
+            }
+        });
+    }
+
+    /// <summary>
+    ///     GH-6939. Refuse the asks an actor held when it was paused: the caller is told at once, and they do not run after
+    ///     the resume
+    /// </summary>
+    public void RefuseHeldAsks(ActorActivation activation)
+    {
+        var (asks, refusal) = activation.TakeHeldAsks();
+        foreach (var ask in asks) refuse(ask, refusal!);
+    }
+
+    /// <summary>
+    ///     GH-6939 / 2.4. A handler that waits on an ask gives its permit under the slot's
+    ///     <see cref="ActorTopology.MaxConcurrentActorsPerSlot" /> back for the wait, and takes one again before it
+    ///     carries on (<see cref="TakePermitAsync" />)
+    /// </summary>
+    public void ReleasePermit() => _gate.Release();
+
+    public Task TakePermitAsync() => _gate.WaitAsync();
 
     /// <summary>
     ///     GH-6339. Start the mailbox of an actor that was resumed with messages held
