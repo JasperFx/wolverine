@@ -27,8 +27,10 @@ public class leader_pinned_listener : IAsyncDisposable
 
     private async Task<IHost> startHost()
     {
-        await dropSchemaAsync();
-        
+        // Only for the first one: a schema that is dropped under running nodes leaves them without rows, and gives every
+        // node the same number
+        if (_hosts.Count == 0) await dropSchemaAsync();
+
         var host =  await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {

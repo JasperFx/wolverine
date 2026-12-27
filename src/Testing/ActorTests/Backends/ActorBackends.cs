@@ -98,7 +98,7 @@ public class RabbitMqActors : PostgresqlActors
     }
 
     public override string SlotTopologyName(string schema, string name) =>
-        $"actors-{schema.Replace('_', '-')}-{name}";
+        RunScope.BrokerName($"actors-{schema.Replace('_', '-')}-{name}");
 
     public override string ToString() => "Rabbit MQ";
 }

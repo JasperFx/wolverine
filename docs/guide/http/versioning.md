@@ -555,8 +555,9 @@ selects from class-level versions.
 Everything above is Wolverine's **native** versioning, which depends only on `Asp.Versioning.Abstractions`
 and supports URL-segment versioning with minimal runtime overhead. If you'd prefer to version your
 endpoints using [`Asp.Versioning.Http`](https://github.com/dotnet/aspnet-api-versioning) or are migrating
-an existing Asp.Versioning codebase and want identical behavior, Wolverine offers a dedicated
-`WolverineFx.Http.AspVersioning` bridge package to support that integration.
+an existing Asp.Versioning codebase, Wolverine offers a dedicated `WolverineFx.Http.AspVersioning` bridge
+package to support that integration. Read [Differences from a minimal API](#differences-from-a-minimal-api)
+before you migrate.
 
 ::: warning
 This integration currently requires **.NET 10 or later** -- the `WolverineFx.Http.AspVersioning` package
@@ -583,8 +584,8 @@ functionality.
 | Configured via      | `opts.UseApiVersioning(v => …)`                 | your own `AddApiVersioning(…)`                       |
 
 In short: prefer native for URL-segment versioning at the lowest overhead; reach for
-the bridge when you need header/query/media-type readers, the rest of the Asp.Versioning feature set,
-or a behavior-identical migration of an existing Asp.Versioning app.
+the bridge when you need header/query/media-type readers, or when you want Asp.Versioning's own request
+matching, error responses and version reporting for your Wolverine endpoints.
 
 ### Basic Usage
 
@@ -642,6 +643,29 @@ public static class OrdersV2Endpoint
 
 With this configuration `GET /orders?api-version=1.0` reaches the v1 endpoint and
 `GET /orders?api-version=2.0` reaches the v2 endpoint.
+
+### Differences from a minimal API
+
+The bridge reads versions from attributes only, and builds one unnamed `ApiVersionSet` for each route. All
+of the endpoints on a route share its set, whatever their HTTP verb. Asp.Versioning's request matching,
+errors and headers then behave as they do for a minimal API that declares its sets that way. An application
+that shares one named set across several routes, as `app.NewVersionedApi("Orders")` does, will see these
+differences:
+
+- **Version reporting is per route.** `api-supported-versions` and `api-deprecated-versions` list the
+  versions declared on the requested route, not every version of the API.
+- **Named policies do not apply.** The bridge's sets have no name, so a policy keyed by API name, such as
+  `options.Policies.Sunset("Orders")`, is never matched to a Wolverine endpoint. Key the policy by version
+  instead: `options.Policies.Sunset(new ApiVersion(1.0))`.
+- **Fluent version declarations are not supported.** Do not call Asp.Versioning's endpoint conventions, such
+  as `HasApiVersion(2.0)`, on a chain in `ConfigureEndpoints()`. On an endpoint that also has version
+  attributes, the version is reported as supported but requests for it are rejected.
+
+Wolverine's own `HttpChain.ApiVersion`, `IsApiVersionNeutral`, `SunsetPolicy` and `DeprecationPolicy`
+properties belong to native versioning. Setting one of them, directly or through `HasApiVersion()` or
+`MarkDeprecated()`, does nothing when the bridge is enabled, so Wolverine logs a warning at startup naming
+the endpoint and the property. <Badge type="tip" text="7.5" /> Use the versioning attributes instead, and
+`AddApiVersioning(options => options.Policies...)` for sunset and deprecation policies.
 
 ### URL-segment versioning
 

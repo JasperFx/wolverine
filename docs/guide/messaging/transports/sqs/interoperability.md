@@ -65,6 +65,36 @@ It now reads case-insensitively, and the `configure` callback starts from Wolver
 `new JsonSerializerOptions()`. To keep the old strict reads, pass `new JsonSerializerOptions()` explicitly.
 :::
 
+### A polymorphic message type <Badge type="tip" text="7.4.2" />
+
+The message type a listener declares does not need a handler of its own. It can be an abstract, polymorphic base type
+where only the subtypes have handlers. The body is read as the declared type, and the message is handled by the
+handler of whichever subtype it turns out to be:
+
+```csharp
+opts.ListenToSqsQueue("animals").ReceiveRawJsonMessage(typeof(Animal));
+
+[JsonPolymorphic]
+[JsonDerivedType(typeof(Dog), "dog")]
+public abstract record Animal;
+
+public record Dog(string Name) : Animal;
+
+public static class DogHandler
+{
+    // Handles { "$type": "dog", "name": "Rex" } received at the "animals" queue
+    public static void Handle(Dog dog) { }
+}
+```
+
+This works the same way for `DefaultIncomingMessage()` and `ReceiveRawJson()` listeners on the other transports.
+
+::: warning Fixed in 7.4.2
+From 7.2.0 through 7.4.1, a message type declared on a raw JSON SQS listener that had no handler of its own was not
+read at all. Every message was treated as having no handler and was dropped, or dead lettered when
+`UnknownMessageBehavior` is `DeadLetterQueue`. The workaround on those versions was `opts.RegisterMessageType(typeof(Animal))`.
+:::
+
 Likewise, to send raw JSON to external systems, you have this option:
 
 <!-- snippet: sample_publish_raw_json_in_sqs -->

@@ -447,6 +447,30 @@ public class DurabilitySettings : IDescribeMyself
     internal TimeProvider Clock { get; set; } = TimeProvider.System;
 
     /// <summary>
+    /// GH-6932. The pauses between attempts at the store write that settles a failed broker delivery (a scheduled retry
+    /// or a dead letter), while that delivery stays unacknowledged. After the last one it is handed back to the broker.
+    /// </summary>
+    internal TimeSpan[] SettlementWritePauses { get; set; } =
+        [50.Milliseconds(), 250.Milliseconds(), 1.Seconds(), 2.Seconds(), 5.Seconds(), 10.Seconds()];
+
+    /// <summary>
+    /// GH-6932. How long the probe that decides whether a failed settling write means the message store is down waits
+    /// for the store to answer. A probe that does not answer in time counts as the store being down.
+    /// </summary>
+    internal TimeSpan StoreOutageProbeTimeout { get; set; } = 5.Seconds();
+
+    /// <summary>
+    /// GH-6932. The first wait before probing a message store whose outage paused a listener. Each failed probe waits
+    /// half as long again, up to <see cref="StoreRecoveryProbeMaxDelay" />.
+    /// </summary>
+    internal TimeSpan StoreRecoveryProbeFirstDelay { get; set; } = 1.Seconds();
+
+    /// <summary>
+    /// GH-6932. The longest wait between probes of a message store whose outage paused a listener
+    /// </summary>
+    internal TimeSpan StoreRecoveryProbeMaxDelay { get; set; } = 30.Seconds();
+
+    /// <summary>
     /// Whether the relational stores create the incoming envelope table's <c>timestamp</c> column
     /// </summary>
     internal bool ProvisionsIncomingTimestamp => AlwaysProvisionOptionalSchemaObjects || InboxStaleTime.HasValue;
@@ -1537,8 +1561,21 @@ public class DurabilitySettings : IDescribeMyself
     ///     that is wedged or gone costs a bounded wait. Sized to the slowest legitimate single agent
     ///     start we know of: a Marten projection shard replaying behind a version bump under the
     ///     daemon's bounded side-effect gate, which has a five-minute ceiling. Default 5 minutes.
+    ///
+    ///     <para>The node that starts or stops an agent waits no longer than this for that one agent either, and then goes
+    ///     on with the others. A start that is still out after this long times
+    ///     <see cref="MaxAgentStartFailuresBeforeRelease" /> is released to another node, as one that keeps failing is.</para>
     /// </summary>
     public TimeSpan AgentProgressStallTimeout { get; set; } = 5.Minutes();
+
+    /// <summary>
+    ///     <see cref="AgentProgressStallTimeout" /> as something a timer accepts: zero, negative or more than it can count
+    ///     means no limit
+    /// </summary>
+    internal TimeSpan AgentWorkTimeLimit =>
+        AgentProgressStallTimeout > TimeSpan.Zero && AgentProgressStallTimeout.TotalMilliseconds <= int.MaxValue
+            ? AgentProgressStallTimeout
+            : Timeout.InfiniteTimeSpan;
 
     /// <summary>
     ///     GH-4871: how long <see cref="IAgentRuntime.ApplyRestrictionsAsync" /> waits for an agent that an
@@ -1897,6 +1934,36 @@ public class DurabilitySettings : IDescribeMyself
     public TimeSpan? NodeAssignmentHealthCheckTraceSamplingPeriod { get; set; }
 
     /// <summary>
+    /// GH-6925. Opt in to a node leaving the cluster before it stops: on the host's stop signal it gives up the
+    /// leadership, takes no new agents, and hands the agents it runs over to the other nodes, one group (a shard database)
+    /// at a time, before the rest of the shutdown goes on. Bounded by <see cref="NodeHandOverTimeout" />. Default is
+    /// false, which stops a node exactly as before. Only applies to <see cref="DurabilityMode.Balanced" />.
+    /// <see cref="Wolverine.Runtime.IAgentRuntime.LeaveClusterAsync" /> does the same on demand, with or without this
+    /// setting.
+    /// </summary>
+    public bool HandOverAgentsOnShutdown { get; set; }
+
+    /// <summary>
+    /// GH-6925. How long a node that leaves the cluster (see <see cref="HandOverAgentsOnShutdown" /> and
+    /// <see cref="Wolverine.Runtime.IAgentRuntime.LeaveClusterAsync" />) may take to hand its agents over to the other
+    /// nodes, all of it included, before it goes on with its shutdown. It keeps running what has not been handed over
+    /// yet, and it does not wait when there is nothing to hand over or no node to hand it to. Default is null, which is
+    /// two thirds of the host's <c>HostOptions.ShutdownTimeout</c>: 20 seconds unless the application changed it, which
+    /// leaves the rest of the shutdown its share. Zero or less means the node does not leave first at all.
+    /// </summary>
+    public TimeSpan? NodeHandOverTimeout { get; set; }
+
+    /// <summary>
+    /// GH-6925. How long a node that said it is leaving the cluster may go without a health check before the other nodes
+    /// count it as gone and place its agents elsewhere, where <see cref="StaleNodeTimeout" /> applies to every other node.
+    /// A leaving node writes its health check several times as often until its row is gone, so one that falls silent has
+    /// most likely been killed at the end of its grace period. Its row is then ejected after
+    /// <see cref="StaleNodeEjectionThreshold" /> checks like any stale node's. Default is 20 seconds, and it is never
+    /// longer than <see cref="StaleNodeTimeout" />.
+    /// </summary>
+    public TimeSpan LeavingNodeStaleTimeout { get; set; } = 20.Seconds();
+
+    /// <summary>
     /// Maximum time to wait for in-flight message handlers to complete during graceful
     /// shutdown before proceeding with the shutdown sequence. Default is 30 seconds.
     /// </summary>
@@ -1961,6 +2028,9 @@ public class DurabilitySettings : IDescribeMyself
         desc.AddValue(nameof(AgentReleaseCooldown), AgentReleaseCooldown);
         desc.AddValue(nameof(SendingAgentIdleTimeout), SendingAgentIdleTimeout);
         desc.AddValue(nameof(AgentRestrictionConfirmationTimeout), AgentRestrictionConfirmationTimeout);
+        desc.AddValue(nameof(HandOverAgentsOnShutdown), HandOverAgentsOnShutdown);
+        desc.AddValue(nameof(NodeHandOverTimeout), NodeHandOverTimeout?.ToString() ?? "Two thirds of HostOptions.ShutdownTimeout");
+        desc.AddValue(nameof(LeavingNodeStaleTimeout), LeavingNodeStaleTimeout);
         desc.AddValue(nameof(DrainTimeout), DrainTimeout);
         desc.AddValue(nameof(EnableInboxPartitioning), EnableInboxPartitioning);
         desc.AddValue(nameof(MessageDeduplicationMode), MessageDeduplicationMode);

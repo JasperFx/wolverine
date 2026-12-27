@@ -1,3 +1,4 @@
+using JasperFx.Core;
 using ImTools;
 
 namespace Wolverine.Runtime.Partitioning;
@@ -34,7 +35,7 @@ internal class ReRouteCoolDowns
     {
         lock (_writeLock)
         {
-            _until = _until.Remove(transport);
+            _until = _until.Without(transport);
         }
     }
 }

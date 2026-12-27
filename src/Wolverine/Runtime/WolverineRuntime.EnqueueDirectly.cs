@@ -68,6 +68,10 @@ public sealed partial class WolverineRuntime
         {
             await listener.EnqueueDirectlyAsync(group);
         }
+        else if (_endpoints.IsListenedToByThisNode(group.Key))
+        {
+            await releaseForAListenerThatIsNotRunningAsync(group);
+        }
         else
         {
             // For send-only endpoints (e.g. Azure Service Bus topics),
@@ -95,6 +99,35 @@ public sealed partial class WolverineRuntime
                 await HandOverAsync(sender, envelope, handedOver);
             }
         }
+    }
+
+    /// <summary>
+    /// GH-6931. The destination is an endpoint this node listens to, but no listener circuit is registered for it
+    /// right now: its listener has not started yet (the transports are still starting, which is when a Solo node's
+    /// tenant databases already poll), or its start failed. A retry scheduled by a native-ack or inline listener is
+    /// parked at that listener's own address, so this is where it lands.
+    /// </summary>
+    /// <remarks>
+    /// <para>The sender branch below is the wrong place for it. The endpoint's sending agent has no outbox behind
+    /// it, so <see cref="HandOverAsync"/> deletes the inbox row behind a send that can still fail, and a failed first
+    /// send then leaves the message in no table at all. It is also the wrong direction: once its listener runs, a
+    /// promoted envelope for this address is executed here rather than sent back to the broker.</para>
+    ///
+    /// <para>So the rows go back to any node, still Incoming, exactly as when the listener is registered but stopped
+    /// or paused (its <c>EnqueueDirectlyAsync</c> throws and <see cref="EnqueueDirectlyAsync"/> releases them,
+    /// GH-4822). Inbox recovery runs them once a listener for the address is accepting. That bounds this: the
+    /// scheduled poller only reads Scheduled rows, so it never promotes these again, and recovery leaves them where
+    /// they are, logging on each pass, for as long as no listener for the address is accepting.</para>
+    /// </remarks>
+    private async Task releaseForAListenerThatIsNotRunningAsync(IGrouping<Uri, Envelope> group)
+    {
+        var envelopes = group.ToArray();
+
+        Logger.LogWarning(
+            "No listener is running on this node for {Destination}, which this node listens to. Releasing {Count} promoted scheduled envelopes back to any node so that inbox recovery runs them once a listener there is accepting, rather than sending them back to the broker without an outbox",
+            group.Key, envelopes.Length);
+
+        await releaseToAnyNodeAsync(envelopes, group.Key);
     }
 
     /// <summary>

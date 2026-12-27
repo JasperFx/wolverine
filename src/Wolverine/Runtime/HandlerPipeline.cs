@@ -130,6 +130,11 @@ public class HandlerPipeline : IHandlerPipeline
             {
                 // It's shutting down, get out of here
             }
+            catch (Exception e) when (context.HasHandedBackDelivery)
+            {
+                // GH-6932. The store could not settle the failure, so the delivery was handed back to the broker
+                logHandedBack(envelope, e, activity);
+            }
             catch (Exception e)
             {
                 // The pipeline's last line of defense. Containment lives in a guarded helper so a
@@ -150,6 +155,27 @@ public class HandlerPipeline : IHandlerPipeline
             // GH-5547. An inline retry has already stopped this attempt's span before running the next attempt
             // (WolverineTracing.EndAttemptBeforeInlineRetry), and Stop() is a no-op on a stopped activity
             activity?.Stop();
+        }
+    }
+
+    /// <summary>
+    /// GH-6932. The error policy asked for a retry or a dead letter the message store could not take, and the delivery
+    /// went back to the broker. The message itself can still be handled. The last resort below completes the delivery,
+    /// which lost the only copy: a database outage of a few seconds drained the whole queue, and a dead letter move that
+    /// failed under a caller that does not catch <see cref="DeadLetterMoveFailedException" /> was deferred and then
+    /// completed, which deletes it on a transport without an ack-after-requeue guard.
+    /// </summary>
+    private void logHandedBack(Envelope envelope, Exception exception, Activity? activity)
+    {
+        try
+        {
+            Logger.LogException(exception, envelope.Id);
+            activity?.SetStatus(ActivityStatusCode.Error, exception.GetType().Name);
+            activity.RecordException(exception, _runtime.Options.Tracking.RecordExceptionsOnSpans);
+        }
+        catch (Exception recoveryFailure)
+        {
+            TryLogContainedFailure(_runtime.Logger, envelope, exception, recoveryFailure, activity);
         }
     }
 

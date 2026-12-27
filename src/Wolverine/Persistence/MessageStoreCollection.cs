@@ -189,7 +189,7 @@ public class MessageStoreCollection : IAgentFamily, IAsyncDisposable
         {
             if (!_services.TryFind(store.Uri, out var existing) || existing.Role == MessageStoreRole.Main) return false;
 
-            _services = _services.Remove(store.Uri);
+            _services = _services.Without(store.Uri);
             return true;
         }
     }
@@ -275,7 +275,7 @@ public class MessageStoreCollection : IAgentFamily, IAsyncDisposable
 
         if (existing.Role != MessageStoreRole.Main)
         {
-            _services = _services.Remove(shared);
+            _services = _services.Without(shared);
             other.UsePortQualifiedUri();
             _services = _services.AddOrUpdate(existing.Uri, existing);
         }

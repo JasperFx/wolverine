@@ -24,7 +24,11 @@ partial class Build
         .Description("The describe-handlers and event-model smoke tests from command-line.yml. GH-5125.")
         .ProceedAfterFailure()
         .OnlyWhenDynamic(() => gateExtraSelected(nameof(CICommandLineSmoke)))
-        .Executes(() =>
+        .Executes(() => runOrJoinExtra(nameof(CICommandLineSmoke), ciCommandLineSmoke));
+
+    /// <summary>The work of <see cref="CICommandLineSmoke"/>, apart from the target, so LocalGate can start it beside the
+    /// suites' tail and the target then only waits for it (build/LocalGateExtras.cs).</summary>
+    Action ciCommandLineSmoke => () =>
         {
             var framework = string.IsNullOrEmpty(Framework) ? "net10.0" : Framework;
 
@@ -74,7 +78,7 @@ partial class Build
             }
 
             Log.Information("The describe-handlers, event-model and scaffold smoke tests passed");
-        });
+        };
 
     // Standard output alone, with standard error logged but kept out of what is returned
     string runQuickstartStandardOutput(string framework, string arguments)

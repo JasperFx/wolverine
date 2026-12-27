@@ -167,6 +167,26 @@ opts.UseRedisTransport(sp => sp.GetRequiredService<IConnectionMultiplexer>());
 With options (2), (3), and (4) Wolverine never has to recreate the connection from a static connection
 string, which is what makes token-based authentication possible.
 
+<!-- Jeremy to review -->
+### Calling `UseRedisTransport()` more than once <Badge type="tip" text="7.0" />
+
+An application can call `UseRedisTransport()` (or `UseRedisTransportUsingNamedConnection()`) more than once, say
+from a module that configures Redis on its own, or from an actor type with slots of its own. Every call configures the
+same Redis transport, as `UseRabbitMq()` does, so the streams, listeners and settings from an earlier call stay in
+place. When the calls name different connections, the last one wins, as with `UseRabbitMq(configure)`:
+
+```csharp
+opts.UseRedisTransport("localhost:6379").AutoProvision();
+opts.PublishAllMessages().ToRedisStream("orders");
+
+// Somewhere else in the application: still the one transport, and "orders" is still on it
+opts.UseRedisTransport("localhost:6379");
+opts.ListenToRedisStream("invoices", "billing");
+```
+
+Before 7.0, each call added a new transport that replaced the last one, and whatever was configured through the
+earlier call was never started. An additional, independent Redis broker is still `AddNamedRedisBroker()`.
+
 ### Azure Managed Redis with Entra ID / Managed Identity
 
 Azure Managed Redis access tokens expire and must be refreshed. The

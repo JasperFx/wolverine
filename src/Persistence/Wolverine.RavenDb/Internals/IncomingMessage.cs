@@ -13,7 +13,7 @@ public class IncomingMessage
         Id = store.IdentityFor(envelope);
         EnvelopeId = envelope.Id;
         Status = envelope.Status;
-        OwnerId = envelope.OwnerId;
+        Assign(envelope.OwnerId, store.Clock.GetUtcNow());
         ExecutionTime = envelope.ScheduledTime?.ToUniversalTime();
         Attempts = envelope.Attempts;
         // When storing as Handled, don't persist the body - it's just for idempotency checks
@@ -36,6 +36,20 @@ public class IncomingMessage
     public string Id { get; set; } = null!;
     public EnvelopeStatus Status { get; set; } = EnvelopeStatus.Incoming;
     public int OwnerId { get; set; }
+    /// <summary>
+    /// When a node last took or kept ownership of this Incoming document, on the RavenDB server's clock. The stale
+    /// inbox sweep releases an owned document once this is older than <see cref="DurabilitySettings.InboxStaleTime" />
+    /// </summary>
+    public DateTimeOffset? LastOwnershipAt { get; set; }
+
+    // The application's clock here is only a placeholder: the first save replaces it with the server's clock
+    // (RavenDbMessageStore.StartOwnershipClockOnSave), and every later change of ownership is a patch on that clock
+    internal void Assign(int owner, DateTimeOffset now)
+    {
+        OwnerId = owner;
+        LastOwnershipAt = owner != 0 && Status == EnvelopeStatus.Incoming ? now : null;
+    }
+
     public DateTimeOffset? ExecutionTime { get; set; }
     public int Attempts { get; set; }
     public byte[] Body { get; set; } = [];

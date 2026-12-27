@@ -9,6 +9,8 @@ Wolverine 6.0 introduces first-class support for publishing applications with [N
 1. **At build time** -- pre-generate handler dispatch code via `dotnet run -- codegen write`, then ship that pre-generated code as ordinary, statically-analyzable C# inside your app's `Internal/Generated/` folder.
 2. **At runtime** -- configure Wolverine in `TypeLoadMode.Static` so the host loads the pre-generated types instead of compiling them at boot. With Static mode in effect, Wolverine's Roslyn-based `AssemblyGenerator` is never invoked, and the AOT compiler / trimmer have everything they need statically.
 
+For the background, see [How the Critter Stack Got to AOT Compliance](https://jasperfx.net/news/how-the-critter-stack-got-to-aot-compliance).
+
 ## Why this matters
 
 Wolverine's default `TypeLoadMode.Dynamic` (and `Auto`) configurations compile handler dispatch via [JasperFx.RuntimeCompiler](https://github.com/JasperFx/jasperfx/tree/main/src/JasperFx.RuntimeCompiler) on host startup. That path:

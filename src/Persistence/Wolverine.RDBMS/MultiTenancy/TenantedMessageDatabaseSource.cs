@@ -1,3 +1,4 @@
+using JasperFx.Core;
 using System.Collections.Immutable;
 using ImTools;
 using JasperFx;
@@ -84,7 +85,7 @@ internal abstract class TenantedMessageDatabaseSource<TDatabase> : ITenantedMess
             // A live tenant of a database whose other tenants were all removed: the database is in use after all
             lock (_locker)
             {
-                _removedDatabases = _removedDatabases.Remove(identifier);
+                _removedDatabases = _removedDatabases.Without(identifier);
             }
         }
 
@@ -247,7 +248,7 @@ internal abstract class TenantedMessageDatabaseSource<TDatabase> : ITenantedMess
                     .FirstOrDefault(x => x.TenantIds.Contains(tenantId));
             }
 
-            _stores = _stores.Remove(tenantId);
+            _stores = _stores.Without(tenantId);
 
             if (store == null) return TenantStoreRemoval.Nothing;
 
@@ -262,7 +263,7 @@ internal abstract class TenantedMessageDatabaseSource<TDatabase> : ITenantedMess
 
             foreach (var entry in _databases.Enumerate().Where(x => ReferenceEquals(x.Value, store)).ToArray())
             {
-                _databases = _databases.Remove(entry.Key);
+                _databases = _databases.Without(entry.Key);
                 _removedDatabases = _removedDatabases.AddOrUpdate(entry.Key, true);
             }
 

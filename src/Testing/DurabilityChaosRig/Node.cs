@@ -9,6 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Wolverine;
+using Wolverine.Configuration;
 using Wolverine.EntityFrameworkCore;
 using Wolverine.ErrorHandling;
 using Wolverine.Marten;
@@ -274,6 +275,41 @@ public static class Node
     public static TimeSpan RetryCooldown =>
         TimeSpan.FromSeconds(double.TryParse(Environment.GetEnvironmentVariable("CHAOS_RETRY_COOLDOWN"), out var s) ? s : 1);
 
+    /// <summary>
+    /// CHAOS_LISTENER: how the workers listen to the work queue. <c>durable</c> (the default) uses the durable inbox,
+    /// <c>nativeack</c> processes in parallel and settles each delivery with the broker (RabbitMQ only, the database
+    /// queues have no native acks), and <c>inline</c> processes each delivery before taking the next. Retries scheduled
+    /// by the last two park in the inbox at the queue's own address, and come back through the scheduled poller
+    /// </summary>
+    public static string Listener => Environment.GetEnvironmentVariable("CHAOS_LISTENER") is { Length: > 0 } listener
+        ? listener
+        : "durable";
+
+    /// <summary>The RabbitMQ user the nodes connect as, which the refuse fault takes the right to publish away from</summary>
+    public const string RabbitUser = "chaos";
+
+    private static void listenWith<T>(IListenerConfiguration<T> listener) where T : IListenerConfiguration<T>
+    {
+        switch (Listener)
+        {
+            case "durable":
+                listener.UseDurableInbox().MaximumParallelMessages(8);
+                break;
+
+            case "nativeack":
+                listener.ProcessInParallelWithNativeAcks().MaximumParallelMessages(8);
+                break;
+
+            case "inline":
+                listener.ProcessInline();
+                break;
+
+            default:
+                throw new ArgumentOutOfRangeException(nameof(Listener), Listener,
+                    "CHAOS_LISTENER must be durable, nativeack or inline");
+        }
+    }
+
     public static string Name => Environment.GetEnvironmentVariable("CHAOS_NODE") ?? "node";
     public static string Dir => Environment.GetEnvironmentVariable("CHAOS_DIR") ?? ".";
     public static string PoisonFixedFile => Path.Combine(Dir, "poison-fixed");
@@ -326,7 +362,10 @@ public static class Node
                 opts.Durability.StaleNodeTimeout = 10.Seconds();
                 opts.Durability.CheckAssignmentPeriod = 5.Seconds();
                 opts.Durability.NodeReassignmentPollingTime = 2.Seconds();
-                opts.Durability.ScheduledJobFirstExecution = 1.Seconds();
+                opts.Durability.ScheduledJobFirstExecution =
+                    int.TryParse(Environment.GetEnvironmentVariable("CHAOS_SCHEDULED_FIRST_MS"), out var firstPoll)
+                        ? firstPoll.Milliseconds()
+                        : 1.Seconds();
                 opts.Durability.ScheduledJobPollingTime = 1.Seconds();
 
                 if (Store == "ef")
@@ -400,9 +439,20 @@ public static class Node
                 switch (Transport)
                 {
                     case "rabbit":
-                        opts.UseRabbitMq().AutoProvision();
-                        opts.PublishMessage<Work>().ToRabbitQueue("chaos-work");
-                        if (listens) opts.ListenToRabbitQueue("chaos-work").UseDurableInbox().MaximumParallelMessages(8);
+                        // Its own user, so the refuse fault can take away its right to publish without touching
+                        // anything else using the broker. The driver creates it
+                        opts.UseRabbitMq(f =>
+                        {
+                            f.UserName = RabbitUser;
+                            f.Password = RabbitUser;
+                        }).AutoProvision();
+                        // The producer commits its Work messages through the outbox, so its route to the queue is a
+                        // durable one. Without it a send that failed after the commit (the refuse fault) was dropped once
+                        // the sending agent's retries ran out, which is not what the rig is measuring. A worker leaves
+                        // the endpoint's mode to its listener (CHAOS_LISTENER): one Mode covers both directions
+                        var route = opts.PublishMessage<Work>().ToRabbitQueue("chaos-work");
+                        if (listens) listenWith(opts.ListenToRabbitQueue("chaos-work"));
+                        else route.UseDurableOutbox();
                         break;
 
                     case "pgshard":
@@ -418,27 +468,27 @@ public static class Node
 
                     case "mysqlqueue":
                         opts.PublishMessage<Work>().ToMySqlQueue("chaos_work");
-                        if (listens) opts.ListenToMySqlQueue("chaos_work").UseDurableInbox().MaximumParallelMessages(8);
+                        if (listens) listenWith(opts.ListenToMySqlQueue("chaos_work"));
                         break;
 
                     case "oraclequeue":
                         opts.PublishMessage<Work>().ToOracleQueue("chaos_work");
-                        if (listens) opts.ListenToOracleQueue("chaos_work").UseDurableInbox().MaximumParallelMessages(8);
+                        if (listens) listenWith(opts.ListenToOracleQueue("chaos_work"));
                         break;
 
                     case "sqlitequeue":
                         opts.PublishMessage<Work>().ToSqliteQueue("chaos_work");
-                        if (listens) opts.ListenToSqliteQueue("chaos_work").UseDurableInbox().MaximumParallelMessages(8);
+                        if (listens) listenWith(opts.ListenToSqliteQueue("chaos_work"));
                         break;
 
                     case "sqlqueue":
                         opts.PublishMessage<Work>().ToSqlServerQueue("chaos_work");
-                        if (listens) opts.ListenToSqlServerQueue("chaos_work").UseDurableInbox().MaximumParallelMessages(8);
+                        if (listens) listenWith(opts.ListenToSqlServerQueue("chaos_work"));
                         break;
 
                     default:
                         opts.PublishMessage<Work>().ToPostgresqlQueue("chaos_work");
-                        if (listens) opts.ListenToPostgresqlQueue("chaos_work").UseDurableInbox().MaximumParallelMessages(8);
+                        if (listens) listenWith(opts.ListenToPostgresqlQueue("chaos_work"));
                         break;
                 }
 

@@ -62,6 +62,34 @@ public class drawing_actor_reminders_6408
         mermaid.ShouldContain("saga_PingActor -.->|\"schedules\"| msg_Ping");
     }
 
+    // GH-6948
+    [Fact]
+    public void a_declared_reminders_policy_is_drawn_after_its_schedule()
+    {
+        var saga = new SagaDescriptor(type("BeaconActor"))
+        {
+            Messages =
+            [
+                new SagaMessageRole(type("PingBeacon"), SagaRole.Orchestrate, "Id", []) { Methods = [method("Handle", SagaRole.Orchestrate)] }
+            ],
+            Actor = new ActorDescriptor
+            {
+                Alias = "beacon",
+                Reminders =
+                [
+                    new ActorReminderDescriptor
+                    {
+                        Name = "ping", MessageType = type("PingBeacon"), Interval = 5.Minutes(),
+                        Policy = "skips missed occurrences"
+                    }
+                ]
+            }
+        };
+
+        SagaFlowDiagram.ToMermaid(saga)
+            .ShouldContain("msg_PingBeacon{{\"PingBeacon<br/>reminder ping, every 5 minutes, skips missed occurrences\"}}");
+    }
+
     [Fact]
     public void an_actor_with_no_declared_reminders_still_says_reminders_in_a_handler_are_not_shown()
     {

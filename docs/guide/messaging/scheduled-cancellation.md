@@ -16,6 +16,8 @@ returned from a message handler or an HTTP endpoint, wherever Wolverine is holdi
   opt in. For the other brokers Wolverine can't take them back, but it will tell you so instead of pretending. See
   [Natively scheduled messages](#natively-scheduled-messages) below.
 
+[Cancelling and Rescheduling Scheduled Messages in Wolverine 7](https://jasperfx.net/news/cancelling-scheduled-messages-in-wolverine-7) introduces the feature.
+
 ## Identifying scheduled messages
 
 The easiest way to find your scheduled messages again later is to tag them with a business identifier as the

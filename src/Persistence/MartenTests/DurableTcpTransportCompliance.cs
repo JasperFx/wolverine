@@ -49,4 +49,7 @@ public class DurableTcpTransportFixture : TransportComplianceFixture, IAsyncLife
 
 }
 
-public class DurableTcpTransportCompliance : TransportCompliance<DurableTcpTransportFixture>;
+// One sender/receiver pair for the whole class, reset before each test (TransportCompliance.InitializeAsync), instead of
+// a new pair for every test
+public class DurableTcpTransportCompliance(DurableTcpTransportFixture fixture)
+    : TransportCompliance<DurableTcpTransportFixture>(fixture), IClassFixture<DurableTcpTransportFixture>;

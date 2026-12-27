@@ -34,11 +34,14 @@ internal class BatchMemberInbox : IDisposable
         ];
 
         // Same budget as DurableReceiver's mark-as-handled (GH-4664) and its hand-back after a failed dead letter
-        // write (GH-5105): the rows are durable and still owned by this node, so there is nothing to lose by waiting
+        // write (GH-5105): the rows are durable and still owned by this node, so there is nothing to lose by waiting.
+        // Unbounded, so neither may keep retrying while it is drained (jasperfx#1544 turned RetryWhileDraining on by
+        // default): the drain would wait out a whole store outage. Draining gives the item up, as before JasperFx 3.39
         _markAsHandled = new RetryBlock<Envelope[]>((members, _) => inbox.MarkIncomingEnvelopeAsHandledAsync(members),
             logger, cancellation)
         {
             MaximumAttempts = int.MaxValue,
+            RetryWhileDraining = false,
             Pauses = pauses
         };
 
@@ -46,6 +49,7 @@ internal class BatchMemberInbox : IDisposable
             cancellation)
         {
             MaximumAttempts = int.MaxValue,
+            RetryWhileDraining = false,
             Pauses = pauses
         };
     }

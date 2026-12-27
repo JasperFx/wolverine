@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using JasperFx.Core;
 using Microsoft.Extensions.Logging;
+using Wolverine.Configuration;
 using Wolverine.Runtime.WorkerQueues;
 using Wolverine.Transports;
 using Wolverine.Transports.Sending;
@@ -24,10 +25,14 @@ internal class GlobalPartitionedInterceptor : IReceiver, IHasQueueDepth, IReceiv
     // is skipped
     private readonly TimeSpan? _uniformReRouteTimeout;
 
-    public GlobalPartitionedInterceptor(IReceiver inner, IWolverineRuntime runtime)
+    // GH-7006. The listener's endpoint, whose TenantId tags every message it receives
+    private readonly Endpoint? _endpoint;
+
+    public GlobalPartitionedInterceptor(IReceiver inner, IWolverineRuntime runtime, Endpoint? endpoint = null)
     {
         _inner = inner;
         _runtime = runtime;
+        _endpoint = endpoint;
         _topologies = runtime.Options.MessagePartitioning.GlobalPartitionedTopologies;
         _logger = runtime.LoggerFactory.CreateLogger<GlobalPartitionedInterceptor>();
         _coolDowns = runtime.Options.MessagePartitioning.ReRouteCoolDowns;
@@ -113,17 +118,33 @@ internal class GlobalPartitionedInterceptor : IReceiver, IHasQueueDepth, IReceiv
                 }
             }
 
+            // GH-7006. The endpoint's tenant tags every message its listener receives, through a rule the receiver
+            // behind this interceptor runs. A re-routed message never reaches that receiver, so the tenant is applied
+            // here, before routing reads it. It wins over the message's own tenant, as it does for a message handled
+            // on this listener
+            var endpointTenantId = _endpoint?.TenantId;
+            if (endpointTenantId.IsNotEmpty())
+            {
+                envelope.TenantId = endpointTenantId;
+            }
+
             // The bus is seeded with the inbound envelope so PropagateHeadersRule and
             // every other IMetadataRule.ApplyCorrelation impl can read the originator
             // when they enrich each outbound envelope — same shape as the publish path
             // inside a regular handler. Context-correlation field copying (CorrelationId,
             // ConversationId, TenantId, UserName, ParentId, SagaId) happens in the bus's
             // overridden TrackEnvelopeCorrelation via Envelope.CopyContextCorrelationFrom,
-            // so we don't need to re-state any of those fields on DeliveryOptions here —
-            // GroupId is the only piece the routing layer itself needs to read.
+            // so we don't need to re-state any of those fields on DeliveryOptions here.
+            // The routing layer itself reads GroupId and SagaId, given here, and TenantId,
+            // which the bus carries.
             var options = new DeliveryOptions
             {
                 GroupId = envelope.GroupId,
+
+                // GH-7005. A message grouped by the saga id header, or for an actor, with no id member of its own is
+                // placed by the saga id it came with. TrackEnvelopeCorrelation copies it onto the outgoing envelope
+                // only after the message is routed, too late to pick the slot
+                SagaId = envelope.SagaId,
             };
 
             // GH-6480. Route through the bus exactly as before -- correlation, metadata rules and all -- but
@@ -427,7 +448,7 @@ internal class GlobalPartitionedInterceptor : IReceiver, IHasQueueDepth, IReceiv
 
     /// <summary>
     /// MessageBus subclass used only by the global-partitioning re-route path.
-    /// Two responsibilities:
+    /// Three responsibilities:
     /// <list type="number">
     ///   <item>Seed <see cref="MessageContext.Envelope"/> with the inbound envelope so
     ///   <see cref="IEnvelopeRule.ApplyCorrelation"/> implementations such as
@@ -435,6 +456,9 @@ internal class GlobalPartitionedInterceptor : IReceiver, IHasQueueDepth, IReceiv
     ///   the outbound envelopes — without this seed those rules short-circuit and the
     ///   <c>PropagateIncomingHeadersToOutgoing</c> allowlist is silently ignored for
     ///   globally-partitioned messages.</item>
+    ///   <item>Take the inbound <c>TenantId</c>, so the rules that work out a group id,
+    ///   and so an actor's identity, see it while the message is routed.
+    ///   <see cref="MessageBus.TrackEnvelopeCorrelation"/> runs too late for them.</item>
     ///   <item>Override <see cref="MessageBus.TrackEnvelopeCorrelation"/> so each
     ///   re-routed outbound envelope inherits the inbound's full context-correlation
     ///   set (<c>CorrelationId</c>, <c>ConversationId</c>, <c>TenantId</c>,
@@ -458,6 +482,13 @@ internal class GlobalPartitionedInterceptor : IReceiver, IHasQueueDepth, IReceiv
         {
             _inbound = inbound;
             Envelope = inbound;
+
+            // GH-6997. Set here because TrackEnvelopeCorrelation runs after the message is routed. The setter turns no
+            // tenant into the default tenant, which grouping by tenant id would then pick up
+            if (inbound.TenantId.IsNotEmpty())
+            {
+                TenantId = inbound.TenantId;
+            }
         }
 
         internal override void TrackEnvelopeCorrelation(Envelope outbound, Activity? activity)
@@ -471,6 +502,14 @@ internal class GlobalPartitionedInterceptor : IReceiver, IHasQueueDepth, IReceiv
             }
 
             outbound.CopyContextCorrelationFrom(_inbound);
+
+            // The copy brings back the tenant id as it was received, and the message was routed with it in the
+            // application's casing. A broker per tenant is found by the tenant id on the envelope
+            if (outbound.TenantId.IsNotEmpty())
+            {
+                outbound.TenantId = TenantId;
+            }
+
             outbound.Store = Storage;
         }
     }

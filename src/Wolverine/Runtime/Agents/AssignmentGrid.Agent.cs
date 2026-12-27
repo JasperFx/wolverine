@@ -105,6 +105,18 @@ public partial class AssignmentGrid
         internal Node? PendingSource { get; set; }
 
         /// <summary>
+        ///     GH-6925. The group (a shard database) the agent was placed with, when its family distributes by group
+        ///     affinity. What a leaving node hands over goes group by group.
+        /// </summary>
+        internal string? Group { get; set; }
+
+        /// <summary>
+        ///     GH-6925. The agent runs on a leaving node and no other node can run it, so it stays there until that node
+        ///     stops. Left out of the distribution, which would otherwise place it on a node that cannot build it.
+        /// </summary>
+        internal bool StaysOnLeavingNode { get; set; }
+
+        /// <summary>
         /// Possible nodes that can support this agent. NOTE: this is only applied through
         /// MatchAgentsToNodesFor()
         /// </summary>
@@ -176,7 +188,12 @@ public partial class AssignmentGrid
                     // still only queued, the dispatcher re-targets it instead (GH-4901).
                     // Same for a move being re-decided to a third node: the stop belongs at the source it is
                     // leaving, not at the destination it never reached.
-                    var stopAt = PendingMove && PendingSource != null ? PendingSource : PendingNode;
+                    // Unless it goes back to that source. The copy to rule out is then the one that may still come up at
+                    // the destination, and stopping the agent on the node that is about to start it would only clear
+                    // that node's count of failed starts (GH-3970), so it would never be released from there.
+                    var stopAt = PendingMove && PendingSource != null && PendingSource != AssignedNode
+                        ? PendingSource
+                        : PendingNode;
                     command = new ReassignAgent(Uri, stopAt.ToDestination(), AssignedNode.ToDestination());
                     return true;
                 }

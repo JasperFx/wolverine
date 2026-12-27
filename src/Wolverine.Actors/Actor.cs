@@ -44,11 +44,36 @@ public abstract class Actor : Saga, IActorReminderSource, IActorSaga
         _reminders.Schedule(name, message, cronExpression);
 
     /// <summary>
+    ///     GH-6948. <see cref="ScheduleReminder(string, object, DateTimeOffset)" />, with a policy: how late the reminder may
+    ///     still be delivered (<see cref="ActorReminderPolicy.DeliverWithin" />)
+    /// </summary>
+    public void ScheduleReminder(string name, object message, DateTimeOffset dueAt, ActorReminderPolicy policy) =>
+        _reminders.Schedule(name, message, dueAt, policy);
+
+    /// <summary>
+    ///     GH-6948. <see cref="ScheduleReminder(string, object, TimeSpan, DateTimeOffset?)" />, with a policy: what to do
+    ///     about missed occurrences, when the reminder ends, its jitter and how late an occurrence may still be delivered.
+    ///     Pass null for <paramref name="firstDue" /> to first remind one interval from now
+    /// </summary>
+    public void ScheduleReminder(string name, object message, TimeSpan interval, DateTimeOffset? firstDue,
+        ActorReminderPolicy policy) =>
+        _reminders.Schedule(name, message, interval, firstDue, policy);
+
+    /// <summary>
+    ///     GH-6948. <see cref="ScheduleReminder(string, object, string)" />, with a policy
+    /// </summary>
+    public void ScheduleReminder(string name, object message, string cronExpression, ActorReminderPolicy policy) =>
+        _reminders.Schedule(name, message, cronExpression, policy);
+
+    /// <summary>
     ///     GH-6257. Cancel this actor's reminder of that name, if there is one
     /// </summary>
     public void CancelReminder(string name) => _reminders.Cancel(name);
 
     List<ActorReminderRequest>? IActorReminderSource.TakeReminderRequests() => _reminders.Take();
+
+    // GH-6949. For ActorTesting.RequestedReminders()
+    internal IReadOnlyList<ActorReminderRequest> PeekReminderRequests() => _reminders.Peek();
 }
 
 /// <summary>
@@ -74,8 +99,24 @@ public abstract class EventSourcedActor : EventSourcedSaga, IActorReminderSource
     public void ScheduleReminder(string name, object message, string cronExpression) =>
         _reminders.Schedule(name, message, cronExpression);
 
+    /// <inheritdoc cref="Actor.ScheduleReminder(string, object, DateTimeOffset, ActorReminderPolicy)" />
+    public void ScheduleReminder(string name, object message, DateTimeOffset dueAt, ActorReminderPolicy policy) =>
+        _reminders.Schedule(name, message, dueAt, policy);
+
+    /// <inheritdoc cref="Actor.ScheduleReminder(string, object, TimeSpan, DateTimeOffset?, ActorReminderPolicy)" />
+    public void ScheduleReminder(string name, object message, TimeSpan interval, DateTimeOffset? firstDue,
+        ActorReminderPolicy policy) =>
+        _reminders.Schedule(name, message, interval, firstDue, policy);
+
+    /// <inheritdoc cref="Actor.ScheduleReminder(string, object, string, ActorReminderPolicy)" />
+    public void ScheduleReminder(string name, object message, string cronExpression, ActorReminderPolicy policy) =>
+        _reminders.Schedule(name, message, cronExpression, policy);
+
     /// <inheritdoc cref="Actor.CancelReminder(string)" />
     public void CancelReminder(string name) => _reminders.Cancel(name);
 
     List<ActorReminderRequest>? IActorReminderSource.TakeReminderRequests() => _reminders.Take();
+
+    // GH-6949. For ActorTesting.RequestedReminders()
+    internal IReadOnlyList<ActorReminderRequest> PeekReminderRequests() => _reminders.Peek();
 }

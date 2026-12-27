@@ -568,6 +568,15 @@ public partial class MessageBus : IMessageBus, IMessageContext
 
     private DeliveryOptions? applyTenantContext(DeliveryOptions? options)
     {
+        // GH-7007. A tenant id given in the options is corrected through TenantIdStyle before the message is routed,
+        // as the setter of TenantId corrects one set on the bus. Otherwise a rule that groups by tenant id sees the
+        // caller's casing, and one tenant gets two group ids. An empty one is left alone: correcting it would make it
+        // the default tenant
+        if (options != null && options.TenantId.IsNotEmpty())
+        {
+            options.TenantId = Runtime.Options.Durability.TenantIdStyle.MaybeCorrectTenantId(options.TenantId!);
+        }
+
         if (TenantId.IsEmpty())
         {
             return options;

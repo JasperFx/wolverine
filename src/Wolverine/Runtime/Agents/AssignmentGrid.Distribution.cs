@@ -270,6 +270,11 @@ public partial class AssignmentGrid
 
         markBuilds(agents);
 
+        foreach (var agent in agents)
+        {
+            agent.Group = groupKey(agent.Uri);
+        }
+
         if (!HasWarmupNodes)
         {
             groupAffinityPass(agents, pool, sameCapabilities, groupKey);

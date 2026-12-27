@@ -493,6 +493,95 @@ public class local_agent_reconciliation_sweep
         agent.StartCount.ShouldBe(1);
     }
 
+    // GH-7011: what a peer over database control messaging looks like from here. It is alive and answers every
+    // presence query, but a quiet control queue is polled every five seconds at each end, so the answer can take
+    // most of ten seconds to come back. A reply window shorter than that round trip times out every time.
+    private void NodeAnswersOverAPolledControlEndpoint(WolverineNode node, params Uri[] running)
+    {
+        _options.Transports.NodeControlEndpoint = new PolledControlEndpoint(5.Seconds());
+
+        _runtime.Agents
+            .InvokeAsync<AgentPresenceReport>(Arg.Is<NodeDestination>(x => x.NodeId == node.NodeId),
+                Arg.Any<IAgentCommand>(), Arg.Any<TimeSpan?>())
+            .Returns(call =>
+            {
+                var window = call.ArgAt<TimeSpan?>(2) ?? 30.Seconds();
+                if (window <= 10.Seconds())
+                {
+                    throw new TimeoutException(
+                        $"Timed out waiting for expected response AgentPresenceReport after {window}");
+                }
+
+                return new AgentPresenceReport(running);
+            });
+    }
+
+    [Fact]
+    public async Task restarts_a_shard_stopped_on_progression_out_of_order_when_the_peer_answers_over_database_control_messaging()
+    {
+        var uri = new Uri("test-family://one");
+        var agent = _family.AddSubscription(uri);
+
+        await _controller.StartAgentAsync(uri);
+
+        // GH-7011 (marten#6056): the peer is not running the shard and says so, but its answer travels over a
+        // polled control endpoint. With a five second reply window the query timed out on every tick, so the shard
+        // stayed stopped for good.
+        var peer = Row(Guid.NewGuid(), 2);
+        ClusterIs(Self(uri), peer);
+        NodeAnswersOverAPolledControlEndpoint(peer);
+
+        agent.SimulateProgressionOutOfOrder();
+        await tick();
+
+        agent.StartCount.ShouldBe(2);
+        agent.Status.ShouldBe(AgentStatus.Running);
+    }
+
+    [Fact]
+    public async Task moves_the_claim_to_a_running_local_copy_when_the_owner_answers_over_database_control_messaging()
+    {
+        var uri = new Uri("test-family://one");
+        var agent = _family.Add(uri);
+
+        await _controller.StartAgentAsync(uri);
+        _persistence.ClearReceivedCalls();
+
+        // GH-7011: the other half of GH-6892 over database control messaging. The owner's copy stopped on
+        // ProgressionOutOfOrder; it answers that it does not run the agent, but slower than five seconds. Treating
+        // that as no answer stopped the only running copy.
+        var owner = Row(Guid.NewGuid(), 2, uri);
+        ClusterIs(Self(), owner);
+        NodeAnswersOverAPolledControlEndpoint(owner);
+
+        await tick(3);
+
+        agent.StopCount.ShouldBe(0);
+        await _persistence.Received()
+            .AddAssignmentAsync(_options.UniqueNodeId, uri, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public void presence_queries_allow_for_a_poll_delay_at_both_ends()
+    {
+        // GH-7011: both poll delays plus room for the work at each end, and never under the five seconds GH-6892 chose
+        NodeAgentController.PresenceQueryTimeoutFor(new PolledControlEndpoint(5.Seconds())).ShouldBe(12.Seconds());
+        NodeAgentController.PresenceQueryTimeoutFor(new PolledControlEndpoint(1.Seconds())).ShouldBe(5.Seconds());
+        NodeAgentController.PresenceQueryTimeoutFor(new FakeEndpoint("fake://tcp".ToUri(), EndpointRole.System))
+            .ShouldBe(5.Seconds());
+        NodeAgentController.PresenceQueryTimeoutFor(null).ShouldBe(5.Seconds());
+    }
+
+    private class PolledControlEndpoint : FakeEndpoint, Wolverine.Transports.IPolledControlEndpoint
+    {
+        public PolledControlEndpoint(TimeSpan maximumPollDelay) : base("fake://polled-control".ToUri(), EndpointRole.System)
+        {
+            MaximumPollDelay = maximumPollDelay;
+        }
+
+        public TimeSpan MaximumPollDelay { get; }
+    }
+
     private class FakeAgentFamily : IAgentFamily
     {
         private readonly Dictionary<Uri, IAgent> _agents = new();

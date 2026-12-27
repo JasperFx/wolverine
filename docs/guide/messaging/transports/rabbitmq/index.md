@@ -381,6 +381,12 @@ using var host = await Host.CreateDefaultBuilder()
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/RabbitMQ/Wolverine.RabbitMQ.Tests/Samples.cs#L81-L93' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_rabbit_mq_control_queues' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+::: tip
+Since 7.4.3 a node declares its control queue as it starts, before it registers itself in the cluster, with or without
+`AutoProvision()`. Before that, the leader could send a newly started node a command before its control queue existed,
+and Rabbit MQ dropped it. See [A Node Joining the Cluster](/guide/durability/leadership-and-troubleshooting#a-node-joining-the-cluster).
+:::
+
 
 ## Disable Rabbit MQ Reply Queues
 
@@ -518,6 +524,54 @@ using var host = await Host.CreateDefaultBuilder()
 <!-- endSnippet -->
 
 This creates RabbitMQ queues named `sequenced1` through `sequenced5` with companion local queues `global-sequenced1` through `global-sequenced5`. Messages are routed to the correct shard based on their group id, and Wolverine handles the coordination between nodes automatically.
+
+Both `PublishToShardedRabbitQueues()` and `UseShardedRabbitQueues()` have `...OnNamedBroker()` equivalents to shard across a [named broker](/guide/messaging/transports/rabbitmq/multiple-brokers) instead of the default one:
+
+```csharp
+topology.UseShardedRabbitQueuesOnNamedBroker(new BrokerName("internal"), "sequenced", 5);
+```
+
+The companion local queues are named after the base name only, not the broker, so give global partitioned topologies on
+different brokers different base names.
+
+### One Reader per Slot with a Single Active Consumer <Badge type="tip" text="7.5" /> {#single-active-consumer}
+
+<!-- Jeremy to review -->
+By default, the leader's assignment is the only thing that keeps a second node off a slot queue. A node that hangs
+(a long garbage collection, a paused VM), or that gets cut off from the leader but not from the broker, never hears
+that its slot moved. When it wakes up, it keeps reading that queue right next to the new owner, and for that window
+you lose ordering within a group and one-at-a-time processing.
+
+To have RabbitMQ itself hold that second node back, opt the slot queues into a
+[single active consumer](https://www.rabbitmq.com/docs/consumers#single-active-consumer):
+
+```cs
+opts.MessagePartitioning.GlobalPartitioned(topology =>
+{
+    topology.UseShardedRabbitQueues("sequenced", 5, queues => queues.SingleActiveConsumer());
+    topology.MessagesImplementing<MySequencedCommand>();
+});
+```
+
+Wolverine then declares every slot queue with `x-single-active-consumer: true`. The broker delivers a queue's messages
+to one consumer at a time, and any other consumer on that queue waits as a standby until the active one goes away.
+The same option works on `PublishToShardedRabbitQueues()`.
+
+It's off by default, and here's why. RabbitMQ won't add an argument to a queue that already exists, so you have to
+plan the switch:
+
+* **Set it on every node that uses the topology, including nodes that only publish to it.** Any node that declares
+  the queues declares their arguments. If one node declares a queue without the argument and another with it, the
+  node that comes second fails at startup.
+* **An existing queue has to be recreated.** If a slot queue already exists without the argument, Wolverine fails at
+  startup with an "inequivalent arg" error that names `x-single-active-consumer` and these steps. To migrate, stop
+  every node that uses the topology, let the queues drain, delete them, then start the nodes with the option so
+  Wolverine declares the queues again. A RabbitMQ policy can't set it for you, because a single active consumer is
+  a queue argument, not a policy setting.
+* **Wolverine has to declare the queues**, with `AutoProvision()` or `resources setup`. An externally owned queue is
+  left exactly as it is.
+* It works with classic and quorum queues. A stream picks its single active consumer differently, so Wolverine logs a
+  warning and declares a stream without the argument.
 
 ## Broker health monitoring
 

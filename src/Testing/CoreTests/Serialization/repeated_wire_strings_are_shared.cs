@@ -22,7 +22,7 @@ public class repeated_wire_strings_are_shared
     };
 
     [Fact]
-    public void two_envelopes_share_what_repeats_and_keep_their_own_ids()
+    public void two_envelopes_keep_their_values_and_their_own_ids()
     {
         var first = anEnvelope();
         var second = anEnvelope();
@@ -43,10 +43,27 @@ public class repeated_wire_strings_are_shared
         two.ConversationId.ShouldBe(second.ConversationId);
         two.CorrelationId.ShouldBe(second.CorrelationId);
 
-        two.MessageType.ShouldBeSameAs(one.MessageType);
-        two.Source.ShouldBeSameAs(one.Source);
-        two.Destination.ShouldBeSameAs(one.Destination);
-        two.ReplyUri.ShouldBeSameAs(one.ReplyUri);
+        // Other headers can evict an entry between envelopes, depending on the hash seed.
+        two.MessageType.ShouldBe(second.MessageType);
+        two.Source.ShouldBe(second.Source);
+        two.ContentType.ShouldBe(second.ContentType);
+        two.Destination.ShouldBe(second.Destination);
+        two.ReplyUri.ShouldBe(second.ReplyUri);
+    }
+
+    [Fact]
+    public void consecutive_reads_share_the_wire_text_and_parsed_uri()
+    {
+        const string address = "tcp://HOST:5678/repeated";
+        using var reader = readerOver(address, address);
+
+        RepeatedWireStrings.ReadUri(reader, out var first, out var text);
+        RepeatedWireStrings.ReadUri(reader, out var second, out var repeated);
+
+        text.ShouldBe(address);
+        repeated.ShouldBeSameAs(text);
+        second.ShouldBeSameAs(first);
+        second!.ToString().ShouldBe("tcp://host:5678/repeated");
     }
 
     [Theory]
@@ -96,6 +113,7 @@ public class repeated_wire_strings_are_shared
             RepeatedWireStrings.ReadUri(reader, out var uri, out var text);
             text.ShouldBe(expected);
             uri!.ToString().ShouldBe(expected);
+            uri.Host.ShouldBe($"host-{i % 3000}");
         });
     }
 

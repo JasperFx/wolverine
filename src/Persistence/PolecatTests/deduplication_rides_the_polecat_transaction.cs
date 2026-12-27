@@ -22,37 +22,17 @@ using Xunit;
 namespace PolecatTests;
 
 /// <summary>
-/// GH-4570, the Polecat half of GH-4505. A logical deduplication claim on a Polecat-transactional chain is
-/// written INSIDE the Polecat session's transaction rather than on a connection of its own.
+/// The host <see cref="deduplication_rides_the_polecat_transaction" /> shares across its tests: one per class rather than one per test. Each test still resets Wolverine's tables (the deduplication table among them), deletes the documents and zeroes the handlers' static counters first.
 /// </summary>
-/// <remarks>
-/// <para>
-/// The Marten twin queues an <c>IStorageOperation</c> onto the session's unit of work. That is not
-/// available here: Wolverine's message store on Polecat is built from
-/// <c>SqlClientFactory.CreateDataSource(connectionString)</c> — the same SQL Server database, a different
-/// connection pool — so the claim is enlisted as an <c>ITransactionParticipant</c>, which is handed the
-/// live connection and transaction.
-/// </para>
-/// <para>
-/// These assert on the generated source as well as on behaviour. A results-only test passes identically
-/// against the claim-and-release implementation, which is exactly what this replaces.
-/// </para>
-/// </remarks>
-public class deduplication_rides_the_polecat_transaction : IAsyncLifetime
+public class DeduplicationRidesThePolecatTransactionHost : IAsyncLifetime
 {
-    private const string SchemaName = "tx_dedup";
+    public const string SchemaName = "tx_dedup";
 
-    private readonly ITestOutputHelper _output;
-    private IHost _host = null!;
-
-    public deduplication_rides_the_polecat_transaction(ITestOutputHelper output)
-    {
-        _output = output;
-    }
+    public IHost TheHost { get; private set; } = null!;
 
     public async ValueTask InitializeAsync()
     {
-        _host = await Host.CreateDefaultBuilder()
+        TheHost = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
                 opts.Discovery.DisableConventionalDiscovery()
@@ -81,7 +61,49 @@ public class deduplication_rides_the_polecat_transaction : IAsyncLifetime
                     m.Listeners.Add(new FailAfterCommitPolecatListener());
                 }).IntegrateWithWolverine();
             }).StartAsync(cancellationToken: TestContext.Current.CancellationToken);
+    }
 
+    public async ValueTask DisposeAsync()
+    {
+        await TheHost.StopAsync();
+        TheHost.Dispose();
+    }
+}
+
+/// <summary>
+/// GH-4570, the Polecat half of GH-4505. A logical deduplication claim on a Polecat-transactional chain is
+/// written INSIDE the Polecat session's transaction rather than on a connection of its own.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The Marten twin queues an <c>IStorageOperation</c> onto the session's unit of work. That is not
+/// available here: Wolverine's message store on Polecat is built from
+/// <c>SqlClientFactory.CreateDataSource(connectionString)</c> — the same SQL Server database, a different
+/// connection pool — so the claim is enlisted as an <c>ITransactionParticipant</c>, which is handed the
+/// live connection and transaction.
+/// </para>
+/// <para>
+/// These assert on the generated source as well as on behaviour. A results-only test passes identically
+/// against the claim-and-release implementation, which is exactly what this replaces.
+/// </para>
+/// </remarks>
+public class deduplication_rides_the_polecat_transaction : IAsyncLifetime,
+    IClassFixture<DeduplicationRidesThePolecatTransactionHost>
+{
+    private const string SchemaName = DeduplicationRidesThePolecatTransactionHost.SchemaName;
+
+    private readonly ITestOutputHelper _output;
+    private readonly IHost _host;
+
+    public deduplication_rides_the_polecat_transaction(ITestOutputHelper output,
+        DeduplicationRidesThePolecatTransactionHost fixture)
+    {
+        _output = output;
+        _host = fixture.TheHost;
+    }
+
+    public async ValueTask InitializeAsync()
+    {
         await _host.ResetResourceState();
 
         // ResetResourceState clears Wolverine's own tables, the deduplication table included, but leaves
@@ -97,11 +119,7 @@ public class deduplication_rides_the_polecat_transaction : IAsyncLifetime
         PolecatRacingHandler.Arrived = 0;
     }
 
-    public async ValueTask DisposeAsync()
-    {
-        await _host.StopAsync();
-        _host.Dispose();
-    }
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     private string sourceFor<T>()
     {

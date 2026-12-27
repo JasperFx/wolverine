@@ -26,7 +26,8 @@ internal sealed class ActorSlotReminders
         public bool InFlight { get; set; }
         public DateTimeOffset? RetryAt { get; set; }
 
-        public DateTimeOffset DueAt => RetryAt ?? Reminder.NextDue;
+        // GH-6948. With the reminder's jitter
+        public DateTimeOffset DueAt => RetryAt ?? Reminder.DueAt;
     }
 
     public int Count
@@ -154,13 +155,42 @@ internal sealed class ActorSlotReminders
     /// <summary>
     ///     The reminders due now that are not already on their way to their actor, marked as on their way
     /// </summary>
-    public IReadOnlyList<ActorReminder> TakeDue(DateTimeOffset now)
+    public IReadOnlyList<ActorReminder> TakeDue(DateTimeOffset now, int? max = null)
     {
         lock (_locker)
         {
-            var due = _entries.Values.Where(x => !x.InFlight && x.DueAt <= now).ToArray();
-            foreach (var entry in due) entry.InFlight = true;
-            return due.Select(x => x.Reminder).ToArray();
+            IEnumerable<Entry> due = _entries.Values.Where(x => !x.InFlight && x.DueAt <= now);
+
+            // GH-6948. A cap takes the earliest first, so a backlog is delivered in due order over several polls
+            if (max is { } cap and > 0) due = due.OrderBy(x => x.DueAt).Take(cap);
+
+            var taken = due.ToArray();
+            foreach (var entry in taken) entry.InFlight = true;
+            return taken.Select(x => x.Reminder).ToArray();
+        }
+    }
+
+    /// <summary>
+    ///     GH-6948. Replace a reminder taken as due with what is left of it after its occurrence was skipped, or forget it
+    ///     when nothing is left. Nothing changes if the reminder was replaced or removed meanwhile
+    /// </summary>
+    public bool ReplaceSkipped(ActorReminder taken, ActorReminder? next)
+    {
+        lock (_locker)
+        {
+            if (!_entries.TryGetValue((taken.ActorUri, taken.Name), out var entry) ||
+                !ReferenceEquals(entry.Reminder, taken)) return false;
+
+            if (next == null)
+            {
+                _entries.Remove((taken.ActorUri, taken.Name));
+            }
+            else
+            {
+                _entries[(taken.ActorUri, taken.Name)] = new Entry(next);
+            }
+
+            return true;
         }
     }
 

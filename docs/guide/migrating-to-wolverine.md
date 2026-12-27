@@ -21,6 +21,8 @@ However, and especially if you are pursing a [Modular Monolith Architecture](/tu
 Wolverine message handlers to specific listener endpoints. 
 :::
 
+Coming from NServiceBus? [NServiceBus to Wolverine using our AI Skills](https://jasperfx.net/news/nservicebus-to-wolverine-using-our-ai-skills) shows where a migration tends to go wrong and how the AI Skills help. JasperFx also [supports teams through migrations](https://jasperfx.net/support-plans/).
+
 ## Wolverine vs "IHandler of T" Frameworks
 
 Almost every popular .NET messaging and mediator framework follows the "IHandler of T" pattern -- your handlers must

@@ -76,6 +76,11 @@ public class durable_scheduling_reads_the_application_clock_6181 : IAsyncLifetim
 
         await Gh6181SqlServerHandler.WaitForAttemptsAsync(message.Id, 1);
 
+        // The handler counts its attempt before it throws, so the attempt is visible before the failure is handled.
+        // Wait until the retry is stored: its time is computed from the clock as it is scheduled, and advancing the
+        // clock before then times the retry from the advanced clock, an hour after the advance
+        await Gh6181SqlServerHandler.WaitForScheduledAsync(_host, 1);
+
         _clock.Advance(59.Minutes());
         await Task.Delay(SeveralPolls, TestContext.Current.CancellationToken);
         Gh6181SqlServerHandler.AttemptsFor(message.Id).ShouldBe(1);
@@ -100,6 +105,21 @@ public static class Gh6181SqlServerHandler
     }
 
     public static int AttemptsFor(Guid id) => _attempts.TryGetValue(id, out var count) ? count : 0;
+
+    public static async Task WaitForScheduledAsync(IHost host, int count)
+    {
+        var admin = host.Services.GetRequiredService<IWolverineRuntime>().Storage.Admin;
+        var deadline = DateTime.UtcNow.AddSeconds(15);
+        while ((await admin.FetchCountsAsync()).Scheduled < count)
+        {
+            if (DateTime.UtcNow > deadline)
+            {
+                throw new TimeoutException($"Expected {count} scheduled envelope(s) in the store");
+            }
+
+            await Task.Delay(50);
+        }
+    }
 
     public static async Task WaitForAttemptsAsync(Guid id, int count)
     {

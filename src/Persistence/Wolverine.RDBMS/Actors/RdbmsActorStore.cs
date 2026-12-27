@@ -6,17 +6,18 @@ using Wolverine.Actors;
 namespace Wolverine.RDBMS.Actors;
 
 /// <summary>
-///     GH-6256. The <c>wolverine_actors</c> registry over plain parameterized SQL that PostgreSQL, SQL Server and
+///     GH-6256. The <c>wolverine_actors</c> registry over plain parameterized SQL that PostgreSQL, SQL Server, MySQL, Oracle (GH-6954, through its <see cref="ActorSqlDialect" />) and
 ///     SQLite (GH-6359) accept, like the recurring message store: no provider-specific upsert, and the provider's duplicate-key
 ///     classifier settles the one real race, two nodes inserting the same row.
 /// </summary>
-internal sealed partial class RdbmsActorStore : IActorStore
+internal sealed partial class RdbmsActorStore : IActorStore, IActorLayoutStore
 {
     private readonly DbDataSource _dataSource;
     private readonly string _table;
     private readonly string _reminders;
+    private readonly string? _layouts;
     private readonly Func<Exception, bool> _isUniqueConstraintViolation;
-    private readonly bool _pageWithLimit;
+    private readonly ActorSqlDialect _dialect;
 
     private const string Fields =
         $"{DatabaseConstants.ActorUri}, {DatabaseConstants.ActorAlias}, {DatabaseConstants.ActorId}, " +
@@ -25,13 +26,40 @@ internal sealed partial class RdbmsActorStore : IActorStore
         $"{DatabaseConstants.KeepUntil}, {DatabaseConstants.PausedReason}";
 
     public RdbmsActorStore(DbDataSource dataSource, string actorsTable, string remindersTable,
-        Func<Exception, bool> isUniqueConstraintViolation, bool pageWithLimit = false)
+        Func<Exception, bool> isUniqueConstraintViolation, bool pageWithLimit = false, string? layoutsTable = null)
+        : this(dataSource, actorsTable, remindersTable, isUniqueConstraintViolation,
+            pageWithLimit ? new ActorSqlDialect { PageWithLimit = true } : ActorSqlDialect.Default, layoutsTable)
+    {
+    }
+
+    /// <summary>
+    ///     GH-6954. A store over a database that reads some SQL differently, such as Oracle
+    /// </summary>
+    public RdbmsActorStore(DbDataSource dataSource, string actorsTable, string remindersTable,
+        Func<Exception, bool> isUniqueConstraintViolation, ActorSqlDialect dialect, string? layoutsTable = null)
     {
         _dataSource = dataSource;
         _table = actorsTable;
         _reminders = remindersTable;
+        _layouts = layoutsTable;
         _isUniqueConstraintViolation = isUniqueConstraintViolation;
-        _pageWithLimit = pageWithLimit;
+        _dialect = dialect;
+    }
+
+    private async Task<DbConnection> openAsync(CancellationToken token) =>
+        await _dataSource.OpenConnectionAsync(token).ConfigureAwait(false);
+
+    /// <summary>
+    ///     A command in this store's dialect, written with <c>@</c> bind variables. Every command goes through an
+    ///     explicitly opened connection, so that the dialect can prepare the provider's own command type
+    /// </summary>
+    private DbCommand command(DbConnection conn, string sql, DbTransaction? tx = null)
+    {
+        var cmd = conn.CreateCommand();
+        _dialect.PrepareCommand?.Invoke(cmd);
+        cmd.CommandText = _dialect.Sql(sql);
+        cmd.Transaction = tx;
+        return cmd;
     }
 
     public bool Enabled => true;
@@ -57,7 +85,8 @@ internal sealed partial class RdbmsActorStore : IActorStore
     {
         // A completed declared actor is never brought back by a straggling message, and GH-6339: a message that was
         // already running when the actor was paused does not resume it
-        await using var cmd = _dataSource.CreateCommand(
+        await using var connCmd = await openAsync(token).ConfigureAwait(false);
+        await using var cmd = command(connCmd,
                 $"update {_table} set {DatabaseConstants.ActorStatus} = @status, {DatabaseConstants.LastActivity} = @at " +
                 $"where {DatabaseConstants.ActorUri} = @uri and {DatabaseConstants.ActorStatus} <> @completed " +
                 $"and {DatabaseConstants.ActorStatus} <> @paused")
@@ -75,7 +104,8 @@ internal sealed partial class RdbmsActorStore : IActorStore
 
     private async Task insertAsync(ActorRecord record, CancellationToken token)
     {
-        await using var cmd = _dataSource.CreateCommand(
+        await using var connCmd = await openAsync(token).ConfigureAwait(false);
+        await using var cmd = command(connCmd,
                 $"insert into {_table} ({Fields}) values (@uri, @alias, @id, @tenant, @status, @hash, @declared, @created, @activity, @keep, @paused)")
             .With("uri", record.Uri)
             .With("alias", record.Alias)
@@ -83,7 +113,7 @@ internal sealed partial class RdbmsActorStore : IActorStore
             .With("tenant", (object?)record.TenantId ?? DBNull.Value)
             .With("status", record.Status.ToString())
             .With("hash", record.PlacementHash)
-            .With("declared", record.Declared)
+            .With("declared", _dialect.Boolean(record.Declared))
             .With("created", record.Created)
             .With("activity", record.LastActivity)
             .With("keep", (object?)record.KeepUntil ?? DBNull.Value)
@@ -111,9 +141,10 @@ internal sealed partial class RdbmsActorStore : IActorStore
         if (aliases.Count == 0) return [];
 
         var aliasParameters = aliases.Select((_, i) => $"@a{i}").Join(", ");
-        await using var cmd = _dataSource.CreateCommand(
+        await using var connCmd = await openAsync(token).ConfigureAwait(false);
+        await using var cmd = command(connCmd,
                 $"select {Fields} from {_table} where {DatabaseConstants.ActorStatus} = @status " +
-                $"and {DatabaseConstants.PlacementHash} % @count = @slot and {DatabaseConstants.ActorAlias} in ({aliasParameters}) " +
+                $"and {_dialect.Modulo(DatabaseConstants.PlacementHash, "@count")} = @slot and {DatabaseConstants.ActorAlias} in ({aliasParameters}) " +
                 $"order by {DatabaseConstants.ActorUri}")
             .With("status", status.ToString())
             .With("count", (long)slotCount)
@@ -127,10 +158,37 @@ internal sealed partial class RdbmsActorStore : IActorStore
         return await readAllAsync(cmd, token).ConfigureAwait(false);
     }
 
+    // GH-6944. Ordered and limited in the database, so a slot of a million rows reads only the ones it keeps
+    public async Task<IReadOnlyList<ActorRecord>> LoadMostRecentInSlotAsync(IReadOnlyList<string> aliases, int slot,
+        int slotCount, ActorStatus status, int limit, CancellationToken token)
+    {
+        if (aliases.Count == 0 || limit <= 0) return [];
+
+        var aliasParameters = aliases.Select((_, i) => $"@a{i}").Join(", ");
+        await using var connCmd = await openAsync(token).ConfigureAwait(false);
+        await using var cmd = command(connCmd,
+                $"select {Fields} from {_table} where {DatabaseConstants.ActorStatus} = @status " +
+                $"and {_dialect.Modulo(DatabaseConstants.PlacementHash, "@count")} = @slot and {DatabaseConstants.ActorAlias} in ({aliasParameters}) " +
+                $"order by {DatabaseConstants.LastActivity} desc, {DatabaseConstants.ActorUri} " +
+                (_dialect.PageWithLimit ? "limit @take" : "offset 0 rows fetch next @take rows only"))
+            .With("status", status.ToString())
+            .With("count", (long)slotCount)
+            .With("slot", (long)slot)
+            .With("take", (long)limit);
+
+        for (var i = 0; i < aliases.Count; i++)
+        {
+            cmd.With($"a{i}", aliases[i]);
+        }
+
+        return await readAllAsync(cmd, token).ConfigureAwait(false);
+    }
+
     public async Task SetStatusAsync(string uri, ActorStatus status, DateTimeOffset at, CancellationToken token)
     {
         // GH-6339. Only ResumeAsync() takes an actor out of Paused
-        await using var cmd = _dataSource.CreateCommand(
+        await using var connCmd = await openAsync(token).ConfigureAwait(false);
+        await using var cmd = command(connCmd,
                 $"update {_table} set {DatabaseConstants.ActorStatus} = @status, {DatabaseConstants.LastActivity} = @at " +
                 $"where {DatabaseConstants.ActorUri} = @uri and {DatabaseConstants.ActorStatus} <> @completed " +
                 $"and {DatabaseConstants.ActorStatus} <> @paused")
@@ -145,7 +203,8 @@ internal sealed partial class RdbmsActorStore : IActorStore
 
     public async Task<bool> PauseAsync(string uri, string reason, DateTimeOffset at, CancellationToken token)
     {
-        await using var cmd = _dataSource.CreateCommand(
+        await using var connCmd = await openAsync(token).ConfigureAwait(false);
+        await using var cmd = command(connCmd,
                 $"update {_table} set {DatabaseConstants.ActorStatus} = @status, {DatabaseConstants.PausedReason} = @reason, " +
                 $"{DatabaseConstants.LastActivity} = @at where {DatabaseConstants.ActorUri} = @uri " +
                 $"and {DatabaseConstants.ActorStatus} <> @completed")
@@ -160,7 +219,8 @@ internal sealed partial class RdbmsActorStore : IActorStore
 
     public async Task<bool> ResumeAsync(string uri, DateTimeOffset at, CancellationToken token)
     {
-        await using var cmd = _dataSource.CreateCommand(
+        await using var connCmd = await openAsync(token).ConfigureAwait(false);
+        await using var cmd = command(connCmd,
                 $"update {_table} set {DatabaseConstants.ActorStatus} = @status, {DatabaseConstants.PausedReason} = null, " +
                 $"{DatabaseConstants.LastActivity} = @at where {DatabaseConstants.ActorUri} = @uri " +
                 $"and {DatabaseConstants.ActorStatus} = @paused")
@@ -174,33 +234,31 @@ internal sealed partial class RdbmsActorStore : IActorStore
 
     public async Task CompleteAsync(string uri, DateTimeOffset at, DateTimeOffset? keepUntil, CancellationToken token)
     {
-        await using var conn = await _dataSource.OpenConnectionAsync(token).ConfigureAwait(false);
+        await using var conn = await openAsync(token).ConfigureAwait(false);
         await using var tx = await conn.BeginTransactionAsync(token).ConfigureAwait(false);
 
         // A declared actor keeps its row, so it is never declared, and started, again. Any other completed actor keeps
         // its row only while retention says so (GH-5632)
-        await using (var update = conn.CreateCommand())
+        await using (var update = command(conn, "", tx))
         {
-            update.Transaction = tx;
-            update.CommandText =
+            update.CommandText = _dialect.Sql(
                 $"update {_table} set {DatabaseConstants.ActorStatus} = @status, {DatabaseConstants.LastActivity} = @at, " +
                 $"{DatabaseConstants.KeepUntil} = @keep, {DatabaseConstants.PausedReason} = null where {DatabaseConstants.ActorUri} = @uri" +
-                (keepUntil.HasValue ? "" : $" and {DatabaseConstants.Declared} = @declared");
+                (keepUntil.HasValue ? "" : $" and {DatabaseConstants.Declared} = @declared"));
             update.With("status", ActorStatus.Completed.ToString())
                 .With("at", at)
                 .With("keep", keepUntil.HasValue ? keepUntil.Value : DBNull.Value)
                 .With("uri", uri);
-            if (!keepUntil.HasValue) update.With("declared", true);
+            if (!keepUntil.HasValue) update.With("declared", _dialect.Boolean(true));
             await update.ExecuteNonQueryAsync(token).ConfigureAwait(false);
         }
 
         if (!keepUntil.HasValue)
         {
-            await using var delete = conn.CreateCommand();
-            delete.Transaction = tx;
-            delete.CommandText =
-                $"delete from {_table} where {DatabaseConstants.ActorUri} = @uri and {DatabaseConstants.Declared} = @declared";
-            delete.With("uri", uri).With("declared", false);
+            await using var delete = command(conn,
+                $"delete from {_table} where {DatabaseConstants.ActorUri} = @uri and {DatabaseConstants.Declared} = @declared",
+                tx);
+            delete.With("uri", uri).With("declared", _dialect.Boolean(false));
             await delete.ExecuteNonQueryAsync(token).ConfigureAwait(false);
         }
 
@@ -211,7 +269,8 @@ internal sealed partial class RdbmsActorStore : IActorStore
 
     public async Task<ActorRecord?> FindAsync(string uri, CancellationToken token)
     {
-        await using var cmd = _dataSource.CreateCommand($"select {Fields} from {_table} where {DatabaseConstants.ActorUri} = @uri")
+        await using var connCmd = await openAsync(token).ConfigureAwait(false);
+        await using var cmd = command(connCmd, $"select {Fields} from {_table} where {DatabaseConstants.ActorUri} = @uri")
             .With("uri", uri);
 
         var all = await readAllAsync(cmd, token).ConfigureAwait(false);
@@ -238,7 +297,7 @@ internal sealed partial class RdbmsActorStore : IActorStore
             if (query.Alias.IsNotEmpty()) cmd.With("alias", query.Alias!);
             if (query.TenantId.IsNotEmpty()) cmd.With("tenant", query.TenantId!);
             if (query.Status.HasValue) cmd.With("status", query.Status.Value.ToString());
-            if (query.IdPrefix.IsNotEmpty()) cmd.With("prefix", EscapeLike(query.IdPrefix!) + "%");
+            if (query.IdPrefix.IsNotEmpty()) cmd.With("prefix", EscapeLike(query.IdPrefix!, _dialect.EscapeBrackets) + "%");
             return cmd;
         }
 
@@ -253,12 +312,16 @@ internal sealed partial class RdbmsActorStore : IActorStore
             _ => DatabaseConstants.ActorUri
         };
 
-        await using var count = bind(_dataSource.CreateCommand($"select count(*) from {_table}{filter}"));
+        await using var connCount = await openAsync(token).ConfigureAwait(false);
+
+        await using var count = bind(command(connCount, $"select count(*) from {_table}{filter}"));
         var total = Convert.ToInt64(await count.ExecuteScalarAsync(token).ConfigureAwait(false));
 
-        await using var page = bind(_dataSource.CreateCommand(
+        await using var connPage = await openAsync(token).ConfigureAwait(false);
+
+        await using var page = bind(command(connPage,
                 $"select {Fields} from {_table}{filter} order by {orderBy} " +
-                (_pageWithLimit ? "limit @take offset @skip" : "offset @skip rows fetch next @take rows only")))
+                (_dialect.PageWithLimit ? "limit @take offset @skip" : "offset @skip rows fetch next @take rows only")))
             .With("skip", (long)(pageNumber - 1) * pageSize)
             .With("take", (long)pageSize);
 
@@ -272,12 +335,12 @@ internal sealed partial class RdbmsActorStore : IActorStore
     ///     GH-6427. Text matched literally by LIKE: the escape character itself, both wildcards, and SQL Server's
     ///     character classes
     /// </summary>
-    internal static string EscapeLike(string text)
+    internal static string EscapeLike(string text, bool escapeBrackets = true)
     {
         var builder = new System.Text.StringBuilder(text.Length + 4);
         foreach (var c in text)
         {
-            if (c is LikeEscape or '%' or '_' or '[') builder.Append(LikeEscape);
+            if (c is LikeEscape or '%' or '_' || (escapeBrackets && c == '[')) builder.Append(LikeEscape);
             builder.Append(c);
         }
 
@@ -287,7 +350,8 @@ internal sealed partial class RdbmsActorStore : IActorStore
     public async Task<IReadOnlyList<ActorCount>> CountAsync(string? tenantId, CancellationToken token)
     {
         var filter = tenantId.IsNotEmpty() ? $" where {DatabaseConstants.TenantId} = @tenant" : "";
-        await using var cmd = _dataSource.CreateCommand(
+        await using var connCmd = await openAsync(token).ConfigureAwait(false);
+        await using var cmd = command(connCmd,
             $"select {DatabaseConstants.ActorAlias}, {DatabaseConstants.ActorStatus}, count(*) from {_table}{filter} " +
             $"group by {DatabaseConstants.ActorAlias}, {DatabaseConstants.ActorStatus} " +
             $"order by {DatabaseConstants.ActorAlias}, {DatabaseConstants.ActorStatus}");
@@ -312,9 +376,10 @@ internal sealed partial class RdbmsActorStore : IActorStore
         // The slot is computed once in a derived table, so the grouping is by a plain column on every provider
         var aliasParameters = aliases.Select((_, i) => $"@a{i}").Join(", ");
         var tenantFilter = tenantId.IsNotEmpty() ? $" and {DatabaseConstants.TenantId} = @tenant" : "";
-        await using var cmd = _dataSource.CreateCommand(
+        await using var connCmd = await openAsync(token).ConfigureAwait(false);
+        await using var cmd = command(connCmd,
                 $"select placed.alias, placed.slot, placed.status, count(*) from (" +
-                $"select {DatabaseConstants.ActorAlias} as alias, {DatabaseConstants.PlacementHash} % @count as slot, " +
+                $"select {DatabaseConstants.ActorAlias} as alias, {_dialect.Modulo(DatabaseConstants.PlacementHash, "@count")} as slot, " +
                 $"{DatabaseConstants.ActorStatus} as status from {_table} " +
                 $"where {DatabaseConstants.ActorAlias} in ({aliasParameters}){tenantFilter}) placed " +
                 "group by placed.alias, placed.slot, placed.status order by placed.alias, placed.slot, placed.status")
@@ -340,25 +405,22 @@ internal sealed partial class RdbmsActorStore : IActorStore
 
     public async Task DeleteAsync(string uri, CancellationToken token)
     {
-        await using var conn = await _dataSource.OpenConnectionAsync(token).ConfigureAwait(false);
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = $"delete from {_table} where {DatabaseConstants.ActorUri} = @uri";
+        await using var conn = await openAsync(token).ConfigureAwait(false);
+        await using var cmd = command(conn, $"delete from {_table} where {DatabaseConstants.ActorUri} = @uri");
         cmd.With("uri", uri);
         await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
     }
 
     public async Task<int> DeleteTenantAsync(string tenantId, CancellationToken token)
     {
-        await using var conn = await _dataSource.OpenConnectionAsync(token).ConfigureAwait(false);
+        await using var conn = await openAsync(token).ConfigureAwait(false);
         await using var tx = await conn.BeginTransactionAsync(token).ConfigureAwait(false);
 
         await deleteTenantRemindersAsync(conn, tx, tenantId, token).ConfigureAwait(false);
 
         int deleted;
-        await using (var actors = conn.CreateCommand())
+        await using (var actors = command(conn, $"delete from {_table} where {DatabaseConstants.TenantId} = @tenant", tx))
         {
-            actors.Transaction = tx;
-            actors.CommandText = $"delete from {_table} where {DatabaseConstants.TenantId} = @tenant";
             actors.With("tenant", tenantId);
             deleted = await actors.ExecuteNonQueryAsync(token).ConfigureAwait(false);
         }
@@ -373,12 +435,13 @@ internal sealed partial class RdbmsActorStore : IActorStore
         if (aliases.Count == 0) return 0;
 
         var aliasParameters = aliases.Select((_, i) => $"@a{i}").Join(", ");
-        await using var cmd = _dataSource.CreateCommand(
+        await using var connCmd = await openAsync(token).ConfigureAwait(false);
+        await using var cmd = command(connCmd,
                 $"delete from {_table} where {DatabaseConstants.ActorStatus} = @status and {DatabaseConstants.Declared} = @declared " +
                 $"and {DatabaseConstants.KeepUntil} is not null and {DatabaseConstants.KeepUntil} <= @now " +
-                $"and {DatabaseConstants.PlacementHash} % @count = @slot and {DatabaseConstants.ActorAlias} in ({aliasParameters})")
+                $"and {_dialect.Modulo(DatabaseConstants.PlacementHash, "@count")} = @slot and {DatabaseConstants.ActorAlias} in ({aliasParameters})")
             .With("status", ActorStatus.Completed.ToString())
-            .With("declared", false)
+            .With("declared", _dialect.Boolean(false))
             .With("now", now)
             .With("count", (long)slotCount)
             .With("slot", (long)slot);

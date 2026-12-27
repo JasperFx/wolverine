@@ -266,9 +266,7 @@ internal class RecurringScheduleControl : IRecurringScheduleControl
         }
 
         var state = await _runtime.Storage.Nodes.LoadNodeAgentStateAsync(token);
-        var paused = state.Restrictions.FindPausedAgentUris().ToHashSet();
-
-        return timerSchedules.Where(x => paused.Contains(RecurringTimerAgentFamily.UriFor(x.Name)))
+        return timerSchedules.Where(x => state.Restrictions.IsPaused(RecurringTimerAgentFamily.UriFor(x.Name)))
             .Select(x => x.Name).ToHashSet();
     }
 

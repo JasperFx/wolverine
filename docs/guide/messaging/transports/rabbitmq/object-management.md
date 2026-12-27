@@ -384,6 +384,37 @@ logs when that listener starts up. That's your cue to either opt in like the sam
 MQ policy is taking care of it for you.
 :::
 
+## Single Active Consumer <Badge type="tip" text="7.5" /> {#single-active-consumer}
+
+<!-- Jeremy to review -->
+For a queue that should only ever have one reader at a time, like the queue behind an
+[exclusive listener](/guide/messaging/exclusive-node-processing), you can have Wolverine declare it with RabbitMQ's
+[single active consumer](https://www.rabbitmq.com/docs/consumers#single-active-consumer) argument:
+
+```cs
+opts.ListenToRabbitQueue("invoices")
+    .ExclusiveNodeWithParallelism(1)
+    .SingleActiveConsumer();
+```
+
+The broker then delivers the queue's messages to one consumer at a time. A second node listening to the same queue
+waits as a standby and only takes over when the active consumer goes away. For the slot queues of global
+partitioning, see [one reader per slot](/guide/messaging/transports/rabbitmq/#single-active-consumer).
+
+It's off by default, and it's only applied when Wolverine declares a classic or quorum queue. RabbitMQ won't add the
+argument to a queue that already exists, and Wolverine fails at startup with an "inequivalent arg" error that names
+`x-single-active-consumer` if you try. To switch an existing queue over, stop every node that uses it, let it drain,
+delete it, and start the nodes with the option.
+
+A node that only publishes to the queue, but still declares it, has to declare it the same way, or whichever node
+declares the queue second fails at startup. On that node, add the argument to the queue declaration:
+
+```cs
+opts.UseRabbitMq()
+    .AutoProvision()
+    .DeclareQueue("invoices", q => q.Arguments["x-single-active-consumer"] = true);
+```
+
 ## Inside of Wolverine Extensions
 
 If you need to declare Rabbit MQ queues, exchanges, or bindings within a [Wolverine extension](/guide/extensions),

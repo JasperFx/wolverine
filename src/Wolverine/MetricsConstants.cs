@@ -96,6 +96,11 @@ public class MetricsConstants
     // occurrence was still being handled, and so were skipped. Tagged with ScheduleNameKey.
     public const string RecurringOccurrencesSkipped = "wolverine.recurring.occurrences_skipped";
 
+    // GH-7004. Envelopes a buffered (in memory) sending agent dropped, oldest first, from what it set aside for retry
+    // while its sending circuit was open, past the endpoint's MaximumEnvelopeRetryStorage. Tagged with
+    // MessageDestinationKey (the endpoint) and SourceKey. A durable endpoint never drops: its envelopes stay in the outbox
+    public const string SendingEnvelopesDropped = "wolverine.sending.envelopes_dropped";
+
     // How each request carrying an idempotency key ended: one measurement per request answered as a repeat or whose
     // claim was kept, tagged with DeduplicationOutcomeKey. A first request that fails gives its claim back and is not
     // counted.

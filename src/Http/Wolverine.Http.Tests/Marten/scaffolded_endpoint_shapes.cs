@@ -21,9 +21,13 @@ using Xunit;
 
 namespace Wolverine.Http.Tests.Marten.ScaffoldedEndpointShapes;
 
-public class scaffolded_endpoint_shapes : IAsyncLifetime
+/// <summary>
+/// The host <see cref="scaffolded_endpoint_shapes" /> shares across its tests: one per class rather than one per test.
+/// Every test opens streams of its own, so none depends on the host being new.
+/// </summary>
+public class ScaffoldedEndpointShapesHost : IAsyncLifetime
 {
-    private IAlbaHost theHost = null!;
+    public IAlbaHost TheHost { get; private set; } = null!;
 
     public async ValueTask InitializeAsync()
     {
@@ -48,22 +52,29 @@ public class scaffolded_endpoint_shapes : IAsyncLifetime
         // Set up, never reset: a reset clears resources other hosts in this test run share
         builder.Services.AddResourceSetupOnStartup();
 
-        theHost = await AlbaHost.For(builder, app => app.MapWolverineEndpoints(opts =>
+        TheHost = await AlbaHost.For(builder, app => app.MapWolverineEndpoints(opts =>
             opts.CustomizeHttpEndpointDiscovery(q =>
             {
                 // The shapes are [WolverineIgnore]d so no other host scanning this assembly, most of them
                 // without an event store, tries to compile them; a user include brings them back here
-                q.Includes.WithCondition("A scaffolded endpoint shape", type => Endpoints.Contains(type));
-                q.Excludes.WithCondition("Not a scaffolded endpoint shape", type => !Endpoints.Contains(type));
+                q.Includes.WithCondition("A scaffolded endpoint shape",
+                    type => scaffolded_endpoint_shapes.Endpoints.Contains(type));
+                q.Excludes.WithCondition("Not a scaffolded endpoint shape",
+                    type => !scaffolded_endpoint_shapes.Endpoints.Contains(type));
             })));
     }
 
     public async ValueTask DisposeAsync()
     {
-        await theHost.DisposeAsync();
+        await TheHost.DisposeAsync();
     }
+}
 
-    private static readonly Type[] Endpoints =
+public class scaffolded_endpoint_shapes(ScaffoldedEndpointShapesHost fixture) : IClassFixture<ScaffoldedEndpointShapesHost>
+{
+    private readonly IAlbaHost theHost = fixture.TheHost;
+
+    internal static readonly Type[] Endpoints =
     [
         typeof(OpenScaffoldLedgerEndpoint), typeof(NoteScaffoldLedgerEndpoint), typeof(NoteScaffoldBothEndpoint),
         typeof(GetScaffoldLedgerEndpoint), typeof(GetScaffoldLedgerCardEndpoint),

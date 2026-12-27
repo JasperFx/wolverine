@@ -41,6 +41,12 @@ public partial class RabbitMqTransport : BrokerTransport<RabbitMqEndpoint>, IAsy
     /// </summary>
     public const string DeliveryLimitHeader = "x-delivery-limit";
 
+    /// <summary>
+    /// GH-6992. The queue argument that makes RabbitMQ deliver to one consumer of the queue at a time. Any other
+    /// consumer waits as a standby and takes over when the active one goes away.
+    /// </summary>
+    public const string SingleActiveConsumerHeader = "x-single-active-consumer";
+
     private ConnectionMonitor? _listenerConnection;
     private ConnectionMonitor? _sendingConnection;
     private RabbitMqQueue? _replyQueue;
@@ -445,6 +451,26 @@ public partial class RabbitMqTransport : BrokerTransport<RabbitMqEndpoint>, IAsy
             default:
                 throw new ArgumentOutOfRangeException(nameof(uri), $"Invalid Rabbit MQ object type '{type}'");
         }
+    }
+
+    /// <summary>
+    /// GH-6927. The control queue of <see cref="RabbitMqTransportExpression.EnableWolverineControlQueues"/> is an
+    /// auto-delete queue of Wolverine's own, which its listener declares whether or not AutoProvision() is on. Declare it
+    /// the same way, on this broker, before the node row that names it is written: Rabbit MQ silently drops a message
+    /// published to a queue that does not exist yet
+    /// </summary>
+    protected override async ValueTask provisionNodeControlEndpointAsync(RabbitMqEndpoint endpoint,
+        IWolverineRuntime runtime)
+    {
+        if (endpoint is not RabbitMqQueue { IsExternallyOwned: false } queue)
+        {
+            await base.provisionNodeControlEndpointAsync(endpoint, runtime);
+            return;
+        }
+
+        await using var channel = await createAdminChannelAsync();
+        await queue.DeclareAsync(channel, runtime.Logger);
+        await channel.CloseAsync();
     }
 
     protected override void tryBuildSystemEndpoints(IWolverineRuntime runtime)

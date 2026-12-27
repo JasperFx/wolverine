@@ -22,23 +22,17 @@ using Wolverine.Tracking;
 namespace MartenTests.AggregateHandlerWorkflow;
 
 /// <summary>
-/// [WriteAggregate&lt;TKey&gt;] and [ReadAggregate&lt;TKey&gt;] name the natural key to load by, so a message carrying
-/// more than one of an aggregate's keys, or a key marked with [Identity], is unambiguous.
+/// The host <see cref="natural_key_explicit_key_type" /> shares across its tests: one per class rather than one per
+/// test. Each test still starts from no event data, and the handler's static result is reset before each test.
 /// </summary>
-public class natural_key_explicit_key_type : PostgresqlContext, IAsyncLifetime
+public class NaturalKeyExplicitKeyTypeHost : IAsyncLifetime
 {
-    private readonly ITestOutputHelper _output;
-    private IHost _host = null!;
-    private IDocumentStore _store = null!;
-
-    public natural_key_explicit_key_type(ITestOutputHelper output)
-    {
-        _output = output;
-    }
+    public IHost TheHost { get; private set; } = null!;
+    public IDocumentStore TheStore { get; private set; } = null!;
 
     public async ValueTask InitializeAsync()
     {
-        _host = await WolverineHost.ForAsync(opts =>
+        TheHost = await WolverineHost.ForAsync(opts =>
         {
             opts.Services.AddMarten(m =>
                 {
@@ -61,16 +55,41 @@ public class natural_key_explicit_key_type : PostgresqlContext, IAsyncLifetime
             opts.CodeGeneration.TypeLoadMode = TypeLoadMode.Auto;
         });
 
-        _store = _host.Services.GetRequiredService<IDocumentStore>();
-        await _store.Advanced.Clean.DeleteAllEventDataAsync();
-        NkExplicitHandler.LastShelf = null;
+        TheStore = TheHost.Services.GetRequiredService<IDocumentStore>();
     }
 
     public async ValueTask DisposeAsync()
     {
-        await _host.StopAsync();
-        _host.Dispose();
+        await TheHost.StopAsync();
+        TheHost.Dispose();
     }
+}
+
+/// <summary>
+/// [WriteAggregate&lt;TKey&gt;] and [ReadAggregate&lt;TKey&gt;] name the natural key to load by, so a message carrying
+/// more than one of an aggregate's keys, or a key marked with [Identity], is unambiguous.
+/// </summary>
+public class natural_key_explicit_key_type : PostgresqlContext, IAsyncLifetime, IClassFixture<NaturalKeyExplicitKeyTypeHost>
+{
+    private readonly ITestOutputHelper _output;
+    private readonly IHost _host;
+    private readonly IDocumentStore _store;
+
+    public natural_key_explicit_key_type(ITestOutputHelper output, NaturalKeyExplicitKeyTypeHost fixture)
+    {
+        _output = output;
+        _host = fixture.TheHost;
+        _store = fixture.TheStore;
+    }
+
+    // No async daemon runs in this store, so wiping the events between tests on the one host is safe
+    public async ValueTask InitializeAsync()
+    {
+        await _store.Advanced.Clean.DeleteAllEventDataAsync();
+        NkExplicitHandler.LastShelf = null;
+    }
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     // One stream the product's and the shelf's lookups both point at, so either key finds the shelf
     private async Task<Guid> placeShelf(NkSku sku, NkShelfCode code)

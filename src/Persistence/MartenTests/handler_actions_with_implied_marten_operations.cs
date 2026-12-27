@@ -13,14 +13,18 @@ using Shouldly;
 
 namespace MartenTests;
 
-public class handler_actions_with_implied_marten_operations : PostgresqlContext, IAsyncLifetime
+/// <summary>
+/// The host <see cref="handler_actions_with_implied_marten_operations" /> shares across its tests: one per class
+/// rather than one per test. The documents the tests count are still deleted before each test.
+/// </summary>
+public class ImpliedMartenOperationsHost : IAsyncLifetime
 {
-    private IHost _host = null!;
-    private IDocumentStore _store = null!;
+    public IHost TheHost { get; private set; } = null!;
+    public IDocumentStore TheStore { get; private set; } = null!;
 
     public async ValueTask InitializeAsync()
     {
-        _host = await Host.CreateDefaultBuilder()
+        TheHost = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
                 opts.Discovery.DisableConventionalDiscovery()
@@ -35,8 +39,30 @@ public class handler_actions_with_implied_marten_operations : PostgresqlContext,
                 opts.Policies.AutoApplyTransactions();
             }).StartAsync();
 
-        _store = _host.Services.GetRequiredService<IDocumentStore>();
+        TheStore = TheHost.Services.GetRequiredService<IDocumentStore>();
+    }
 
+    public async ValueTask DisposeAsync()
+    {
+        await TheHost.StopAsync();
+        TheHost.Dispose();
+    }
+}
+
+public class handler_actions_with_implied_marten_operations : PostgresqlContext, IAsyncLifetime,
+    IClassFixture<ImpliedMartenOperationsHost>
+{
+    private readonly IHost _host;
+    private readonly IDocumentStore _store;
+
+    public handler_actions_with_implied_marten_operations(ImpliedMartenOperationsHost fixture)
+    {
+        _host = fixture.TheHost;
+        _store = fixture.TheStore;
+    }
+
+    public async ValueTask InitializeAsync()
+    {
         await _store.Advanced.Clean.DeleteDocumentsByTypeAsync(typeof(NamedDocument));
         await _store.Advanced.Clean.DeleteDocumentsByTypeAsync(typeof(IntIdDocument));
         await _store.Advanced.Clean.DeleteDocumentsByTypeAsync(typeof(LongIdDocument));
@@ -44,11 +70,7 @@ public class handler_actions_with_implied_marten_operations : PostgresqlContext,
         await _store.Advanced.Clean.DeleteDocumentsByTypeAsync(typeof(StringIdDocument));
     }
 
-    public async ValueTask DisposeAsync()
-    {
-        await _host.StopAsync();
-        _host.Dispose();
-    }
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     [Fact]
     public async Task storing_document()

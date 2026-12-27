@@ -1,3 +1,4 @@
+using JasperFx.Core;
 using ImTools;
 using Microsoft.Extensions.Logging;
 
@@ -166,10 +167,10 @@ internal sealed class DeferredInboxReleases
         {
             if (!_pending.TryFind(database, out var pending)) return;
 
-            pending.Addresses = pending.Addresses.Remove(address);
+            pending.Addresses = pending.Addresses.Without(address);
             if (!pending.Addresses.IsEmpty) return;
 
-            _pending = _pending.Remove(database);
+            _pending = _pending.Without(database);
             _hasPending = !_pending.IsEmpty;
         }
     }

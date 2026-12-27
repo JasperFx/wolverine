@@ -1,3 +1,4 @@
+using JasperFx.Core;
 using System.Collections.Concurrent;
 using ImTools;
 using Wolverine.Tracking;
@@ -38,7 +39,7 @@ internal class StubbedSends
         lock (_lock)
         {
             if (_behaviors.TryFind(destination, out var existing)) existing.Release();
-            _behaviors = _behaviors.Remove(destination);
+            _behaviors = _behaviors.Without(destination);
         }
     }
 

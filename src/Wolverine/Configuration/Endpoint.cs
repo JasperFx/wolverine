@@ -979,6 +979,15 @@ public abstract partial class Endpoint : ICircuitParameters, IDescribesPropertie
 
         DefaultSerializer ??= runtime.Options.DefaultSerializer;
 
+        // GH-6914. The message type a listener declares (DefaultIncomingMessage<T>(), a transport's raw JSON listener)
+        // is the type the handler pipeline reads the body as. It has to be known to the handler graph even when only
+        // its subtypes have handlers -- an abstract, polymorphic base -- or the pipeline finds no type by that name and
+        // completes the message as "no handler". The message read is dispatched on its runtime type
+        if (MessageType != null)
+        {
+            runtime.Options.HandlerGraph.RegisterMessageType(MessageType);
+        }
+
         if (UseWireTap)
         {
             WireTap = ResolveWireTap(runtime);

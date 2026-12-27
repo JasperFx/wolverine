@@ -153,7 +153,55 @@ using var host = await Host.CreateDefaultBuilder()
     }).StartAsync();
 ```
 
-When paused, the sending agent drains any in-flight messages and stops accepting new ones. After the specified duration elapses, Wolverine automatically attempts to resume the sender. If the resume attempt fails (e.g., the broker is still unreachable), Wolverine falls back to its built-in circuit watcher which will keep retrying periodically.
+When paused, the sending agent drains any in-flight messages and latches its [sending circuit](#sending-circuit-breaker): failed sends are held back for retry instead of being sent again right away. New messages published to the endpoint while it is paused are **not** held back, though. They are still handed to the sender, and one that gets through closes the circuit early on a buffered endpoint (see below). Whether new sends should wait while the circuit is open is an open question, tracked in [GH-7003](https://github.com/JasperFx/wolverine/issues/7003). After the specified duration elapses, Wolverine automatically attempts to resume the sender. If the resume attempt fails (e.g., the broker is still unreachable), Wolverine falls back to its built-in circuit watcher which will keep retrying periodically.
+
+## Sending Circuit Breaker <Badge type="tip" text="7.5" />
+
+Every sending endpoint has a circuit breaker, whether or not you configure any sending failure policies. When
+`FailuresBeforeCircuitBreaks` sends in a row fail (3 by default), the sending agent *latches*: the circuit is open,
+and Wolverine starts a circuit watcher that pings the destination every `PingIntervalForCircuitResume` (1 second by
+default) until a ping gets through. A transport that cannot ping its broker directly sends a small ping message
+instead. You can tune both, and the cap below, per subscription:
+
+```csharp
+opts.PublishAllMessages().ToRabbitQueue("outgoing")
+    .CircuitBreaking(cb =>
+    {
+        // Open the circuit after 5 failed sends in a row
+        cb.FailuresBeforeCircuitBreaks = 5;
+
+        // Then ping the broker every 10 seconds until it answers
+        cb.PingIntervalForCircuitResume = 10.Seconds();
+
+        // Hold at most 1,000 failed messages in memory on a buffered endpoint
+        cb.MaximumEnvelopeRetryStorage = 1000;
+    });
+```
+
+### Where the held messages live
+
+While the circuit is open, messages that fail to send are held back for retry. Where they are held depends on the
+endpoint's mode:
+
+* **Buffered (in memory) endpoints** hold them in memory, up to `MaximumEnvelopeRetryStorage` (100 by default). Past
+  that cap, the **oldest are dropped** to make room. Wolverine logs a warning naming the endpoint the first time that
+  happens in an outage, and another with the total dropped when sending resumes, and it counts every dropped message
+  in the `wolverine.sending.envelopes_dropped` metric, tagged with the endpoint (`message.destination`). If you see that
+  metric move, raise the cap or make the endpoint durable.
+* **Durable endpoints** keep their messages in the transactional outbox, so nothing is lost. Past
+  `MaximumEnvelopeRetryStorage`, the overflow is released back to the outbox, and outbox recovery sends it later.
+
+### When the held messages go out
+
+The held messages are sent again whenever the circuit closes, whatever closes it:
+
+* a circuit watcher ping that gets through,
+* the end of a [pause](#pausing-the-sender), or `ResumeSendingAsync()` in a test,
+* on a buffered endpoint, any send that gets through: a batch the sender was already holding when the circuit opened, or
+  a new message published while the circuit was open.
+
+Each held message is sent once. Messages held back while the application shuts down are not sent: a durable endpoint's
+stay in the outbox for recovery, and a buffered endpoint's are lost along with everything else it held in memory.
 
 ## Custom Actions
 
