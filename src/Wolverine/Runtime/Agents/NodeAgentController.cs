@@ -25,6 +25,64 @@ public partial class NodeAgentController
     /// </summary>
     internal static bool IsNodeMarker(Uri capability) => capability.Scheme == LeaderUri.Scheme;
 
+    /// <summary>
+    ///     The capability marker a node publishes when it understands pattern agent restrictions
+    ///     (<see cref="IAgentFamilyPatterns" />), such as a version-wide projection pause. Like the other
+    ///     <c>wolverine://</c> markers it is not an agent and needs no node-table change. A node without it runs an
+    ///     older Wolverine that reads a pattern row as an exact restriction for an agent that does not exist, so while
+    ///     such a node is live a pattern pause also writes exact rows for the agents that exist at that moment (see
+    ///     <see cref="AgentRestrictionPatternCompatibility" />).
+    /// </summary>
+    public static readonly Uri PatternRestrictionsCapabilityUri = new("wolverine://features/agent-restriction-patterns");
+
+    /// <summary>
+    ///     Whether <paramref name="node" /> advertises <see cref="PatternRestrictionsCapabilityUri" />.
+    /// </summary>
+    public static bool SupportsPatternRestrictions(WolverineNode node)
+        => node.Capabilities.Contains(PatternRestrictionsCapabilityUri);
+
+    /// <summary>
+    ///     Register the pattern grammar of every family on this node that has one, so <paramref name="restrictions" />
+    ///     applies that family's pattern restrictions. The event-subscription version pattern is built in.
+    /// </summary>
+    internal AgentRestrictions UseFamilyPatterns(AgentRestrictions restrictions)
+    {
+        foreach (var family in _agentFamilies.Values)
+        {
+            if (family is IAgentFamilyPatterns patterns)
+            {
+                restrictions.UsePatterns(patterns);
+            }
+        }
+
+        return restrictions;
+    }
+
+    /// <summary>
+    ///     The agents this node's own pattern-aware families enumerate right now, which may include agents (a tenant
+    ///     database added since startup) that no node advertised in its capabilities yet.
+    /// </summary>
+    internal async Task<IReadOnlyList<Uri>> CurrentAgentsOfPatternFamiliesAsync()
+    {
+        var list = new List<Uri>();
+        foreach (var family in _agentFamilies.Values)
+        {
+            if (family is not IAgentFamilyPatterns) continue;
+
+            try
+            {
+                list.AddRange(await family.SupportedAgentsAsync());
+            }
+            catch (Exception e)
+            {
+                _logger.LogError(e, "Error enumerating the agents of family {Scheme} for a pattern restriction",
+                    family.Scheme);
+            }
+        }
+
+        return list;
+    }
+
     private readonly Dictionary<string, IAgentFamily>
         _agentFamilies = new();
 
@@ -496,13 +554,29 @@ public partial class NodeAgentController
         var commands = new AgentCommands();
 
         // GH-5334: a receiving endpoint paused by its own URI is no family's agent, and no node runs it as one
-        var paused = changes
-            .Where(x => x.Type == AgentRestrictionType.Paused && _agentFamilies.ContainsKey(x.AgentUri.Scheme))
+        var pausedRows = changes.Where(x => x.Type == AgentRestrictionType.Paused).ToArray();
+        var withPatterns = UseFamilyPatterns(new AgentRestrictions(pausedRows));
+        var patterns = pausedRows.Where(x => withPatterns.IsPattern(x.AgentUri)).Select(x => x.AgentUri).ToArray();
+        bool coveredByAPattern(Uri uri) => patterns.Any(p => withPatterns.Covers(p, uri));
+
+        var exact = pausedRows
             .Select(x => x.AgentUri)
+            .Where(x => _agentFamilies.ContainsKey(x.Scheme) && !coveredByAPattern(x))
             .Distinct()
             .ToArray();
 
-        if (paused.Length == 0)
+        // A pattern pause (a version-wide projection pause) names no agent: stop every agent it covers that any node
+        // runs or advertises, plus the exact rows written for older nodes. Batched per node, as there can be one per
+        // tenant database
+        var covered = patterns.Length == 0
+            ? []
+            : nodes.SelectMany(x => x.ActiveAgents.Concat(x.Capabilities))
+                .Concat(pausedRows.Select(x => x.AgentUri))
+                .Where(uri => !IsNodeMarker(uri) && _agentFamilies.ContainsKey(uri.Scheme) && coveredByAPattern(uri))
+                .Distinct()
+                .ToArray();
+
+        if (exact.Length == 0 && covered.Length == 0)
         {
             return commands;
         }
@@ -527,7 +601,7 @@ public partial class NodeAgentController
                 .SelectMany(x => x.AgentIds.Select(uri => (uri, x.Destination.NodeId))))
             .ToHashSet();
 
-        foreach (var uri in paused)
+        foreach (var uri in exact)
         {
             foreach (var destination in destinations)
             {
@@ -535,6 +609,19 @@ public partial class NodeAgentController
                 {
                     commands.Add(new StopRemoteAgent(uri, destination));
                 }
+            }
+        }
+
+        foreach (var destination in destinations)
+        {
+            var batch = covered.Where(uri => !stopped.Contains((uri, destination.NodeId))).ToArray();
+            if (batch.Length == 1)
+            {
+                commands.Add(new StopRemoteAgent(batch[0], destination));
+            }
+            else if (batch.Length > 1)
+            {
+                commands.Add(new StopRemoteAgents(destination, batch));
             }
         }
 

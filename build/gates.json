@@ -231,6 +231,14 @@
       "tracks": []
     },
     {
+      "name": "ExtendingWolverine.Tests",
+      "path": "src/Samples/ExtendingWolverine/ExtendingWolverine.Tests/ExtendingWolverine.Tests.csproj",
+      "ciTargets": "CIFisher",
+      "workers": 1,
+      "services": [],
+      "tracks": []
+    },
+    {
       "name": "CosmosDbTests",
       "path": "src/Persistence/CosmosDbTests/CosmosDbTests.csproj",
       "ciTargets": "CICosmosDb",
@@ -420,7 +428,7 @@
       "workers": 2,
       "optIn": true,
       "joinsWhenChanged": [
-        "src/Transports/Azure/"
+        "src/Transports/Azure/Wolverine.AzureServiceBus"
       ],
       "postgres": "OwnDatabase",
       "services": [
@@ -432,6 +440,17 @@
         "asb-emulator",
         "asb-emulator-2"
       ]
+    },
+    {
+      "name": "Wolverine.AzureEventHubs.Tests",
+      "path": "src/Transports/Azure/Wolverine.AzureEventHubs.Tests/Wolverine.AzureEventHubs.Tests.csproj",
+      "ciTargets": "CIAzureEventHubs",
+      "workers": 1,
+      "postgres": "OwnDatabase",
+      "services": [
+        "postgresql"
+      ],
+      "tracks": []
     },
     {
       "name": "Wolverine.Kafka.Tests",

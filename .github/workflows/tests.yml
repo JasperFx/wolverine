@@ -106,6 +106,7 @@ jobs:
             CIAzureServiceBus
             CIAzureServiceBusLeader
             CIAzureServiceBusRouting
+            CIAzureEventHubs
             CICosmosDb
             CIEfCore
             # EfCoreTests.MultiTenancy, split off CIEfCore to keep both under the 20 minute cap (#3350).
