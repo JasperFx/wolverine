@@ -9,6 +9,7 @@ using Wolverine.Configuration;
 using Wolverine.RDBMS;
 using Wolverine.RDBMS.Transport;
 using Wolverine.Runtime;
+using Wolverine.Runtime.Partitioning;
 using Wolverine.Runtime.Serialization;
 using Wolverine.Transports;
 
@@ -16,7 +17,7 @@ namespace Wolverine.Postgresql.Transport;
 
 internal record UnconfirmedPop(Guid[] Ids, int NodeNumber);
 
-internal class PostgresqlQueueListener : IListener, IReportReceiveLoopHealth, IFencedListener
+internal class PostgresqlQueueListener : IListener, IReportReceiveLoopHealth, IFencedListener, IReportGlobalPartitionReads
 {
     private readonly CancellationTokenSource _cancellation = new();
     private readonly PostgresqlQueue _queue;
@@ -54,6 +55,27 @@ internal class PostgresqlQueueListener : IListener, IReportReceiveLoopHealth, IF
     ///     before the pop, so a test can freeze a poll while the listener holds its lock.
     /// </summary>
     internal Func<CancellationToken, Task>? BeforePollForTesting { get; set; }
+
+    /// <summary>
+    ///     GH-7020. Set on a global partition slot's listener: every read of the queue is reported, so the node that has
+    ///     just taken the slot knows when it has read everything that was waiting
+    /// </summary>
+    public GlobalPartitionCatchUp? CatchUp { get; set; }
+
+    public async Task<bool> QueueIsEmptyAsync(CancellationToken token)
+    {
+        await using var conn = await _dataSource.OpenConnectionAsync(token);
+        try
+        {
+            var exists = await conn.CreateCommand($"select exists (select 1 from {_queueTableName})")
+                .ExecuteScalarAsync(token);
+            return exists is false;
+        }
+        finally
+        {
+            await conn.CloseAsync();
+        }
+    }
 
     public ListenerFenceStatus FenceStatus => _fence?.Status ?? ListenerFenceStatus.NotFenced;
     public string? FenceDescription => _fence?.Description;
@@ -375,8 +397,15 @@ SELECT count(*) FROM moved");
         }
         else
         {
-            // Preserve the original post-process pacing, but let a queue notification start the next poll immediately
-            await _loop!.WaitForWakeupOrTimeoutAsync(_pollingInterval, token);
+            // Preserve the original post-process pacing, but let a queue notification start the next poll immediately.
+            // GH-7020: a slot catching up reads again soon, so it finds the queue empty, and switches to the shortcut, as
+            // soon as it has read what waited. Waiting a polling interval after every message would also slow a stream of
+            // messages the slot's own handlers send it, which go through the queue until then, to one per interval
+            var catchingUp = CatchUp is { IsCaughtUp: false };
+            await _loop!.WaitForWakeupOrTimeoutAsync(
+                catchingUp && _pollingInterval > GlobalPartitionCatchUp.ReadAgainAfter
+                    ? GlobalPartitionCatchUp.ReadAgainAfter
+                    : _pollingInterval, token);
         }
 
         return true;
@@ -388,9 +417,7 @@ SELECT count(*) FROM moved");
         {
             if (BeforePollForTesting != null) await BeforePollForTesting(token);
 
-            return _queue.Mode == EndpointMode.Durable
-                ? await tryPopDurablyAsync(_queue.MaximumMessagesToReceive, _settings, _logger, null, token)
-                : await tryPopAsync(_queue.MaximumMessagesToReceive, _logger, null, token);
+            return await readAsync(null, token);
         }
 
         // GH-6331. No lock, no poll: another session holds it, most likely the node that owned this listener
@@ -405,9 +432,7 @@ SELECT count(*) FROM moved");
 
             // Through the lock's own session: if that session has died, its lock has gone with it, and so has
             // any chance of this pop running
-            return _queue.Mode == EndpointMode.Durable
-                ? await tryPopDurablyAsync(_queue.MaximumMessagesToReceive, _settings, _logger, connection, token)
-                : await tryPopAsync(_queue.MaximumMessagesToReceive, _logger, connection, token);
+            return await readAsync(connection, token);
         }
         catch (Exception e)
         {
@@ -418,6 +443,21 @@ SELECT count(*) FROM moved");
         {
             await _fence.ExitAsync(failure);
         }
+    }
+
+    // GH-7020. One read of the queue, reported to the slot's catch-up when there is one
+    private async Task<PoppedBatch> readAsync(NpgsqlConnection? fencedConnection, CancellationToken token)
+    {
+        var count = _queue.MaximumMessagesToReceive;
+        var catchUp = CatchUp;
+        var started = catchUp?.StartRead(count) ?? 0;
+
+        var popped = _queue.Mode == EndpointMode.Durable
+            ? await tryPopDurablyAsync(count, _settings, _logger, fencedConnection, token)
+            : await tryPopAsync(count, _logger, fencedConnection, token);
+
+        catchUp?.FinishRead(started, popped.RowCount);
+        return popped;
     }
 
     public async Task<IReadOnlyList<Envelope>> TryPopDurablyAsync(int count, DurabilitySettings settings,

@@ -79,6 +79,9 @@ heartbeat stopped as soon as the shutdown began, so a drain that took longer tha
 got the node ejected as stale while it was still finishing a message: the leader gave its agents to another node and
 released its messages, and the same message could run there at the same time (GH-7021).
 
+For what the node that takes over a [global partition](/guide/messaging/partitioning#when-a-slot-moves) slot does about
+the messages still waiting for it, see [When a Slot Moves](/guide/messaging/partitioning#when-a-slot-moves).
+
 From 7.5 you can opt in to having the node **leave the cluster first**, while it still runs: it gives up the leadership
 and hands its agents over to the other nodes, one shard database at a time, before the rest of the shutdown goes on:
 

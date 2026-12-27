@@ -41,11 +41,15 @@ public class ListenerInboxRecovery
     public async Task<int> RecoverAsync(CancellationToken token = default)
     {
         MayHaveMore = false;
+        LastPassWasComplete = false;
+        _readToTheEnd = true;
 
         if (_circuit.Status != ListeningStatus.Accepting)
         {
             return 0;
         }
+
+        var complete = true;
 
         IReadOnlyList<IMessageStore> stores;
         try
@@ -65,8 +69,11 @@ public class ListenerInboxRecovery
         var total = 0;
         foreach (var store in stores)
         {
-            if (token.IsCancellationRequested) break;
-            if (_circuit.Status != ListeningStatus.Accepting) break;
+            if (token.IsCancellationRequested || _circuit.Status != ListeningStatus.Accepting)
+            {
+                complete = false;
+                break;
+            }
 
             try
             {
@@ -74,6 +81,8 @@ public class ListenerInboxRecovery
             }
             catch (Exception e)
             {
+                complete = false;
+
                 // One bad database (a tenant that just got dropped, a transient outage) must not abort the
                 // sweep of the others.
                 _logger.LogError(e,
@@ -82,8 +91,17 @@ public class ListenerInboxRecovery
             }
         }
 
+        LastPassWasComplete = complete && _readToTheEnd;
         return total;
     }
+
+    /// <summary>
+    /// GH-7020. Whether the last <see cref="RecoverAsync"/> read every message store to the end of its rows for this
+    /// listener, without an error and without being stopped part way
+    /// </summary>
+    internal bool LastPassWasComplete { get; private set; }
+
+    private bool _readToTheEnd;
 
     /// <summary>
     /// GH-6779. Whether the last <see cref="RecoverAsync"/> stopped with messages likely left for this listener,
@@ -111,6 +129,9 @@ public class ListenerInboxRecovery
         // Out of time, or out of patience waiting for room. A sweep stopped by the page cap waits for the next poll,
         // as the cap means it to
         if (result.StoppedBy is RecoveryDrainStop.Budget or RecoveryDrainStop.NoRoom) MayHaveMore = true;
+
+        // GH-7020. Only a drain that read to the end of this store's rows says nothing is left there
+        if (result.StoppedBy != RecoveryDrainStop.ShortPage) _readToTheEnd = false;
 
         return total;
     }
@@ -239,6 +260,27 @@ public class ListenerInboxRecovery
     }
 
     /// <summary>
+    /// GH-7020. Whether no message store holds a message at <paramref name="destination"/> that is waiting for any node
+    /// to recover it, as a recovery pass would find. False when a store cannot be read
+    /// </summary>
+    internal static async Task<bool> NothingToRecoverAsync(IWolverineRuntime runtime, Uri destination)
+    {
+        try
+        {
+            foreach (var store in await runtime.Stores.FindAllAsync())
+            {
+                if ((await store.LoadPageOfGloballyOwnedIncomingAsync(destination, 1)).Count > 0) return false;
+            }
+
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     /// GH-4863. The order recovered envelopes are handed to the listener: by the time they were sent, with
     /// the id as a deterministic tie-break. Within a group id that is the order the previous owner was
     /// running them in, so a slot's backlog resumes on its new owner where it left off instead of in the
@@ -303,12 +345,18 @@ internal class ListenerInboxRecoveryLoop : IDisposable
     private readonly TimeSpan _pollingTime;
     private readonly Task _task;
     private readonly Func<bool> _mayRecover;
+    private readonly Action? _foundNothing;
 
+    /// <param name="foundNothing">
+    ///     GH-7020. Called after every pass that ran against every message store, found nothing to recover and left
+    ///     nothing behind
+    /// </param>
     public ListenerInboxRecoveryLoop(IWolverineRuntime runtime, IListenerCircuit circuit, ILogger logger,
-        Func<bool>? mayRecover = null)
+        Func<bool>? mayRecover = null, Action? foundNothing = null)
     {
         _circuit = circuit;
         _mayRecover = mayRecover ?? (() => true);
+        _foundNothing = foundNothing;
         _logger = logger;
         _recovery = new ListenerInboxRecovery(runtime, circuit, logger);
         _pollingTime = runtime.DurabilitySettings.ScheduledJobPollingTime;
@@ -332,7 +380,12 @@ internal class ListenerInboxRecoveryLoop : IDisposable
 
             try
             {
-                await _recovery.RecoverAsync(token);
+                var recovered = await _recovery.RecoverAsync(token);
+
+                if (recovered == 0 && _recovery.LastPassWasComplete && !_recovery.MayHaveMore)
+                {
+                    _foundNothing?.Invoke();
+                }
             }
             catch (Exception e)
             {

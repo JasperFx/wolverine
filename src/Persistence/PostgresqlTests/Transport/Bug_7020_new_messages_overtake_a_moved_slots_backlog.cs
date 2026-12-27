@@ -128,7 +128,8 @@ public class Bug_7020_new_messages_overtake_a_moved_slots_backlog : IAsyncLifeti
         throw new TimeoutException($"Could not find a group id routing through the shard queue {slot}");
     }
 
-    [Fact(Skip = "GH-7020 awaiting design: the local shortcut has to wait until the moved slot's backlog has been read, which needs a catch-up phase (drain-before-shortcut) in the slot hand-over")]
+    // Since GH-7020 the new owner catches up before it takes the shortcut (GlobalPartitionCatchUp)
+    [Fact]
     public async Task the_new_owner_handles_the_waiting_backlog_before_what_it_sends_next()
     {
         var owner = await startNodeAsync();

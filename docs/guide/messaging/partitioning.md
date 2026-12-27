@@ -847,6 +847,44 @@ In single-node mode, global partitioning automatically shortcuts all messages to
 [`ProcessInParallelWithNativeAcks()`](#native-ack-global-partitioning), which has no companion local queues and where the broker delivery *is* the durability story -- every send goes through the broker even when this node owns the slot.
 :::
 
+### When a Slot Moves <Badge type="tip" text="7.5" />
+
+<!-- Jeremy to review -->
+A slot moves to another node when its owner stops or dies, or when the leader rebalances the cluster. Messages for the
+slot's groups may still be waiting at that moment: in the slot's queue, sent while another node owned the slot, and in
+what the old owner had taken off the queue and handed back when it stopped. If the new owner took the shortcut to its
+companion local queue at once, a message it sends next would run ahead of the earlier messages of the same group.
+
+On the **PostgreSQL and SQL Server database queues** (`UseShardedPostgresqlQueues()`, `UseShardedSqlServerQueues()`),
+the node that takes a slot first **catches up**. Until it has, it sends the slot's messages through the slot's queue,
+as a node that does not own the slot does, behind everything already waiting there. It turns the shortcut on once
+both of these are true:
+
+1. Its first inbox recovery of the slot, which picks up what the old owner handed back, finds nothing more.
+2. A read of the slot's queue that started after this node's last send to it comes back empty, and nothing this node
+   routed through the queue is still on its way there.
+
+When nothing is waiting, as on most starts, the node finds that out as it starts listening to the slot, and takes the
+shortcut from its first message.
+
+So a group's messages from **one sender** keep the order they were sent in when their slot moves, on a clean stop and
+on a rebalance alike. The node logs `Caught up with global partition slot ...` when it switches over. A node resuming a
+slot after back pressure catches up the same way, since what was sent meanwhile went through the queue too.
+
+A few things this does not cover:
+
+* Messages from **several senders** have no order between them to keep, before or after a move.
+* After a node **dies** rather than stops, its in-flight messages come back only once the cluster has found it stale
+  and released them, which can be after the new owner caught up. Those messages are recovered and run, but can run
+  after newer messages of their group.
+* A message this node routed through the queue but never wrote there, because its transaction rolled back, stops
+  holding the catch-up back after two minutes.
+
+On the **message brokers** (RabbitMQ, Azure Service Bus, Amazon SQS, Kafka and the others) and the other database
+queues, there is no catch-up: the new owner takes the shortcut as soon as it listens to the slot, and the order of a
+group's messages is **best effort** around the moment its slot moves. Use the PostgreSQL or SQL Server queues for the
+slots if a group must keep its order through a move.
+
 ### Configuration
 
 Global partitioning is configured through `MessagePartitioningRules.GlobalPartitioned()`. You need to:
