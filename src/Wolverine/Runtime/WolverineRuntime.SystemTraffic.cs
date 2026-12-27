@@ -88,7 +88,11 @@ public partial class WolverineRuntime
 
         public void ExecutionFinished(Envelope envelope, Exception exception)
         {
-            ExecutionFinished(envelope);
+            envelope.StopTiming();
+
+            // GH-7033. The record of a failed execution carries its exception
+            _runtime.ActiveSession?.Record(MessageEventType.ExecutionFinished, envelope, _runtime._serviceName,
+                _runtime._uniqueNodeId, exception);
         }
 
         public void MessageSucceeded(Envelope envelope)

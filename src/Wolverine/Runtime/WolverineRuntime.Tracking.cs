@@ -281,7 +281,9 @@ public sealed partial class WolverineRuntime : IMessageTracker
             }
         }
 
-        ActiveSession?.Record(MessageEventType.ExecutionFinished, envelope, _serviceName, _uniqueNodeId);
+        // GH-7033. The record of a failed execution carries its exception. An invoked message gets no MessageFailed
+        // record, so this is the only place a tracked session learns that its handler threw
+        ActiveSession?.Record(MessageEventType.ExecutionFinished, envelope, _serviceName, _uniqueNodeId, exception);
     }
 
     public void MessageSucceeded(Envelope envelope)

@@ -404,12 +404,16 @@ internal partial class TrackedSession : ITrackedSession
     public IReadOnlyList<Exception> AllExceptions()
     {
         // GH-6557. A Discarded record carries the exception an error policy discarded its message for, which is an
-        // outcome the policy chose, not an exception detected
+        // outcome the policy chose, not an exception detected. GH-7033: nor is an ExecutionFinished record's, which is
+        // one attempt's. An error policy may still retry it, or the caller of an invoke may have handled it
         return _envelopes.SelectMany(x => x.Records)
-            .Where(x => x.MessageEventType != MessageEventType.Discarded)
+            .Where(x => countsAsDetected(x.MessageEventType))
             .Select(x => x.Exception).Where(x => x != null).Concat(exceptionsSnapshot())
             .Distinct().ToList()!;
     }
+
+    private static bool countsAsDetected(MessageEventType eventType)
+        => eventType is not (MessageEventType.Discarded or MessageEventType.ExecutionFinished);
 
     private EnvelopeRecord[] statusesSnapshot()
     {
@@ -1087,8 +1091,8 @@ internal partial class TrackedSession : ITrackedSession
 
         foreach (var condition in _conditions) condition.Record(record);
 
-        // GH-6557. Not a Discarded record's: see AllExceptions()
-        if (ex != null && eventType != MessageEventType.Discarded)
+        // GH-6557. Not a Discarded record's, GH-7033 nor an ExecutionFinished record's: see AllExceptions()
+        if (ex != null && countsAsDetected(eventType))
         {
             lock (_exceptions)
             {
