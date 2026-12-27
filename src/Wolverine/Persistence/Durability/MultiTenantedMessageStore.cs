@@ -1418,18 +1418,18 @@ public partial class MultiTenantedMessageStore : IMessageStore, IMessageInbox, I
     {
         lock (_cacheLock)
         {
-            _byTenant = _byTenant.Remove(tenantId);
-            _resolutionBrakes = _resolutionBrakes.Remove(tenantId);
+            _byTenant = _byTenant.Without(tenantId);
+            _resolutionBrakes = _resolutionBrakes.Without(tenantId);
 
             foreach (var store in orphaned)
             {
                 foreach (var entry in _byTenant.Enumerate().Where(x => ReferenceEquals(x.Value, store)).ToArray())
                 {
-                    _byTenant = _byTenant.Remove(entry.Key);
+                    _byTenant = _byTenant.Without(entry.Key);
                 }
 
-                _brakes = _brakes.Remove(store);
-                _schemaChecks = _schemaChecks.Remove(store);
+                _brakes = _brakes.Without(store);
+                _schemaChecks = _schemaChecks.Without(store);
                 _evictedStores = _evictedStores.AddOrUpdate(store, true);
             }
         }
@@ -1527,7 +1527,7 @@ public partial class MultiTenantedMessageStore : IMessageStore, IMessageInbox, I
             {
                 if (_schemaChecks.TryFind(store, out var current) && ReferenceEquals(current, check))
                 {
-                    _schemaChecks = _schemaChecks.Remove(store);
+                    _schemaChecks = _schemaChecks.Without(store);
                 }
             }
 

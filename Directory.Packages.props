@@ -204,6 +204,9 @@
     <PackageVersion Include="Microsoft.AspNetCore.SignalR.Client" Version="11.0.0" Condition="'$(TargetFramework)' == 'net11.0'" />
     <PackageVersion Include="Microsoft.Azure.SignalR" Version="1.32.0" />
     <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="3.11.0" />
+    <!-- Build-time only (PrivateAssets="all", Analysis.Build.props): bans ImHashMap.Remove() everywhere in this repository via
+         src/BannedSymbols.txt, as JasperFx 3.39 does for itself (jasperfx#1543, dadhi/ImTools#66). -->
+    <PackageVersion Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="5.6.0" />
     <PackageVersion Include="Microsoft.Extensions.AI.Abstractions" Version="10.9.0" />
     <!-- DocumentationSamples only (the hybrid agent loop snippets, GH-4226): FunctionInvokingChatClient is in the full
          package. Wolverine.AI itself stays on the Abstractions above -->

@@ -989,7 +989,7 @@ public class EndpointCollection : IEndpointCollection
         lock (_channelLock)
         {
             if (!_senders.TryFind(destination, out agent)) return;
-            _senders = _senders.Remove(destination);
+            _senders = _senders.Without(destination);
         }
 
         // Endpoint.Agent is a second, independent handle on the agent we are about to dispose, and

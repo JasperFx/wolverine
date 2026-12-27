@@ -1,3 +1,4 @@
+using JasperFx.Core;
 using ImTools;
 
 namespace Wolverine.Runtime.Handlers;
@@ -66,7 +67,7 @@ internal static class CancellationShards
         {
             if (_shards.TryFind(shards.Parent, out var current) && ReferenceEquals(current, shards))
             {
-                _shards = _shards.Remove(shards.Parent);
+                _shards = _shards.Without(shards.Parent);
             }
 
             if (ReferenceEquals(Volatile.Read(ref _last), shards))

@@ -269,7 +269,7 @@ public class EventStoreAgents : IAsyncDisposable
 
             if (_observerSubscriptions.TryFind(databaseId, out var subscriptions))
             {
-                _observerSubscriptions = _observerSubscriptions.Remove(databaseId);
+                _observerSubscriptions = _observerSubscriptions.Without(databaseId);
                 foreach (var subscription in subscriptions)
                 {
                     subscription.SafeDispose();
