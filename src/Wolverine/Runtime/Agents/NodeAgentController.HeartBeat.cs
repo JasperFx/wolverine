@@ -333,6 +333,12 @@ public partial class NodeAgentController
             await stepDownAsync("the leadership advisory lock was released server-side");
         }
 
+        // GH-6994: with newest-first succession, an older node leaves a leaving leader's place to the newest for a while
+        if (leavesTheLeadershipToANewerNode(nodes))
+        {
+            return AgentCommands.Empty;
+        }
+
         // Always call TryAttainLeadershipLockAsync. If we're already leader it
         // refreshes the lease so lease-based backends (RavenDb, Cosmos) don't
         // age out and trigger a false stepdown; otherwise it's the normal

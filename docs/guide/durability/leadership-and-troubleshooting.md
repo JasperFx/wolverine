@@ -90,7 +90,35 @@ opts.Durability.HandOverAgentsOnShutdown = true;
 ```
 
 Without that setting a node stops exactly as it did before 7.5. Who succeeds a leader that stops doesn't change either
-way: whichever of the remaining nodes takes the leadership lock first.
+way: whichever of the remaining nodes takes the leadership lock first, unless you opt in to newest-first succession
+below.
+
+### Newest-First Leader Succession <Badge type="tip" text="7.5" /> {#newest-first-leader-succession}
+
+<!-- Jeremy to review -->
+By default the oldest node that stays usually succeeds a leader that leaves the cluster, because the leaving node tells
+the oldest one first, and whichever node takes the leadership lock first leads. During a rolling deploy the oldest nodes
+are the ones still running the old release, so an old-release node tends to lead until the deploy is done. That matters
+when the leader's code decides something about the new release, such as where a new projection version runs.
+
+You can opt in to having the **newest** node that stays succeed a leader that leaves instead:
+
+```csharp
+opts.Durability.LeaderSuccession = LeaderSuccession.NewestFirst;
+```
+
+Set it the same way on every node of the cluster. With it on:
+
+* A leader that leaves the cluster (with `HandOverAgentsOnShutdown`, or `IAgentRuntime.LeaveClusterAsync()`) tells the
+  newest node that can lead first. A warm-up node, or a node that can't lead, is never in line.
+* An older node that notices there is no leader while a node is leaving leaves the leadership to the newest one for one
+  health check period (`opts.Durability.HealthCheckPollingTime`, at least five seconds) before it tries to take the lock
+  itself, so the cluster still gets a leader if the newest node can't lead.
+* A leader that stops without leaving the cluster first, or dies, is still succeeded by whichever node takes the
+  leadership lock first. So is the first leader of a cluster that starts.
+
+The choice is made by the nodes themselves before they ask the message store for the leadership lock, so it works the
+same on every message store. The default, `LeaderSuccession.OldestFirst`, is the behaviour before 7.5.
 
 All of that has to fit in the time your platform gives a process to stop. On Kubernetes that is
 `terminationGracePeriodSeconds`, 30 seconds by default, and after it the process is killed. A node that is killed leaves
