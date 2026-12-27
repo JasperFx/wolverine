@@ -3755,8 +3755,9 @@ public static class CloseDoorEndpoint
 }
 ```
 
-The command is cascaded, so Wolverine sends it to the actor's mailbox once the endpoint is done, as an endpoint that
-starts an actor sends its starting message. A command that is a message gets no handler of its own: Wolverine routes it
+The command is cascaded, not invoked: Wolverine sends it to the actor's mailbox after the endpoint finishes, through the
+outbox, as an endpoint that starts an actor sends its starting message. The endpoint doesn't wait for the actor, which
+is why it answers 202 Accepted. A command that is a message gets no handler of its own: Wolverine routes it
 to the actor, and a message type an actor handles can't be handled by anything else. Nothing loads the actor's stream
 with `[WriteModel]` past its mailbox. The refusals the slice declares are thrown in the actor's method, so an HTTP caller,
 who has its 202 already, never sees them (GH-7024).
