@@ -31,6 +31,14 @@ public sealed class DiscardEnvelope : IContinuation
         IWolverineRuntime runtime,
         DateTimeOffset now, Activity? activity)
     {
+        // GH-6943. A message an actor ran that an error policy discards counts against the actor's failure budget; one
+        // that expired, or overflowed its actor's mailbox, does not
+        if (lifecycle.Envelope is { ActorActivation: not null, ActorMailboxOverflow: null } failed &&
+            Exception is not EnvelopeExpiredException)
+        {
+            failed.ActorFinalFailure = Exception;
+        }
+
         try
         {
             activity?.AddEvent(new ActivityEvent(WolverineTracing.EnvelopeDiscarded));

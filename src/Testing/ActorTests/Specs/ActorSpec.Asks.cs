@@ -41,7 +41,7 @@ public abstract partial class ActorSpec
             timeout: Timeout);
     }
 
-    private int queueOf(Type actorType, Guid id) =>
+    protected int queueOf(Type actorType, Guid id) =>
         mailboxSlotOf(actorType, id).TryFind(UriOf(actorType, id).ToString(), out var activation) ? activation.QueueCount : 0;
 
     [When("a caller outside any actor asks {question}")]

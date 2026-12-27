@@ -45,7 +45,26 @@ public sealed record ActorSnapshot(ActorRecord Record, int Slot, bool LoadedOnTh
     ///     <see cref="DurabilityMode.Balanced" /> mode
     /// </summary>
     public int? OwningNodeNumber { get; init; }
+
+    /// <summary>
+    ///     GH-6942. How many messages wait in the actor's mailbox, when this node holds the actor (its slot is owned here
+    ///     and the actor is active in it); null otherwise. Use <see cref="IActorRegistry.DeepestMailboxesAsync" /> to look
+    ///     across every node
+    /// </summary>
+    public int? MailboxDepth { get; init; }
+
+    /// <summary>GH-6943. Whether the actor is parked by its failure budget or a full mailbox, from its registry row</summary>
+    public bool IsParked => Record.IsParked;
 }
+
+/// <summary>
+///     GH-6942. One actor's mailbox depth, as <see cref="IActorRegistry.DeepestMailboxesAsync" /> reports it
+/// </summary>
+/// <param name="Actor">The actor's identity</param>
+/// <param name="Depth">How many messages wait in its mailbox</param>
+/// <param name="Slot">The slot it is in</param>
+/// <param name="NodeNumber">The assigned number of the node that holds it</param>
+public sealed record ActorMailboxDepth(string Actor, int Depth, int Slot, int NodeNumber);
 
 /// <summary>
 ///     GH-6427. A page of registry rows as <see cref="ActorSnapshot" />s, each with its slot and the node that owns it,
@@ -266,6 +285,33 @@ public interface IActorRegistry
     Task<ActorControlResult> ResumeAsync(Uri actor, CancellationToken token = default) =>
         Task.FromResult(new ActorControlResult(actor, ActorControlOutcome.Refused,
             $"{GetType().FullNameInCode()} does not support pausing actors"));
+
+    /// <summary>
+    ///     GH-6942. The deepest actor mailboxes across the cluster, deepest first: this node's, and every other live
+    ///     node's, asked as the other cross-node controls are. A node that cannot be reached is left out. A default
+    ///     interface member (decision 0.2) that throws <see cref="NotSupportedException" /> unless the registry implements
+    ///     it, as Wolverine's own does
+    /// </summary>
+    /// <param name="count">How many to answer with</param>
+    Task<IReadOnlyList<ActorMailboxDepth>> DeepestMailboxesAsync(int count = 10, CancellationToken token = default) =>
+        throw new NotSupportedException($"{GetType().FullNameInCode()} cannot report mailbox depths");
+}
+
+/// <summary>GH-6942. Asks another node for its deepest actor mailboxes. Not meant to be used directly</summary>
+public record QueryDeepestActorMailboxes(int Count) : IAgentCommand
+{
+    public Task<AgentCommands> ExecuteAsync(IWolverineRuntime runtime, CancellationToken cancellationToken)
+    {
+        var depths = runtime is WolverineRuntime { Actors: ActorRuntime actors } ? actors.DeepestMailboxesLocally(Count) : [];
+        return Task.FromResult<AgentCommands>([new DeepestActorMailboxes(depths.ToArray())]);
+    }
+}
+
+/// <summary>GH-6942. The answer to <see cref="QueryDeepestActorMailboxes" /></summary>
+public record DeepestActorMailboxes(ActorMailboxDepth[] Depths) : IAgentCommand
+{
+    public Task<AgentCommands> ExecuteAsync(IWolverineRuntime runtime, CancellationToken cancellationToken) =>
+        Task.FromResult(AgentCommands.Empty);
 }
 
 /// <summary>
@@ -483,7 +529,14 @@ internal sealed class ActorRegistry : IActorRegistry
             owner = await ownerOfAsync(actorSlot, token);
         }
 
-        return new ActorSnapshot(record, slot, loaded) { OwningNodeNumber = owner?.AssignedNodeNumber };
+        int? depth = null;
+        if (actors.TryResolve(record.Uri, out var resolved, out _, out var resolvedTenant))
+        {
+            var held = actors.SlotFor(resolved, record.Uri, resolvedTenant);
+            if (held.IsOwned && held.TryFind(record.Uri, out var activation)) depth = activation.QueueCount;
+        }
+
+        return new ActorSnapshot(record, slot, loaded) { OwningNodeNumber = owner?.AssignedNodeNumber, MailboxDepth = depth };
     }
 
     /// <summary>
@@ -818,6 +871,22 @@ internal sealed class ActorRegistry : IActorRegistry
     }
 
     public ActorProgress? ProgressOf(Uri actor) => actors.LocalProgressOf(actor.ToString());
+
+    public async Task<IReadOnlyList<ActorMailboxDepth>> DeepestMailboxesAsync(int count = 10,
+        CancellationToken token = default)
+    {
+        if (count <= 0) throw new ArgumentOutOfRangeException(nameof(count));
+
+        var depths = new List<ActorMailboxDepth>(actors.DeepestMailboxesLocally(count));
+        var answers = await actors.AskEveryPeerAsync<DeepestActorMailboxes>(new QueryDeepestActorMailboxes(count),
+            "report its deepest actor mailboxes", token);
+        foreach (var answer in answers)
+        {
+            if (answer.Answer != null) depths.AddRange(answer.Answer.Depths);
+        }
+
+        return depths.OrderByDescending(x => x.Depth).ThenBy(x => x.Actor, StringComparer.Ordinal).Take(count).ToArray();
+    }
 
     public async Task<ActorProgress?> ProgressAsync(Uri actor, CancellationToken token = default)
     {

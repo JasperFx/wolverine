@@ -29,6 +29,9 @@ public class ActorDocument
     [JsonProperty("lastActivity")] [JsonPropertyName("lastActivity")] public DateTimeOffset LastActivity { get; set; }
     [JsonProperty("keepUntil")] [JsonPropertyName("keepUntil")] public DateTimeOffset? KeepUntil { get; set; }
     [JsonProperty("pausedReason")] [JsonPropertyName("pausedReason")] public string? PausedReason { get; set; }
+
+    // GH-6943
+    [JsonProperty("isParked")] [JsonPropertyName("isParked")] public bool IsParked { get; set; }
     [JsonProperty("_etag")] [JsonPropertyName("_etag")] public string? ETag { get; set; }
 
     [Newtonsoft.Json.JsonIgnore]
@@ -53,7 +56,8 @@ public class ActorDocument
         Created = record.Created,
         LastActivity = record.LastActivity,
         KeepUntil = record.KeepUntil,
-        PausedReason = record.PausedReason
+        PausedReason = record.PausedReason,
+        IsParked = record.IsParked
     };
 
     internal ActorRecord ToRecord() => new()
@@ -68,7 +72,8 @@ public class ActorDocument
         Created = Created,
         LastActivity = LastActivity,
         KeepUntil = KeepUntil,
-        PausedReason = PausedReason
+        PausedReason = PausedReason,
+        IsParked = IsParked
     };
 }
 
@@ -332,7 +337,14 @@ internal sealed class CosmosDbActorStore : IActorStore, IActorLayoutStore
         }, token).ConfigureAwait(false);
     }
 
-    public async Task<bool> PauseAsync(string uri, string reason, DateTimeOffset at, CancellationToken token)
+    public Task<bool> PauseAsync(string uri, string reason, DateTimeOffset at, CancellationToken token) =>
+        pauseAsync(uri, reason, false, at, token);
+
+    // GH-6943
+    public Task<bool> ParkAsync(string uri, string reason, DateTimeOffset at, CancellationToken token) =>
+        pauseAsync(uri, reason, true, at, token);
+
+    private async Task<bool> pauseAsync(string uri, string reason, bool parked, DateTimeOffset at, CancellationToken token)
     {
         var paused = false;
         await changeAsync(uri, doc =>
@@ -342,6 +354,7 @@ internal sealed class CosmosDbActorStore : IActorStore, IActorLayoutStore
 
             doc.ActorStatus = ActorStatus.Paused;
             doc.PausedReason = reason;
+            doc.IsParked = parked;
             doc.LastActivity = at;
             return true;
         }, token).ConfigureAwait(false);
@@ -359,6 +372,7 @@ internal sealed class CosmosDbActorStore : IActorStore, IActorLayoutStore
 
             doc.ActorStatus = ActorStatus.Active;
             doc.PausedReason = null;
+            doc.IsParked = false;
             doc.LastActivity = at;
             return true;
         }, token).ConfigureAwait(false);
@@ -405,6 +419,7 @@ internal sealed class CosmosDbActorStore : IActorStore, IActorLayoutStore
                     doc.LastActivity = at;
                     doc.KeepUntil = keepUntil;
                     doc.PausedReason = null;
+                    doc.IsParked = false;
                     batch.ReplaceItem(doc.Id, doc, options);
                 }
                 else

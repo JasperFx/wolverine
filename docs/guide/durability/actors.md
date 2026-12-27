@@ -1282,6 +1282,13 @@ at startup too, whether or not it's also mapped in a `DbContext`: EF Core can't 
 - **When** a service starts `with Tally, an event-sourced actor mapped in a DbContext, and no event store`
 - **Then** the service refuses to start: `it is event sourced, and its storage`
 
+**Rule: An actor type that cannot be paused cannot have a failure budget, which parks an actor by pausing it**
+
+*a failure budget on a type that cannot be paused is refused*
+
+- **When** a service starts `with Ledger, an actor type declared with Pausable = false, given a failure budget`
+- **Then** the service refuses to start: `is declared with [Actor(Pausable = false)], so it cannot be parked`
+
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actor_types_refused_at_startup.cs' title='Specification source'>actor_types_refused_at_startup.cs</a></sup>
 <!-- endSpec -->
 
@@ -2111,12 +2118,15 @@ A few choices worth knowing about:
 
 * A paused actor's messages count toward its slot's buffering limits like any other messages, so a flood of messages to
   a paused actor eventually applies back pressure to its whole slot. Pause for an incident, not as a place to park
-  traffic for days. The same goes for any actor that gets messages faster than it handles them: a mailbox has no
-  limit of its own, only its slot does <!-- Jeremy to review -->. The limit is checked on a timer, so a slot can take
+  traffic for days. The same goes for any actor that gets messages faster than it handles them: unless you give its
+  actor type a [mailbox limit](#mailbox-limits) <Badge type="tip" text="7.5" />, a mailbox has no limit of its own,
+  only its slot does <!-- Jeremy to review -->. The limit is checked on a timer, so a slot can take
   in more than its maximum before it stops, and while it's stopped a message for an idle actor in the same slot waits
   too. The specification below shows it <!-- Jeremy to review -->
 * Controls that go through the actor's mailbox, like `StopAsync()`, `PassivateAsync()` and the reminder controls, wait
-  behind the pause like everything else. Resume an actor before you stop it
+  behind the pause like everything else. Resume an actor before you stop it, or turn on the
+  [control lane](#the-control-lane) <Badge type="tip" text="7.5" />, which lets a stop or a reminder control through to a
+  paused actor <!-- Jeremy to review -->
 * An actor type can opt out with `[Actor("payments", Pausable = false)]` where holding its messages isn't safe, and
   `PauseAsync()` answers `Refused` for its actors. `ActorDescriptor.Pausable` says which types can be paused
 * `UseActors()` adds a nullable `paused_reason` column to the `wolverine_actors` table
@@ -2145,6 +2155,389 @@ A few choices worth knowing about:
 By default every registered actor stays in memory. An idle timeout (`ForActor<T>(x => x.IdleTimeout = ...)`, above)
 passivates actors of that type after they've sat idle that long. A passivated actor stays registered, its reminders keep
 firing, and its next message loads it again.
+
+### Parking a Broken Actor <Badge type="tip" text="7.5" /> {#parking-a-broken-actor}
+
+<!-- Jeremy to review -->
+Wolverine's error handling deals with a bad message. A failure budget deals with a bad actor: one whose state can't be
+loaded, or whose handlers fail for every message it gets. Give its actor type a budget, and once it has used it up, the
+actor is parked:
+
+```cs
+opts.UseActors(actors =>
+{
+    actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues("actors", 8));
+
+    // Park a pump once 5 of its messages have failed for good within a minute
+    actors.ForActor<Pump>(x => x.ParkAfter(failures: 5, within: 1.Minutes()));
+});
+```
+
+* Parking is a pause that Wolverine makes. A parked actor holds its messages in order, its reminders wait, and its
+  registry row is `Paused`, with the budget and the last failure as the `PausedReason`, and its `IsParked` flag set
+  (`ActorRecord.IsParked`, `ActorSnapshot.IsParked`). The park survives a slot handover or a restart, like any pause
+* Only final failures count: a message that ended in the dead letter queue or was discarded by an error policy, and a
+  reminder's message that failed. A failed load counts through the message whose load failed. An attempt that will be
+  retried doesn't count, nor does the actor's one retry after a stale copy, nor a failed
+  [ask](#asking-an-actor-through-its-mailbox), whose caller hears about it
+* The message that used up the budget has already gone where its error handling sent it. Parking holds what comes after
+* A parked actor only resumes through `IActorRegistry.ResumeAsync()`, from your code, CritterWatch or the MCP tools,
+  which also clears its parked flag. There's no automatic resume yet
+* An ask to a parked actor is refused at once with `ActorAskRefusal.Parked`, and isn't kept
+* A parked actor still counts its held messages toward its slot's buffering limits, so give the actor type a
+  [mailbox limit](#mailbox-limits) too. Off by default. An actor type declared with `[Actor(Pausable = false)]` can't
+  have a failure budget, and is refused at startup if it does
+* `UseActors()` adds a nullable `is_parked` column to the `wolverine_actors` table, and RavenDB and CosmosDB keep an
+  `IsParked` member on the actor's document
+* `wolverine.actors.parked` counts parked actors by `wolverine.actor.alias` and `wolverine.actor.park.reason`
+  (`failures`, or `mailbox` for a full mailbox under the `Park` policy), and a warning is logged with the last failure
+
+::: details The specifications
+<!-- spec: A failure budget that parks a broken actor -->
+**Rule: An actor that uses up its failure budget is parked**
+
+*five failures within a minute park the pump*
+
+- **Given** the application's clock reads `09:00`
+- **And** the pump `#thePump` is installed
+- **And** `4` readings of the pump `#thePump` have failed for good
+- **When** another reading of the pump `#thePump` fails for good
+- **Then** the pump `#thePump` is parked, because `Parked after 5 failure(s) within 00:01:00; the last failure: InvalidOperationException`
+
+*four failures do not park the pump*
+
+- **Given** the application's clock reads `09:00`
+- **And** the pump `#thePump` is installed
+- **And** `3` readings of the pump `#thePump` have failed for good
+- **When** another reading of the pump `#thePump` fails for good
+- **And** `PumpReading(PumpId: #thePump, Value: 20.5)` is received
+- **Then** the pump `#thePump` is not parked
+- **And** the pump `#thePump` has the saved readings `20.5`
+
+*five failures spread over more than a minute do not park the pump*
+
+- **Given** the application's clock reads `09:00`
+- **And** the pump `#thePump` is installed
+- **And** `4` readings of the pump `#thePump` have failed for good, `30 seconds` apart
+- **And** `30 seconds` has passed
+- **When** another reading of the pump `#thePump` fails for good
+- **Then** the pump `#thePump` is not parked
+
+**Rule: A parked actor holds its messages in order, and handles them once it is resumed**
+
+*a parked pump holds its readings until it is resumed*
+
+- **Given** the application's clock reads `09:00`
+- **And** the pump `#thePump` is installed
+- **And** `5` readings of the pump `#thePump` have failed for good
+- **Then** the pump `#thePump` is parked, because `Parked after 5 failure(s)`
+- **Given** the readings `20.5, 21, 21.5` are waiting in the pump `#thePump`'s mailbox
+- **When** an operator resumes the `Pump` `#thePump`
+- **Then** the pump `#thePump` has the saved readings `20.5, 21, 21.5`
+- **And** the pump `#thePump` is not parked
+
+*another pump in the same slot carries on*
+
+- **Given** the application's clock reads `09:00`
+- **And** the pump `#thePump` is installed
+- **And** the pump `#otherPump` is installed
+- **And** `5` readings of the pump `#thePump` have failed for good
+- **When** `PumpReading(PumpId: #otherPump, Value: 20.5)` is received
+- **Then** the pump `#otherPump` has the saved readings `20.5`
+
+**Rule: The park is recorded on the actor's registry row, so the slot's next owner keeps the actor parked**
+
+*the park survives the slot stopping and starting again*
+
+- **Given** the application's clock reads `09:00`
+- **And** the pump `#thePump` is installed
+- **And** `5` readings of the pump `#thePump` have failed for good
+- **Then** the pump `#thePump` is parked, because `Parked after 5 failure(s)`
+- **Given** the slot of the `Pump` `#thePump` has stopped on this node
+- **And** the slot of the `Pump` `#thePump` has started again
+- **When** `PumpReading(PumpId: #thePump, Value: 20.5)` is sent, and nobody waits for it to be handled
+- **Then** the `Pump` `#thePump` is holding `1` message(s) in its mailbox
+- **And** the pump `#thePump` is parked, because `Parked after 5 failure(s)`
+
+**Rule: A message that is dead-lettered and a failed reminder each count as a failure**
+
+*a failing reminder parks the pump and stops being delivered*
+
+- **Given** the application's clock reads `09:00`
+- **And** the pump `#thePump` is installed
+- **And** `BreakPumpSelfTest(PumpId: #thePump)` has already been received
+- **When** `10 minutes` passes
+- **Then** the pump `#thePump` is parked, because `the last failure: InvalidOperationException: The pump failed its self test`
+- **And** the pump `#thePump` has run `0` self test(s)
+
+**Rule: A failed ask does not count as a failure, because its caller hears about it**
+
+*a failed ask does not count*
+
+- **Given** the application's clock reads `09:00`
+- **And** the pump `#thePump` is installed
+- **And** `4` readings of the pump `#thePump` have failed for good
+- **When** a caller asks the pump `#thePump` to take the reading `-1`
+- **Then** the caller is told the ask failed, with the handler's failure `A pump cannot read -1`
+- **And** the pump `#thePump` is not parked
+
+**Rule: An ask to a parked actor is refused at once, with the reason it was parked**
+
+*an ask to a parked pump is refused*
+
+- **Given** the application's clock reads `09:00`
+- **And** the pump `#thePump` is installed
+- **And** `5` readings of the pump `#thePump` have failed for good
+- **Then** the pump `#thePump` is parked, because `Parked after 5 failure(s)`
+- **When** a caller asks the pump `#thePump` to take the reading `20.5`
+- **Then** the caller is told the ask was refused because the actor is `Parked`
+- **And** the caller was told within `4 seconds`
+
+**Rule: The retry after a stale copy does not count as a failure**
+
+*a reading that succeeds on its retry after a stale copy does not count* (planned, not built yet)
+
+- **Given** pumps are parked after 5 failures within 1 minute, and 4 readings of a pump were dead-lettered
+- **When** a reading fails its version check and succeeds on its one retry against a fresh load
+- **Then** the pump is not parked
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_failure_budget.cs' title='Specification source'>a_failure_budget.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: A failure budget is only for actor types that have one -->
+**Rule: No actor is parked unless its type has a failure budget**
+
+*a pump with no budget is never parked*
+
+- **Given** the pump `#thePump` is installed
+- **And** `8` readings of the pump `#thePump` have failed for good
+- **When** `PumpReading(PumpId: #thePump, Value: 20.5)` is received
+- **Then** the pump `#thePump` is not parked
+- **And** the pump `#thePump` has the saved readings `20.5`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_failure_budget.cs' title='Specification source'>a_failure_budget.cs</a></sup>
+<!-- endSpec -->
+:::
+
+### Mailbox Limits <Badge type="tip" text="7.5" /> {#mailbox-limits}
+
+<!-- Jeremy to review -->
+A slow actor doesn't hold up the other actors in its slot, but a flooded one still can: its messages count toward the
+slot's buffering limits, and once those are reached, back pressure stops the slot's listener for every actor in it. A
+mailbox limit bounds one actor's mailbox instead, and says what to do with a message that arrives when it's full:
+
+```cs
+opts.UseActors(actors =>
+{
+    actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues("actors", 8));
+
+    // A device's mailbox holds at most 500 waiting messages. Anything beyond that is dead-lettered
+    actors.ForActor<Device>(x => x.MailboxLimit(500, ActorMailboxOverflow.DeadLetter));
+
+    // Only the latest gauge reading matters
+    actors.ForActor<Gauge>(x => x.MailboxLimit(50, ActorMailboxOverflow.Discard));
+
+    // A full mailbox means something is wrong with the pump: park it
+    actors.ForActor<Pump>(x => x.MailboxLimit(1_000, ActorMailboxOverflow.Park));
+});
+```
+
+| Policy | What happens to a message that arrives at a full mailbox |
+|--------|-------------------------------------------------------------|
+| `DeadLetter` | It goes to the dead letter queue with an `ActorMailboxFullException` |
+| `Discard` | It's dropped, logged and counted |
+| `Park` | It's kept, and the actor is [parked](#parking-a-broken-actor): the limit is a trip wire |
+
+* A mailbox has no limit unless you set one, and there's no default limit yet
+* The messages that were accepted keep their order, whatever the policy
+* A message over the limit is settled at once and never counts toward the slot's buffering limit, so the slot's other
+  actors keep going
+* Wolverine's own controls, `StopAsync()`, `PassivateAsync()` and the reminder controls, are never turned away
+* `wolverine.actors.mailbox.overflows` counts what a full mailbox turned away, by `wolverine.actor.alias` and
+  `wolverine.actor.mailbox.overflow`
+
+#### How Deep Is a Mailbox
+
+* `ActorSnapshot.MailboxDepth` says how many messages wait in an actor's mailbox, when the node you ask holds the actor
+* `IActorRegistry.DeepestMailboxesAsync(count)` answers with the deepest mailboxes across the cluster, deepest first,
+  asking every live node as the other cross-node controls do
+* `wolverine.actors.mailbox.depth_at_enqueue` is a histogram of the depth each message found when it arrived, tagged by
+  `wolverine.actor.alias` only. The actor's id is never a metric tag
+* Set `ActorOptions.DeepMailboxWarning` to log a warning, and count it in `wolverine.actors.mailbox.deep`, when an
+  actor's mailbox reaches that many waiting messages
+* When a slot reaches its listener's buffering limit, and back pressure pauses the listener, a warning names the actors
+  holding the most messages, with their counts
+
+#### The Control Lane
+
+Turn on `ActorOptions.ControlLane` to give every actor a second, small queue for Wolverine's own controls:
+
+```cs
+opts.UseActors(actors =>
+{
+    actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues("actors", 8));
+    actors.ControlLane = true;
+});
+```
+
+* A control waits for the message that is running, not for the messages waiting behind it
+* A stop or a reminder control is handled even while the actor is paused. Passivating a paused actor still waits for the
+  resume, because the pause lives on the actor in memory
+* A long-running step still holds a control up until it ends; `CancelStepAsync()` doesn't wait for anything
+* Only Wolverine's own controls use the lane. Asks wait their turn in the mailbox
+* It's off by default, so a control stays ordered with the actor's own messages, as it always has
+
+::: details The specifications
+<!-- spec: Mailbox limits -->
+**Rule: A mailbox has no limit unless one is set**
+
+*a mailbox with no limit takes every message*
+
+- **Given** the pump `#thePump` is installed
+- **And** the pump `#thePump` is in the middle of a slow reading of `1`
+- **And** the readings `2, 3, 4, 5, 6, 7, 8, 9, 10, 11` are waiting in the pump `#thePump`'s mailbox
+- **Then** `10` message(s) wait in the pump `#thePump`'s mailbox
+- **And** nothing is in the dead letter queue for the pump's readings
+
+**Rule: The depth of one actor's mailbox can be seen**
+
+*the registry says how many messages wait in an actors mailbox*
+
+- **Given** the pump `#thePump` is installed
+- **And** the pump `#thePump` is in the middle of a slow reading of `1`
+- **And** the readings `2, 3, 4, 5, 6, 7, 8` are waiting in the pump `#thePump`'s mailbox
+- **When** the pump `#thePump`'s depth is looked up in the registry
+- **Then** the registry says `7` message(s) wait in the pump's mailbox
+
+*the deepest mailboxes are reported deepest first*
+
+- **Given** the pump `#pumpA` is installed
+- **And** the pump `#pumpB` is installed
+- **And** the pump `#pumpA` is in the middle of a slow reading of `1`
+- **And** the pump `#pumpB` is in the middle of a slow reading of `1`
+- **And** the readings `2, 3` are waiting in the pump `#pumpB`'s mailbox
+- **And** the readings `2, 3, 4, 5, 6` are waiting in the pump `#pumpA`'s mailbox
+- **When** the `2` deepest mailboxes are asked for
+- **Then** the deepest mailboxes are `pump A with 5, pump B with 2`
+
+*the deepest mailboxes across two nodes* (planned, not built yet)
+
+- **Given** two nodes that share the slots between them
+- **And** pump A on the first node has 900 messages waiting, pump B on the second node has 400
+- **When** the 2 deepest mailboxes are asked for on the first node
+- **Then** the answer is pump A with 900 and pump B with 400, in that order
+
+**Rule: A flooded actor with a mailbox limit does not stop the other actors in its slot**
+
+*a flooded actor with a limit does not pause its slots listener* (planned, not built yet)
+
+- **Given** pumps whose mailboxes hold at most 500 messages, in a slot whose listener is paused at 1,000 in flight
+- **And** pump A is slow, and is sent 5,000 readings
+- **When** pump B, in the same slot, receives a reading
+- **Then** pump B handles it as promptly as it does when the slot is quiet, and the listener was never paused
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/mailbox_limits_and_the_control_lane.cs' title='Specification source'>mailbox_limits_and_the_control_lane.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Mailbox limits: dead-letter what does not fit -->
+**Rule: A message that arrives at a full mailbox is dead-lettered with the reason, when that is the policy**
+
+*a reading that does not fit is dead lettered*
+
+- **Given** the pump `#thePump` is installed
+- **And** the pump `#thePump` is in the middle of a slow reading of `20`
+- **And** the readings `20.5, 21, 21.5` are waiting in the pump `#thePump`'s mailbox
+- **When** the reading `22` arrives for the pump `#thePump`
+- **And** the pump `#thePump` is let through
+- **Then** the reading `22` is in the dead letter queue because the pump's mailbox was full
+- **And** the pump `#thePump` has the saved readings `20, 20.5, 21, 21.5`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/mailbox_limits_and_the_control_lane.cs' title='Specification source'>mailbox_limits_and_the_control_lane.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Mailbox limits: discard what does not fit -->
+**Rule: A message that arrives at a full mailbox is dropped, logged and counted, when that is the policy**
+
+*a reading that does not fit is discarded*
+
+- **Given** the pump `#thePump` is installed
+- **And** the pump `#thePump` is in the middle of a slow reading of `20`
+- **And** the readings `20.5, 21, 21.5` are waiting in the pump `#thePump`'s mailbox
+- **When** the reading `22` arrives for the pump `#thePump`
+- **And** the pump `#thePump` is let through
+- **Then** the pump `#thePump` has the saved readings `20, 20.5, 21, 21.5`
+- **And** nothing is in the dead letter queue for the pump's readings
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/mailbox_limits_and_the_control_lane.cs' title='Specification source'>mailbox_limits_and_the_control_lane.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Mailbox limits: park the actor when its mailbox is full -->
+**Rule: A full mailbox parks its actor, when that is the policy**
+
+*a reading that does not fit parks the pump and is held*
+
+- **Given** the pump `#thePump` is installed
+- **And** the pump `#thePump` is in the middle of a slow reading of `20`
+- **And** the readings `20.5, 21, 21.5` are waiting in the pump `#thePump`'s mailbox
+- **When** the reading `22` arrives for the pump `#thePump`
+- **And** the pump `#thePump` is let through
+- **Then** the pump `#thePump` is parked, because `its mailbox was full`
+- **And** `4` message(s) wait in the pump `#thePump`'s mailbox
+- **And** the pump `#thePump` has the saved readings `20`
+
+*a parked pump handles what it held in order once resumed*
+
+- **Given** the pump `#thePump` is installed
+- **And** the pump `#thePump` is in the middle of a slow reading of `20`
+- **And** the readings `20.5, 21, 21.5` are waiting in the pump `#thePump`'s mailbox
+- **When** the reading `22` arrives for the pump `#thePump`
+- **And** the pump `#thePump` is let through
+- **And** an operator resumes the `Pump` `#thePump`
+- **Then** the pump `#thePump` has the saved readings `20, 20.5, 21, 21.5, 22`
+- **And** the `Pump` `#thePump` is registered as `Active`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/mailbox_limits_and_the_control_lane.cs' title='Specification source'>mailbox_limits_and_the_control_lane.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: The control lane -->
+**Rule: With the control lane, a paused actor can be stopped, and its reminders changed, without resuming it**
+
+*a paused pump can be stopped*
+
+- **Given** the pump `#thePump` is installed
+- **And** an operator has paused the `Pump` `#thePump` because `The pump is being serviced`
+- **And** the readings `20.5, 21` are waiting in the pump `#thePump`'s mailbox
+- **When** an operator stops the pump `#thePump`, and it is not resumed
+- **Then** the pump `#thePump` has completed
+
+*a paused pumps reminder can be cancelled*
+
+- **Given** the pump `#thePump` is installed
+- **And** an operator has paused the `Pump` `#thePump` because `The pump is being serviced`
+- **And** the readings `20.5` are waiting in the pump `#thePump`'s mailbox
+- **When** an operator cancels the pump `#thePump`'s `self-test` reminder, and it is not resumed
+- **Then** the `Pump` `#thePump` is holding `1` message(s) in its mailbox
+
+**Rule: Passivating a paused actor still waits for it to be resumed**
+
+*passivating a paused pump waits for the resume*
+
+- **Given** the pump `#thePump` is installed
+- **And** an operator has paused the `Pump` `#thePump` because `The pump is being serviced`
+- **When** an operator asks for the pump `#thePump` to be dropped from memory
+- **Then** the `Pump` `#thePump` is held in memory
+
+**Rule: A control message waits for the message that is running, not for the backlog**
+
+*a stop is handled ahead of a thousand waiting messages* (planned, not built yet)
+
+- **Given** a pump in the middle of a reading, with 1,000 more readings waiting in its mailbox
+- **When** the pump is stopped through the registry
+- **Then** the pump finishes the reading it was handling, and the stop is handled next
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/mailbox_limits_and_the_control_lane.cs' title='Specification source'>mailbox_limits_and_the_control_lane.cs</a></sup>
+<!-- endSpec -->
+:::
 
 ### A Limit on the Actors a Slot Keeps in Memory <Badge type="tip" text="7.5" />
 
@@ -3874,6 +4267,10 @@ The actor runtime publishes these instruments on Wolverine's own `Wolverine` met
 | `wolverine.actors.reminders.lateness` | Histogram (ms)   | `wolverine.actor.alias`, `wolverine.actor.reminder`        |
 | `wolverine.actors.steps.running`      | Observable gauge | `wolverine.actor.alias`                                    |
 | `wolverine.actors.steps.ended`        | Counter          | `wolverine.actor.alias`, `wolverine.actor.step.transition` |
+| `wolverine.actors.mailbox.depth_at_enqueue` <Badge type="tip" text="7.5" /> | Histogram | `wolverine.actor.alias` |
+| `wolverine.actors.mailbox.overflows` <Badge type="tip" text="7.5" /> | Counter | `wolverine.actor.alias`, `wolverine.actor.mailbox.overflow` |
+| `wolverine.actors.mailbox.deep` <Badge type="tip" text="7.5" /> | Counter | `wolverine.actor.alias` |
+| `wolverine.actors.parked` <Badge type="tip" text="7.5" /> | Counter | `wolverine.actor.alias`, `wolverine.actor.park.reason` |
 
 An activation is an actor's state coming into memory on a node: loaded when its slot starts, or by a message. The
 execution time, succeeded, failed and dead letter instruments get `wolverine.actor.alias` too when an actor handled the

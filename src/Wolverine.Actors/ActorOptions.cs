@@ -182,6 +182,21 @@ public sealed class ActorOptions
     ///     the default of 8, an ask that would make a ninth actor wait is refused before it is sent
     /// </summary>
     public int MaxAskChainLength { get; set; } = 8;
+
+    /// <summary>
+    ///     GH-6942. Log a warning, and count it, when an actor's mailbox reaches this many waiting messages. Off (null) by
+    ///     default
+    /// </summary>
+    public int? DeepMailboxWarning { get; set; }
+
+    /// <summary>
+    ///     GH-6942. Give every actor a control lane: Wolverine's own controls (<c>StopAsync()</c>, <c>PassivateAsync()</c>
+    ///     and the reminder controls) wait only for the message that is running, not for the messages waiting in the
+    ///     mailbox, and a stop or a reminder control is handled even while the actor is paused. Passivating a paused actor
+    ///     still waits for the resume, and a long-running step still holds a control up until it ends. Off by default, so a
+    ///     control stays ordered with the actor's own messages, as before
+    /// </summary>
+    public bool ControlLane { get; set; }
 }
 
 /// <summary>
@@ -294,6 +309,84 @@ public sealed class ActorTypeOptions
     ///     Falls back to <see cref="ActorOptions.ExpectProgressWithin" />
     /// </summary>
     public TimeSpan? ExpectProgressWithin { get; set; }
+
+    /// <summary>
+    ///     GH-6942. Bound the mailbox of each actor of this type to <paramref name="limit" /> waiting messages, and say
+    ///     what happens to a message that arrives when it is full. Off by default: a mailbox has no limit unless one is
+    ///     set. A message over the limit does not count toward its slot's buffering limit, so one flooded actor does not
+    ///     stop the other actors in its slot. Wolverine's own controls (stop, passivate and the reminder controls) are
+    ///     never refused by the limit
+    /// </summary>
+    public ActorTypeOptions MailboxLimit(int limit, ActorMailboxOverflow overflow = ActorMailboxOverflow.DeadLetter)
+    {
+        if (limit <= 0) throw new ArgumentOutOfRangeException(nameof(limit), "A mailbox limit must be positive");
+        MailboxLimitValue = limit;
+        Overflow = overflow;
+        return this;
+    }
+
+    internal int? MailboxLimitValue { get; private set; }
+    internal ActorMailboxOverflow Overflow { get; private set; }
+
+    /// <summary>
+    ///     GH-6943. Park an actor of this type once <paramref name="failures" /> of its messages have failed for good within
+    ///     <paramref name="within" />: dead-lettered, or discarded by an error policy. Its reminders' failed messages count
+    ///     too; a failed ask, an attempt that will be retried and the retry after a stale copy do not. A parked actor is
+    ///     paused, with the budget and its last failure as the reason, and its registry row says it is parked. It holds its
+    ///     messages in order until <c>IActorRegistry.ResumeAsync()</c> lets it go again. Off by default. A type declared
+    ///     with <c>[Actor(Pausable = false)]</c> cannot have one
+    /// </summary>
+    public ActorTypeOptions ParkAfter(int failures, TimeSpan within)
+    {
+        if (failures <= 0) throw new ArgumentOutOfRangeException(nameof(failures), "A failure budget must be positive");
+        if (within <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(within), "A failure budget needs a positive window");
+        FailureBudget = new ActorFailureBudget(failures, within);
+        return this;
+    }
+
+    internal ActorFailureBudget? FailureBudget { get; private set; }
+}
+
+/// <summary>
+///     GH-6942. What happens to a message that arrives when its actor's mailbox is full. Whatever the policy, the messages
+///     that were accepted keep their order
+/// </summary>
+public enum ActorMailboxOverflow
+{
+    /// <summary>The message goes to the dead letter queue, with an <see cref="ActorMailboxFullException" /></summary>
+    DeadLetter,
+
+    /// <summary>The message is dropped, logged and counted. For actors where only the latest message matters</summary>
+    Discard,
+
+    /// <summary>
+    ///     The message is kept, and the actor is parked (GH-6943): the limit is a trip wire. The parked actor holds its
+    ///     messages in order until it is resumed
+    /// </summary>
+    Park
+}
+
+/// <summary>GH-6943. How many final failures within how long park an actor</summary>
+public sealed record ActorFailureBudget(int Failures, TimeSpan Within)
+{
+    public override string ToString() => $"{Failures} failure(s) within {Within}";
+}
+
+/// <summary>
+///     GH-6942. A message arrived when its actor's mailbox already held as many messages as the actor type's mailbox
+///     limit allows
+/// </summary>
+public class ActorMailboxFullException : Exception
+{
+    public ActorMailboxFullException(string actor, int limit)
+        : base($"The mailbox of actor {actor} was full: it already held {limit} message(s), its actor type's mailbox limit")
+    {
+        Actor = actor;
+        Limit = limit;
+    }
+
+    public string Actor { get; }
+    public int Limit { get; }
 }
 
 /// <summary>

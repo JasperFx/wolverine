@@ -118,6 +118,15 @@ public class MetricsConstants
     public const string ActorStepsRunning = "wolverine.actors.steps.running";
     public const string ActorStepsEnded = "wolverine.actors.steps.ended";
 
+    // GH-6942. The depth of an actor's mailbox each message found when it arrived, by alias only; messages a full mailbox
+    // turned away, by alias and overflow policy; mailboxes that reached the deep-mailbox warning
+    public const string ActorMailboxDepthAtEnqueue = "wolverine.actors.mailbox.depth_at_enqueue";
+    public const string ActorMailboxOverflows = "wolverine.actors.mailbox.overflows";
+    public const string ActorMailboxDeep = "wolverine.actors.mailbox.deep";
+
+    // GH-6943. Actors parked, by alias and why (failures, or a full mailbox under the Park policy)
+    public const string ActorsParked = "wolverine.actors.parked";
+
     public const string Actors = "Actors";
     public const string Reminders = "Reminders";
     public const string Steps = "Steps";
@@ -129,6 +138,8 @@ public class MetricsConstants
     public const string ActorPassivationReasonKey = "wolverine.actor.passivation.reason";
     public const string ActorReminderKey = "wolverine.actor.reminder";
     public const string ActorStepTransitionKey = "wolverine.actor.step.transition";
+    public const string ActorMailboxOverflowKey = "wolverine.actor.mailbox.overflow";
+    public const string ActorParkReasonKey = "wolverine.actor.park.reason";
 
     // GH-5831. One measurement per gRPC call to a [Deduplicated] method that was refused as a duplicate or kept its
     // claim, tagged with DeduplicationOutcomeKey, RpcServiceKey and RpcMethodKey. The gRPC twin of DeduplicationOutcomes.

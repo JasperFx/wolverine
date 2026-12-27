@@ -263,6 +263,14 @@ internal class Executor : IExecutor
             return MessageSucceededContinuation.Instance;
         }
 
+        // GH-6942. A message that arrived at its actor's full mailbox goes where the actor type's overflow policy says,
+        // without running
+        if (envelope.ActorMailboxOverflow is { } overflow)
+        {
+            _tracker.ExecutionFinished(envelope, overflow);
+            return envelope.ActorMailboxOverflowDiscards ? new DiscardEnvelope(overflow) : new MoveToErrorQueue(overflow);
+        }
+
         envelope.Attempts++;
         envelope.HandlerFailureLogLevel = _failureLogLevel;
 

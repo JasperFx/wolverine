@@ -23,7 +23,7 @@ internal sealed partial class RdbmsActorStore : IActorStore, IActorLayoutStore
         $"{DatabaseConstants.ActorUri}, {DatabaseConstants.ActorAlias}, {DatabaseConstants.ActorId}, " +
         $"{DatabaseConstants.TenantId}, {DatabaseConstants.ActorStatus}, {DatabaseConstants.PlacementHash}, " +
         $"{DatabaseConstants.Declared}, {DatabaseConstants.Created}, {DatabaseConstants.LastActivity}, " +
-        $"{DatabaseConstants.KeepUntil}, {DatabaseConstants.PausedReason}";
+        $"{DatabaseConstants.KeepUntil}, {DatabaseConstants.PausedReason}, {DatabaseConstants.IsParked}";
 
     public RdbmsActorStore(DbDataSource dataSource, string actorsTable, string remindersTable,
         Func<Exception, bool> isUniqueConstraintViolation, bool pageWithLimit = false, string? layoutsTable = null)
@@ -106,7 +106,7 @@ internal sealed partial class RdbmsActorStore : IActorStore, IActorLayoutStore
     {
         await using var connCmd = await openAsync(token).ConfigureAwait(false);
         await using var cmd = command(connCmd,
-                $"insert into {_table} ({Fields}) values (@uri, @alias, @id, @tenant, @status, @hash, @declared, @created, @activity, @keep, @paused)")
+                $"insert into {_table} ({Fields}) values (@uri, @alias, @id, @tenant, @status, @hash, @declared, @created, @activity, @keep, @paused, @parked)")
             .With("uri", record.Uri)
             .With("alias", record.Alias)
             .With("id", record.Id)
@@ -117,7 +117,8 @@ internal sealed partial class RdbmsActorStore : IActorStore, IActorLayoutStore
             .With("created", record.Created)
             .With("activity", record.LastActivity)
             .With("keep", (object?)record.KeepUntil ?? DBNull.Value)
-            .With("paused", (object?)record.PausedReason ?? DBNull.Value);
+            .With("paused", (object?)record.PausedReason ?? DBNull.Value)
+            .With("parked", record.IsParked ? _dialect.Boolean(true) : DBNull.Value);
 
         await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
     }
@@ -201,15 +202,25 @@ internal sealed partial class RdbmsActorStore : IActorStore, IActorLayoutStore
         await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
     }
 
-    public async Task<bool> PauseAsync(string uri, string reason, DateTimeOffset at, CancellationToken token)
+    public Task<bool> PauseAsync(string uri, string reason, DateTimeOffset at, CancellationToken token) =>
+        pauseAsync(uri, reason, false, at, token);
+
+    // GH-6943
+    public Task<bool> ParkAsync(string uri, string reason, DateTimeOffset at, CancellationToken token) =>
+        pauseAsync(uri, reason, true, at, token);
+
+    private async Task<bool> pauseAsync(string uri, string reason, bool parked, DateTimeOffset at,
+        CancellationToken token)
     {
         await using var connCmd = await openAsync(token).ConfigureAwait(false);
         await using var cmd = command(connCmd,
                 $"update {_table} set {DatabaseConstants.ActorStatus} = @status, {DatabaseConstants.PausedReason} = @reason, " +
+                $"{DatabaseConstants.IsParked} = @parked, " +
                 $"{DatabaseConstants.LastActivity} = @at where {DatabaseConstants.ActorUri} = @uri " +
                 $"and {DatabaseConstants.ActorStatus} <> @completed")
             .With("status", ActorStatus.Paused.ToString())
             .With("reason", reason)
+            .With("parked", parked ? _dialect.Boolean(true) : DBNull.Value)
             .With("at", at)
             .With("uri", uri)
             .With("completed", ActorStatus.Completed.ToString());
@@ -222,6 +233,7 @@ internal sealed partial class RdbmsActorStore : IActorStore, IActorLayoutStore
         await using var connCmd = await openAsync(token).ConfigureAwait(false);
         await using var cmd = command(connCmd,
                 $"update {_table} set {DatabaseConstants.ActorStatus} = @status, {DatabaseConstants.PausedReason} = null, " +
+                $"{DatabaseConstants.IsParked} = null, " +
                 $"{DatabaseConstants.LastActivity} = @at where {DatabaseConstants.ActorUri} = @uri " +
                 $"and {DatabaseConstants.ActorStatus} = @paused")
             .With("status", ActorStatus.Active.ToString())
@@ -243,7 +255,7 @@ internal sealed partial class RdbmsActorStore : IActorStore, IActorLayoutStore
         {
             update.CommandText = _dialect.Sql(
                 $"update {_table} set {DatabaseConstants.ActorStatus} = @status, {DatabaseConstants.LastActivity} = @at, " +
-                $"{DatabaseConstants.KeepUntil} = @keep, {DatabaseConstants.PausedReason} = null where {DatabaseConstants.ActorUri} = @uri" +
+                $"{DatabaseConstants.KeepUntil} = @keep, {DatabaseConstants.PausedReason} = null, {DatabaseConstants.IsParked} = null where {DatabaseConstants.ActorUri} = @uri" +
                 (keepUntil.HasValue ? "" : $" and {DatabaseConstants.Declared} = @declared"));
             update.With("status", ActorStatus.Completed.ToString())
                 .With("at", at)
@@ -474,7 +486,8 @@ internal sealed partial class RdbmsActorStore : IActorStore, IActorLayoutStore
                 KeepUntil = await reader.IsDBNullAsync(9, token).ConfigureAwait(false)
                     ? null
                     : await reader.GetFieldValueAsync<DateTimeOffset>(9, token).ConfigureAwait(false),
-                PausedReason = await reader.IsDBNullAsync(10, token).ConfigureAwait(false) ? null : reader.GetString(10)
+                PausedReason = await reader.IsDBNullAsync(10, token).ConfigureAwait(false) ? null : reader.GetString(10),
+                IsParked = !await reader.IsDBNullAsync(11, token).ConfigureAwait(false) && Convert.ToBoolean(reader.GetValue(11))
             });
         }
 

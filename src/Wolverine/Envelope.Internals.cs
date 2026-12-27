@@ -173,6 +173,20 @@ public partial class Envelope
     internal Actors.ActorAskRefusalNotice? ActorAskRefusal { get; set; }
 
     /// <summary>
+    ///     GH-6942. Set by an actor's mailbox on a message that arrived when the actor's mailbox was full: the executor
+    ///     dead-letters it, or discards it when <see cref="ActorMailboxOverflowDiscards" />, instead of running it
+    /// </summary>
+    internal Exception? ActorMailboxOverflow { get; set; }
+
+    internal bool ActorMailboxOverflowDiscards { get; set; }
+
+    /// <summary>
+    ///     GH-6943. Set when a message that ran in an actor's mailbox ended for good: dead-lettered, or discarded by an
+    ///     error policy. Read by the mailbox to charge the actor's failure budget
+    /// </summary>
+    internal Exception? ActorFinalFailure { get; set; }
+
+    /// <summary>
     /// Set to <c>true</c> by <see cref="Runtime.WolverineRuntime.AcquireInternalEnvelope"/>
     /// when this envelope was pulled from <see cref="Runtime.WolverineRuntime.EnvelopePool"/>.
     /// Consumers downstream of the acquire site (e.g. the outgoing send path's
@@ -865,6 +879,9 @@ public partial class Envelope
         ActorActivation = null;
         ActorReminderTick = null;
         ActorAskRefusal = null;
+        ActorMailboxOverflow = null;
+        ActorMailboxOverflowDiscards = false;
+        ActorFinalFailure = null;
         FromPool = false;
         Sender = null;
         Listener = null;

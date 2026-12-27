@@ -239,6 +239,12 @@ internal sealed class ActorSlot : IActorSlot
     internal ActorMetrics? Metrics { get; set; }
 
     /// <summary>
+    ///     GH-6942 / GH-6943. The actor runtime, set when it is built: an activation reads its actor type's mailbox limit
+    ///     and failure budget from it, and parks its actor through it
+    /// </summary>
+    internal ActorRuntime? Actors { get; set; }
+
+    /// <summary>
     ///     GH-6410. The application's clock (<see cref="DurabilitySettings.Clock" />), set when the actor runtime is
     ///     built. The slot's reminders come due on it, and (GH-6821) its actors' last activity is stamped with it
     /// </summary>
@@ -271,6 +277,22 @@ internal sealed class ActorSlot : IActorSlot
             if (activation.Pause(reason))
             {
                 // GH-6939 / 2.3. Asks already waiting are refused now, not run after the resume
+                Mailbox?.RefuseHeldAsks(activation);
+                return activation;
+            }
+        }
+    }
+
+    /// <summary>
+    ///     GH-6943. Park one actor, activating it if it is not in memory, as <see cref="Pause" /> does
+    /// </summary>
+    public ActorActivation Park(string actorUri, string reason)
+    {
+        while (true)
+        {
+            var activation = Activate(actorUri);
+            if (activation.Park(reason))
+            {
                 Mailbox?.RefuseHeldAsks(activation);
                 return activation;
             }
@@ -327,6 +349,9 @@ internal sealed class ActorActivation : IActorActivation
 {
     private readonly object _locker = new();
     private readonly Queue<(Envelope Envelope, long EnqueuedAt)> _mailbox = new();
+
+    // GH-6942. Wolverine's own controls, served ahead of _mailbox when the control lane is on. Small, so a list
+    private readonly List<(Envelope Envelope, long EnqueuedAt, ActorControlLane Lane)> _control = new();
     private Saga? _instance;
     private bool _running;
     private bool _dropped;
@@ -499,38 +524,89 @@ internal sealed class ActorActivation : IActorActivation
     {
         get
         {
-            lock (_locker) return _mailbox.Count;
+            lock (_locker) return _mailbox.Count + _control.Count;
         }
     }
 
     /// <summary>
     ///     Queue a message for this actor. True when the caller should start running the mailbox
     /// </summary>
-    public bool Enqueue(Envelope envelope, out bool dropped, out ActorAskRefusalNotice? refusal)
+    public ActorEnqueued Enqueue(Envelope envelope, out ActorAskRefusalNotice? refusal, out int depth)
     {
+        var type = actorType;
+        var lane = Slot.Actors?.Options.ControlLane == true ? ActorControlLanes.Classify(envelope) : ActorControlLane.None;
+
         lock (_locker)
         {
             refusal = null;
-            dropped = _dropped;
-            if (_dropped) return false;
+            depth = _mailbox.Count;
+            if (_dropped) return ActorEnqueued.Dropped;
 
-            // GH-6939 / 2.3. Checked under the lock the pause is set under, so an ask is either refused here or held and
-            // then refused by the pause (TakeHeldAsks)
-            if (_paused && ActorAskExtensions.IsAsk(envelope))
+            var parkNow = false;
+            if (lane == ActorControlLane.None)
             {
-                refusal = askRefusal();
-                return false;
+                // GH-6939 / 2.3. Checked under the lock the pause is set under, so an ask is either refused here or held
+                // and then refused by the pause (TakeHeldAsks)
+                if (_paused && ActorAskExtensions.IsAsk(envelope))
+                {
+                    refusal = askRefusal();
+                    return ActorEnqueued.Refused;
+                }
+
+                // GH-6942. The bound counts only what waits in the mailbox; Wolverine's own controls are never turned away
+                if (type?.MailboxLimit is { } limit && _mailbox.Count >= limit)
+                {
+                    if (type.MailboxOverflow != ActorMailboxOverflow.Park) return ActorEnqueued.Overflowed;
+                    parkNow = !_paused;
+                }
+
+                _mailbox.Enqueue((envelope, System.Diagnostics.Stopwatch.GetTimestamp()));
+            }
+            else
+            {
+                _control.Add((envelope, System.Diagnostics.Stopwatch.GetTimestamp(), lane));
             }
 
-            _mailbox.Enqueue((envelope, System.Diagnostics.Stopwatch.GetTimestamp()));
             Interlocked.Increment(ref _stamp);
             LastActivity = Slot.Clock.GetUtcNow();
 
+            if (parkNow)
+            {
+                park($"Parked: its mailbox was full, holding {type!.MailboxLimit} message(s), its actor type's mailbox limit");
+                return ActorEnqueued.Parked;
+            }
+
             // GH-6339. Held, in order, until the actor is resumed. GH-6945: or until the slot has its database lock back
-            if (_running || holding) return false;
+            if (_running || !hasRunnable) return ActorEnqueued.Queued;
 
             _running = true;
-            return true;
+            return ActorEnqueued.Start;
+        }
+    }
+
+    // GH-6942 / GH-6943. The actor type, for its mailbox limit and failure budget
+    private ActorType? _actorType;
+    private bool _actorTypeResolved;
+
+    private ActorType? actorType
+    {
+        get
+        {
+            if (_actorTypeResolved) return _actorType;
+            _actorType = Slot.Actors?.TypeForAlias(Alias);
+            _actorTypeResolved = true;
+            return _actorType;
+        }
+    }
+
+    // Read under _locker. GH-6942: a paused actor still runs the controls that work while it is paused
+    private bool hasRunnable
+    {
+        get
+        {
+            if (Slot.IsFencedOut) return false;
+            if (!_paused) return _mailbox.Count > 0 || _control.Count > 0;
+            return _control.Any(x => x.Lane == ActorControlLane.RunsWhilePaused);
         }
     }
 
@@ -539,14 +615,29 @@ internal sealed class ActorActivation : IActorActivation
         long enqueuedAt;
         lock (_locker)
         {
-            if (!_mailbox.TryDequeue(out var queued))
+            // GH-6942. A control waits for the message that is running, not for the backlog
+            var control = Slot.IsFencedOut
+                ? -1
+                : _paused
+                    ? _control.FindIndex(x => x.Lane == ActorControlLane.RunsWhilePaused)
+                    : _control.Count > 0 ? 0 : -1;
+
+            if (control >= 0)
+            {
+                envelope = _control[control].Envelope;
+                enqueuedAt = _control[control].EnqueuedAt;
+                _control.RemoveAt(control);
+            }
+            else if (holding || !_mailbox.TryDequeue(out var queued))
             {
                 envelope = null!;
                 return false;
             }
-
-            envelope = queued.Envelope;
-            enqueuedAt = queued.EnqueuedAt;
+            else
+            {
+                envelope = queued.Envelope;
+                enqueuedAt = queued.EnqueuedAt;
+            }
 
             // GH-6412. A message taken after a tenant purge is a new message for the actor, not one the purge caught
             _purgedWhileRunning = false;
@@ -582,7 +673,7 @@ internal sealed class ActorActivation : IActorActivation
     {
         lock (_locker)
         {
-            if (_dropped || _running || holding || _mailbox.Count == 0) return false;
+            if (_dropped || _running || !hasRunnable) return false;
 
             _running = true;
             return true;
@@ -613,8 +704,10 @@ internal sealed class ActorActivation : IActorActivation
     }
 
     // GH-6939. What an ask to this paused actor is told
-    private ActorAskRefusalNotice askRefusal() => new(nameof(ActorAskRefusal.Paused),
-        PausedReason == null ? $"actor {ActorUri} is paused" : $"actor {ActorUri} is paused: {PausedReason}");
+    private ActorAskRefusalNotice askRefusal() => _parked
+        ? new ActorAskRefusalNotice(nameof(ActorAskRefusal.Parked), $"actor {ActorUri} is parked: {PausedReason}")
+        : new ActorAskRefusalNotice(nameof(ActorAskRefusal.Paused),
+            PausedReason == null ? $"actor {ActorUri} is paused" : $"actor {ActorUri} is paused: {PausedReason}");
 
     /// <summary>
     ///     GH-6939. A paused actor's held asks, taken out of its mailbox with the refusal they get. The other held
@@ -677,6 +770,59 @@ internal sealed class ActorActivation : IActorActivation
         }
     }
 
+    // GH-6943. Parked by its failure budget or a full mailbox: a pause with a reason Wolverine wrote
+    private bool _parked;
+
+    /// <summary>GH-6943. Whether the actor is parked, which is a pause Wolverine made</summary>
+    public bool IsParked
+    {
+        get
+        {
+            lock (_locker) return _parked;
+        }
+    }
+
+    /// <summary>GH-6943. Park the actor. False when this activation was dropped meanwhile</summary>
+    public bool Park(string reason)
+    {
+        lock (_locker)
+        {
+            if (_dropped) return false;
+            park(reason);
+            return true;
+        }
+    }
+
+    // Under _locker
+    private void park(string reason)
+    {
+        _paused = true;
+        _parked = true;
+        PausedReason = reason;
+        _failures?.Clear();
+    }
+
+    // GH-6943. When this actor's recent final failures happened, while its type has a failure budget
+    private Queue<DateTimeOffset>? _failures;
+
+    /// <summary>
+    ///     GH-6943. Charge one final failure to the actor's failure budget. True when that uses the budget up and the
+    ///     actor must be parked
+    /// </summary>
+    public bool ChargeFailure(DateTimeOffset now, ActorFailureBudget budget)
+    {
+        lock (_locker)
+        {
+            if (_dropped || _paused) return false;
+
+            _failures ??= new Queue<DateTimeOffset>();
+            _failures.Enqueue(now);
+            while (_failures.TryPeek(out var oldest) && oldest <= now - budget.Within) _failures.Dequeue();
+
+            return _failures.Count >= budget.Failures;
+        }
+    }
+
     /// <summary>
     ///     GH-6339. Let the mailbox go again. True when messages were held and the caller must start the mailbox runner
     /// </summary>
@@ -685,8 +831,9 @@ internal sealed class ActorActivation : IActorActivation
         lock (_locker)
         {
             _paused = false;
+            _parked = false;
             PausedReason = null;
-            if (_dropped || _running || _mailbox.Count == 0 || Slot.IsFencedOut) return false;
+            if (_dropped || _running || !hasRunnable) return false;
 
             _running = true;
             return true;
@@ -703,8 +850,9 @@ internal sealed class ActorActivation : IActorActivation
         {
             if (!holding || _running) return 0;
 
-            var count = _mailbox.Count;
+            var count = _mailbox.Count + _control.Count;
             _mailbox.Clear();
+            _control.Clear();
             return count;
         }
     }
@@ -742,7 +890,7 @@ internal sealed class ActorActivation : IActorActivation
     {
         lock (_locker)
         {
-            if (_mailbox.Count > 0 && !holding) return true;
+            if (hasRunnable) return true;
             _running = false;
             LastActivity = Slot.Clock.GetUtcNow();
             return false;
@@ -904,7 +1052,7 @@ internal sealed class ActorActivation : IActorActivation
         lock (_locker)
         {
             if (_dropped) return true;
-            if (_running || _mailbox.Count > 0) return false;
+            if (_running || _mailbox.Count > 0 || _control.Count > 0) return false;
 
             // GH-6405. Checked under the lock: the passivation loop may have read the actor as not paused just before
             // the pause landed
