@@ -8,6 +8,9 @@ namespace Wolverine.Transports.Sending;
 
 internal class BufferedSendingAgent : SendingAgent
 {
+    // Failed batches are set aside from the sender's callbacks, which run concurrently when the endpoint sends batches in
+    // parallel, and taken back out by a replay on another thread
+    private readonly object _queueLock = new();
     private List<Envelope> _queued = new();
 
     public BufferedSendingAgent(ILogger logger, IMessageTracker messageLogger, ISender sender,
@@ -25,13 +28,16 @@ internal class BufferedSendingAgent : SendingAgent
 
     public override Task EnqueueForRetryAsync(OutgoingMessageBatch batch)
     {
-        _queued.AddRange(batch.Messages);
-        _queued.RemoveAll(e => e.IsExpired());
-
-        if (_queued.Count > Endpoint.MaximumEnvelopeRetryStorage)
+        lock (_queueLock)
         {
-            var toRemove = _queued.Count - Endpoint.MaximumEnvelopeRetryStorage;
-            _queued.RemoveRange(0, toRemove);
+            _queued.AddRange(batch.Messages);
+            _queued.RemoveAll(e => e.IsExpired());
+
+            if (_queued.Count > Endpoint.MaximumEnvelopeRetryStorage)
+            {
+                var toRemove = _queued.Count - Endpoint.MaximumEnvelopeRetryStorage;
+                _queued.RemoveRange(0, toRemove);
+            }
         }
 
         return Task.CompletedTask;
@@ -39,8 +45,12 @@ internal class BufferedSendingAgent : SendingAgent
 
     protected override async Task afterRestartingAsync(ISender sender)
     {
-        var queued = _queued;
-        _queued = new();
+        List<Envelope> queued;
+        lock (_queueLock)
+        {
+            queued = _queued;
+            _queued = new();
+        }
 
         for (var i = 0; i < queued.Count; i++)
         {
