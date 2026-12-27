@@ -619,6 +619,14 @@ A declared field the code lacks is a disagreement once the type exists; a field 
 does not is not (jasperfx#1299's rule). A `ScheduledMessage<T>` or `TimeoutMessage` a handler returns is also reported as
 a message the slice publishes, which it was not before.
 
+<!-- Jeremy to review -->
+A handler of an [event-sourced saga](/guide/durability/sagas) or an [event-sourced actor](/guide/durability/actors)
+<Badge type="tip" text="7.5" /> appends what it returns to the saga's own stream, as an aggregate handler does, so the
+derived slice lists those types under `emits:` and never under `publishes:`, and asks no question about their delivery.
+What Wolverine sends rather than appends is still published: an `OutgoingMessages`, a `DeliveryMessage<T>`, a
+`TimeoutMessage`, and whatever a `NotFound` method returns, which has no stream to append to. Before 7.5 the returned
+events were listed under both, with an `UndeclaredDelivery` question for each (GH-7025).
+
 `describe-event-model` prints these as facts under each slice, in this order where a slice has them:
 
 ```

@@ -3667,6 +3667,26 @@ opts.UseActors(actors =>
 Message types are reported as type descriptors, like the rest of the saga descriptor, so the capabilities serialize to
 JSON and travel to a console that isn't running in the same process.
 
+### Actors in the Event Model <Badge type="tip" text="7.5" />
+
+<!-- Jeremy to review -->
+The events an event-sourced actor's handlers return go into its own stream, so
+[`describe-event-model`](/guide/command-line#what-the-derived-model-says-about-a-slice) lists them as the slice's
+emitted events and asks nothing about their delivery. Only what the actor sends, an `OutgoingMessages`, a
+`DeliveryMessage<T>` or a `TimeoutMessage`, is published (GH-7025).
+
+<!-- spec: Actors in the Event Model -->
+**Rule: The event an event-sourced actor's handler returns is appended to the actor's own stream, so the Event Model lists it as an emitted event and never as a published message**
+
+*the event an actor returns is emitted not published*
+
+- **When** the Event Model of a service with the `Door` actor is described
+- **Then** the `OpenDoor` slice emits `DoorOpened`
+- **And** the `OpenDoor` slice publishes nothing, and asks nothing about delivery
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_in_the_event_model.cs' title='Specification source'>actors_in_the_event_model.cs</a></sup>
+<!-- endSpec -->
+
 ## Metrics and Tracing <Badge type="tip" text="7.0" /> {#metrics-and-tracing}
 
 <!-- Jeremy to review -->
