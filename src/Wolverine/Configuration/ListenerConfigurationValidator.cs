@@ -120,9 +120,11 @@ internal static class ListenerConfigurationValidator
         // or restart loses whatever had not been handled yet, which is the one thing the durable inbox promises not to
         // do. Local queues are exempt: DurableLocalQueue already handles a missing store. So are Wolverine's own system
         // endpoints, whose mode is not the application's choice, and the stub transport's built-in reply listener, which
-        // every application has and which no broker delivers to
+        // every application has and which no broker delivers to. And so is any listener under a durability mode that never
+        // starts one (Serverless, ServerlessWithOutbox, MediatorOnly; GH-6560): nothing is acknowledged to a broker there.
+        // ServerlessWithOutbox makes every endpoint Durable, so without this it refused every listener it would never start
         if (!hasMessageStore && endpoint.Mode == EndpointMode.Durable && endpoint is not LocalQueue &&
-            endpoint.Role == EndpointRole.Application && !isTheStubReplyListener(endpoint))
+            endpoint.Role == EndpointRole.Application && !isTheStubReplyListener(endpoint) && !endpoint.listenersNeverStart)
         {
             yield return new ListenerConfigurationProblem(endpoint, ListenerConfigurationSeverity.Fatal,
                 $"Refused listener configuration for {describe(endpoint)}: it uses the durable inbox -- UseDurableInbox(), " +

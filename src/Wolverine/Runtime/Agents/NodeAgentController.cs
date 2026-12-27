@@ -408,11 +408,9 @@ public partial class NodeAgentController
         // the drain of its peers.
         // A start still in flight, or one given up on (GH-6929) that has not returned yet, is in no list the drain
         // walks. Revoked here, it reverts itself whenever it returns instead of registering the agent and writing its
-        // assignment row on a node that is going away (GH-5747's check at the end of startAgentAsync)
-        foreach (var agentUri in _startingAgents.Keys.Concat(_overdueStarts.Keys).Distinct().ToArray())
-        {
-            _stopRevocations[agentUri] = Interlocked.Increment(ref _commandSequence);
-        }
+        // assignment row on a node that is going away (GH-5747's check at the end of startAgentAsync). The same helper a
+        // leaving node uses (GH-6925)
+        revokeStartsInFlight();
 
         var dop = Math.Max(1, _runtime.Options.Durability.MaxAgentStopParallelism);
         var options = new ParallelOptions { MaxDegreeOfParallelism = dop };

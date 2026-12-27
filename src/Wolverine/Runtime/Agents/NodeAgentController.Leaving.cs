@@ -96,7 +96,7 @@ public partial class NodeAgentController
     ///     GH-6925. A start still in flight, or one given up on (GH-6929) that has not returned yet, is in no list the
     ///     hand-over walks. Revoked here, it reverts itself whenever it returns instead of registering the agent and
     ///     writing its assignment row on a node that is leaving (GH-5747's check at the end of startAgentAsync).
-    ///     The shutdown does the same in stopAllAgentsAsync on the GH-6929 follow-up; the two meet in this helper.
+    ///     The shutdown (stopAllAgentsAsync, the GH-6929 follow-up) calls it too.
     /// </summary>
     private void revokeStartsInFlight()
     {
