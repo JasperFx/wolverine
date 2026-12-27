@@ -749,7 +749,10 @@ public partial class NodeAgentController
             if (moves.Length > 0)
             {
                 commands.RemoveAll(x => x is ReassignAgent move && leaving.Contains(move.OriginalNode.NodeId));
-                foreach (var pair in moves.GroupBy(x => (x.OriginalNode, x.ActiveNode)))
+
+                // marten#6420: apart from what is served, and after that, like every other batch below
+                foreach (var pair in moves.GroupBy(x => (x.OriginalNode, x.ActiveNode, IsBuilding: grid.IsBuilding(x.AgentUri)))
+                             .OrderBy(x => x.Key.IsBuilding))
                 {
                     commands.AddRange(handOversFor(grid, pair.Key.OriginalNode, pair.Key.ActiveNode,
                         pair.Select(x => x.AgentUri)));
