@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using CoreTests.Runtime;
+using JasperFx.MultiTenancy;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
@@ -764,6 +765,89 @@ public class GlobalPartitionedInterceptorTests
 
         var outgoing = _routedEnvelopes.ShouldHaveSingleItem();
         outgoing.TenantId.ShouldBe("tenant-42");
+    }
+
+    // GH-6997. The tenant id has to be there while the message is routed, not only on the envelope afterwards: a rule
+    // that groups by tenant, and an actor's identity, both read it to pick the slot
+    [Fact]
+    public async Task routes_the_message_with_the_inbound_tenant_id()
+    {
+        _runtime.Options.MessagePartitioning.ByTenantId();
+        var interceptor = CreateInterceptor(typeof(GlobalTestMessage));
+
+        string? groupId = null;
+        ArrangeRouter<GlobalTestMessage>(options =>
+        {
+            groupId = _runtime.Options.MessagePartitioning.DetermineGroupId(new Envelope(new GlobalTestMessage("123"))
+            {
+                TenantId = options?.TenantId,
+                GroupId = options?.GroupId
+            });
+
+            return [];
+        });
+
+        var envelope = ObjectMother.Envelope();
+        envelope.Message = new GlobalTestMessage("123");
+        envelope.TenantId = "tenant-42";
+        envelope.GroupId = null;
+
+        await interceptor.ReceivedAsync(_listener, envelope);
+
+        groupId.ShouldBe("tenant-42");
+    }
+
+    [Fact]
+    public async Task routes_the_message_with_the_inbound_tenant_id_in_the_applications_casing()
+    {
+        _runtime.Options.Durability.TenantIdStyle = TenantIdStyle.ForceLowerCase;
+        var interceptor = CreateInterceptor(typeof(GlobalTestMessage));
+
+        string? tenantId = null;
+        ArrangeRouter<GlobalTestMessage>(options =>
+        {
+            tenantId = options?.TenantId;
+            return [new Envelope(new GlobalTestMessage("123"))
+            {
+                Sender = NoopSendingAgent.Instance,
+                Destination = NoopSendingAgent.Instance.Destination,
+                Status = EnvelopeStatus.Outgoing,
+            }];
+        });
+
+        var envelope = ObjectMother.Envelope();
+        envelope.Message = new GlobalTestMessage("123");
+        envelope.TenantId = "Tenant-42";
+
+        await interceptor.ReceivedAsync(_listener, envelope);
+
+        tenantId.ShouldBe("tenant-42");
+
+        var outgoing = _routedEnvelopes.ShouldHaveSingleItem();
+        outgoing.TenantId.ShouldBe("tenant-42");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public async Task routes_a_message_with_no_inbound_tenant_id_without_one(string? inboundTenantId)
+    {
+        var interceptor = CreateInterceptor(typeof(GlobalTestMessage));
+
+        string? tenantId = "not routed";
+        ArrangeRouter<GlobalTestMessage>(options =>
+        {
+            tenantId = options?.TenantId;
+            return [];
+        });
+
+        var envelope = ObjectMother.Envelope();
+        envelope.Message = new GlobalTestMessage("123");
+        envelope.TenantId = inboundTenantId;
+
+        await interceptor.ReceivedAsync(_listener, envelope);
+
+        tenantId.ShouldBeNull();
     }
 
     [Fact]
