@@ -184,6 +184,11 @@ public partial class RavenDbMessageStore : IMessageInbox, IDeadLetterFaultStorag
     internal async Task<IncomingMessage> StoreIncomingAsync(IAsyncDocumentSession session, Envelope envelope, bool mustNotExist = false)
     {
         var incoming = new IncomingMessage(envelope, this);
+
+        // An owned Incoming document's clock starts on the server's clock when this session saves it. A handler can
+        // stage a child long before it saves
+        if (incoming.LastOwnershipAt.HasValue) StartOwnershipClockOnSave(session);
+
         if (mustNotExist)
         {
             // GH-6316. An empty change vector is RavenDB's "this document must not exist yet"

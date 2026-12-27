@@ -406,6 +406,14 @@ public partial class NodeAgentController
         // CancellationToken.None as before): this is the shutdown path itself, and a cancelled drain would
         // leave agents half-stopped. Each StopAsync keeps its own try/catch so one wedged agent cannot abort
         // the drain of its peers.
+        // A start still in flight, or one given up on (GH-6929) that has not returned yet, is in no list the drain
+        // walks. Revoked here, it reverts itself whenever it returns instead of registering the agent and writing its
+        // assignment row on a node that is going away (GH-5747's check at the end of startAgentAsync)
+        foreach (var agentUri in _startingAgents.Keys.Concat(_overdueStarts.Keys).Distinct().ToArray())
+        {
+            _stopRevocations[agentUri] = Interlocked.Increment(ref _commandSequence);
+        }
+
         var dop = Math.Max(1, _runtime.Options.Durability.MaxAgentStopParallelism);
         var options = new ParallelOptions { MaxDegreeOfParallelism = dop };
 

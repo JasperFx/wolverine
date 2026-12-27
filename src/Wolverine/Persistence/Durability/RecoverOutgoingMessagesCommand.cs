@@ -32,13 +32,14 @@ public class RecoverOutgoingMessagesCommand : IAgentCommand
         if (lanes == null)
         {
             await DestinationRecovery.DrainOutgoingAsync(_store, _sendingAgent, settings, _logger, null,
-                cancellationToken);
+                cancellationToken, runtime);
             return AgentCommands.Empty;
         }
 
         var token = settings.Cancellation;
         if (!lanes.TryStart(RecoveryDirection.Outgoing, _sendingAgent.Destination,
-                () => DestinationRecovery.DrainOutgoingAsync(_store, _sendingAgent, settings, _logger, lanes, token)))
+                () => DestinationRecovery.DrainOutgoingAsync(_store, _sendingAgent, settings, _logger, lanes, token,
+                    runtime)))
         {
             _logger.LogDebug(
                 "Outbox recovery for {Destination} is still running from an earlier pass, which goes on with this one when it finishes",

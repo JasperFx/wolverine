@@ -2,6 +2,17 @@
 
 [Upgrading to Wolverine 7](https://jasperfx.net/news/upgrading-to-wolverine-7) gives a recommended path through the 7.0 upgrade. If you would like help with yours, see the [JasperFx support plans](https://jasperfx.net/support-plans/).
 
+## Key Changes in 7.5
+
+* **Named broker names are lower cased.** A `BrokerName` with an upper case letter, such as `new BrokerName("Internal")`,
+  is now stored as `"internal"`, the same as the `Uri` scheme of its endpoints. See
+  [Connecting to Multiple Brokers](/guide/messaging/transports/rabbitmq/multiple-brokers). Publishing to such a broker
+  never worked before, but listening did, and the Amazon SQS, Kafka and Redis listeners build a message's identity
+  from the broker name. So if an application was already listening on a broker whose name has an upper case letter,
+  a message redelivered across the upgrade gets a new identity once, and can be handled a second time. Drain those
+  listeners before you deploy if that matters to you. Names that were already all lower case change nothing.
+  <!-- Jeremy to review -->
+
 ## Key Changes in 7.4
 
 * **A new inbox index under `ServerlessWithOutbox`.** The first start after the upgrade of an application in

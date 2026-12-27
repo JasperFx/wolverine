@@ -352,6 +352,7 @@ public class EventSubscriptionAgentFamily : IStaticAgentFamily, IEventSubscripti
             // run on; the daemon stamps it onto every published ShardState (running_on_node telemetry).
             store.AssignedNodeNumber = wolverineRuntime.Options.Durability.AssignedNodeNumber;
             store.DaemonBuildTimeout = wolverineRuntime.Options.Durability.AgentWorkTimeLimit;
+            store.Clock = wolverineRuntime.Options.Durability.Clock;
 
             var agent = await store.BuildAgentAsync(uri, databaseId, shardPath);
 

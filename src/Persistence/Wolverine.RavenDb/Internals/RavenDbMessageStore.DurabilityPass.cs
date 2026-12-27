@@ -184,8 +184,9 @@ public partial class RavenDbMessageStore : IMessageStoreWithDurabilityPass, ISta
     {
         if (HasDisposed || limit <= 0) return [];
 
+        var cutoff = await recoverableCutoffAsync(staleBefore, token);
         using var session = _store.OpenAsyncSession(new SessionOptions { NoCaching = true });
-        var ids = await recoverableIncoming(session, staleBefore, excluded)
+        var ids = await (await recoverableIncomingAsync(session, cutoff, excluded, token))
             .OrderBy(x => x.EnvelopeId).ThenBy(x => x.Id)
             .Take(limit).Select(x => x.Id).ToListAsync(token);
         if (ids.Count == 0) return [];
@@ -193,7 +194,7 @@ public partial class RavenDbMessageStore : IMessageStoreWithDurabilityPass, ISta
         using var check = _store.OpenAsyncSession(new SessionOptions { NoCaching = true });
         var current = await check.LoadAsync<IncomingMessage>(ids, token);
         var incoming = current.Values.Where(x => x != null && x.Status == EnvelopeStatus.Incoming &&
-            (x.OwnerId == 0 || x.LastOwnershipAt <= staleBefore)).ToList();
+            (x.OwnerId == 0 || x.LastOwnershipAt <= cutoff)).ToList();
         return readIncoming(incoming, excluded, limit);
     }
 
@@ -202,8 +203,17 @@ public partial class RavenDbMessageStore : IMessageStoreWithDurabilityPass, ISta
     {
         if (HasDisposed) return 0;
 
+        var cutoff = await recoverableCutoffAsync(staleBefore, token);
         using var session = _store.OpenAsyncSession(new SessionOptions { NoCaching = true });
-        return await recoverableIncoming(session, staleBefore, excluded).CountAsync(token);
+        return await (await recoverableIncomingAsync(session, cutoff, excluded, token)).CountAsync(token);
+    }
+
+    // Like the relational stores (GH-6823), staleBefore only says to apply InboxStaleTime. The cutoff is on the
+    // RavenDB server's clock, which writes the ownership clocks. Null when no owned document is old enough
+    private async Task<DateTimeOffset?> recoverableCutoffAsync(DateTimeOffset? staleBefore, CancellationToken token)
+    {
+        if (!staleBefore.HasValue || _options.Durability.InboxStaleTime is not { } staleTime) return null;
+        return await FindStaleCutoffAsync(staleTime, true, token);
     }
 
     private IReadOnlyList<Envelope> readIncoming(List<IncomingMessage> documents, Guid[] excluded, int limit)
@@ -225,16 +235,16 @@ public partial class RavenDbMessageStore : IMessageStoreWithDurabilityPass, ISta
             .Where(x => x.Status == EnvelopeStatus.Scheduled && x.ExecutionTime <= now);
     }
 
-    private static IQueryable<IncomingMessage> recoverableIncoming(IAsyncDocumentSession session,
-        DateTimeOffset? staleBefore, Guid[] excluded)
+    private async Task<IQueryable<IncomingMessage>> recoverableIncomingAsync(IAsyncDocumentSession session,
+        DateTimeOffset? cutoff, Guid[] excluded, CancellationToken token)
     {
-        var query = session.Query<IncomingMessage>()
+        var query = session.Query<IncomingMessage>(await ownershipIndexAsync(token))
             .Customize(x => x.WaitForNonStaleResults())
             .Where(x => x.Status == EnvelopeStatus.Incoming);
         if (excluded.Length > 0) query = query.Where(x => !x.EnvelopeId.In(excluded));
 
-        return staleBefore.HasValue
-            ? query.Where(x => x.OwnerId == 0 || (x.LastOwnershipAt != null && x.LastOwnershipAt <= staleBefore))
+        return cutoff.HasValue
+            ? query.Where(x => x.OwnerId == 0 || (x.LastOwnershipAt != null && x.LastOwnershipAt <= cutoff))
             : query.Where(x => x.OwnerId == 0);
     }
 

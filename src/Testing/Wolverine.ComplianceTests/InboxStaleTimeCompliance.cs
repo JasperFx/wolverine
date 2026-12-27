@@ -116,6 +116,34 @@ public abstract class InboxStaleTimeCompliance : IAsyncLifetime
         (await theInboxRowFor(envelope)).OwnerId.ShouldBe(ClaimingNode);
     }
 
+    /// <summary>
+    /// Three parameters per envelope: on SQL Server (2,100 parameters a command) a reassignment of 700 or more
+    /// envelopes in one command was refused, so a busy listener releasing its rows at shutdown released none
+    /// </summary>
+    [Fact]
+    public async Task a_reassignment_of_more_rows_than_one_command_can_name()
+    {
+        var envelopes = new Envelope[1600];
+        for (var i = 0; i < envelopes.Length; i++)
+        {
+            envelopes[i] = ObjectMother.Envelope();
+            envelopes[i].Status = EnvelopeStatus.Incoming;
+
+            // Owned by another node, not by any node: the host listens at these envelopes' destination, and its
+            // inbox recovery would claim and run rows owned by any node while the test is reassigning them
+            envelopes[i].OwnerId = ClaimingNode + 1;
+        }
+
+        await theStore.Inbox.StoreIncomingAsync(envelopes);
+
+        await theStore.ReassignIncomingAsync(ClaimingNode, envelopes);
+
+        var ids = envelopes.Select(x => x.Id).ToHashSet();
+        var rows = (await theStore.Admin.AllIncomingAsync()).Where(x => ids.Contains(x.Id)).ToArray();
+        rows.Length.ShouldBe(envelopes.Length);
+        rows.Where(x => x.OwnerId != ClaimingNode).ShouldBeEmpty();
+    }
+
     [Fact]
     public async Task promoting_a_due_scheduled_envelope_restarts_the_stale_clock()
     {

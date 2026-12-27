@@ -435,8 +435,25 @@ public class EndpointCollection : IEndpointCollection
 
     public async Task StartListenersAsync()
     {
-        if (_options.DisableAllExternalListeners) return;
-        
+        if (!_options.DisableAllExternalListeners)
+        {
+            foreach (var endpoint in endpointsThisNodeListensTo())
+            {
+                await StartListenerAsync(endpoint, _runtime.Cancellation);
+            }
+        }
+
+        // GH-6931. From here on the endpoint set is settled (conventional discovery has run and every listener
+        // was compiled), so IsListenedToByThisNode may cache what it works out
+        _listenersHaveStarted = true;
+    }
+
+    /// <summary>
+    ///     The external endpoints this node starts a listener for at startup. Shared by <see cref="StartListenersAsync" />
+    ///     and <see cref="IsListenedToByThisNode" />, so the two can never disagree about which endpoints those are.
+    /// </summary>
+    private IEnumerable<Endpoint> endpointsThisNodeListensTo()
+    {
         var listeningEndpoints = _options.Transports.SelectMany(x => x.Endpoints())
             .Where(x => x is not LocalQueue)
             .Where(x => x.ShouldAutoStartAsListener(_options.Durability));
@@ -459,10 +476,61 @@ public class EndpointCollection : IEndpointCollection
             listeningEndpoints = listeningEndpoints.Where(controlEndpoints.Contains);
         }
 
-        foreach (var endpoint in listeningEndpoints)
+        return listeningEndpoints;
+    }
+
+    private bool _listenersHaveStarted;
+    private ImHashMap<Uri, bool> _listenedToByThisNode = ImHashMap<Uri, bool>.Empty;
+
+    /// <summary>
+    ///     GH-6931. Is <paramref name="address" /> an external endpoint that this node listens to, whether or not its
+    ///     listener is running at this moment? True for the endpoints <see cref="StartListenersAsync" /> starts: every
+    ///     listener in Solo mode, the competing consumers in Balanced mode, and only the control and reply endpoints
+    ///     on a warm-up node or one without the Messaging workload. False for local queues, for a single node listener
+    ///     in Balanced mode (another node may be the one running it), for an address that is only sent to, and for
+    ///     every address when this process starts no external listeners at all (stubbed transports,
+    ///     <see cref="WolverineOptions.DisableAllExternalListeners" />).
+    /// </summary>
+    /// <remarks>
+    ///     The scheduled poller asks this once per destination without a listener circuit on every pass, so the answer
+    ///     is cached the way <see cref="IsSingleNodeListener" /> is. Only once the listeners have started, though:
+    ///     before then a conventionally discovered listener may not exist yet, and a Solo node's tenant databases poll
+    ///     in exactly that window. Before startup it is computed on each call and nothing is compiled, because compiling
+    ///     an endpoint before its transport has initialized fixes its policies too early (GH-2588).
+    /// </remarks>
+    internal bool IsListenedToByThisNode(Uri address)
+    {
+        if (_listenedToByThisNode.TryFind(address, out var listens))
         {
-            await StartListenerAsync(endpoint, _runtime.Cancellation);
+            return listens;
         }
+
+        var settled = _listenersHaveStarted;
+        listens = computeIsListenedToByThisNode(address, settled);
+
+        if (settled)
+        {
+            _listenedToByThisNode = _listenedToByThisNode.AddOrUpdate(address, listens);
+        }
+
+        return listens;
+    }
+
+    private bool computeIsListenedToByThisNode(Uri address, bool settled)
+    {
+        if (address.Scheme == TransportConstants.Local) return false;
+        if (_options.DisableAllExternalListeners || _options.ExternalTransportsAreStubbed) return false;
+
+        var listening = endpointsThisNodeListensTo().Select(x => x.Uri).ToArray();
+        if (listening.Contains(address)) return true;
+
+        // GH-4296. A database transport multi-tenanted by database stamps inbox rows with a per-database address
+        // that no endpoint is registered under. Only asked once the transports are up: the translation is cached,
+        // and a transport that has not initialized may not be able to answer it yet
+        if (!settled) return false;
+
+        var logicalAddress = resolveListenerAddress(address);
+        return logicalAddress != null && listening.Contains(logicalAddress);
     }
 
     /// <summary>

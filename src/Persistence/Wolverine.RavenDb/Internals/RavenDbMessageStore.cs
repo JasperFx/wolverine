@@ -178,10 +178,9 @@ public partial class RavenDbMessageStore : IMessageStoreWithAgentSupport
     public async Task ReassignIncomingAsync(int ownerId, IReadOnlyList<Envelope> incoming)
     {
         using var session = _store.OpenAsyncSession();
-        var now = Clock.GetUtcNow();
         foreach (var envelope in incoming.DistinctBy(_identity))
         {
-            session.Advanced.Defer(ownershipPatch(envelope, ownerId, now));
+            session.Advanced.Defer(ownershipPatch(envelope, ownerId));
         }
 
         await session.SaveChangesAsync();
@@ -204,28 +203,30 @@ public partial class RavenDbMessageStore : IMessageStoreWithAgentSupport
         const int maxAttempts = 3;
         for (var attempt = 0; attempt < maxAttempts; attempt++)
         {
-            var claimed = new List<Envelope>(incoming.Count);
             using var session = _store.OpenAsyncSession(new SessionOptions { NoCaching = true });
-            session.Advanced.UseOptimisticConcurrency = true;
 
             var messages = await session.LoadAsync<IncomingMessage>(ids);
+            var claimable = new List<IncomingMessage>(incoming.Count);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var (envelope, id) in identities)
             {
                 messages.TryGetValue(id, out var message);
                 if (message == null || message.OwnerId != TransportConstants.AnyNode ||
-                    message.Status != EnvelopeStatus.Incoming || !matches(session, message, envelope))
+                    message.Status != EnvelopeStatus.Incoming || !matches(session, message, envelope) ||
+                    !seen.Add(message.Id))
                 {
                     continue;
                 }
 
-                message.Assign(ownerId, Clock.GetUtcNow());
-                var current = message.Read();
-                current.Store = this;
-                claimed.Add(current);
+                claimable.Add(message);
             }
 
-            if (claimed.Count == 0) return Array.Empty<Envelope>();
+            if (claimable.Count == 0) return Array.Empty<Envelope>();
+
+            // Each claim is fenced by the change vector its document was loaded with, and starts its clock on the
+            // server's clock
+            var claimed = TakeOwnership(session, claimable, ownerId);
 
             try
             {

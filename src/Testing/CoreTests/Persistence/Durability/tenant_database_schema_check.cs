@@ -76,6 +76,20 @@ public class tenant_database_schema_check
     }
 
     [Fact]
+    public async Task a_database_left_behind_by_a_deregistered_tenant_is_checked_again_if_it_comes_back()
+    {
+        (await theStore.GetDatabaseAsync("red")).ShouldBe(theDatabase);
+        theNumberOfChecks.ShouldBe(1);
+
+        // "red" is deregistered and no live tenant uses its database. If the source hands the same store out again,
+        // its database may have been dropped and created again since, so its tables are checked again
+        theStore.EvictTenant("red", [theDatabase]);
+
+        (await theStore.GetDatabaseAsync("blue")).ShouldBe(theDatabase);
+        theNumberOfChecks.ShouldBe(2);
+    }
+
+    [Fact]
     public async Task migrating_everything_visits_a_shared_database_once()
     {
         theSource.AllActiveByTenant().Returns([

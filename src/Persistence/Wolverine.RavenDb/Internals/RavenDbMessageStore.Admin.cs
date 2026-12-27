@@ -224,7 +224,8 @@ update
 
     public Task MigrateAsync()
     {
-        // TODO -- any work here for indexes?
-        return Task.CompletedTask;
+        // RavenDB builds auto indexes for every other query on first use. The inbox ownership queries get a static
+        // index, deployed here so it is known before they run
+        return DeployOwnershipIndexAsync();
     }
 }

@@ -40,7 +40,7 @@ public partial class RavenDbDurabilityAgent
             var sendingAgent = DestinationRecovery.SendingAgentForRecovery(_runtime, sender);
             // GH-6779. Drains the destination's share page after page, while the sending agent has room
             await DestinationRecovery.DrainOutgoingAsync(_parent, sendingAgent, _runtime.Options.Durability, _logger,
-                _lanes, _combined.Token);
+                _lanes, _combined.Token, _runtime);
         }
         catch (Exception e)
         {

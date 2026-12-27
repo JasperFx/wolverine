@@ -21,6 +21,25 @@ public record AgentRestriction(Guid Id, Uri AgentUri, AgentRestrictionType Type,
     {
         return AgentUri == other.AgentUri && Type == other.Type && NodeNumber == other.NodeNumber;
     }
+
+    /// <summary>
+    ///     Build a restriction from a stored row, or null for a row this version of Wolverine can't read: a restriction
+    ///     type it doesn't know, which a newer node can write while two releases run side by side in a rolling deploy,
+    ///     or an agent URI that doesn't parse. Node persistence skips such a row instead of failing the whole read,
+    ///     which every heartbeat and assignment evaluation depends on.
+    /// </summary>
+    public static AgentRestriction? TryRead(Guid id, string? agentUri, string? type, int nodeNumber)
+    {
+        if (!Enum.TryParse<AgentRestrictionType>(type, ignoreCase: true, out var restrictionType)
+            || !Enum.IsDefined(restrictionType))
+        {
+            return null;
+        }
+
+        return Uri.TryCreate(agentUri, UriKind.Absolute, out var uri)
+            ? new AgentRestriction(id, uri, restrictionType, nodeNumber)
+            : null;
+    }
 }
 
 public class AgentRestrictions

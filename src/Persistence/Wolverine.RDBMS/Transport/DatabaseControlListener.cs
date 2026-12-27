@@ -22,7 +22,10 @@ internal class DatabaseControlListener : IListener
     // been recent traffic and relaxes to 5s once the queue has been quiet, so a burst of agent
     // commands is still consumed promptly while a quiet cluster stops hammering the database.
     private static readonly TimeSpan ActivePollInterval = 1.Seconds();
-    private static readonly TimeSpan IdlePollInterval = 5.Seconds();
+
+    // GH-7011: also the longest a control message can wait here before it is read, which every reply window over
+    // this transport has to allow for twice. See DatabaseControlEndpoint.MaximumPollDelay.
+    internal static readonly TimeSpan IdlePollInterval = 5.Seconds();
     private const long IdleAfterMilliseconds = 10_000;
     private long _lastActivityTicks = Environment.TickCount64;
 

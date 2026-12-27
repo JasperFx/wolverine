@@ -254,12 +254,18 @@ internal static class DestinationRecovery
     /// destination slower than the claim loop never has more than about that plus one page of recovered envelopes in
     /// memory.
     /// </summary>
+    /// <param name="runtime">
+    /// GH-6996. The runtime that records a recovered envelope sent through a sending agent with no outbox behind it, and
+    /// moves one its transport can never send to dead letter storage. Null records nothing and leaves such an envelope
+    /// in the outbox
+    /// </param>
     public static async Task<RecoveryDrainResult> DrainOutgoingAsync(IMessageStore store, ISendingAgent sendingAgent,
-        DurabilitySettings settings, ILogger logger, RecoveryLanes? lanes, CancellationToken token)
+        DurabilitySettings settings, ILogger logger, RecoveryLanes? lanes, CancellationToken token,
+        IWolverineRuntime? runtime = null)
     {
         var result = await RecoveryDrain.RunAsync(
                 t => takeOutgoingPageAsync(store, sendingAgent, settings.AssignedNodeNumber, settings.RecoveryBatchSize,
-                    logger, lanes, t),
+                    settings, logger, lanes, runtime, t),
                 settings.OutboxRecoveryMaxPagesPerPass, settings.ScheduledJobPollingTime,
                 () => OutgoingRoom(sendingAgent, settings), token)
             .ConfigureAwait(false);
@@ -294,13 +300,15 @@ internal static class DestinationRecovery
     /// to recover.
     /// </summary>
     public static Task RecoverOutgoingAsync(IMessageStore store, ISendingAgent sendingAgent, int nodeNumber,
-        ILogger logger, RecoveryLanes? lanes, CancellationToken token)
+        ILogger logger, RecoveryLanes? lanes, CancellationToken token, IWolverineRuntime? runtime = null)
     {
-        return takeOutgoingPageAsync(store, sendingAgent, nodeNumber, 0, logger, lanes, token);
+        return takeOutgoingPageAsync(store, sendingAgent, nodeNumber, 0, runtime?.DurabilitySettings, logger, lanes,
+            runtime, token);
     }
 
     private static async Task<RecoveryPage> takeOutgoingPageAsync(IMessageStore store, ISendingAgent sendingAgent,
-        int nodeNumber, int pageSize, ILogger logger, RecoveryLanes? lanes, CancellationToken token)
+        int nodeNumber, int pageSize, DurabilitySettings? settings, ILogger logger, RecoveryLanes? lanes,
+        IWolverineRuntime? runtime, CancellationToken token)
     {
         // It's possible that this could happen between the work being issued and run
         if (sendingAgent.Latched)
@@ -312,6 +320,14 @@ internal static class DestinationRecovery
             ? await claimOutgoingAsync(store, sendingAgent, nodeNumber).ConfigureAwait(false)
             : await lanes.ClaimAsync(() => claimOutgoingAsync(store, sendingAgent, nodeNumber), token)
                 .ConfigureAwait(false);
+
+        // GH-6996. A sending agent with no outbox behind it is not asked to take these: it retries a failed send in
+        // memory and then drops it, so the row has to stay until the destination has the message
+        if (!sendingAgent.IsDurable && good.Length > 0 && confirmingSenderFor(sendingAgent) is { } sender)
+        {
+            return await sendConfirmedAsync(store, sendingAgent, sender, good, loaded, expired.Length, pageSize,
+                settings, logger, runtime, token).ConfigureAwait(false);
+        }
 
         for (var i = 0; i < good.Length; i++)
         {
@@ -346,7 +362,8 @@ internal static class DestinationRecovery
 
                 // GH-6014. A durable agent deletes the row once the envelope is sent. Any other agent never touches the
                 // outbox, so the row would stay, owned by this node, to be recovered and sent again on every later
-                // recovery. It has been handed off now, so it goes
+                // recovery. It has been handed off now, so it goes. GH-6996: Wolverine's own broker sending agents never
+                // get here (see sendConfirmedAsync); this is for an agent recovery cannot send through, like a local queue
                 if (!sendingAgent.IsDurable)
                 {
                     await store.Outbox.DeleteOutgoingAsync(envelope).ConfigureAwait(false);
@@ -371,6 +388,180 @@ internal static class DestinationRecovery
         }
 
         return new RecoveryPage(pageSize, loaded);
+    }
+
+    /// <summary>
+    /// GH-6996. The transport sender behind a sending agent with no outbox, which recovery sends through itself so that it
+    /// knows whether the destination took each envelope. Null for an agent that is not one of Wolverine's broker sending
+    /// agents, like a local queue or a test stub, which keeps the hand-off
+    /// </summary>
+    private static ISender? confirmingSenderFor(ISendingAgent sendingAgent)
+    {
+        return sendingAgent switch
+        {
+            SendingAgent agent => agent.Sender,
+            InlineSendingAgent agent => agent.Sender,
+            _ => null
+        };
+    }
+
+    /// <summary>
+    /// GH-6996. Send this node's claim on one page straight through the destination's transport sender, the way the
+    /// <see cref="DurabilityMode.ServerlessWithOutbox" /> inline send does, and retire a row only once the broker has
+    /// accepted its envelope (or it went to dead letter storage because no transport can ever send it). An inline or
+    /// buffered sending agent has no outbox behind it: a send it fails is retried in memory and then dropped, so handing
+    /// it the envelope and deleting the row lost the message whenever the broker refused it. The first send that fails
+    /// releases its rows and every row after it back to any node, and ends the pass, so a destination that refuses costs
+    /// one failed send per recovery poll (<see cref="DurabilitySettings.ScheduledJobPollingTime" />)
+    /// </summary>
+    private static async Task<RecoveryPage> sendConfirmedAsync(IMessageStore store, ISendingAgent sendingAgent,
+        ISender sender, Envelope[] good, int loaded, int expiredCount, int pageSize, DurabilitySettings? settings,
+        ILogger logger, IWolverineRuntime? runtime, CancellationToken token)
+    {
+        // A batching sender takes a batch in one broker round trip. Any other sender is asked for one envelope at a time,
+        // so a broker that refuses costs one failed send rather than one for every envelope of the page
+        var chunkSize = sender is BatchedSender or TenantedSender
+            ? Math.Max(1, sendingAgent.Endpoint.MessageBatchSize)
+            : 1;
+
+        var settled = 0;
+        for (var start = 0; start < good.Length; start += chunkSize)
+        {
+            if (token.IsCancellationRequested)
+            {
+                await releaseOutgoingAsync(store, sendingAgent, good[start..], logger).ConfigureAwait(false);
+                return RecoveryPage.Halt(pageSize, loaded);
+            }
+
+            var chunk = good[start..Math.Min(good.Length, start + chunkSize)];
+            var toSend = new List<Envelope>(chunk.Length);
+            var done = new List<Envelope>(chunk.Length);
+            var failed = new List<Envelope>();
+            Exception? failure = null;
+
+            foreach (var envelope in chunk)
+            {
+                prepareRecoveredForSend(envelope, sendingAgent, store);
+
+                // GH-5196. No retry can find a tenant nobody registered
+                var unknownTenant = UnknownBrokerTenants.Check(sender, envelope);
+                if (unknownTenant == null)
+                {
+                    toSend.Add(envelope);
+                }
+                else if (await tryDeadLetterAsync(runtime, store, envelope, unknownTenant, logger).ConfigureAwait(false))
+                {
+                    done.Add(envelope);
+                }
+                else
+                {
+                    failed.Add(envelope);
+                    failure ??= unknownTenant;
+                }
+            }
+
+            if (toSend.Count > 0)
+            {
+                var result = await sendToBrokerAsync(sender, toSend, settings).ConfigureAwait(false);
+                foreach (var envelope in toSend)
+                {
+                    if (result.WasAccepted(envelope))
+                    {
+                        runtime?.MessageTracking.Sent(envelope);
+                        done.Add(envelope);
+                    }
+                    else if (result.IsSerializationFailure(envelope, out var unsendable) &&
+                             await tryDeadLetterAsync(runtime, store, envelope, unsendable, logger).ConfigureAwait(false))
+                    {
+                        done.Add(envelope);
+                    }
+                    else
+                    {
+                        failed.Add(envelope);
+                        failure ??= result.Exception;
+                    }
+                }
+            }
+
+            if (done.Count > 0)
+            {
+                await deleteSettledAsync(store, sendingAgent, done, logger).ConfigureAwait(false);
+                settled += done.Count;
+            }
+
+            if (failed.Count > 0)
+            {
+                var rest = good[(start + chunk.Length)..];
+                logger.LogError(failure,
+                    "Unable to send {Count} recovered outgoing message(s) to {Destination}. They and the {Rest} messages after them are left in the outbox for any node to recover on a later pass",
+                    failed.Count, sendingAgent.Destination, rest.Length);
+
+                await releaseOutgoingAsync(store, sendingAgent, [..failed, ..rest], logger).ConfigureAwait(false);
+                return RecoveryPage.Halt(pageSize, loaded);
+            }
+        }
+
+        logger.LogInformation(
+            "Recovered {Count} messages from outbox for destination {Destination} while discarding {ExpiredCount} expired messages",
+            settled, sendingAgent.Destination, expiredCount);
+
+        return new RecoveryPage(pageSize, loaded);
+    }
+
+    private static void prepareRecoveredForSend(Envelope envelope, ISendingAgent sendingAgent, IMessageStore store)
+    {
+        // In-memory-only references that do not survive persistence. See GH-3263 and GH-4417
+        envelope.WireTap ??= sendingAgent.Endpoint.WireTap;
+        envelope.Store ??= store;
+
+        // What the sending agent would have set before sending it
+        envelope.Status = EnvelopeStatus.Outgoing;
+        envelope.ReplyUri ??= sendingAgent.ReplyUri;
+    }
+
+    private static async Task<InlineSendResult> sendToBrokerAsync(ISender sender, IReadOnlyList<Envelope> envelopes,
+        DurabilitySettings? settings)
+    {
+        try
+        {
+            // Bounded only under ServerlessWithOutbox, like any other inline send there (GH-6562)
+            return await sender.SendToBrokerAsync(envelopes, settings?.EffectiveInlineSendTimeout,
+                settings?.Clock ?? TimeProvider.System).ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            // The grouped send reports failures rather than throwing, so this is unexpected. Nothing counts as sent
+            var result = new InlineSendResult();
+            foreach (var envelope in envelopes) result.Fail(envelope, e);
+            return result;
+        }
+    }
+
+    private static async Task<bool> tryDeadLetterAsync(IWolverineRuntime? runtime, IMessageStore store,
+        Envelope envelope, Exception exception, ILogger logger)
+    {
+        // Without a runtime there is nowhere to record it, so the row stays in the outbox
+        if (runtime == null) return false;
+
+        return await UnsendableOutgoingEnvelopes.TryMoveToDeadLetterStorageAsync(runtime, store, envelope, exception,
+            logger).ConfigureAwait(false);
+    }
+
+    private static async Task deleteSettledAsync(IMessageStore store, ISendingAgent sendingAgent,
+        List<Envelope> envelopes, ILogger logger)
+    {
+        try
+        {
+            await store.Outbox.DeleteOutgoingAsync(envelopes.ToArray()).ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            // Already sent (or dead lettered), so the worst case is a second send once these rows are recovered again,
+            // which at-least-once delivery allows
+            logger.LogError(e,
+                "Unable to delete the outbox rows of {Count} recovered messages already sent to {Destination}. They may be sent again",
+                envelopes.Count, sendingAgent.Destination);
+        }
     }
 
     private static async Task<(int Loaded, Envelope[] Expired, Envelope[] Good)> claimOutgoingAsync(

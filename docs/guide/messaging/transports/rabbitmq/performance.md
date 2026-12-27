@@ -145,6 +145,30 @@ failure mode matters to you, turn on **both** `PublisherConfirmationsEnabled` an
 survives, and the agent retries.
 :::
 
+### Turn confirms on with the durable outbox <Badge type="tip" text="7.5" />
+
+<!-- Jeremy to review -->
+If you use the durable outbox with Rabbit MQ, turn on both confirm settings:
+
+```cs
+opts.UseRabbitMq(rabbitUri)
+    .ConfigureChannelCreation(o =>
+    {
+        o.PublisherConfirmationsEnabled = true;
+        o.PublisherConfirmationTrackingEnabled = true;
+    });
+```
+
+Wolverine deletes an outbox row once the publish returns. That covers a durable endpoint's own sends, and since 7.5 the
+messages one node recovers from another node's outbox, including ones going to a queue this node only sends to inline
+because it listens to that queue with `ProcessInParallelWithNativeAcks()` or `ProcessInline()`
+([recovered outbox messages for a non-durable endpoint](/guide/durability/leadership-and-troubleshooting#recovered-outbox-messages-for-a-non-durable-endpoint)).
+Without confirms, a publish returns as soon as its frame is written. A publish on a channel the broker is about to close
+can still count as sent, and the row is deleted. With confirms and tracking on, that publish throws, and the row stays in
+the outbox to be sent again. The cost is one broker round trip per publish.
+
+Confirms stay off by default, so turning them on is up to you.
+
 Also note Wolverine publishes with `mandatory: false`, so a message routed to a non-existent queue
 binding is silently dropped by the broker -- provision your topology (or use `AutoProvision`)
 rather than relying on publish failures to surface binding mistakes.

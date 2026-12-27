@@ -335,6 +335,21 @@ Running your Wolverine application like this means that Wolverine is able to mor
 and outbox at start up time, and also to immediately recover any persisted incoming or outgoing messages from the previous
 execution of the service on your local development box.
 
+### Solo Mode Without the Durability Agent <Badge type="tip" text="7.5" /> {#solo-mode-without-the-durability-agent}
+
+<!-- Jeremy to review -->
+At startup, a Solo node clears out the node records left by earlier runs and releases the ownership of every persisted
+incoming and outgoing message, since it's the only node there is. All of that lives in Wolverine's message storage.
+
+With `opts.Durability.DurabilityAgentEnabled = false`, Wolverine doesn't apply the message storage schema on startup.
+Before 7.5, a Solo node with the agent off failed to start against a database where nothing else had applied the
+schema yet, because it tried to clear a node table that wasn't there (`42P01` on PostgreSQL). Now that node checks
+for the message storage first. If it isn't there, the node skips that startup work, starts anyway, and logs one line
+at `Information` saying why. With the storage in place, Solo startup does exactly what it always did.
+
+The node still can't persist messages without the storage, so apply it with `resources setup` or
+`IHost.SetupResources()` before you use the durable inbox or outbox on that node.
+
 ## Capacity-Aware Agent Assignment <Badge type="tip" text="6.40" />
 
 Let's say you're running a multi-tenanted system with a database per tenant, and Wolverine is spreading a few thousand
@@ -787,6 +802,31 @@ This is deliberate. Every page is claimed before it is handed over, so two nodes
 and the durable inbox's own idempotency checks still apply to every message recovery hands over. If a backlog drains too
 slowly, look at the listener's `BufferingLimits` and the `InboxRecoveryMaxPagesPerPass` setting above before adding nodes
 ([#6788](https://github.com/JasperFx/wolverine/issues/6788)).
+
+#### Recovered outbox messages for a non-durable endpoint <Badge type="tip" text="7.5" />
+
+<!-- Jeremy to review -->
+The node that recovers another node's outbox sends those messages through its own endpoint for the destination, and
+that endpoint may not be durable on this node. A Rabbit MQ queue that this node listens to with
+`ProcessInParallelWithNativeAcks()` or `ProcessInline()` sends inline, for example, and a `BufferedInMemory()` endpoint
+sends from memory. Neither has an outbox behind it.
+
+Before 7.5, recovery handed each message to that endpoint and deleted its outbox row straight away. If the broker refused
+the send, the endpoint retried it in memory a few times and then gave up, and by then the row was gone, so the message was
+lost ([GH-6996](https://github.com/JasperFx/wolverine/issues/6996)).
+
+Now recovery sends those messages straight through the endpoint's transport and deletes each row only once the send has
+gone through. A message the transport can never send, like one it can't serialize or one addressed to a tenant nobody
+registered, goes to dead letter storage instead. The first send that fails ends that recovery pass: that message and the
+rest of its page are released back to any node and wait in the outbox for the next recovery poll
+(`opts.Durability.ScheduledJobPollingTime`). A destination that keeps refusing costs one failed send per poll, not a
+burst of retries, and recovery keeps trying until the destination takes the messages or they expire.
+
+Sending failure policies (`opts.SendingFailure`, or an endpoint's own) aren't used for these recovered messages, because the
+outbox row is what retries them. An endpoint that is durable on the recovering node works as it always did.
+
+"Gone through" means the transport's send returned. For Rabbit MQ, that only proves the broker has the message when
+[publisher confirms](/guide/messaging/transports/rabbitmq/performance#publisher-confirms-are-off-by-default) are on.
 
 ## When a Tenant's Database Refuses Writes <Badge type="tip" text="6.42" />
 

@@ -26,7 +26,9 @@ public class DatabaseFixture : RavenTestDriver
     public IDocumentStore StartRavenStore()
     {
         EnsureServerConfigured();
-        return GetDocumentStore();
+        var store = GetDocumentStore();
+        RavenTestDatabases.ReleaseAfterThisTest(store);
+        return store;
     }
 
     /// <summary>
@@ -37,7 +39,8 @@ public class DatabaseFixture : RavenTestDriver
     /// CI runners it was most of the 113-201s between the last test and the supervisor killing the host. Every one of
     /// those databases lives in the embedded test server, which runs in memory and goes away with this process, so
     /// deleting them one by one buys nothing. A test that wants its database deleted earlier disposes its own store,
-    /// as several do.
+    /// as several do. A database handed out during a test is deleted in the background shortly after that test
+    /// instead (<see cref="RavenTestDatabases" />), which keeps the server under its open-file limit
     /// </summary>
     public override void Dispose()
     {

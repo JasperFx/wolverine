@@ -214,6 +214,21 @@ and 0.1% of a flood is not a small number of messages -- but size that work agai
 against prefetch. The [in-memory idempotency guard](#in-memory-idempotency-guard) below removes the remainder
 within a *running* process; it cannot help across a node's death, because the guard dies with it.
 
+### Scheduled retries and a listener that is not running <Badge type="tip" text="7.0" />
+
+<!-- Jeremy to review -->
+With message persistence configured, a `ScheduleRetry()` on a native ack or inline listener puts the message in
+the inbox as a scheduled message, at the address of the queue it came from. When the retry comes due, the
+scheduled message poller hands it to this node's listener for that queue, and it runs there.
+
+If this node listens to that queue but its listener is not running at that moment -- the transports are still
+starting, or the listener failed to start -- the retry stays in the inbox. It is released to any node, and inbox
+recovery runs it once a listener for the queue is accepting messages. Wolverine logs a warning when this happens.
+It does not send the retry back to the broker from there: the sending side of a native ack or inline endpoint has
+no outbox, so a send that failed (the broker refusing it, say) would have lost the message.
+
+A node that does not listen to the queue at all still sends a due retry for it to the broker.
+
 ## In-Memory Idempotency Guard <Badge type="tip" text="6.30" />
 
 The [durable inbox](/guide/durability/) deduplicates incoming messages on the primary key of its incoming
