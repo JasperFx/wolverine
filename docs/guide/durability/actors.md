@@ -1247,6 +1247,35 @@ message that already failed once for another reason does not get the actor's own
 hid your own rules for a `ConcurrencyException`, and a second conflict was always dead-lettered.
 
 <!-- spec: An actor's version conflicts -->
+**Rule: After an actor's own retry for a version conflict, the application's own error handling decides**
+
+*a message that loses once is handled on its second attempt*
+
+- **Given** `InstallTurnstile(TurnstileId: #theTurnstile)` has already been received
+- **And** another writer saves the turnstile `#theTurnstile` first, `1` time(s) in a row
+- **When** `PassTurnstile(TurnstileId: #theTurnstile)` is received
+- **Then** `PassTurnstile` is attempted `2` times
+- **And** the turnstile `#theTurnstile` has counted `1` passage(s)
+
+*a message that loses twice is retried by the application rule*
+
+- **Given** `InstallTurnstile(TurnstileId: #theTurnstile)` has already been received
+- **And** another writer saves the turnstile `#theTurnstile` first, `2` time(s) in a row
+- **When** `PassTurnstile(TurnstileId: #theTurnstile)` is received
+- **Then** `PassTurnstile` is attempted `3` times
+- **And** no `PassTurnstile` is dead-lettered
+- **And** the turnstile `#theTurnstile` has counted `1` passage(s)
+
+*a message that outlasts the application rule is dead lettered*
+
+- **Given** `InstallTurnstile(TurnstileId: #theTurnstile)` has already been received
+- **And** another writer saves the turnstile `#theTurnstile` first, `10` time(s) in a row
+- **When** `PassTurnstile(TurnstileId: #theTurnstile)` is received
+- **Then** `PassTurnstile` is attempted `6` times
+- **And** `PassTurnstile` is dead-lettered for `ConcurrencyException`
+- **And** the turnstile `#theTurnstile` has counted `0` passage(s)
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/an_actors_version_conflicts.cs' title='Specification source'>an_actors_version_conflicts.cs</a></sup>
 <!-- endSpec -->
 
 <!-- Jeremy to review -->
@@ -3019,6 +3048,32 @@ The same rules as specifications:
 - **When** `BoardPassenger(FlightId: #theFlight, Name: "Cy")` is received
 - **Then** `PassengerBoarded(Number: 2, Name: "Cy")` are emitted
 - **And** the flight `#theFlight` is bound for `Oslo` with `Ann, Cy` on board
+
+**Rule: An event-sourced actor's own Validate method checks a message against the actor's state before its handler runs**
+
+*validate on the actor stops a message before its handler runs*
+
+- **Given** `ScheduleFlight(FlightId: #theFlight, Destination: "Oslo")` has already been received
+- **And** `BoardPassenger(FlightId: #theFlight, Name: "Ann")` has already been received
+- **And** `CloseBoarding(FlightId: #theFlight)` has already been received
+- **When** `BoardPassenger(FlightId: #theFlight, Name: "Cy")` is received
+- **Then** no events are emitted
+- **And** the flight `#theFlight` is bound for `Oslo` with `Ann` on board
+
+*validate on the actor lets a message through to its handler*
+
+- **Given** `ScheduleFlight(FlightId: #theFlight, Destination: "Oslo")` has already been received
+- **When** `BoardPassenger(FlightId: #theFlight, Name: "Ann")` is received
+- **Then** `PassengerBoarded(Number: 1, Name: "Ann")` are emitted
+- **And** the flight `#theFlight` is bound for `Oslo` with `Ann` on board
+
+**Rule: An event-sourced actor's own Validate method is not called for the message that starts the actor: there is no state to check yet**
+
+*validate on the actor is not called for the message that starts it*
+
+- **When** `ScheduleFlight(FlightId: #theFlight, Destination: "Oslo")` is received
+- **Then** `FlightScheduled(FlightId: #theFlight, Destination: "Oslo")` are emitted
+- **And** the `Flight` `#theFlight` is registered as `Active`
 
 **Rule: An event-sourced actor stays in memory between messages**
 

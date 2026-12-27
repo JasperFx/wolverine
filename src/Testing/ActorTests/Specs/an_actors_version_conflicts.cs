@@ -13,7 +13,7 @@ public class an_actors_version_conflicts(TurnstileSpecHost app) : ActorSpec(app)
     private readonly Guid theTurnstile = Guid.NewGuid();
 
     [BobcatSpec(Rule = "After an actor's own retry for a version conflict, the application's own error handling decides")]
-    public async Task a_message_that_loses_once_is_handled_on_the_actors_own_retry()
+    public async Task a_message_that_loses_once_is_handled_on_its_second_attempt()
     {
         await GivenReceived(new InstallTurnstile(theTurnstile));
         GivenAnotherWriterWins(theTurnstile, 1);
@@ -25,7 +25,7 @@ public class an_actors_version_conflicts(TurnstileSpecHost app) : ActorSpec(app)
     }
 
     [BobcatSpec(Rule = "After an actor's own retry for a version conflict, the application's own error handling decides")]
-    public async Task a_message_that_loses_twice_is_handled_by_the_applications_retries()
+    public async Task a_message_that_loses_twice_is_retried_by_the_application_rule()
     {
         await GivenReceived(new InstallTurnstile(theTurnstile));
         GivenAnotherWriterWins(theTurnstile, 2);
@@ -38,7 +38,7 @@ public class an_actors_version_conflicts(TurnstileSpecHost app) : ActorSpec(app)
     }
 
     [BobcatSpec(Rule = "After an actor's own retry for a version conflict, the application's own error handling decides")]
-    public async Task a_message_that_outlasts_the_applications_retries_is_dead_lettered()
+    public async Task a_message_that_outlasts_the_application_rule_is_dead_lettered()
     {
         // The dead letter is what this specification is about, not a failure of the act
         DeadLettersFailTheAct = false;
