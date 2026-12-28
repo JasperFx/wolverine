@@ -1,6 +1,7 @@
 using Grpc.Core;
 using Grpc.Core.Interceptors;
 using Microsoft.Extensions.Options;
+using Wolverine.Runtime;
 
 namespace Wolverine.Grpc.Client;
 
@@ -90,8 +91,7 @@ public sealed class WolverineGrpcClientPropagationInterceptor : Interceptor
             return context;
         }
 
-        // IMessageContext is a scoped service — bail cleanly when there is no active Wolverine scope.
-        var ctx = _services.GetService(typeof(IMessageContext)) as IMessageContext;
+        var ctx = findMessageContext();
         if (ctx == null)
         {
             return context;
@@ -123,6 +123,21 @@ public sealed class WolverineGrpcClientPropagationInterceptor : Interceptor
             context.Method,
             context.Host,
             context.Options.WithHeaders(headers));
+    }
+
+    // GH-7073: a client held by a singleton, such as a BackgroundService, comes from the root provider. IMessageContext is
+    // scoped, so the root provider refuses to resolve it when scopes are validated, and otherwise hands every call the same
+    // one, with the ids of the first. Such a call belongs to no scope, so it gets a context of its own
+    private IMessageContext? findMessageContext()
+    {
+        if (_services.GetService(typeof(IWolverineRuntime)) is IWolverineRuntime runtime
+            && ReferenceEquals(runtime.Services, _services))
+        {
+            return new MessageBus(runtime);
+        }
+
+        // Null when Wolverine is not registered
+        return _services.GetService(typeof(IMessageContext)) as IMessageContext;
     }
 
     private static bool TryStamp(Metadata headers, string key, string? value)

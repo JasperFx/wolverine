@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using GreeterProtoFirstGrpc.Messages;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using PingPongWithGrpc.Messages;
 using Shouldly;
 using Wolverine.Grpc.Client;
@@ -164,6 +166,87 @@ public class propagation_interceptor_tests
 
         recorder.ValuesOf(EnvelopeConstants.CorrelationIdKey).ShouldBe(["corr-1", "corr-2"]);
         recorder.ValuesOf(EnvelopeConstants.TenantIdKey).ShouldBe(["tenant-1", "tenant-2"]);
+    }
+
+    // GH-7073: a singleton's client comes from the root provider, which refuses to resolve the scoped IMessageContext when scopes
+    // are validated, as they are in Development. Outside a handler each call sends the current trace's root id
+    [Theory]
+    [InlineData("Development", true)]
+    [InlineData("Development", false)]
+    [InlineData("Production", true)]
+    [InlineData("Production", false)]
+    public async Task a_client_held_by_a_singleton_stamps_a_correlation_id_for_each_call(string environment, bool protoFirst)
+    {
+        var recorder = new RequestHeaderRecorder(_fixture.ServerHandler);
+        using var host = await StartWolverineAsync(environment, recorder);
+        var singleton = host.Services.GetRequiredService<SingletonWithClients>();
+
+        var traces = new List<string?>();
+        foreach (var number in new[] { 1, 2 })
+        {
+            using var activity = new Activity($"call-{number}").SetIdFormat(ActivityIdFormat.W3C);
+            activity.SetParentId(ActivityTraceId.CreateRandom(), ActivitySpanId.CreateRandom());
+            activity.Start();
+            traces.Add(activity.RootId);
+
+            await singleton.CallAsync(protoFirst, TestContext.Current.CancellationToken);
+        }
+
+        recorder.ValuesOf(EnvelopeConstants.CorrelationIdKey).ShouldBe(traces);
+        recorder.ValuesOf(EnvelopeConstants.IdKey).ShouldBe([null, null]);
+    }
+
+    [Fact]
+    public async Task a_client_from_a_scope_stamps_the_headers_of_that_scope_in_a_wolverine_application()
+    {
+        var recorder = new RequestHeaderRecorder(_fixture.ServerHandler);
+        using var host = await StartWolverineAsync("Development", recorder);
+
+        await using var scope = host.Services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<IMessageContext>();
+        context.CorrelationId = "corr-of-the-scope";
+        context.TenantId = "tenant-of-the-scope";
+
+        var clients = ActivatorUtilities.CreateInstance<SingletonWithClients>(scope.ServiceProvider);
+        await clients.CallAsync(protoFirst: true, TestContext.Current.CancellationToken);
+        await clients.CallAsync(protoFirst: false, TestContext.Current.CancellationToken);
+
+        recorder.ValuesOf(EnvelopeConstants.CorrelationIdKey).ShouldBe(["corr-of-the-scope", "corr-of-the-scope"]);
+        recorder.ValuesOf(EnvelopeConstants.TenantIdKey).ShouldBe(["tenant-of-the-scope", "tenant-of-the-scope"]);
+    }
+
+    private static Task<IHost> StartWolverineAsync(string environment, RequestHeaderRecorder recorder)
+    {
+        return Host.CreateDefaultBuilder()
+            .UseEnvironment(environment)
+            .UseWolverine(opts =>
+            {
+                opts.Discovery.DisableConventionalDiscovery();
+
+                opts.Services.AddWolverineGrpcClient<Greeter.GreeterClient>(o => o.Address = new Uri("http://localhost"))
+                    .HttpClientBuilder!
+                    .ConfigurePrimaryHttpMessageHandler(() => recorder);
+
+                opts.Services.AddWolverineGrpcClient<IHeaderEchoService>(o => o.Address = new Uri("http://localhost"))
+                    .ConfigureChannel(c => c.HttpHandler = recorder);
+
+                opts.Services.AddSingleton<SingletonWithClients>();
+            }).StartAsync(TestContext.Current.CancellationToken);
+    }
+
+    private class SingletonWithClients(Greeter.GreeterClient greeter, IHeaderEchoService echo)
+    {
+        public async Task CallAsync(bool protoFirst, CancellationToken token)
+        {
+            if (protoFirst)
+            {
+                await greeter.SayHelloAsync(new HelloRequest { Name = "Erik" }, cancellationToken: token);
+            }
+            else
+            {
+                await echo.Echo(new HeaderEchoRequest());
+            }
+        }
     }
 
     private class RequestHeaderRecorder(HttpMessageHandler inner) : DelegatingHandler(inner)

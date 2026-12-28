@@ -99,7 +99,8 @@ The design notes worth knowing:
   `Metadata` passed through `CallOptions` wins. This keeps explicit overrides (e.g. impersonating
   a specific tenant for a background job) idiomatic.
 - Outside a handler there is no envelope, so only `correlation-id` (the current trace's root id, or
-  a new GUID) and `tenant-id`, if set, are stamped. The interceptor no-ops only when Wolverine is not
+  a new GUID) and `tenant-id`, if set, are stamped. The same goes for each call of a client that a
+  singleton holds, such as a `BackgroundService`. The interceptor no-ops only when Wolverine is not
   registered at all, e.g. a test harness without the Wolverine bus.
 - Propagation can be **disabled per client** by setting
   `WolverineGrpcClientOptions.PropagateEnvelopeHeaders = false`. Rarely needed, but occasionally
