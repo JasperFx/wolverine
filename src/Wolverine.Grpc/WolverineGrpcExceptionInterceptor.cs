@@ -142,6 +142,17 @@ public sealed class WolverineGrpcExceptionInterceptor : Interceptor
 
     private RpcException Translate(Exception exception, ServerCallContext context)
     {
+        // GH-7054. A caller that cancels its own call, which is how a client normally ends a server stream, is not a
+        // failure of the service. Logged at Debug and without the exception, so a service with many clients that come
+        // and go doesn't bury a real failure among their stack traces. The caller is gone, so no status detail is built
+        if (exception is OperationCanceledException && context.CancellationToken.IsCancellationRequested)
+        {
+            var cancelled = WolverineGrpcExceptionMapper.ToRpcException(exception);
+            _logger.LogDebug("{Method} ended because its caller cancelled the call (gRPC status {StatusCode})",
+                context.Method, cancelled.StatusCode);
+            return cancelled;
+        }
+
         var richStatus = TryBuildRichStatus(exception, context);
         if (richStatus != null)
         {

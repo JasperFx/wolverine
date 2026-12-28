@@ -44,6 +44,37 @@ public static class EnvelopeConstants
     public const string ActorReminderKey = "actor-reminder";
 
     /// <summary>
+    ///     Actors wave 2 (GH-6939 / GH-6940). The actors an envelope acts for, as their identities
+    ///     (<c>actor://{name}/{id}</c>), oldest first and separated by a single space. The last one is the envelope's
+    ///     origin, the actor that sent it. On an ask through an actor's mailbox every listed actor is waiting on the
+    ///     answer; on a request-then-continue request the one listed actor is the asker, which does not wait. A loose
+    ///     <see cref="Envelope.Headers" /> entry like <see cref="ActorIdKey" />, so it travels through every transport
+    ///     and the envelope serializer unchanged. It is never copied onto the messages a handler sends
+    /// </summary>
+    public const string ActorCallChainKey = "actor-call-chain";
+
+    /// <summary>
+    ///     GH-6940. The id of an actor's request-then-continue request, on the request and on the reply that answers it,
+    ///     so the asking actor can tell which request a reply belongs to
+    /// </summary>
+    public const string ActorRequestIdKey = "actor-request-id";
+
+    /// <summary>
+    ///     GH-6939. Marks an ask through an actor's mailbox: the caller waits for the answer, and every actor in the
+    ///     envelope's <see cref="ActorCallChainKey" /> waits with it
+    /// </summary>
+    public const string ActorAskKey = "actor-ask";
+
+    /// <summary>
+    ///     GH-6939. On the failure acknowledgement of an ask that the actor's node refused without running it: why
+    ///     (Paused, Parked)
+    /// </summary>
+    public const string ActorAskRefusedKey = "actor-ask-refused";
+
+    /// <summary>GH-6939. On the failure acknowledgement of an ask whose handler failed</summary>
+    public const string ActorAskFailedKey = "actor-ask-failed";
+
+    /// <summary>
     ///     The W3C id of the failed processing attempt that an error handling continuation retried, requeued or
     ///     rescheduled. The next attempt's span carries it as an <see cref="System.Diagnostics.ActivityLink" />.
     ///     Deliberately a loose <see cref="Envelope.Headers" /> entry rather than a mapped envelope property, so an

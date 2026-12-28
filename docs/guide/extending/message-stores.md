@@ -1653,6 +1653,9 @@ public class json_file_message_store_compliance : MessageStoreCompliance, IDispo
     // Otherwise the tests for some of the batched operations are skipped
     protected override bool runsInboxBatchCompliance => true;
 
+    // This store keeps no actor registry, so the actors_* tests are skipped for it
+    public override bool SupportsActorRegistry => false;
+
     protected virtual MessageIdentity Identity => MessageIdentity.IdOnly;
 
     public override Task<IHost> BuildCleanHost()
@@ -1678,7 +1681,7 @@ public class json_file_message_store_compliance_with_id_and_destination : json_f
     protected override MessageIdentity Identity => MessageIdentity.IdAndDestination;
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/ExtendingWolverine/ExtendingWolverine.Tests/json_file_message_store_compliance.cs#L16-L50' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_json_file_message_store_compliance' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/ExtendingWolverine/ExtendingWolverine.Tests/json_file_message_store_compliance.cs#L16-L53' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_json_file_message_store_compliance' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 There is a suite for each part:
@@ -1691,6 +1694,20 @@ There is a suite for each part:
 | `ScheduledMessageQueryCompliance`, `ScheduledMessageCancellationCompliance` | Managing scheduled messages |
 | `ScheduledJobCompliance` | Running scheduled messages |
 | `OutboxRecoveryOwnershipCompliance` | Nodes that compete for the same outgoing messages |
+
+### A store without actors <Badge type="tip" text="7.5" />
+
+`MessageStoreCompliance` also holds the `actors_*` tests, the contract of the actor registry and reminders (`IActorStore`) that
+[actors](/guide/durability/actors) keep in the main message store. Every message store Wolverine ships keeps one, so those tests
+run by default. If your store does not support actors, as the JSON file store above does not, override `SupportsActorRegistry`
+to `false`, and every `actors_*` test is reported as skipped for your store instead of failing:
+
+```cs
+public override bool SupportsActorRegistry => false;
+```
+
+Leave it at `true` once your store implements `IMessageStore.Actors`, and turn the registry on in `BuildCleanHost()` with
+`opts.EnableActorStoreForCompliance()`.
 
 They can't know how your store behaves when something crashes. For that, put rows in the store that belong to a node that doesn't exist any more, start a host, and see
 that it finishes the work. [surviving_a_restart.cs](https://github.com/JasperFx/wolverine/blob/main/src/Samples/ExtendingWolverine/ExtendingWolverine.Tests/surviving_a_restart.cs) does this for received, published

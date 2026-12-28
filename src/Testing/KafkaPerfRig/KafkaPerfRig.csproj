@@ -36,6 +36,8 @@
         <!-- GH-6781: the inbox-mark lane covers every relational store -->
         <ProjectReference Include="..\..\Persistence\Wolverine.Sqlite\Wolverine.Sqlite.csproj" />
         <ProjectReference Include="..\..\Wolverine.RuntimeCompilation\Wolverine.RuntimeCompilation.csproj" />
+        <!-- GH-6936: the actor lanes -->
+        <ProjectReference Include="..\..\Wolverine.Actors\Wolverine.Actors.csproj" />
     </ItemGroup>
 
     <ItemGroup>

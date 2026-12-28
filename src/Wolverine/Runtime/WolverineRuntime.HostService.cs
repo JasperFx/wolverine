@@ -859,6 +859,9 @@ public partial class WolverineRuntime
         }
         finally
         {
+            // GH-7021. Normally stopped already, just before the node row is deleted
+            await stopHeartbeatWhileStoppingAsync();
+
             // Joiners are waiting to know the shutdown has finished, not to be told a second time about
             // a failure that was already reported to whoever drove it -- disposal is a joiner, and
             // turning one failed stop into a failed Dispose() as well helps nobody.
@@ -881,6 +884,10 @@ public partial class WolverineRuntime
         // GH-5235. Stop the metrics sweep and wait out any query it has in flight before
         // anything below can dispose a store or the data source behind it
         await PersistenceMetricsSweeper.StopAsync(this);
+
+        // GH-7021. Before the health checks are latched: this node is alive until it has drained, and its peers must not
+        // eject it and run its messages a second time while a handler here still runs
+        keepHeartbeatWhileStopping();
 
         // Latch health checks ASAP
         DisableHealthChecks();
@@ -953,6 +960,25 @@ public partial class WolverineRuntime
         if (Observer is IAsyncDisposable d)
         {
             await d.DisposeAsync();
+        }
+    }
+
+    // GH-7021. Only a Balanced node that drains is seen by peers that could eject it. A quick stop is a crash stand-in
+    private void keepHeartbeatWhileStopping()
+    {
+        if (StopMode != StopMode.Normal || Options.Durability.Mode != DurabilityMode.Balanced) return;
+        NodeController?.KeepHeartbeatWhileStopping();
+    }
+
+    private async Task stopHeartbeatWhileStoppingAsync()
+    {
+        try
+        {
+            if (NodeController is { } controller) await controller.StopHeartbeatWhileStoppingAsync();
+        }
+        catch (Exception e)
+        {
+            Logger.LogDebug(e, "Error stopping the heartbeat of a stopping node");
         }
     }
 

@@ -117,6 +117,14 @@ internal sealed class FaultPublisher : IFaultPublisher
             {
                 var replyOptions = faultOptions(original, shape);
 
+                // GH-6940. The fault goes back to the saga that sent the message, whose id the message carried, and not to
+                // whatever saga failed to handle it: an actor's request-then-continue request handled by another actor
+                if (!string.IsNullOrEmpty(original.SagaId)) replyOptions.SagaId = original.SagaId;
+                if (original.HasHeaders && original.Headers.TryGetValue(EnvelopeConstants.ActorRequestIdKey, out var requestId))
+                {
+                    replyOptions.Headers[EnvelopeConstants.ActorRequestIdKey] = requestId;
+                }
+
                 // GH-5673: the fault of a saga's undo message stops its sequential unwind
                 if (original.HasHeaders && original.Headers.TryGetValue(Persistence.Sagas.SagaUndo.EntryHeader, out var undoEntry))
                 {

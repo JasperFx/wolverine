@@ -297,7 +297,7 @@ The `ITrackedSession` returned from `ExecuteAndWaitAsync` (and by extension `Tra
 | `Received` | All messages that were received by handlers |
 | `Executed` | All messages that were executed (includes retries as separate records) |
 | `ExecutionStarted` | All messages that started execution |
-| `ExecutionFinished` | All messages that finished execution |
+| `ExecutionFinished` | All messages that finished execution. The record of an execution that threw carries its exception <Badge type="tip" text="7.5" /> |
 | `MessageSucceeded` | All messages that completed successfully |
 | `MessageFailed` | All messages that failed during processing |
 | `Scheduled` | All messages that were scheduled for later execution |

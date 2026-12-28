@@ -424,7 +424,9 @@ With that on, a node that gets its stop signal:
    already given up on (`AgentProgressStallTimeout`) is neither waited for nor handed over.
 2. If it is the leader, lets the moves it has begun finish and gives up the leadership. A leaving node never becomes the
    leader. Who takes over is unchanged: whichever of the remaining nodes takes the leadership lock first. The leaving node
-   tells the oldest of them first so it doesn't have to wait for its next health check.
+   tells the oldest of them first so it doesn't have to wait for its next health check. With
+   [newest-first succession](/guide/durability/leadership-and-troubleshooting#newest-first-leader-succession)
+   <Badge type="tip" text="7.5" /> it tells the newest instead, and the older nodes leave the leadership to it.
 3. The leader has it hand its agents over, one group at a time. For a multi-database store a group is a shard database:
    its agents stop on the leaving node and start on their new node, and then the next database goes. A few databases move
    at the same time, and every other one keeps running where it is until its turn.
@@ -515,7 +517,10 @@ where they are.
 
 Leadership succession doesn't know which nodes are about to be replaced, so in a rolling deploy the leadership may move
 more than once: the oldest remaining nodes are usually the next ones to go. Each leader that leaves finishes what it began
-and hands over like any other node, so that costs a leadership move each time, not a pause of the agents.
+and hands over like any other node, so that costs a leadership move each time, not a pause of the agents. To have the
+newest node, which usually runs the new release, take over instead, opt in to
+[newest-first succession](/guide/durability/leadership-and-troubleshooting#newest-first-leader-succession)
+<Badge type="tip" text="7.5" /> with `opts.Durability.LeaderSuccession = LeaderSuccession.NewestFirst`.
 
 During the upgrade to 7.5 itself, nodes on an older version stop the way they always did. A 7.5 node that leaves a cluster
 with an older leader is recognized as a node without workloads: the leader moves its agents on its next evaluation, with

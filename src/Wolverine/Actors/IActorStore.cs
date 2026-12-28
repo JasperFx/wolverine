@@ -70,6 +70,13 @@ public sealed record ActorRecord
     ///     GH-6339. Why the actor was paused, while its <see cref="Status" /> is <see cref="ActorStatus.Paused" />
     /// </summary>
     public string? PausedReason { get; init; }
+
+    /// <summary>
+    ///     GH-6943. Whether the actor is parked: paused by Wolverine because it used up its failure budget, with the budget
+    ///     and its last failure as the <see cref="PausedReason" />. A parked actor's <see cref="Status" /> is
+    ///     <see cref="ActorStatus.Paused" />, and <c>IActorRegistry.ResumeAsync()</c> un-parks it
+    /// </summary>
+    public bool IsParked { get; init; }
 }
 
 /// <summary>
@@ -234,8 +241,16 @@ public interface IActorStore
         throw new NotSupportedException($"{GetType().FullName} cannot pause actors");
 
     /// <summary>
+    ///     GH-6943. Mark a registered actor parked: Paused, with the reason Wolverine wrote, and its parked flag set.
+    ///     <see cref="ResumeAsync" /> un-parks it. False when no actor that has not completed is registered under
+    ///     <paramref name="uri" />. Default-implemented as <see cref="PauseAsync" /> is
+    /// </summary>
+    Task<bool> ParkAsync(string uri, string reason, DateTimeOffset at, CancellationToken token) =>
+        throw new NotSupportedException($"{GetType().FullName} cannot park actors");
+
+    /// <summary>
     ///     GH-6339. Mark a Paused actor Active again. False when the actor is not paused. Default-implemented as
-    ///     <see cref="PauseAsync" /> is
+    ///     <see cref="PauseAsync" /> is. GH-6943: also clears the parked flag
     /// </summary>
     Task<bool> ResumeAsync(string uri, DateTimeOffset at, CancellationToken token) =>
         throw new NotSupportedException($"{GetType().FullName} cannot resume actors");
@@ -316,6 +331,9 @@ public sealed class NullActorStore : IActorStore
         Task.CompletedTask;
 
     public Task<bool> PauseAsync(string uri, string reason, DateTimeOffset at, CancellationToken token) =>
+        Task.FromResult(false);
+
+    public Task<bool> ParkAsync(string uri, string reason, DateTimeOffset at, CancellationToken token) =>
         Task.FromResult(false);
 
     public Task<bool> ResumeAsync(string uri, DateTimeOffset at, CancellationToken token) => Task.FromResult(false);

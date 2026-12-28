@@ -73,6 +73,16 @@ internal class GlobalPartitionedRoute : IMessageRoute
             if (listeningAgent != null && listeningAgent.Status == ListeningStatus.Accepting &&
                 listeningAgent.FenceStatus.AllowsExclusiveWork())
             {
+                // GH-7020. A node that has just taken the slot sends through the slot's queue until it has read
+                // everything that waited there and recovered what the old owner handed back. A message sent straight to
+                // the companion queue before then would run ahead of the earlier messages of its group. Only the
+                // database queue slots catch up; on any other slot the catch-up is null and the shortcut is immediate
+                var catchUp = externalEndpoint.GlobalPartitionCatchUp;
+                if (catchUp != null && !catchUp.IsCaughtUp)
+                {
+                    return routeWhileCatchingUp(catchUp, slot, message, options, localDurableQueue, runtime, topicName);
+                }
+
                 // Local shortcut: route directly to the companion local queue
                 return _localSlots[slot].CreateForSending(message, options, localDurableQueue, runtime, topicName);
             }
@@ -80,6 +90,21 @@ internal class GlobalPartitionedRoute : IMessageRoute
 
         // Remote: route through the external transport
         return _externalSlots[slot].CreateForSending(message, options, localDurableQueue, runtime, topicName);
+    }
+
+    // GH-7020. A method of its own so the closure is only allocated while a slot catches up, never per message after
+    private Envelope routeWhileCatchingUp(GlobalPartitionCatchUp catchUp, int slot, object message,
+        DeliveryOptions? options, ISendingAgent localDurableQueue, WolverineRuntime runtime, string? topicName)
+    {
+        if (catchUp.TryRouteThroughQueue(
+                () => _externalSlots[slot].CreateForSending(message, options, localDurableQueue, runtime, topicName),
+                out var throughQueue))
+        {
+            return throughQueue;
+        }
+
+        // It caught up meanwhile
+        return _localSlots[slot].CreateForSending(message, options, localDurableQueue, runtime, topicName);
     }
 
     public MessageSubscriptionDescriptor Describe()

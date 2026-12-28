@@ -266,9 +266,11 @@ We'd rather be upfront about where Wolverine isn't the right tool:
   is where Orleans has been proven at scale, all the way back to Halo.
 * **Request/reply to an entity held in memory.** Wolverine can do request/reply, but it goes through a handler and the
   database, not straight to an object already sitting in memory, and `InvokeAsync()` on an actor's message runs
-  outside that actor's mailbox. <!-- Jeremy to review --> An ask that goes through the actor's mailbox
-  ([#6939](https://github.com/JasperFx/wolverine/issues/6939)) and request-then-continue between actors
-  ([#6940](https://github.com/JasperFx/wolverine/issues/6940)) are planned. Reading an actor's saved state without a
+  outside that actor's mailbox. <!-- Jeremy to review --> Since 7.5 you can
+  [ask an actor through its mailbox](/guide/durability/actors#asking-an-actor-through-its-mailbox) and wait for the
+  answer, and actors can talk to each other with
+  [request, then continue](/guide/durability/actors#request-then-continue) without waiting at all. Both still go through
+  the database. Reading an actor's saved state without a
   message, `IActorRegistry.StateAsync()`, is [already there](/guide/durability/actors#reading-an-actor-s-state).
 
 <!-- Jeremy to review -->
@@ -292,7 +294,9 @@ And two things you'll go looking for next that Wolverine actors don't have, with
   retry with a cool-down, requeue, schedule a retry, or move it to the dead letter queue, and the actor's copy in memory
   is thrown away and loaded again from storage before the retry. That's a different way to design for failure. Rather
   than a parent deciding what to do with a crashed child, each message type says what to do when it fails, and an actor
-  that needs to react to another message failing handles `Fault<T>` like any saga. <!-- Jeremy to review --> Activation
+  that needs to react to another message failing handles `Fault<T>` like any saga. <!-- Jeremy to review --> For an
+  actor that fails over and over, a [failure budget](/guide/durability/actors#parking-a-broken-actor) parks it, as a
+  circuit breaker for one actor rather than a supervisor <Badge type="tip" text="7.5" />. Activation
   hooks and timers that live only in memory are discussed in [#6957](https://github.com/JasperFx/wolverine/issues/6957).
 
 If those are your main use cases, use Orleans or Akka.NET for that part of the system. Wolverine and Marten work well

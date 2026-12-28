@@ -8,6 +8,17 @@ package wolverine.grpc.tests.validate_convention;
 // convention on proto-first Wolverine gRPC stubs.
 service ValidatorGreeterTest {
   rpc Greet (ValidateGreetRequest) returns (ValidateGreetReply);
+  rpc Part (ValidatePartRequest) returns (ValidateGreetReply);
+  rpc Wave (ValidateWaveRequest) returns (ValidateGreetReply);
+}
+
+message ValidatePartRequest {
+  string name = 1;
+}
+
+// No Validate method on the stub takes this one
+message ValidateWaveRequest {
+  string name = 1;
 }
 
 message ValidateGreetRequest {

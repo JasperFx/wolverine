@@ -153,9 +153,7 @@ public partial class NodeAgentController
             await ensureLocalNodeRegisteredAsync(token);
             await _persistence.ReregisterNodeAsync(buildLocalNode(), token);
 
-            var heartbeat = new CancellationTokenSource();
-            _leavingHeartbeat = heartbeat;
-            _leavingHeartbeatLoop = DetachedTask.Run(() => heartbeatUntilGoneAsync(heartbeat.Token));
+            startHeartbeatUntilGone();
 
             while (await lookAtTheClusterAsync(began, handOverTime, token))
             {
@@ -307,26 +305,69 @@ public partial class NodeAgentController
 
     /// <summary>
     ///     GH-6925. The nodes to tell that this one is leaving, so they look at the cluster now instead of at their next
-    ///     health check: the leader, or without one the oldest node that can lead, and all of them when that did not
-    ///     produce a leader by the next round. Who succeeds a leader is unchanged: whichever node takes the leadership
-    ///     lock first leads, as it always did, and the oldest is asked first.
+    ///     health check: the leader, or without one the first node in line that can lead, and all of them when that did
+    ///     not produce a leader by the next round. With <see cref="LeaderSuccession.OldestFirst" /> (the default) the oldest
+    ///     is asked first and whichever node takes the leadership lock first leads, as it always did. GH-6994: with
+    ///     <see cref="LeaderSuccession.NewestFirst" /> the newest is asked first, and the older nodes leave the leadership to
+    ///     it for a while (see <see cref="leavesTheLeadershipToANewerNode" />).
     /// </summary>
-    internal static WolverineNode[] NodesToNudge(IReadOnlyList<WolverineNode> staying, bool nudgedBefore)
+    internal static WolverineNode[] NodesToNudge(IReadOnlyList<WolverineNode> staying, bool nudgedBefore,
+        LeaderSuccession succession = LeaderSuccession.OldestFirst)
     {
         var leader = staying.FirstOrDefault(x => x.IsLeader());
         if (leader != null) return [leader];
 
-        var eligible = staying
-            .Where(x => x.Workloads.HasFlag(NodeWorkloads.Messaging) && !x.Capabilities.Contains(WarmupRoleUri))
-            .OrderBy(x => x.AssignedNodeNumber).ThenBy(x => x.NodeId)
-            .ToArray();
+        var eligible = inLineToLead(staying, succession).ToArray();
 
         return nudgedBefore ? eligible : eligible.Take(1).ToArray();
     }
 
+    // The nodes that can lead, first in line first
+    private static IEnumerable<WolverineNode> inLineToLead(IEnumerable<WolverineNode> nodes, LeaderSuccession succession)
+    {
+        var eligible = nodes.Where(x => x.Workloads.HasFlag(NodeWorkloads.Messaging) && !x.Capabilities.Contains(WarmupRoleUri));
+
+        return succession == LeaderSuccession.NewestFirst
+            ? eligible.OrderByDescending(x => x.AssignedNodeNumber).ThenBy(x => x.NodeId)
+            : eligible.OrderBy(x => x.AssignedNodeNumber).ThenBy(x => x.NodeId);
+    }
+
+    /// <summary>
+    ///     GH-6994. Only with <see cref="LeaderSuccession.NewestFirst" />: whether this node leaves the leadership to the
+    ///     newest node that stays, even when it is the first to notice that a leader that is leaving the cluster has let
+    ///     go. In a rolling deploy this node may well be the next to go, and the leadership would move again. A leaving
+    ///     node that is still recorded as the leader counts as none, since it may have let go of the lock already. For one
+    ///     health check period at most (at least five seconds), in case the newest node cannot lead, but long enough for
+    ///     the message that asks it to: a database control queue that has been quiet is read every five seconds. Nothing
+    ///     changes when nobody is leaving: a leader that stops without leaving the cluster or dies is succeeded by whichever
+    ///     node takes the lock first.
+    /// </summary>
+    private bool leavesTheLeadershipToANewerNode(IReadOnlyList<WolverineNode> nodes)
+    {
+        var self = _runtime.Options.UniqueNodeId;
+        if (_runtime.Options.Durability.LeaderSuccession != LeaderSuccession.NewestFirst || IsLeader ||
+            !nodes.Any(x => x.IsLeaving) || nodes.Any(x => x.IsLeader() && !x.IsLeaving) ||
+            inLineToLead(nodes.Where(x => !x.IsLeaving), LeaderSuccession.NewestFirst).FirstOrDefault() is not { } newest ||
+            newest.NodeId == self)
+        {
+            _leaderlessSince = null;
+            return false;
+        }
+
+        var now = TimeProvider.GetUtcNow();
+        _leaderlessSince ??= now;
+
+        var period = _runtime.Options.Durability.HealthCheckPollingTime;
+        return now - _leaderlessSince < (period > 5.Seconds() ? period : 5.Seconds());
+    }
+
+    // GH-6994. Only touched from the serialized health-check path
+    private DateTimeOffset? _leaderlessSince;
+
     private async Task nudgeTheLeaderAsync(WolverineNode[] staying, bool nudgedBefore)
     {
-        foreach (var node in NodesToNudge(staying, nudgedBefore).Where(x => x.ControlUri != null))
+        foreach (var node in NodesToNudge(staying, nudgedBefore, _runtime.Options.Durability.LeaderSuccession)
+                     .Where(x => x.ControlUri != null))
         {
             try
             {
@@ -364,6 +405,40 @@ public partial class NodeAgentController
                 await Task.Delay(leavingInterval(), CancellationToken.None);
             }
         }
+    }
+
+    /// <summary>
+    ///     GH-7021. A node that stops cleanly is still alive while it drains its endpoints and stops its agents, however long
+    ///     a running handler takes. Its ordinary heartbeat ends when the shutdown begins, so a drain longer than
+    ///     <see cref="DurabilitySettings.StaleNodeTimeout" /> got the node ejected: the leader gave its agents away and
+    ///     released its messages while it was still running one of them, and another node ran that message next to it.
+    ///     This keeps writing the heartbeat until the node row is deleted at the end of <see cref="StopAsync" />.
+    ///     Only in Balanced mode, once this node has joined the cluster; a leaving node (GH-6925) already does it.
+    /// </summary>
+    internal void KeepHeartbeatWhileStopping()
+    {
+        if (!HasStartedLocalAgentWorkflowForBalancedMode) return;
+        startHeartbeatUntilGone();
+    }
+
+    /// <summary>
+    ///     GH-7021. Stops what <see cref="KeepHeartbeatWhileStopping" /> started, for a shutdown that did not get as far as
+    ///     <see cref="StopAsync" />: a node that has stopped must not go on looking alive. Does nothing once it has stopped.
+    /// </summary>
+    internal Task StopHeartbeatWhileStoppingAsync() => stopLeavingHeartbeatAsync();
+
+    // Once, whichever began it: a leave (GH-6925) or a shutdown (GH-7021)
+    private void startHeartbeatUntilGone()
+    {
+        var heartbeat = new CancellationTokenSource();
+        if (Interlocked.CompareExchange(ref _leavingHeartbeat, heartbeat, null) != null)
+        {
+            heartbeat.Dispose();
+            return;
+        }
+
+        var token = heartbeat.Token;
+        _leavingHeartbeatLoop = DetachedTask.Run(() => heartbeatUntilGoneAsync(token));
     }
 
     // Before the node row is deleted, so no heartbeat can follow it

@@ -75,6 +75,22 @@ public partial class WolverineRuntime
 
         public void ExecutionFinished(Envelope envelope)
         {
+            recordExecutionTime(envelope);
+            _runtime.ActiveSession?.Record(MessageEventType.ExecutionFinished, envelope, _serviceName, _uniqueNodeId);
+        }
+
+        public void ExecutionFinished(Envelope envelope, Exception exception)
+        {
+            recordExecutionTime(envelope);
+
+            // GH-7033. The record of a failed execution carries its exception
+            _runtime.ActiveSession?.Record(MessageEventType.ExecutionFinished, envelope, _serviceName, _uniqueNodeId,
+                exception);
+            _sink.Post(new RecordFailure(exception.GetType().FullNameInCode(), envelope.TenantId!));
+        }
+
+        private void recordExecutionTime(Envelope envelope)
+        {
             var executionTime = envelope.StopTiming();
             if (executionTime >= 0)
             {
@@ -82,14 +98,6 @@ public partial class WolverineRuntime
                 // instead of the old truncate-then-drop keeps sub-millisecond executions counted
                 _sink.Post(new RecordExecutionTime((long)Math.Round(executionTime), envelope.TenantId!));
             }
-
-            _runtime.ActiveSession?.Record(MessageEventType.ExecutionFinished, envelope, _serviceName, _uniqueNodeId);
-        }
-
-        public void ExecutionFinished(Envelope envelope, Exception exception)
-        {
-            ExecutionFinished(envelope);
-            _sink.Post(new RecordFailure(exception.GetType().FullNameInCode(), envelope.TenantId!));
         }
 
         public void MessageSucceeded(Envelope envelope)

@@ -316,7 +316,13 @@ internal class TracingExecutor : IExecutor
 
         try
         {
-            await InvokeAsync(context, cancellation);
+            // GH-7052. As in Executor: a retry rule that matches a failure before the stream was returned runs the
+            // handler again, and an exception left after the retries reaches the caller
+            while (await InvokeAsync(context, cancellation) == InvokeResult.TryAgain)
+            {
+                envelope.Attempts++;
+            }
+
             await context.FlushOutgoingMessagesFromPipelineAsync();
             stream = envelope.Response as IAsyncEnumerable<T>;
             activity?.AddEvent(new ActivityEvent(WolverineTracing.StreamingStarted));

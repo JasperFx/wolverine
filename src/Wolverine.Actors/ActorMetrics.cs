@@ -27,6 +27,13 @@ internal sealed class ActorMetrics
     private readonly Counter<int> _remindersFired;
     private readonly Histogram<double> _reminderLateness;
     private readonly Counter<int> _stepsEnded;
+    private readonly Histogram<int> _depthAtEnqueue;
+    private readonly Counter<int> _overflows;
+    private readonly Counter<int> _deep;
+    private readonly Counter<int> _parked;
+
+    internal const string ParkedForFailures = "failures";
+    internal const string ParkedForFullMailbox = "mailbox";
 
     public ActorMetrics(ActorRuntime actors, Meter meter, string source)
     {
@@ -56,6 +63,16 @@ internal sealed class ActorMetrics
             MetricsConstants.Milliseconds, "How long after it came due an actor reminder was delivered");
         _stepsEnded = meter.CreateCounter<int>(MetricsConstants.ActorStepsEnded, MetricsConstants.Steps,
             "Long-running steps that ended, by how they ended");
+
+        // GH-6942 / GH-6943
+        _depthAtEnqueue = meter.CreateHistogram<int>(MetricsConstants.ActorMailboxDepthAtEnqueue, MetricsConstants.Messages,
+            "How many messages were already waiting in its actor's mailbox when a message arrived");
+        _overflows = meter.CreateCounter<int>(MetricsConstants.ActorMailboxOverflows, MetricsConstants.Messages,
+            "Messages that arrived at a full actor mailbox, by the overflow policy that took them");
+        _deep = meter.CreateCounter<int>(MetricsConstants.ActorMailboxDeep, MetricsConstants.Actors,
+            "Actor mailboxes that reached the deep-mailbox warning");
+        _parked = meter.CreateCounter<int>(MetricsConstants.ActorsParked, MetricsConstants.Actors,
+            "Actors parked by their failure budget or by a full mailbox");
     }
 
     private TagList tags(string alias)
@@ -93,6 +110,32 @@ internal sealed class ActorMetrics
         var list = tags(alias);
         list.Add(MetricsConstants.ExceptionType, exception.GetType().FullName);
         _loadFailures.Add(1, list);
+    }
+
+    public void DepthAtEnqueue(string alias, int depth)
+    {
+        if (_depthAtEnqueue.Enabled) _depthAtEnqueue.Record(depth, tags(alias));
+    }
+
+    public void Overflowed(string alias, ActorMailboxOverflow overflow)
+    {
+        if (!_overflows.Enabled) return;
+        var list = tags(alias);
+        list.Add(MetricsConstants.ActorMailboxOverflowKey, overflow.ToString());
+        _overflows.Add(1, list);
+    }
+
+    public void MailboxDeep(string alias)
+    {
+        if (_deep.Enabled) _deep.Add(1, tags(alias));
+    }
+
+    public void Parked(string alias, string reason)
+    {
+        if (!_parked.Enabled) return;
+        var list = tags(alias);
+        list.Add(MetricsConstants.ActorParkReasonKey, reason);
+        _parked.Add(1, list);
     }
 
     public void WaitedInMailbox(string alias, long enqueuedAt)

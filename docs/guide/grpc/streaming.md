@@ -287,11 +287,87 @@ parameter (`[EnumeratorCancellation]` on streaming handlers). Any
 promptly, and the resulting `OperationCanceledException` maps to `StatusCode.Cancelled`
 automatically (see [Error Handling](./errors)).
 
+A client cancelling its own call is how a server stream normally ends, so Wolverine's exception interceptor logs it at
+`Debug`, without the exception, rather than as a warning with a stack trace <Badge type="tip" text="7.5" />. An
+`OperationCanceledException` while the caller's token is not cancelled (something inside the handler gave up) is still
+a warning.
+
 ::: warning
 If your handler spawns background work via `Task.Run(...)` without passing the `CancellationToken`,
 that work won't be cancelled when the client disconnects. The gRPC frame stops flowing immediately
 but your detached tasks keep running. Always thread the token through.
 :::
+
+## A server stream that stays open <Badge type="tip" text="7.5" />
+
+<!-- Jeremy to review -->
+Most of this page is about a stream that ends by itself. A stream that stays open for as long as its client wants it,
+for a terminal or a dashboard, needs three more things, and each one fails without an error when it's missing.
+
+**End the stream when the host stops.** Stopping the host doesn't cancel the handler's token: that token belongs to
+the call, and the call is still open. ASP.NET Core waits for open requests up to the host's shutdown timeout
+(`HostOptions.ShutdownTimeout`, 30 seconds by default) and goes on handling messages, actors included, meanwhile. A
+stream that waits for its next item past that point holds the stop up for the whole timeout. Link the call's token to
+`IHostApplicationLifetime.ApplicationStopping` and end the stream when the host stops:
+
+```cs
+public static class OfferStreamHandler
+{
+    public static async IAsyncEnumerable<Offer> Handle(WatchOffers request, IOfferFeed feed,
+        IHostApplicationLifetime lifetime, [EnumeratorCancellation] CancellationToken cancellation)
+    {
+        using var open = CancellationTokenSource.CreateLinkedTokenSource(cancellation, lifetime.ApplicationStopping);
+        var after = request.After;
+
+        while (true)
+        {
+            Offer offer;
+            try
+            {
+                offer = await feed.NextAsync(after, open.Token);
+            }
+            catch (OperationCanceledException) when (lifetime.ApplicationStopping.IsCancellationRequested)
+            {
+                // The host is stopping: end the stream, and let the client come back with its cursor
+                yield break;
+            }
+
+            after = offer.Sequence;
+            yield return offer;
+        }
+    }
+}
+```
+
+**Turn on HTTP/2 pings at both ends.** Without them, neither side notices a connection that died without closing (a
+dropped network, a sleeping laptop, a load balancer that forgot it): the server keeps the handler waiting, and the
+client keeps waiting for an item. Both ends have them off by default. On the server, set Kestrel's
+`Limits.Http2.KeepAlivePingDelay` and `KeepAlivePingTimeout`; on the client, the same two settings on the
+`SocketsHttpHandler` the channel uses:
+
+```cs
+// Server
+builder.WebHost.ConfigureKestrel(kestrel =>
+{
+    kestrel.Limits.Http2.KeepAlivePingDelay = TimeSpan.FromSeconds(30);
+    kestrel.Limits.Http2.KeepAlivePingTimeout = TimeSpan.FromSeconds(10);
+});
+
+// Client
+var channel = GrpcChannel.ForAddress(address, new GrpcChannelOptions
+{
+    HttpHandler = new SocketsHttpHandler
+    {
+        KeepAlivePingDelay = TimeSpan.FromSeconds(30),
+        KeepAlivePingTimeout = TimeSpan.FromSeconds(10)
+    }
+});
+```
+
+**Let the request say where to resume.** An open stream ends sooner or later: the host stops, a deploy rolls, the
+connection drops. A client can only pick up where it left off if its request can say from where, so give the request a
+cursor (the last sequence number, event version or timestamp the client saw, like `WatchOffers.After` above) and have
+the handler start after it.
 
 ## Current limitations
 
@@ -303,7 +379,9 @@ but your detached tasks keep running. Always thread the token through.
   can spike before backpressure propagates. For large payloads, consider chunking at the contract
   level (smaller messages) rather than relying on transport-level flow control alone.
 - **Exception timing:** an exception thrown **before** the first `yield return` surfaces on the
-  client via the trailers as expected. An exception thrown **mid-stream** surfaces as a trailer
+  client via the trailers as expected. That holds for a handler that loads something before it returns its stream
+  too: when an error policy matches, the handler is run again first, and the client sees the exception only if
+  the retries run out <Badge type="tip" text="7.5" />. An exception thrown **mid-stream** surfaces as a trailer
   after messages the client has already received -- well-behaved clients must still check the final
   status even after consuming messages successfully. Server-side, the OpenTelemetry activity for
   the handler is marked `Error` in both cases (including cancellation) -- the activity stays open

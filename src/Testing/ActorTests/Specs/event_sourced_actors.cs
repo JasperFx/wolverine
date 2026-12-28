@@ -36,6 +36,42 @@ public class event_sourced_actors(FlightSpecHost app) : FlightSpec(app), IClassF
         await ThenFlightIs(theFlight, "Oslo", "Ann, Cy");
     }
 
+    // GH-7022
+    [BobcatSpec(Rule = "An event-sourced actor's own Validate method checks a message against the actor's state before its handler runs")]
+    public async Task validate_on_the_actor_stops_a_message_before_its_handler_runs()
+    {
+        await GivenReceived(new ScheduleFlight(theFlight, "Oslo"));
+        await GivenReceived(new BoardPassenger(theFlight, "Ann"));
+        await GivenReceived(new CloseBoarding(theFlight));
+
+        await WhenReceived(new BoardPassenger(theFlight, "Cy"));
+
+        ThenNoEvents();
+        await ThenFlightIs(theFlight, "Oslo", "Ann");
+    }
+
+    // GH-7022
+    [BobcatSpec(Rule = "An event-sourced actor's own Validate method checks a message against the actor's state before its handler runs")]
+    public async Task validate_on_the_actor_lets_a_message_through_to_its_handler()
+    {
+        await GivenReceived(new ScheduleFlight(theFlight, "Oslo"));
+
+        await WhenReceived(new BoardPassenger(theFlight, "Ann"));
+
+        ThenEvents(new PassengerBoarded(1, "Ann"));
+        await ThenFlightIs(theFlight, "Oslo", "Ann");
+    }
+
+    // GH-7022
+    [BobcatSpec(Rule = "An event-sourced actor's own Validate method is not called for the message that starts the actor: there is no state to check yet")]
+    public async Task validate_on_the_actor_is_not_called_for_the_message_that_starts_it()
+    {
+        await WhenReceived(new ScheduleFlight(theFlight, "Oslo"));
+
+        ThenEvents(new FlightScheduled(theFlight, "Oslo"));
+        await ThenRegisteredAs(typeof(Flight), theFlight, ActorStatus.Active);
+    }
+
     [BobcatSpec(Rule = "An event-sourced actor stays in memory between messages")]
     public async Task the_actor_stays_in_memory_between_messages()
     {

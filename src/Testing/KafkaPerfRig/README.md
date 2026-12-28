@@ -15,6 +15,7 @@ monotonic stage clock (`Stopwatch.GetTimestamp`, valid across processes on one b
 | `pulsar-{publisher,consumer}` | Pulsar | per-run topics deleted via the admin API in `rig.sh` |
 | `redis-{publisher,consumer}` | Redis Streams | per-run stream keys, deleted by the consumer on shutdown |
 | `asb-{publisher,consumer}` | Azure Service Bus | emulator or real namespace via `RIG_ASB`; queues NOT torn down (see below) |
+| `actor-solo`, `actor-node` | Actors (GH-6936) | PostgreSQL or RabbitMQ slots; `cells-actors.sh`, see "Actors" below |
 
 Stages recorded per message: `t0` publish call → `t2` consume return/envelope mapping →
 `t3` handler entry → `t4` handler exit. Results land as raw CSV + p50/p95/p99 JSON.
@@ -58,6 +59,65 @@ fraction; the leftovers poison every later run:
 - **A/B after the change is committed needs two worktrees built independently.** `git stash
   push` of already-committed paths exits 0 with nothing stashed — a stash-based A/B then
   silently measures fix-vs-fix.
+
+### Actors (GH-6936) — measured 2026-12-27
+
+Roles `actor-solo` and `actor-node`, cells in `cells-actors.sh` (see `ActorLane.cs` for the knobs). One actor type,
+`RigCounter`, whose handler does nothing but count (`RIG_HANDLER_MS=0`), so every number is Wolverine's own cost per
+message: the mailbox, the generated code and the commit of the actor's state (PostgreSQL lightweight saga tables).
+Every run starts from a dropped `actor_rig` / `actor_rig_queues` schema; 10 s warmup, 30 s measured, max-rate
+publishers (`RIG_SMALL_RATE=-1`). One M-series laptop, compose PostgreSQL and RabbitMQ only (the other containers
+stopped), main at cb5c21eda. "Execution" is Wolverine's `wolverine.execution.time` for the actor's messages (handler,
+generated code, the actor's transaction); "mailbox wait" is `wolverine.actors.mailbox.wait`.
+
+**Saga vs. actor** (`actor-solo`, PostgreSQL slots x4, 100 actors, 8 publishers; `RIG_ACTOR_RELOAD=1` reloads the
+actor from storage for every message, as a saga is, in the same build), in turns:
+
+| arm | r1 | r2 | mean | total p50 / p99 | execution p50 |
+|---|---|---|---|---|---|
+| actor kept in memory | 3,167/s | 3,220/s | **3,194/s** | 2.53 / 5.4 ms | 1.92 ms |
+| reloaded every message | 2,948/s | 2,947/s | **2,948/s** | 3.63 / 7.5 ms | 2.86 ms |
+
+Keeping the actor in memory saves **0.94 ms of execution per message** (the load) and **8%** throughput here. This
+single-node cell tops out near 3,200/s whatever the actors do (see the concurrency cell), so the throughput gap is the
+smaller of the two numbers to trust; the execution time is the direct one.
+
+**One hot actor** (`actor-solo`, 1 actor, 4 publishers): **711/s and 718/s** (two rounds). Execution p50 **0.81 ms**
+of the 1.40 ms each message takes in turn (1/715 s), so the actor's transaction and the code around the handler are
+about **58%** of a hot actor's serial time; the rest is outside the execution timer (handing the message over and
+marking it handled). That 0.81 ms is the ceiling of what committing several of one actor's messages together (#6956)
+could save per message. The publishers outran the actor (about 78,000 published against 36,000 handled), so its
+unbounded mailbox grew: mailbox wait p50 775 ms, p99 5.2-5.3 s, and total p50 29 s by the end of the run.
+
+**Many actors, each limit on actors running at once in a slot** (`actor-solo`, 4 slots, 8 publishers, one round):
+
+| `MaxConcurrentActorsPerSlot` | 1,000 actors | 10,000 actors |
+|---|---|---|
+| 1 | 1,512/s (p50 17 s, backlog) | 1,514/s (p50 20 s, backlog) |
+| 10 | 3,204/s | 3,201/s |
+| 50 (default) | 3,204/s | 3,217/s |
+| 200 | 3,221/s | 3,215/s |
+
+A limit of 1 halves throughput; from 10 up the cell is at its single-node ceiling, so the limit is not what bounds it,
+and 1,000 vs. 10,000 actors makes no difference. Nothing here argues for changing the default of 50.
+
+**Slot transports** (`actor-node` x2, Balanced, 4 slots, 100 actors; the publishing node takes the shortcut for its own
+slots, and the other node's messages cross the slot transport), in turns:
+
+| slots | round | receiving node through the transport | publishing node (shortcut) | cluster |
+|---|---|---|---|---|
+| PostgreSQL queues | 1 | 1,428/s, total p50 2.8 s | 1,395/s, p50 1.9 ms | 2,823/s |
+| RabbitMQ queues | 1 | 1,251/s, total p50 0.99 s | 925/s, p50 2.2 ms | 2,176/s |
+| PostgreSQL queues | 2 | 1,446/s, total p50 2.8 s | 1,315/s, p50 1.8 ms | 2,761/s |
+| RabbitMQ queues | 2 | 1,087/s, total p50 0.73 s | 1,185/s, p50 2.8 ms | 2,272/s |
+
+Every published message was handled in all four runs. At saturation the PostgreSQL slot queues carried more (about
+1,440/s into the receiving node) than RabbitMQ (1,090-1,250/s), but with a deeper backlog: the latency columns are
+backlog at the publishers' full rate, not idle latency. A rate-controlled latency cell per transport is the next thing
+to measure.
+
+What these numbers are for: the 8.0 default mailbox bound (decision 5.3) — a hot actor's unbounded mailbox grew to
+seconds of wait here — and the gated #6956 (group commit, 0.81 ms per message at stake) and #6957. They decide neither.
 
 ### Redis (GH-4329) — measured 2026-09-06
 

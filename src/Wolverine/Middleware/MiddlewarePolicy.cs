@@ -96,6 +96,21 @@ public class MiddlewarePolicy : IChainPolicy
 
         var position = 0;
 
+        // GH-7032. Counts across all the middleware of the chain, so that two of them can each return messages. That
+        // includes middleware that the chain already has: [Middleware] attributes and policies are applied one by one
+        var taken = chain.Middleware.SelectMany(x => x.Creates).Select(x => x.Usage).ToHashSet();
+        var start = 200;
+
+        string uniqueName(Variable outgoing)
+        {
+            do
+            {
+                start++;
+            } while (taken.Contains(outgoing.Usage + start));
+
+            return outgoing.Usage + start;
+        }
+
         foreach (var before in befores)
         {
             chain.Middleware.Insert(position, before);
@@ -106,10 +121,9 @@ public class MiddlewarePolicy : IChainPolicy
                 // TODO -- might generalize this a bit. Have a more generic mode of understanding return values
                 // like the HTTP support has
                 var outgoings = frame.Creates.Where(x => x.VariableType == typeof(OutgoingMessages)).ToArray();
-                int start = 200;
                 foreach (var outgoing in outgoings)
                 {
-                    outgoing.OverrideName(outgoing.Usage + (++start));
+                    outgoing.OverrideName(uniqueName(outgoing));
                     chain.Middleware.Insert(++position, new CaptureCascadingMessages(outgoing));
                 }
 
@@ -117,6 +131,15 @@ public class MiddlewarePolicy : IChainPolicy
                 if (rules.TryFindContinuationHandler(chain, frame, out var continuation))
                 {
                     chain.Middleware.Insert(++position, continuation!);
+                }
+            }
+            else if (before is TryFinallyWrapperFrame { Inner: MethodCall wrapped } wrapper)
+            {
+                // GH-7032. The stop check of this call is generated inside the wrapper, so its messages have to be
+                // enqueued in there too, ahead of the stop
+                foreach (var outgoing in wrapped.Creates.Where(x => x.VariableType == typeof(OutgoingMessages)).ToArray())
+                {
+                    wrapper.CaptureCascadingMessages(outgoing, uniqueName(outgoing));
                 }
             }
 
@@ -598,6 +621,7 @@ public class TryFinallyWrapperFrame : Frame
     private readonly Frame _inner;
     private readonly Frame? _continuation;
     private readonly Frame[] _finallys;
+    private readonly List<Frame> _cascading = [];
 
     public TryFinallyWrapperFrame(Frame inner, Frame[] finallys) : this(inner, null, finallys)
     {
@@ -639,6 +663,45 @@ public class TryFinallyWrapperFrame : Frame
     internal Frame Inner => _inner;
 
     /// <summary>
+    ///     GH-7032. Enqueue messages that the wrapped call returned, inside the <c>try</c> and ahead of the stop check
+    /// </summary>
+    internal void CaptureCascadingMessages(Variable outgoing, string usage)
+    {
+        // The shadow that later frames bind to has to keep the name of the variable it stands for
+        foreach (var shadow in creates.Where(x => x.VariableType == outgoing.VariableType && x.Usage == outgoing.Usage).ToArray())
+        {
+            shadow.OverrideName(usage);
+        }
+
+        outgoing.OverrideName(usage);
+
+        _cascading.Add(new CaptureCascadingMessages(outgoing));
+        IsAsync = true;
+    }
+
+    // The frames inside the try block, in the order they run: cascading messages, stop check, rest of the chain
+    private Frame? linkFramesInsideTry()
+    {
+        var next = Next;
+
+        if (_continuation != null)
+        {
+            // The short-circuit evaluation goes inside the try block so that a
+            // stopped chain still unwinds through the finally below (GH-3892)
+            _continuation.Next = next;
+            next = _continuation;
+        }
+
+        for (var i = _cascading.Count - 1; i >= 0; i--)
+        {
+            _cascading[i].Next = next;
+            next = _cascading[i];
+        }
+
+        return next;
+    }
+
+    /// <summary>
     ///     The middleware <c>Finally</c> calls generated inside this frame's <c>finally</c> block. Exposed
     ///     because these are the only <see cref="MethodCall" />s in a chain's <see cref="IChain.Middleware" />
     ///     that are NOT reachable by walking that list -- they are nested one level in here. A chain type that
@@ -652,18 +715,7 @@ public class TryFinallyWrapperFrame : Frame
     {
         _inner.GenerateCode(method, writer);
         writer.Write("BLOCK:try");
-
-        if (_continuation != null)
-        {
-            // The short-circuit evaluation goes inside the try block so that a
-            // stopped chain still unwinds through the finally below (GH-3892)
-            _continuation.Next = Next;
-            _continuation.GenerateCode(method, writer);
-        }
-        else
-        {
-            Next?.GenerateCode(method, writer);
-        }
+        linkFramesInsideTry()?.GenerateCode(method, writer);
 
         writer.FinishBlock();
         writer.Write("BLOCK:finally");
@@ -685,16 +737,7 @@ public class TryFinallyWrapperFrame : Frame
     {
         _inner.GenerateFSharpCode(method, writer);
         writer.Write("BLOCK:try");
-
-        if (_continuation != null)
-        {
-            _continuation.Next = Next;
-            _continuation.GenerateFSharpCode(method, writer);
-        }
-        else
-        {
-            Next?.GenerateFSharpCode(method, writer);
-        }
+        linkFramesInsideTry()?.GenerateFSharpCode(method, writer);
 
         writer.FinishBlock();
         writer.Write("BLOCK:finally");
@@ -728,6 +771,13 @@ public class TryFinallyWrapperFrame : Frame
             {
                 yield return variable;
             }
+        }
+
+        // GH-7032. The messages themselves come from the wrapped call, which is generated by this frame, so
+        // yielding them would pull that call out of here
+        foreach (var variable in _cascading.SelectMany(x => x.FindVariables(chain)))
+        {
+            if (!ReferenceEquals(variable.Creator, _inner)) yield return variable;
         }
 
         // NOT letting the finallys get involved with ordering frames

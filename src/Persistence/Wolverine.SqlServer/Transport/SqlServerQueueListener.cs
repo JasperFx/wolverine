@@ -7,13 +7,14 @@ using Wolverine.Configuration;
 using Wolverine.RDBMS;
 using Wolverine.RDBMS.Transport;
 using Wolverine.Runtime;
+using Wolverine.Runtime.Partitioning;
 using Wolverine.Runtime.Serialization;
 using Wolverine.Transports;
 using Wolverine.SqlServer.Util;
 
 namespace Wolverine.SqlServer.Transport;
 
-internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth, IFencedListener
+internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth, IFencedListener, IReportGlobalPartitionReads
 {
     private readonly CancellationTokenSource _cancellation = new();
     private readonly SqlServerQueue _queue;
@@ -52,6 +53,29 @@ internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth, IFe
     ///     before the pop, so a test can freeze a poll while the listener holds its lock.
     /// </summary>
     internal Func<CancellationToken, Task>? BeforePollForTesting { get; set; }
+
+    /// <summary>
+    ///     GH-7020. Set on a global partition slot's listener: every read of the queue is reported, so the node that has
+    ///     just taken the slot knows when it has read everything that was waiting
+    /// </summary>
+    public GlobalPartitionCatchUp? CatchUp { get; set; }
+
+    public async Task<bool> QueueIsEmptyAsync(CancellationToken token)
+    {
+        await using var conn = _database.CreateSqlConnection();
+        await conn.OpenAsync(token);
+        try
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = $"select case when exists (select 1 from {_queue.QueueTable.Identifier.QualifiedName}) then 1 else 0 end";
+            var exists = await cmd.ExecuteScalarAsync(token);
+            return Convert.ToInt32(exists) == 0;
+        }
+        finally
+        {
+            await conn.CloseAsync();
+        }
+    }
 
     public ListenerFenceStatus FenceStatus => _fence?.Status ?? ListenerFenceStatus.NotFenced;
     public string? FenceDescription => _fence?.Description;
@@ -331,10 +355,7 @@ internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth, IFe
         {
             if (BeforePollForTesting != null) await BeforePollForTesting(token);
 
-            return _queue.Mode == EndpointMode.Durable
-                ? await _durablePop.PopAsync(_queue.MaximumMessagesToReceive, _settings.AssignedNodeNumber,
-                    _settings.MessageIdentity, _logger, null, token)
-                : PoppedBatch.Of(await TryPopAsync(_queue.MaximumMessagesToReceive, _logger, token));
+            return await readAsync(null, token);
         }
 
         // GH-6331. No lock, no poll: another session holds it, most likely the node that owned this listener
@@ -349,10 +370,7 @@ internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth, IFe
 
             // Through the lock's own session: if that session has died, its lock has gone with it, and so has
             // any chance of this pop running
-            return _queue.Mode == EndpointMode.Durable
-                ? await _durablePop.PopAsync(_queue.MaximumMessagesToReceive, _settings.AssignedNodeNumber,
-                    _settings.MessageIdentity, _logger, connection, token)
-                : PoppedBatch.Of(await tryPopAsync(_queue.MaximumMessagesToReceive, _logger, connection, token));
+            return await readAsync(connection, token);
         }
         catch (Exception e)
         {
@@ -363,6 +381,22 @@ internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth, IFe
         {
             await _fence.ExitAsync(failure);
         }
+    }
+
+    // GH-7020. One read of the queue, reported to the slot's catch-up when there is one
+    private async Task<PoppedBatch> readAsync(SqlConnection? fencedConnection, CancellationToken token)
+    {
+        var count = _queue.MaximumMessagesToReceive;
+        var catchUp = CatchUp;
+        var started = catchUp?.StartRead(count) ?? 0;
+
+        var popped = _queue.Mode == EndpointMode.Durable
+            ? await _durablePop.PopAsync(count, _settings.AssignedNodeNumber, _settings.MessageIdentity, _logger,
+                fencedConnection, token)
+            : PoppedBatch.Of(await tryPopAsync(count, _logger, fencedConnection, token));
+
+        catchUp?.FinishRead(started, popped.RowCount);
+        return popped;
     }
 
     public Task<IReadOnlyList<Envelope>> TryPopAsync(int count, ILogger logger,

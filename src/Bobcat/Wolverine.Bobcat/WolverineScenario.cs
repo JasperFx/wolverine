@@ -1817,11 +1817,18 @@ public partial class WolverineScenario : CritterStackScenario
     // Executions of a message that succeeded: Wolverine's MessageSucceeded, which a listener records, or -- for one
     // invoked inline, as WhenScheduledMessagesAreExecuted replays a local message -- an execution that finished with
     // no exception recorded against that attempt
-    private int successesOf(Type messageType)
+    // GH-7033. A queued message's success is its MessageSucceeded record; an invoked message never gets one, so its
+    // success is an ExecutionFinished record without an exception. A failed execution's record carries its exception,
+    // and an attempt that failed is never a success. Only in the named service, when given
+    private int successesOf(Type messageType, string? service = null)
     {
+        bool inService(EnvelopeRecord record)
+            => service is null || string.Equals(record.ServiceName, service, StringComparison.OrdinalIgnoreCase);
+
         var failed = failuresOf(messageType).Select(x => (x.Envelope, x.AttemptNumber)).ToHashSet();
         return recordsOf(MessageEventType.MessageSucceeded, messageType)
             .Concat(recordsOf(MessageEventType.ExecutionFinished, messageType).Where(x => x.Exception is null))
+            .Where(inService)
             .Select(x => (x.Envelope, x.AttemptNumber))
             .Where(x => !failed.Contains(x))
             .Distinct()

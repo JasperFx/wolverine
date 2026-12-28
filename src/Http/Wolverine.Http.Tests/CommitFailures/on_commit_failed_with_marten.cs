@@ -35,6 +35,7 @@ public class OnCommitFailedWithMartenHost : IAsyncLifetime
         typeof(ReserveHallSeatQuietlyEndpoint), typeof(ReserveHallSeatEverywhereEndpoint),
         typeof(ReserveHallSeatAnywhereEndpoint), typeof(IncrementTallyCarefullyEndpoint),
         typeof(BookHallLikeAHotelEndpoint), typeof(ReserveHallSeatPolitelyEndpoint),
+        typeof(HoldHallLikeAHotelEndpoint),
         typeof(ReadHallSeatsEndpoint)
     ];
 
@@ -467,8 +468,33 @@ public class on_commit_failed_with_marten : IClassFixture<OnCommitFailedWithMart
         (await refused.ReadAsJsonAsync<ProblemDetails>())!.Title.ShouldBe("room-unavailable");
         voidsOf(raced).ShouldBe(holdsOf(raced));
 
+        // GH-7035. Nothing was created, so the 409 has no Location
+        refused.Context.Response.Headers.Location.ToString().ShouldBeEmpty();
+
         // The booking and the concurrent one
         (await bookedSeats(hall)).ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task an_accept_response_leaves_no_location_on_the_answer_to_a_failed_commit()
+    {
+        var hall = await openHall();
+
+        // Accepted: a 202 with the Location of the hold
+        var accepted = "nia-" + Guid.NewGuid().ToString("N")[..6];
+        var (_, first) = await post("/commit-failures/halls/hold-like-a-hotel", new HoldHallLikeAHotel(hall, accepted),
+            accepted, Guid.NewGuid().ToString(), 202);
+        first.Context.Response.Headers.Location.ToString().ShouldContain(holdsOf(accepted).Single());
+
+        // The room was taken between the read and the save: a 409, and nothing was accepted, so no Location
+        var raced = "oto-" + Guid.NewGuid().ToString("N")[..6];
+        var correlationId = Guid.NewGuid().ToString();
+        using var armed = someoneElseBooks(correlationId, hall, 1);
+        var (_, refused) = await post("/commit-failures/halls/hold-like-a-hotel", new HoldHallLikeAHotel(hall, raced),
+            raced, correlationId, 409);
+        (await refused.ReadAsJsonAsync<ProblemDetails>())!.Title.ShouldBe("room-unavailable");
+        refused.Context.Response.Headers.Location.ToString().ShouldBeEmpty();
+        voidsOf(raced).ShouldBe(holdsOf(raced));
     }
 
     [Fact]

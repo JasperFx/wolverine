@@ -12,6 +12,7 @@ using Wolverine.Attributes;
 [assembly: InternalsVisibleTo("Wolverine.Http.FSharpTests")]
 [assembly: InternalsVisibleTo("MessageRoutingTests")]
 [assembly: InternalsVisibleTo("Wolverine.CritterWatch")]
+[assembly: InternalsVisibleTo("Wolverine.HealthChecks")]
 [assembly: InternalsVisibleTo("DataGenerator")]
 // GH-4333: the payload benchmarks measure the pooled receive path, which ends at Envelope.Reset()
 [assembly: InternalsVisibleTo("Benchmarks")]

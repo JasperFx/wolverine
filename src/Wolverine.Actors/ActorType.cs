@@ -137,6 +137,15 @@ public sealed partial class ActorType
     /// </summary>
     public TimeSpan? KeepCompletedFor { get; internal set; }
 
+    /// <summary>GH-6942. The most messages an actor of this type's mailbox holds, or null for no limit</summary>
+    public int? MailboxLimit { get; internal set; }
+
+    /// <summary>GH-6942. What happens to a message that arrives at a full mailbox</summary>
+    public ActorMailboxOverflow MailboxOverflow { get; internal set; }
+
+    /// <summary>GH-6943. How many final failures within how long park an actor of this type, or null to never park one</summary>
+    public ActorFailureBudget? FailureBudget { get; internal set; }
+
     /// <summary>
     ///     GH-6338. How long a long-running step of this actor type may go without reporting progress, unless the step
     ///     declares its own, or null

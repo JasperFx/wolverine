@@ -449,6 +449,9 @@ public class Report
     public long Outgoing { get; private set; }
     public long DeadLetters { get; private set; }
     public long RabbitDeadLetters { get; private set; }
+
+    /// <summary>GH-6937. Actors whose own applied count and hash disagree with the ledger</summary>
+    public long ActorMismatches { get; private set; }
     public string Latency { get; private set; } = "";
     public List<string> Details { get; } = new();
 
@@ -462,13 +465,15 @@ public class Report
     // GH-6436: a round that sent nothing tested nothing, so it is not clean
     public bool Clean => Sent > 0 && LostWork == 0 && LostLocal == 0 && LostDelayed == 0 &&
                          (Duplicates == 0 || DuplicatesExpected) && Incoming == 0 &&
-                         Scheduled == 0 && Outgoing == 0 && DeadLetters == 0 && RabbitDeadLetters == 0;
+                         Scheduled == 0 && Outgoing == 0 && DeadLetters == 0 && RabbitDeadLetters == 0 &&
+                         ActorMismatches == 0;
 
     public string Summary =>
         $"sent {Sent}, lost work {LostWork}, lost local {LostLocal}, lost delayed {LostDelayed}, duplicates {Duplicates}" +
         (DuplicatesExpected ? " (at-least-once, not counted)" : "") + ", " +
         $"inbox incoming {Incoming}, inbox scheduled {Scheduled}, outbox {Outgoing}, dead letters {DeadLetters}" +
-        (Node.Transport == "rabbit" ? $", rabbit DLQ {RabbitDeadLetters}" : "");
+        (Node.Transport == "rabbit" ? $", rabbit DLQ {RabbitDeadLetters}" : "") +
+        (ChaosActors.Enabled ? $", actors disagreeing with the ledger {ActorMismatches}" : "");
 
     public override string ToString() =>
         (Clean ? "CLEAN: " : "PROBLEMS: ") + Summary + Environment.NewLine + "  latency: " + Latency +
@@ -509,6 +514,15 @@ public class Report
             }
 
             report.RabbitDeadLetters = Node.Transport == "rabbit" ? await rabbitDeadLettersAsync() : 0;
+
+            if (ChaosActors.Enabled)
+            {
+                await using var conn = Db.Open(Db.NodeConnectionString);
+                await conn.OpenAsync();
+                var mismatches = await ChaosActors.CompareWithLedgerAsync(conn);
+                report.ActorMismatches = mismatches.Count;
+                report.Details.AddRange(mismatches);
+            }
 
             var latencies = new List<string>();
             foreach (var connectionString in Tenancy.AllConnectionStrings)
