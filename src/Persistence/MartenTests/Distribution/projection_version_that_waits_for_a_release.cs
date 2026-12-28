@@ -1,5 +1,6 @@
 using IntegrationTests;
 using JasperFx.Core;
+using JasperFx.Events;
 using JasperFx.Events.Projections;
 using Marten;
 using MartenTests.Distribution.Support;
@@ -43,7 +44,7 @@ public class projection_version_that_waits_for_a_release(ITestOutputHelper outpu
                          m.Projections.Add<Trip2Projection>(ProjectionLifecycle.Async, x => x.StartWhenReleased());
                      }))
         {
-            (await elsewhere.Advanced.ProjectionRollouts.ReleaseAsync("Trip", 2,
+            (await ((IEventStore)elsewhere).ProjectionRollouts!.ReleaseAsync("Trip", 2,
                 TestContext.Current.CancellationToken)).ShouldBeTrue();
         }
 
