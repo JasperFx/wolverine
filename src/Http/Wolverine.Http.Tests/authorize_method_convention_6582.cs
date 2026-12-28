@@ -132,9 +132,11 @@ public class authorize_method_convention_6582(AppFixture fixture) : IntegrationC
         var (_, operation) = FindOpenApiDocument(OperationType.Get, route);
 
         var responses = operation.Responses!.Select(r =>
-            $"{r.Key}: " + string.Join(";", (r.Value.Content ?? new Dictionary<string, OpenApiMediaType>())
+            // Content is a dictionary of OpenApiMediaType on Microsoft.OpenApi 2.x (net10.0) and of IOpenApiMediaType on
+            // 3.x (net11.0), so read it without naming either
+            $"{r.Key}: " + string.Join(";", (r.Value.Content?.Select(c => (c.Key, c.Value.Schema)) ?? [])
                 .OrderBy(c => c.Key)
-                .Select(c => $"{c.Key}={schemaName(c.Value.Schema)}")));
+                .Select(c => $"{c.Key}={schemaName(c.Schema)}")));
 
         var parameters = (operation.Parameters ?? []).Select(p => $"param {p.In} {p.Name} {p.Required}");
 

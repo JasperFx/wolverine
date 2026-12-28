@@ -12,6 +12,8 @@ using Serilog;
 //   ./build.sh ActorGate --gate-only ActorTests    only the units whose project name contains one of these
 //   ./build.sh ActorGate --gate-with AzureServiceBus  also ActorTests' Azure Service Bus slot classes, which are opt-in
 //                                                  (GateSuite.OptInTests, build/GateOptIn.cs) and need the emulator
+//   ./build.sh ActorGate --framework net11.0       every unit on net11.0, the way local gating runs (12/28): each of the
+//                                                  suites below targets net10.0;net11.0 and has no Frameworks pin
 //
 // A unit here is a suite of LocalGate's table, whole or narrowed by a test filter. The suites and their filters are
 // ActorGateSuites below: add a suite there when actor tests land in another test project. The durations of its units

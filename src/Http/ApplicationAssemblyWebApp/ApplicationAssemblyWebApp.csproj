@@ -5,7 +5,7 @@
          assembly, apart from the test project, because the bug was Wolverine scanning the test project
          instead of the application. -->
     <PropertyGroup>
-        <TargetFrameworks>net10.0</TargetFrameworks>
+        <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
         <Nullable>enable</Nullable>
         <ImplicitUsings>enable</ImplicitUsings>
         <IsPackable>false</IsPackable>

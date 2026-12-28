@@ -268,6 +268,9 @@ partial class Build
         // side by side, each on databases of its own
         // GH-6954: its Oracle classes use the one WOLVERINE schema OracleTests uses, whose compliance tests empty the actor
         // tables, so it holds Oracle's track
+        // 12/28: no Frameworks pin, so `--framework net11.0` runs it on net11.0 (CI's targets pin net10.0 themselves). The
+        // same for PolecatTests, FisherTests, Wolverine.Http.Tests and TutorialSamples, the other suites ActorGate runs,
+        // which target net10.0;net11.0 for it
         // GH-6938: its Azure Service Bus slot classes are opt-in, like the Azure Service Bus suite: they run only with
         // --gate-with AzureServiceBus, and then the unit holds the emulator's track, because the emulator caps a namespace
         // at 50 entities and those classes empty it as they start
@@ -278,8 +281,7 @@ partial class Build
             Postgres = ServerUse.DatabasePerLane, SqlServer = ServerUse.DatabasePerLane, Workers = 3,
             Services = ["rabbitmq", "kafka", "localstack", "nats", "redis-server", "pulsar", "gcp-pubsub", "mysql", "oracle"],
             SharesServices = ["rabbitmq", "kafka", "localstack", "nats", "redis-server", "pulsar", "gcp-pubsub", "mysql"],
-            OptInTests = [new OptInTestGroup("ActorBackend", "AzureServiceBus", "AzureServiceBus", ["asb-emulator"])],
-            Frameworks = ["net10.0"]
+            OptInTests = [new OptInTestGroup("ActorBackend", "AzureServiceBus", "AzureServiceBus", ["asb-emulator"])]
         },
         new("src/Persistence/SqlServerTests/SqlServerTests.csproj", "CISqlServer, CISqlServerTransport")
         {
@@ -288,7 +290,7 @@ partial class Build
         // GH-5958: their sibling databases are polecat_* names no other suite uses, or named after the catalog
         new("src/Persistence/PolecatTests/PolecatTests.csproj", "CIPolecat, CIPolecatWorkflow, CIPolecatSagas")
         {
-            SqlServer = ServerUse.OwnDatabase, Frameworks = ["net10.0"]
+            SqlServer = ServerUse.OwnDatabase
         },
         new("src/Persistence/Polecat/PolecatIncidentService.Tests/PolecatIncidentService.Tests.csproj", "CIPolecat")
         {
@@ -458,8 +460,7 @@ partial class Build
         // broker's default dead letter queue, so it holds the broker's track rather than sharing it
         new("src/Samples/TutorialSamples/TutorialSamples.csproj", "CITutorialSamples")
         {
-            Postgres = ServerUse.OwnDatabase, SqlServer = ServerUse.OwnDatabase, Services = ["rabbitmq"],
-            Frameworks = ["net10.0"]
+            Postgres = ServerUse.OwnDatabase, SqlServer = ServerUse.OwnDatabase, Services = ["rabbitmq"]
         },
 
         // ─── CIBobcat ───

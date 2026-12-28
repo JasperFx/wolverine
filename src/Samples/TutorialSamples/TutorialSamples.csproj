@@ -2,10 +2,10 @@
 
     <!-- The code in docs/tutorials, one folder per tutorial, each with tests that run it. CITutorialSamples runs
          this project, so a tutorial sample that stops working fails the build. DocumentationSamples is only compiled.
-         net10.0 only, like the other suites built on Alba 9 -->
+         CITutorialSamples runs it on net10.0; the local gate on the framework it is given (Alba 9 has net11.0 too) -->
     <PropertyGroup>
         <OutputType>Exe</OutputType>
-        <TargetFrameworks>net10.0</TargetFrameworks>
+        <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
         <IsPackable>false</IsPackable>
     </PropertyGroup>
 

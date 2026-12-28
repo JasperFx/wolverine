@@ -106,9 +106,6 @@
       "path": "src/Testing/ActorTests/ActorTests.csproj",
       "ciTargets": "CIActors, CIActorsKafka, CIActorsAmazonSqs, CIActorsNats, CIActorsRedis, CIActorsPulsar, CIActorsPubsub, CIActorsMySql, CIActorsOracle, CIActorsAzureServiceBus",
       "workers": 3,
-      "frameworks": [
-        "net10.0"
-      ],
       "postgres": "DatabasePerLane",
       "sqlServer": "DatabasePerLane",
       "services": [
@@ -144,9 +141,6 @@
       "path": "src/Persistence/PolecatTests/PolecatTests.csproj",
       "ciTargets": "CIPolecat, CIPolecatWorkflow, CIPolecatSagas",
       "workers": 1,
-      "frameworks": [
-        "net10.0"
-      ],
       "sqlServer": "OwnDatabase",
       "services": [
         "sqlserver"
@@ -607,9 +601,6 @@
       "path": "src/Samples/TutorialSamples/TutorialSamples.csproj",
       "ciTargets": "CITutorialSamples",
       "workers": 1,
-      "frameworks": [
-        "net10.0"
-      ],
       "postgres": "OwnDatabase",
       "sqlServer": "OwnDatabase",
       "services": [

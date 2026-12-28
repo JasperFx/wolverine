@@ -20,7 +20,7 @@ BOBCAT_RUN_TAG={plan}/{node} ./build.sh <Target> --framework net10.0
 stalls again; `build/StallPolicy.cs`), a heartbeat, and the `[Trait("Category", "Flaky")]` exclusion. That is
   the same run CI does; the GitHub workflows call the same targets.
 - `--framework net10.0` matches CI (`.nuke/parameters.json`). Projects that only target net10.0
-  (the Alba-based suites, Polecat) pick net10.0 on their own.
+  (Wolverine.Http.AspVersioning.Tests, RavenDB, EfCoreTests.MultiTenancy and the like) pick net10.0 on their own.
 - **Set `BOBCAT_RUN_TAG` exactly.** It is the only thing that ties the run to the plan node, and the
   gate matches it literally. Do not invent a tag, shorten it or add a timestamp; use the one the plan
   gave the agent (`{plan}/{nodeId}`).
@@ -50,6 +50,14 @@ stoat gate run {plan}/{node}                        # from the worktree; the nod
   `build/SupervisedTests.cs`), and leaves its ledger in `artifacts/test-ledger/LocalGate.*.json`.
 - **Framework.** `.nuke/parameters.json` pins `net10.0`, as in CI; a suite that does not target it runs
   on its newest. `--framework all` runs every framework a suite declares (net10.0 and net11.0).
+- **Local gating runs .NET 11 only** (Jeremy, 12/28): gate a change with `--framework net11.0`
+  (`./build.sh LocalGate --framework net11.0`, `./build.sh ActorGate --framework net11.0`, a slice with
+  `--gate-only`), not both frameworks. Since 12/28 the actor suites honour it: ActorTests, PolecatTests, FisherTests,
+  Wolverine.Http.Tests, Wolverine.Bobcat.Tests and TutorialSamples target net10.0;net11.0 and carry no `Frameworks`
+  pin in `build/LocalGate.cs`, so the gate runs them on net11.0 (the ledger's `framework` says so). CI's own targets
+  still pin net10.0 (`--framework net10.0` in the workflows, `frameworkOverride: "net10.0"` for CIPolecat and
+  CITutorialSamples). A suite still pinned to net10.0 in the table or its project runs on net10.0 under
+  `--framework net11.0`: RavenDbTests, PersistenceTests, PolecatIncidentService.Tests, Wolverine.Http.AspVersioning.Tests.
 - **Most work first (predicted wall clock × workers, Bobcat 1.1.1+), under one worker budget** (`--gate-workers`, default two thirds of the cores: 12 on an 18-core box, GH-5958). Durations
   are kept in `bobcat/gate-durations.json` under the git common directory (`.git/` of the main checkout), which every
   worktree shares, and `--affected` and `--gate-only` runs read and record them too. A unit with no recorded run is
@@ -164,7 +172,7 @@ code and commit.
 |---|---|---|
 | CoreTests | `./build.sh CoreTests --framework net10.0` | none |
 | ActorTests (GH-6260: every actor specification on PostgreSQL, SQL Server, and Rabbit MQ slots over PostgreSQL; one serial suite, ~9m) | `./build.sh CIActors --framework net10.0` | postgresql, sqlserver, rabbitmq |
-| **ActorGate** (the local gate for actor work: ActorTests whole, plus the actor classes of PolecatTests, FisherTests, Wolverine.Bobcat.Tests, TutorialSamples and Wolverine.Http.Tests (GH-6941), as one Bobcat gate through LocalGate's machinery, `build/ActorGate.cs`; `--gate-only ActorTests` runs a slice; its unit durations are kept apart from LocalGate's) | `./build.sh ActorGate` (`--gate-with AzureServiceBus` adds ActorTests' opt-in Azure Service Bus slot classes and the emulator, GH-6938) | whatever those suites' LocalGate entries name |
+| **ActorGate** (the local gate for actor work: ActorTests whole, plus the actor classes of PolecatTests, FisherTests, Wolverine.Bobcat.Tests, TutorialSamples and Wolverine.Http.Tests (GH-6941), as one Bobcat gate through LocalGate's machinery, `build/ActorGate.cs`; `--gate-only ActorTests` runs a slice; its unit durations are kept apart from LocalGate's) | `./build.sh ActorGate --framework net11.0` (`--gate-with AzureServiceBus` adds ActorTests' opt-in Azure Service Bus slot classes and the emulator, GH-6938) | whatever those suites' LocalGate entries name |
 | ActorTests on Azure Service Bus slots (GH-6938, opt-in like the ASB suite: the `ActorBackend=AzureServiceBus` classes, which CIActors and a default gate leave out) | `./build.sh CIActorsAzureServiceBus --framework net10.0` (takes the box's Azure Service Bus lock and starts the emulator fresh) | postgresql, sqlserver, asb-emulator |
 | PostgresqlTests (with PersistenceTests) | `./build.sh CIPostgresql --framework net10.0`, `./build.sh CIPostgresqlFeatures --framework net10.0` and `./build.sh CIPersistence --framework net10.0` (three shards of PostgresqlTests; all three make the whole suite) | postgresql, sqlserver, rabbitmq |
 | MartenTests | `./build.sh CIMartenDistribution --framework net10.0`, `./build.sh CIMartenNaturalKeys --framework net10.0`, `./build.sh CIMartenTenancy --framework net10.0` and `./build.sh CIMarten --framework net10.0` (four shards of one project; all four make the whole suite) | postgresql |
@@ -189,7 +197,7 @@ own projects.
 | `CIFisher` | FisherTests, InMemoryTests, ExtendingWolverine.Tests | none | |
 | `CIEfCore` / `CIEfCoreMultiTenancy` | EfCoreTests; EfCoreTests.MultiTenancy (net10.0, own job) | postgresql, sqlserver, rabbitmq | |
 | `CIMartenDistribution` / `CIMartenNaturalKeys` / `CIMartenTenancy` / `CIMarten` | MartenTests shards (+ MartenSubscriptionTests in `CIMarten`) | postgresql | |
-| `CIPolecat` / `CIPolecatWorkflow` / `CIPolecatSagas` | PolecatTests shards (+ PolecatIncidentService.Tests in `CIPolecat`) | sqlserver | net10.0 |
+| `CIPolecat` / `CIPolecatWorkflow` / `CIPolecatSagas` | PolecatTests shards (+ PolecatIncidentService.Tests in `CIPolecat`) | sqlserver | net10.0 in CI; the local gate follows `--framework` |
 | `CICosmosDb` | CosmosDbTests, CosmosDbTests.LeaderElection | rabbitmq (GH-6951: the actor specifications' slots) | starts its own emulator through Testcontainers (Docker required, dynamic ports) |
 | `CIRavenDb` | RavenDbTests, RavenDbTests.LeaderElection | rabbitmq (GH-6952: the actor specifications' slots) | embedded RavenDB server; net10.0 |
 | `CIClaimCheck` | Wolverine.ClaimCheck.*.Tests | postgresql, sqlserver, fake-gcs-server, nats | |
@@ -209,7 +217,7 @@ own projects.
 | `CIHttp` | Wolverine.Http.Tests | postgresql | |
 | `CIHttpAspVersioning` | Wolverine.Http.AspVersioning.Tests | none | net10.0 |
 | `CIHttpCompat` | Wolverine.Http.Compat.Tests | none | runs net10.0 and net11.0 itself (GH-5147) |
-| `CITutorialSamples` | TutorialSamples (the code in `docs/tutorials`) | postgresql, sqlserver, rabbitmq | net10.0 |
+| `CITutorialSamples` | TutorialSamples (the code in `docs/tutorials`) | postgresql, sqlserver, rabbitmq | net10.0 in CI; the local gate follows `--framework` |
 | `CIGrpc` | Wolverine.Grpc.Tests | none | |
 | `CIAspireHosting` | Wolverine.Aspire.Hosting.Tests | none from compose | starts the AspireWith* sample AppHosts through Aspire.Hosting.Testing, which run their own Pulsar / LocalStack / Pub/Sub emulator containers on random ports; net10.0 |
 | `CIOtel` | TracingTests | rabbitmq | |
