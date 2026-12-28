@@ -708,6 +708,25 @@ waits for the other nodes. Finish the rollout to build all of it.
 How many shards build at the same time is up to Marten, per database and per database server over all nodes. See
 [building without getting in the way](https://martendb.io/events/projections/rebuilding#building-without-getting-in-the-way).
 
+### Two settings for the rollout itself
+
+Turn these on, on every node:
+
+```csharp
+opts.Durability.HandOverAgentsOnShutdown = true;
+opts.Durability.LeaderSuccession = LeaderSuccession.NewestFirst;
+```
+
+* With `HandOverAgentsOnShutdown` a node that is replaced [hands its agents over](#a-node-that-stops-hands-its-agents-over)
+  while it still runs, and starts with what is served. Without it, they are only placed on another node once it is gone.
+* With [newest-first succession](/guide/durability/leadership-and-troubleshooting#newest-first-leader-succession) a leader
+  that is replaced passes the leadership to the newest node, which has the new release. By default it usually goes to the
+  oldest one, which is about to be replaced too. The leader divides the build, so when the release also brings a newer
+  Wolverine, this way it is the new code that does so.
+
+Both are about what a node does when it leaves, so the release that is *being replaced* has to have them. Turn them on
+one release before the one with the new projection version.
+
 ### Scaling out for the build
 
 Three metrics tell you how much work there is:
