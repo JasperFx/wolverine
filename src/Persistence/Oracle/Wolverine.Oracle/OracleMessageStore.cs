@@ -31,8 +31,26 @@ using Table = Weasel.Oracle.Tables.Table;
 
 namespace Wolverine.Oracle;
 
-internal partial class OracleMessageStore : IMessageDatabase, IMessageInbox, IMessageOutbox, IMessageStoreAdmin, IDeadLetters, IScheduledMessages, ISagaSupport, IExternalDbTransportStore, IDatabaseClockSql, IReleaseOutgoingOwnership
+internal partial class OracleMessageStore : IMessageDatabase, IMessageInbox, IMessageOutbox, IMessageStoreAdmin, IDeadLetters, IScheduledMessages, ISagaSupport, IExternalDbTransportStore, IDatabaseClockSql, IReleaseOutgoingOwnership,
+    IConnectionPoolSize
 {
+    /// <summary>GH-7061. ODP.NET's Max Pool Size (100 unless the connection string says otherwise)</summary>
+    int? IConnectionPoolSize.MaxConnectionPoolSize
+    {
+        get
+        {
+            try
+            {
+                var builder = new OracleConnectionStringBuilder(_dataSource.ConnectionString);
+                return builder.Pooling ? builder.MaxPoolSize : null;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+    }
+
     private readonly OracleDataSource _dataSource;
     private readonly DatabaseSettings _settings;
     private readonly DurabilitySettings _durability;

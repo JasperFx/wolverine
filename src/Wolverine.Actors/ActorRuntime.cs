@@ -618,7 +618,35 @@ internal sealed class ActorRuntime : IActorsRuntime
     {
         warnAboutReloadingOutsideDevelopment();
         warnAboutUnfencedDatabaseSlots();
+        warnAboutAConnectionPoolSmallerThanTheActorsConcurrency();
         await checkLayoutsAsync(token).ConfigureAwait(false);
+    }
+
+    // GH-7061. Each slot runs up to MaxConcurrentActorsPerSlot actor messages at once, and each holds a database connection
+    // for its transaction, so a node that owns every slot may ask for slots x MaxConcurrentActorsPerSlot connections at
+    // once. Past the message store's pool, handlers wait for a connection, and those that wait past the pool's timeout
+    // fail with the driver's own exception, which no actor rule handles, and are dead-lettered after their retries. The
+    // perf rig lost 1,431 of 10,000 new actors that way (4 slots x 50 against Npgsql's default pool of 100). A warning
+    // for now; a per-node activation budget comes with the mailbox work (GH-6942)
+    private void warnAboutAConnectionPoolSmallerThanTheActorsConcurrency()
+    {
+        var store = Runtime.Storage is Wolverine.Persistence.Durability.MultiTenantedMessageStore tenanted
+            ? tenanted.Main
+            : Runtime.Storage;
+        if (store is not IConnectionPoolSize { MaxConnectionPoolSize: { } pool }) return;
+
+        var topologies = Topologies
+            .Select(x => (x.Name, Slots: x.Slots.Length, Limit: x.MaxConcurrentActorsPerSlot))
+            .ToArray();
+        var total = topologies.Sum(x => x.Slots * x.Limit);
+        if (total <= pool) return;
+
+        var breakdown = string.Join("; ", topologies.Select(x =>
+            $"'{x.Name}' with {x.Slots} slots x MaxConcurrentActorsPerSlot {x.Limit} = {x.Slots * x.Limit}"));
+
+        Runtime.Logger.LogWarning(
+            "The actors of this node can run {Total} actor messages at once ({Topologies}), and each holds a database connection for its transaction, but the message store has a connection pool of {Pool}, which Wolverine's own durability work shares. Under a burst, such as many new actors at once or a slot's backlog after a failover, handlers wait for a connection, and those that wait past the pool's timeout fail and are dead-lettered after their retries. Raise the pool above {Total} (Max Pool Size in the connection string, Maximum Pool Size on MySQL), or lower MaxConcurrentActorsPerSlot (on UseActors() or on the topology) until slots x MaxConcurrentActorsPerSlot fits the pool with room to spare",
+            total, breakdown, pool, total);
     }
 
     // GH-6945. The database queue transports whose listeners can hold the fence's lock

@@ -16,6 +16,7 @@ using Wolverine.MySql.Internals;
 using Wolverine.MySql.Schema;
 using Wolverine.MySql.Util;
 using Wolverine.Persistence.Durability;
+using Wolverine.Persistence;
 using Wolverine.RDBMS;
 using Wolverine.RDBMS.Sagas;
 using Wolverine.RDBMS.Transport;
@@ -28,8 +29,25 @@ using Table = Weasel.MySql.Tables.Table;
 
 namespace Wolverine.MySql;
 
-internal partial class MySqlMessageStore : MessageDatabase<MySqlConnection>, ISagaStorageCodeSource
+internal partial class MySqlMessageStore : MessageDatabase<MySqlConnection>, ISagaStorageCodeSource, IConnectionPoolSize
 {
+    /// <summary>GH-7061. MySqlConnector's Maximum Pool Size (100 unless the connection string says otherwise)</summary>
+    int? IConnectionPoolSize.MaxConnectionPoolSize
+    {
+        get
+        {
+            try
+            {
+                var builder = new MySqlConnectionStringBuilder(DataSource?.ConnectionString ?? Settings.ConnectionString ?? "");
+                return builder.Pooling ? (int)builder.MaximumPoolSize : null;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+    }
+
     /// <summary>
     ///     GH-4805. Lets generated saga code construct <c>DatabaseSagaSchema<TSaga, TId></c> itself, which is the only way the
     ///     saga path runs in a native image — <c>SagaSchemaFor</c> is an abstract generic method, and ILC

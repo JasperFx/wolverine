@@ -4356,6 +4356,60 @@ And per actor type, through `ForActor<T>(x => ...)`: `IdleTimeout`, `KeepComplet
 `MaxConcurrentActorsPerSlot`, `MaxLoadedActorsPerSlot` <Badge type="tip" text="7.5" /> and `GlobalPartitioned(...)` for
 slots of its own.
 
+<!-- Jeremy to review -->
+### Concurrency and the Connection Pool <Badge type="tip" text="7.5" /> {#concurrency-and-the-connection-pool}
+
+Every actor message a slot runs holds a database connection for its transaction, and a slot runs up to
+`MaxConcurrentActorsPerSlot` of them at once. A node that owns every slot of a topology can therefore ask the message
+store for `slots x MaxConcurrentActorsPerSlot` connections at the same moment, and Wolverine's own durability work
+takes connections from the same pool. When that's more than the pool holds, handlers wait for a connection, and the
+ones that wait past the pool's timeout fail with the driver's own exception, which no actor rule handles, so after
+their retries they're dead-lettered. A burst of brand new actors is the worst case, since every message is an insert;
+a slot's backlog after a failover looks the same. Wolverine's performance rig lost 1,431 of 10,000 new actors that way,
+with 4 slots and the default of 50 against Npgsql's default pool of 100.
+
+So at startup, a node compares the two and logs a warning when its actors can run more messages at once than the main
+message store's connection pool holds. The pool is the connection string's `Max Pool Size` (`Maximum Pool Size` on
+MySQL), and 100 where the connection string doesn't set one, which is the default of Npgsql, SqlClient, MySqlConnector
+and ODP.NET alike. The warning names every topology's slots and limit, the total, and the pool. There are two ways
+out, and either one silences it:
+
+```cs
+// Raise the pool above slots x MaxConcurrentActorsPerSlot, with room to spare for Wolverine itself
+opts.PersistMessagesWithPostgresql("Host=...;Database=...;Max Pool Size=250");
+
+// Or run fewer actors at once per slot. On one node the rig saw no more throughput past 10
+opts.UseActors(actors => actors.MaxConcurrentActorsPerSlot = 10);
+```
+
+The warning doesn't change what the node does. A limit across all of a node's slots, sized from the pool, is planned
+with the mailbox work ([#7061](https://github.com/JasperFx/wolverine/issues/7061),
+[#6942](https://github.com/JasperFx/wolverine/issues/6942)). See also [connection budgets](/guide/durability/connection-budgets#actors-and-the-connection-pool).
+
+<!-- spec: A connection pool smaller than the actors' concurrency -->
+**Rule: A node warns at startup when its actor slots can run more actor messages at once than its message store's connection pool holds**
+
+*more concurrent actors than pooled connections is warned about*
+
+- **When** a node starts with `2` actor slots on PostgreSQL queues, MaxConcurrentActorsPerSlot `50`, and a connection pool of `10`
+- **Then** a warning naming `'pool-budget'`, `2 slots x MaxConcurrentActorsPerSlot 50 = 100` and `pool of 10` is logged
+- **And** a warning naming `Max Pool Size`, `MaxConcurrentActorsPerSlot` and `dead-lettered` is logged
+
+*concurrency within the pool is not warned about*
+
+- **When** a node starts with `2` actor slots on PostgreSQL queues, MaxConcurrentActorsPerSlot `4`, and a connection pool of `10`
+- **Then** no warning naming `MaxConcurrentActorsPerSlot` is logged
+
+**Rule: A connection string without Max Pool Size has the driver's default pool of 100**
+
+*the default pool of 100 is assumed when none is set*
+
+- **When** a node starts with `4` actor slots on PostgreSQL queues, MaxConcurrentActorsPerSlot `50`, and no Max Pool Size in its connection string
+- **Then** a warning naming `'pool-budget'`, `4 slots x MaxConcurrentActorsPerSlot 50 = 200` and `pool of 100` is logged
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_connection_pool_smaller_than_the_actors_concurrency.cs' title='Specification source'>a_connection_pool_smaller_than_the_actors_concurrency.cs</a></sup>
+<!-- endSpec -->
+
 ## Describing Actor Types <Badge type="tip" text="7.0" />
 
 <!-- Jeremy to review -->

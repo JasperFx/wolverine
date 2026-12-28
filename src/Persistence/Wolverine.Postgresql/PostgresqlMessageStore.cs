@@ -31,8 +31,26 @@ using Wolverine.Postgresql.Internals;
 
 namespace Wolverine.Postgresql;
 
-internal partial class PostgresqlMessageStore : MessageDatabase<NpgsqlConnection>, IConnectionBudgetProbe, ISagaStorageCodeSource
+internal partial class PostgresqlMessageStore : MessageDatabase<NpgsqlConnection>, IConnectionBudgetProbe, ISagaStorageCodeSource,
+    IConnectionPoolSize
 {
+    /// <summary>GH-7061. Npgsql's Max Pool Size (100 unless the connection string says otherwise)</summary>
+    int? IConnectionPoolSize.MaxConnectionPoolSize
+    {
+        get
+        {
+            try
+            {
+                var builder = new NpgsqlConnectionStringBuilder(DataSource?.ConnectionString ?? Settings.ConnectionString);
+                return builder.Pooling ? builder.MaxPoolSize : null;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+    }
+
     /// <summary>
     ///     GH-4805. Lets generated saga code construct <c>DatabaseSagaSchema<TSaga, TId></c> itself, which is the only way the
     ///     saga path runs in a native image — <c>SagaSchemaFor</c> is an abstract generic method, and ILC

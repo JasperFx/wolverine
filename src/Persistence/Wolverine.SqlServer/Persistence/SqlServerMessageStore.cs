@@ -33,8 +33,25 @@ using Table = Weasel.SqlServer.Tables.Table;
 namespace Wolverine.SqlServer.Persistence;
 
 public partial class SqlServerMessageStore : MessageDatabase<SqlConnection>, IConnectionBudgetProbe, ISagaStorageCodeSource,
-    IRecognizeClientCancellation
+    IRecognizeClientCancellation, IConnectionPoolSize
 {
+    /// <summary>GH-7061. SqlClient's Max Pool Size (100 unless the connection string says otherwise)</summary>
+    int? IConnectionPoolSize.MaxConnectionPoolSize
+    {
+        get
+        {
+            try
+            {
+                var builder = new SqlConnectionStringBuilder(DataSource?.ConnectionString ?? _settings.ConnectionString);
+                return builder.Pooling ? builder.MaxPoolSize : null;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+    }
+
     // GH-6218: SqlClient reports a statement its token cancelled as a SqlException
     bool IRecognizeClientCancellation.IsClientCancellation(Exception exception)
         => SqlServerCancellation.IsClientCancellation(exception);
