@@ -157,9 +157,10 @@ hysteresis so a single threshold doesn't flap -- is planned as a follow-up and w
 <!-- Jeremy to review -->
 [Actors](/guide/durability/actors#concurrency-and-the-connection-pool) are the easiest way to ask your own pool for more
 connections than it has: each slot runs up to `MaxConcurrentActorsPerSlot` actor messages at once, each holding a
-connection, so a node that owns every slot can want `slots x MaxConcurrentActorsPerSlot` connections at once. A node
-whose actors can run more messages at once than the message store's `Max Pool Size` (100 unless the connection string
-says otherwise) logs a warning at startup naming both numbers. That's the client-side pool, not the server budget this
+connection, so a node that owns every slot can want `slots x MaxConcurrentActorsPerSlot` connections at once. Since 7.5 a node keeps its
+actor messages within a budget sized from the message store's `Max Pool Size` (100 unless the connection string says
+otherwise), `MaxConcurrentActorMessagesPerNode`, and one whose budget is turned off or set past the pool logs a warning
+at startup naming the numbers. That's the client-side pool, not the server budget this
 page is about, but the fix often moves both: a bigger pool on every node is more connections against the server's
 `max_connections`.
 

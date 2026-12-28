@@ -28,6 +28,18 @@ public sealed class ActorOptions
     public int MaxConcurrentActorsPerSlot { get; set; } = 50;
 
     /// <summary>
+    ///     GH-7061 (7.5). The most actor messages (and reminders) one node runs at the same time across every slot of
+    ///     every actor topology. Each running actor message holds a database connection for its transaction, so past the
+    ///     message store's connection pool the handlers would wait for a connection and, past the pool's timeout, fail and
+    ///     be dead-lettered. A message over the limit waits in its actor's mailbox for a place instead: it is never
+    ///     refused or dead-lettered for it. Left unset (the default), the limit is sized from the main message store's
+    ///     connection pool (Max Pool Size, 100 unless the connection string says otherwise), less a fifth of it (at least
+    ///     four connections) for Wolverine's own work, and there is no limit when the pool size cannot be read. Set a
+    ///     number to choose the limit yourself, or 0 to turn it off
+    /// </summary>
+    public int? MaxConcurrentActorMessagesPerNode { get; set; }
+
+    /// <summary>
     ///     GH-6944. How many actors one slot keeps in memory. Over the limit, the slot drops the actors that have gone
     ///     longest without a message, as idle passivation does: they stay registered as passivated, their reminders still
     ///     fire, and a message or a reminder loads them again. An actor that is running, has messages waiting or is paused

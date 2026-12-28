@@ -4357,6 +4357,7 @@ Everything else on `UseActors()` has a default you rarely need to change:
 | Setting                      | Default    | What it does                                                                                     |
 |------------------------------|------------|--------------------------------------------------------------------------------------------------|
 | `MaxConcurrentActorsPerSlot` | 50         | How many different actors one slot runs at the same time. `ForActor<T>()` can override it for an actor type with slots of its own |
+| `MaxConcurrentActorMessagesPerNode` <Badge type="tip" text="7.5" /> | sized from the connection pool | How many actor messages one node runs at the same time across all its slots. See [concurrency and the connection pool](#concurrency-and-the-connection-pool) |
 | `PassivationPollingTime`     | 30 seconds | How often a slot looks for actors that have sat idle longer than their type's `IdleTimeout`      |
 | `LoadBatchSize`              | 100        | How many registered actors a slot loads into memory at a time when it starts                    |
 | `MaxLoadedActorsPerSlot` <Badge type="tip" text="7.5" /> | none | How many actors one slot keeps in memory. See [the limit](#a-limit-on-the-actors-a-slot-keeps-in-memory) |
@@ -4384,44 +4385,94 @@ their retries they're dead-lettered. A burst of brand new actors is the worst ca
 a slot's backlog after a failover looks the same. Wolverine's performance rig lost 1,431 of 10,000 new actors that way,
 with 4 slots and the default of 50 against Npgsql's default pool of 100.
 
-So at startup, a node compares the two and logs a warning when its actors can run more messages at once than the main
-message store's connection pool holds. The pool is the connection string's `Max Pool Size` (`Maximum Pool Size` on
-MySQL), and 100 where the connection string doesn't set one, which is the default of Npgsql, SqlClient, MySqlConnector
-and ODP.NET alike. The warning names every topology's slots and limit, the total, and the pool. There are two ways
-out, and either one silences it:
+So since 7.5 a node keeps a **budget of actor messages running at once**, across every slot of every actor topology
+it owns, `MaxConcurrentActorMessagesPerNode`. A mailbox takes a place in it before it runs a message or a reminder and
+gives it back when the message is done. A message over the budget waits in its actor's mailbox for a place; it's never
+refused or dead-lettered for it. A handler waiting on an [ask](#asking-an-actor-through-its-mailbox) gives its place
+back for the wait, as it does its slot's, so an actor it asks on the same node can run.
+
+Left unset, the budget is sized from the main message store's connection pool: the connection string's `Max Pool Size`
+(`Maximum Pool Size` on MySQL), or 100 where it doesn't set one, which is the default of Npgsql, SqlClient,
+MySqlConnector and ODP.NET alike, less a fifth of it, and at least four connections, for Wolverine's own work: its
+listeners, the inbox and outbox, the durability agent. A pool of 100 gives a budget of 80, and a pool of 10 a budget of
+6. Where the pool can't be read, there's no budget. You can set it yourself, or turn it off with 0:
 
 ```cs
-// Raise the pool above slots x MaxConcurrentActorsPerSlot, with room to spare for Wolverine itself
+opts.UseActors(actors =>
+{
+    // Your own number
+    actors.MaxConcurrentActorMessagesPerNode = 40;
+
+    // Or no budget at all, as before 7.5
+    actors.MaxConcurrentActorMessagesPerNode = 0;
+});
+```
+
+A node whose actors can still run more messages at once than its pool holds, because the budget is turned off or set
+past the pool, logs a warning at startup that names every topology's slots and limit, the budget, and the pool. The
+ways out are to leave the budget unset, raise the pool, or run fewer actors at once per slot:
+
+```cs
+// Raise the pool, with room to spare for Wolverine itself
 opts.PersistMessagesWithPostgresql("Host=...;Database=...;Max Pool Size=250");
 
 // Or run fewer actors at once per slot. On one node the rig saw no more throughput past 10
 opts.UseActors(actors => actors.MaxConcurrentActorsPerSlot = 10);
 ```
 
-The warning doesn't change what the node does. A limit across all of a node's slots, sized from the pool, is planned
-with the mailbox work ([#7061](https://github.com/JasperFx/wolverine/issues/7061),
-[#6942](https://github.com/JasperFx/wolverine/issues/6942)). See also [connection budgets](/guide/durability/connection-budgets#actors-and-the-connection-pool).
+The budget is per node, so a cluster of five nodes can still ask the database for five budgets' worth of connections;
+see [connection budgets](/guide/durability/connection-budgets#actors-and-the-connection-pool) for the server's side of
+that ([#7061](https://github.com/JasperFx/wolverine/issues/7061)).
 
 <!-- spec: A connection pool smaller than the actors' concurrency -->
-**Rule: A node warns at startup when its actor slots can run more actor messages at once than its message store's connection pool holds**
+**Rule: A node runs no more actor messages at once than its connection pool can serve, so a burst of new actors waits for a place instead of failing**
 
-*more concurrent actors than pooled connections is warned about*
+*a burst of new actors larger than the pool is started in full*
 
-- **When** a node starts with `2` actor slots on PostgreSQL queues, MaxConcurrentActorsPerSlot `50`, and a connection pool of `10`
-- **Then** a warning naming `'pool-budget'`, `2 slots x MaxConcurrentActorsPerSlot 50 = 100` and `pool of 10` is logged
-- **And** a warning naming `Max Pool Size`, `MaxConcurrentActorsPerSlot` and `dead-lettered` is logged
+- **When** a node starts with `2` actor slots on PostgreSQL queues, MaxConcurrentActorsPerSlot `50`, a connection pool of `10`, and MaxConcurrentActorMessagesPerNode `left unset`
+- **And** `200` gauges are installed at the same moment
+- **Then** all `200` gauges started, and none of their starts was dead-lettered
 
-*concurrency within the pool is not warned about*
+*the budget is sized from the pool and nothing is warned about*
 
-- **When** a node starts with `2` actor slots on PostgreSQL queues, MaxConcurrentActorsPerSlot `4`, and a connection pool of `10`
-- **Then** no warning naming `MaxConcurrentActorsPerSlot` is logged
+- **When** a node starts with `2` actor slots on PostgreSQL queues, MaxConcurrentActorsPerSlot `50`, a connection pool of `10`, and MaxConcurrentActorMessagesPerNode `left unset`
+- **Then** the node's budget of actor messages at once is `6`
+- **And** no warning naming `MaxConcurrentActorsPerSlot` is logged
 
 **Rule: A connection string without Max Pool Size has the driver's default pool of 100**
 
-*the default pool of 100 is assumed when none is set*
+*the default pool of 100 gives a budget of 80*
 
 - **When** a node starts with `4` actor slots on PostgreSQL queues, MaxConcurrentActorsPerSlot `50`, and no Max Pool Size in its connection string
-- **Then** a warning naming `'pool-budget'`, `4 slots x MaxConcurrentActorsPerSlot 50 = 200` and `pool of 100` is logged
+- **Then** the node's budget of actor messages at once is `80`
+- **And** no warning naming `MaxConcurrentActorsPerSlot` is logged
+
+**Rule: MaxConcurrentActorMessagesPerNode sets the budget, and 0 turns it off**
+
+*an explicit budget is used as it is*
+
+- **When** a node starts with `2` actor slots on PostgreSQL queues, MaxConcurrentActorsPerSlot `50`, a connection pool of `10`, and MaxConcurrentActorMessagesPerNode `5`
+- **Then** the node's budget of actor messages at once is `5`
+- **And** no warning naming `MaxConcurrentActorsPerSlot` is logged
+
+**Rule: A node warns at startup when its actors can run more messages at once than its connection pool holds**
+
+*a budget turned off past the pool is warned about*
+
+- **When** a node starts with `2` actor slots on PostgreSQL queues, MaxConcurrentActorsPerSlot `50`, a connection pool of `10`, and MaxConcurrentActorMessagesPerNode `0`
+- **Then** the node's budget of actor messages at once is `none`
+- **And** a warning naming `'pool-budget' with 2 slots x MaxConcurrentActorsPerSlot 50 = 100`, `MaxConcurrentActorMessagesPerNode turned off` and `pool of 10` is logged
+- **And** a warning naming `Max Pool Size`, `MaxConcurrentActorMessagesPerNode` and `dead-lettered` is logged
+
+*a budget set past the pool is warned about*
+
+- **When** a node starts with `2` actor slots on PostgreSQL queues, MaxConcurrentActorsPerSlot `50`, a connection pool of `10`, and MaxConcurrentActorMessagesPerNode `40`
+- **Then** a warning naming `can run 40 actor messages at once`, `MaxConcurrentActorMessagesPerNode 40` and `pool of 10` is logged
+
+*concurrency within the pool is not warned about*
+
+- **When** a node starts with `2` actor slots on PostgreSQL queues, MaxConcurrentActorsPerSlot `4`, a connection pool of `10`, and MaxConcurrentActorMessagesPerNode `0`
+- **Then** no warning naming `MaxConcurrentActorsPerSlot` is logged
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_connection_pool_smaller_than_the_actors_concurrency.cs' title='Specification source'>a_connection_pool_smaller_than_the_actors_concurrency.cs</a></sup>
 <!-- endSpec -->

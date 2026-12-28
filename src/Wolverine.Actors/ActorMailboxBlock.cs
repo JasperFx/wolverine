@@ -175,6 +175,11 @@ internal sealed class ActorMailboxBlock : BlockBase<Envelope>
                 while (processed < Fairness && activation.TryDequeue(out var envelope))
                 {
                     processed++;
+
+                    // GH-7061. A place in the node's budget of actor messages at once, which is sized from the
+                    // connection pool: over it, the message waits here instead of failing for want of a connection
+                    var budget = messageBudget;
+                    await budget.TakeAsync().ConfigureAwait(false);
                     try
                     {
                         envelope.ActorActivation = activation;
@@ -214,6 +219,7 @@ internal sealed class ActorMailboxBlock : BlockBase<Envelope>
                         // GH-6943. A message that ended for good counts against the actor's failure budget
                         if (envelope.ActorFinalFailure is { } failure) chargeFailure(activation, failure);
 
+                        budget.Give();
                         finishOne();
                     }
                 }
@@ -328,9 +334,22 @@ internal sealed class ActorMailboxBlock : BlockBase<Envelope>
     ///     <see cref="ActorTopology.MaxConcurrentActorsPerSlot" /> back for the wait, and takes one again before it
     ///     carries on (<see cref="TakePermitAsync" />)
     /// </summary>
-    public void ReleasePermit() => _gate.Release();
+    public void ReleasePermit()
+    {
+        // GH-7061. And its place in the node's budget, so an actor it asks on this node can run
+        messageBudget.Give();
+        _gate.Release();
+    }
 
-    public Task TakePermitAsync() => _gate.WaitAsync();
+    public async Task TakePermitAsync()
+    {
+        // The same order as a mailbox takes them: the slot's permit, then the node's place
+        await _gate.WaitAsync().ConfigureAwait(false);
+        await messageBudget.TakeAsync().ConfigureAwait(false);
+    }
+
+    // GH-7061. The node's budget of actor messages at once, from the actor runtime once the slot belongs to one
+    private ActorMessageBudget messageBudget => _slot.Actors?.MessageBudget ?? ActorMessageBudget.Unlimited;
 
     /// <summary>
     ///     GH-6339. Start the mailbox of an actor that was resumed with messages held
