@@ -25,10 +25,19 @@ namespace ActorTests.Specs.TwoNodes;
 /// </summary>
 public class TwoNodeSpecHost : IAsyncLifetime
 {
-    private const string Schema = "actor_specs_two_nodes";
+    /// <summary>The database schema of this cluster. A host that needs different settings takes its own</summary>
+    protected virtual string Schema => "actor_specs_two_nodes";
+
+    /// <summary>Settings of a cluster that differs from this one, applied to both nodes</summary>
+    protected virtual void Configure(WolverineOptions opts)
+    {
+    }
 
     private static readonly PostgresqlActors Backend = new();
     private readonly Dictionary<string, IHost> _nodes = new();
+
+    // GH-6945. Nodes a specification killed: out of the cluster, torn down with the fixture
+    private readonly List<(IHost Host, Func<Task> BeforeTearDown)> _killed = new();
 
     public IHost One => _nodes["one"];
 
@@ -83,6 +92,8 @@ public class TwoNodeSpecHost : IAsyncLifetime
                 });
 
                 opts.Services.AddResourceSetupOnStartup();
+
+                Configure(opts);
             }).StartAsync();
     }
 
@@ -114,10 +125,36 @@ public class TwoNodeSpecHost : IAsyncLifetime
         host.Dispose();
     }
 
+    /// <summary>
+    ///     GH-6945. The node is out of the cluster at once, without stopping: what the rest of the cluster sees when its
+    ///     process is killed. The caller ends its database sessions; the host itself is torn down with the fixture
+    /// </summary>
+    public void Kill(string name, Func<Task> beforeTearDown)
+    {
+        var host = Node(name);
+        _nodes.Remove(name);
+        _killed.Add((host, beforeTearDown));
+    }
+
     public async ValueTask DisposeAsync()
     {
         BobcatClock.Reset();
         foreach (var name in _nodes.Keys.Reverse().ToArray()) await StopAsync(name);
+
+        foreach (var (host, beforeTearDown) in _killed)
+        {
+            try
+            {
+                await beforeTearDown();
+                await host.StopAsync().WaitAsync(30.Seconds());
+            }
+            catch (Exception)
+            {
+                // A killed node is torn down the hard way
+            }
+
+            host.Dispose();
+        }
     }
 }
 
@@ -137,7 +174,7 @@ public abstract class TwoNodeActorSpec(TwoNodeSpecHost app) : ActorVocabulary(ap
     protected override Task checkStatusAsync(Uri actor, string expected) =>
         SpecAssert.EventuallyAsync("status", () => statusOfAsync(actor), expected, timeout: Timeout);
 
-    private static ActorSlot slotOf(IHost node, Guid id)
+    private protected static ActorSlot slotOf(IHost node, Guid id)
     {
         var actors = node.GetRuntime().ActorRuntime()!;
         return actors.SlotFor(actors.TypeFor(typeof(Beacon))!, ActorIdentity.UriFor("beacon", id).ToString(), null);
@@ -154,13 +191,13 @@ public abstract class TwoNodeActorSpec(TwoNodeSpecHost app) : ActorVocabulary(ap
         }
     }
 
-    private static bool isInMemoryOn(IHost node, Guid id)
+    protected static bool isInMemoryOn(IHost node, Guid id)
     {
         var identity = ActorIdentity.UriFor("beacon", id).ToString();
         return slotOf(node, id).TryFind(identity, out var activation) && activation.IsLoaded;
     }
 
-    private async Task<Beacon?> storedBeaconAsync(Guid id)
+    protected async Task<Beacon?> storedBeaconAsync(Guid id)
     {
         var state = await theRuntime.SagaStorage.ReadSagaAsync(typeof(Beacon).FullNameInCode(), id, CancellationToken.None);
         return state?.State.Deserialize<Beacon>(StoredActorStateJson);

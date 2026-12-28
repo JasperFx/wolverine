@@ -46,6 +46,22 @@ public abstract class DatabaseQueueFence<TConnection> : IAsyncDisposable where T
     public string? Description { get; private set; } = "has not acquired its database lock yet";
 
     /// <summary>
+    /// GH-6945. Who holds the lock while this fence waits for it, when the database says (PostgreSQL only); null
+    /// otherwise. See <see cref="IFencedListener.FenceHolder"/>.
+    /// </summary>
+    public string? Holder { get; private set; }
+
+    /// <summary>
+    /// GH-6945. Describe the session that holds the lock this connection could not take, for the waiting fence's
+    /// health check. Null when this database does not say, which is the default: SQL Server, MySQL and Oracle need
+    /// permissions an application user rarely has to name another session's lock holder.
+    /// </summary>
+    protected virtual Task<string?> findHolderAsync(TConnection connection, CancellationToken token)
+    {
+        return Task.FromResult<string?>(null);
+    }
+
+    /// <summary>
     /// The connection that holds the lock while it is held. Test seam.
     /// </summary>
     internal TConnection? Connection => _connection;
@@ -169,6 +185,7 @@ public abstract class DatabaseQueueFence<TConnection> : IAsyncDisposable where T
                 var wasLost = Status == ListenerFenceStatus.Lost;
                 Status = ListenerFenceStatus.Held;
                 Description = null;
+                Holder = null;
                 _loggedWaiting = false;
 
                 _logger.LogInformation(
@@ -180,20 +197,26 @@ public abstract class DatabaseQueueFence<TConnection> : IAsyncDisposable where T
                 return true;
             }
 
+            Holder = await tryFindHolderAsync(connection, token);
             await closeQuietlyAsync(connection);
 
+            var holder = Holder ?? $"holder {ListenerFenceStatusExtensions.UnknownHolder}";
             if (Status != ListenerFenceStatus.Lost)
             {
                 Status = ListenerFenceStatus.Waiting;
-                Description = $"Exclusive queue {QueueName} is waiting for its database lock, which another session holds, and is not polling";
+                Description = $"Exclusive queue {QueueName} is waiting for its database lock, which another session holds ({holder}), and is not polling";
+            }
+            else
+            {
+                Description = $"Exclusive queue {QueueName} lost its database lock when the connection holding it failed, and another session holds it now ({holder}). Not polling until it gets the lock back";
             }
 
             if (!_loggedWaiting)
             {
                 _loggedWaiting = true;
                 _logger.LogInformation(
-                    "The database lock for exclusive queue {Queue} is held by another session, most likely the node that owned the listener before. Not polling until it is released",
-                    QueueName);
+                    "The database lock for exclusive queue {Queue} is held by another session ({Holder}), most likely the node that owned the listener before. Not polling until it is released",
+                    QueueName, holder);
             }
 
             return false;
@@ -209,6 +232,20 @@ public abstract class DatabaseQueueFence<TConnection> : IAsyncDisposable where T
             _logger.LogWarning(e, "Unable to acquire the database lock for exclusive queue {Queue}. Not polling, retrying",
                 QueueName);
             return false;
+        }
+    }
+
+    private async Task<string?> tryFindHolderAsync(TConnection connection, CancellationToken token)
+    {
+        try
+        {
+            return await findHolderAsync(connection, token);
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !token.IsCancellationRequested)
+        {
+            // Naming the holder is a courtesy to whoever reads the health check, never a reason to fail the attempt
+            _logger.LogDebug(e, "Unable to find who holds the database lock for exclusive queue {Queue}", QueueName);
+            return null;
         }
     }
 

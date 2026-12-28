@@ -1948,6 +1948,99 @@ off a slot; see [below](#a-single-active-consumer-on-rabbitmq). See
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/the_hung_owner_fence.cs' title='Specification source'>the_hung_owner_fence.cs</a></sup>
 <!-- endSpec -->
 
+#### Who Holds the Lock <Badge type="tip" text="7.5" /> {#who-holds-the-lock}
+
+<!-- Jeremy to review -->
+On PostgreSQL, a node that's waiting for a slot's lock tells you who has it. The session holding a slot's lock calls
+itself `wolverine node {node number} {service name}` in `pg_stat_activity.application_name`, and the waiting node's
+degraded health for that slot names it, along with the session's process id and client address, for example
+`held by 'wolverine node 3 Orders', pid 4321 from 10.0.0.7/32`. The same text is the `holder` entry in the health
+check's data, and `IFencedListener.FenceHolder` in code. That's how you find a frozen owner: its node number, and the
+process id to hand to `pg_terminate_backend()` if the process won't die on its own.
+
+SQL Server, MySQL and Oracle report the holder as unknown. Each of them can name the holder of a lock, but only to a
+database user with permissions an application user rarely has (`VIEW SERVER STATE` on SQL Server, `performance_schema`
+on MySQL, `v$lock` on Oracle), so Wolverine doesn't ask.
+
+These are the same stories on a real cluster of two nodes, where node `one` is the leader and node `two` is the one
+that hangs:
+
+<!-- spec: A hung owner of an actor slot -->
+**Rule: With the fence on, an actor is never in memory on two nodes, even when the old owner never hears its slot moved**
+
+*the new owner waits while the old owner still holds the slot*
+
+- **Given** node `one` is the leader
+- **And** node `two` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `two`
+- **And** the beacon `#theBeacon` is held in memory on node `two`
+- **And** from now on, a watch notes any moment the beacon `#theBeacon` is held in memory on both nodes
+- **And** node `two` stops hearing from the cluster, and is never told that its slot moved
+- **And** the leader gives the slot of the beacon `#theBeacon` to node `one`
+- **When** `Signal(BeaconId: #theBeacon)` is sent from node `one`
+- **Then** node `one` is waiting for the slot of the beacon `#theBeacon`, and reads nothing from it
+- **And** the beacon `#theBeacon` is not held in memory on node `one`
+- **And** the messages of the beacon `#theBeacon` were handled on nodes `two, two`, in that order
+- **And** at no moment was the beacon `#theBeacon` held in memory on both nodes
+
+*the new owner takes over when the old owners session ends*
+
+- **Given** node `one` is the leader
+- **And** node `two` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `two`
+- **And** from now on, a watch notes any moment the beacon `#theBeacon` is held in memory on both nodes
+- **And** node `two` stops hearing from the cluster, and is never told that its slot moved
+- **And** the leader gives the slot of the beacon `#theBeacon` to node `one`
+- **And** node `one` is waiting for the slot of the beacon `#theBeacon`
+- **When** node `two` shuts down, which ends its session with the database
+- **Then** node `one` starts reading the slot of the beacon `#theBeacon`
+- **When** `Signal(BeaconId: #theBeacon)` is sent from node `one`
+- **Then** the messages of the beacon `#theBeacon` were handled on nodes `two, one`, in that order
+- **And** at no moment was the beacon `#theBeacon` held in memory on both nodes
+
+**Rule: With the fence off, the version check still keeps an actor's state right, but both nodes' handlers run**
+
+*two owners without the fence keep the state right at the cost of running twice*
+
+- **Given** node `one` is the leader
+- **And** node `two` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `two`
+- **And** node `two` stops hearing from the cluster, and is never told that its slot moved
+- **And** the leader gives the slot of the beacon `#theBeacon` to node `one`
+- **And** node `one` has caught up on the slot of the beacon `#theBeacon`
+- **When** a Signal for the beacon `#theBeacon` is sent from each node at the same moment
+- **Then** the beacon `#theBeacon` first handled its light on node `two`, then one Signal on each node
+
+**Rule: A frozen owner keeps its lock, so its slot stands still but is never read twice**
+
+*the new owner waits for a frozen owner and says who holds the lock*
+
+- **Given** node `one` is the leader
+- **And** node `two` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `two`
+- **And** node `two` freezes while it owns the slot of the beacon `#theBeacon`, and keeps its database session
+- **And** the leader gives the slot of the beacon `#theBeacon` to node `one`
+- **When** `Signal(BeaconId: #theBeacon)` is sent from node `one`, and nothing waits for it to be handled
+- **Then** node `one` is waiting for the slot of the beacon `#theBeacon`, and reads nothing from it
+- **And** after `2 seconds`, the messages of the beacon `#theBeacon` are still only the ones handled on nodes `two`
+- **And** the health of node `one`'s listener for the beacon `#theBeacon`'s slot is `Degraded`, and names node `two` as holding its lock
+
+*the new owner takes the slot when the frozen owner dies*
+
+- **Given** node `one` is the leader
+- **And** node `two` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `two`
+- **And** node `two` freezes while it owns the slot of the beacon `#theBeacon`, and keeps its database session
+- **And** the leader gives the slot of the beacon `#theBeacon` to node `one`
+- **And** node `one` is waiting for the slot of the beacon `#theBeacon`
+- **When** `Signal(BeaconId: #theBeacon)` is sent from node `one`, and nothing waits for it to be handled
+- **And** node `two`'s process is killed while it holds the lock of the beacon `#theBeacon`'s slot
+- **Then** node `one` starts reading the slot of the beacon `#theBeacon`
+- **And** the messages of the beacon `#theBeacon` were handled on nodes `two, one`, in that order
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/TwoNodes/a_hung_owner_on_two_nodes.cs' title='Specification source'>a_hung_owner_on_two_nodes.cs</a></sup>
+<!-- endSpec -->
+
 <!-- spec: A RabbitMQ slot read by two nodes -->
 **Rule: With WithoutSingleActiveConsumer(), only the leader's assignment keeps a second node off a RabbitMQ slot: the broker lets both read it**
 

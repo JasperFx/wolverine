@@ -139,8 +139,11 @@ internal sealed class ActorSlotOwnership
         {
             while (!token.IsCancellationRequested)
             {
+                // A slot can start a moment before its listener is registered. With the fence on, no listener yet means
+                // no lock yet: reading it as NotFenced loaded the slot's actors here while the old owner still held the
+                // lock, until the next read found the listener Waiting (GH-6945, "A hung owner of an actor slot")
                 var status = _runtime.Endpoints.FindListeningAgent(_slot.External.Uri)?.FenceStatus
-                             ?? ListenerFenceStatus.NotFenced;
+                             ?? ListenerFenceStatus.Waiting;
 
                 if (status.AllowsExclusiveWork())
                 {

@@ -7,3 +7,4 @@ using Wolverine.Attributes;
 [assembly: InternalsVisibleTo("PersistenceTests")]
 [assembly: InternalsVisibleTo("MartenTests")]
 [assembly: InternalsVisibleTo("PostgresqlTests")]
+[assembly: InternalsVisibleTo("ActorTests")]
