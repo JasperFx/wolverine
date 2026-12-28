@@ -16,12 +16,14 @@ public class FencedSpecHost : ActorSpecHost
 }
 
 // The slots of these applications are PostgreSQL queues. The fence is a lock the database holds for a slot's owner,
-// so a node that is hung, or cut off from the rest, cannot go on reading a slot that was given to another node
+// so a node that is hung, or cut off from the rest, cannot go on reading a slot that was given to another node.
+// These applications run in Solo mode, where the fence is off unless turned on. GH-7056: in Balanced mode it is on by
+// default, see "The database queue fence of a Balanced actor cluster"
 [BobcatFeature("The hung-owner fence of a database queue slot")]
-public class the_hung_owner_fence_is_off_by_default(ActorSpecHost app) : ActorSpec(app), IClassFixture<ActorSpecHost>
+public class the_hung_owner_fence_is_off_for_a_solo_node(ActorSpecHost app) : ActorSpec(app), IClassFixture<ActorSpecHost>
 {
-    [BobcatSpec(Rule = "By default no database lock fences the owner of a slot")]
-    public async Task by_default_a_slots_owner_holds_no_database_lock()
+    [BobcatSpec(Rule = "A Solo node shares its slots with no one, and holds no database lock for them unless the fence is turned on")]
+    public async Task a_solo_slots_owner_holds_no_database_lock()
     {
         await ThenSlotsOwnedWithFence(2, ListenerFenceStatus.NotFenced);
     }

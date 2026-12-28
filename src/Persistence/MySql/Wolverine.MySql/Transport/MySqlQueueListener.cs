@@ -108,7 +108,8 @@ internal class MySqlQueueListener : IListener, IFencedListener, IReportGlobalPar
         _schemaName = _queue.Parent.MessageStorageSchemaName;
         _queueName = _queue.Name;
 
-        if (_settings.FenceExclusiveDatabaseQueueListeners && queue.ListenerScope != ListenerScope.CompetingConsumers)
+        // GH-7056: an actor slot is fenced by default in Balanced mode
+        if (_settings.FencesListenerOn(queue) && queue.ListenerScope != ListenerScope.CompetingConsumers)
         {
             _fence = new MySqlQueueFence(queue, dataSource, _logger, _settings.DrainTimeout);
         }

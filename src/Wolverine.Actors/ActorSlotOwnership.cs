@@ -24,7 +24,7 @@ internal sealed class ActorSlotOwnership
 
     /// <summary>
     ///     GH-6945. How often a slot reads its listener's database fence, with
-    ///     <c>DurabilitySettings.FenceExclusiveDatabaseQueueListeners</c> on
+    ///     the database queue fence on for the slot (<c>DurabilitySettings.FencesListenerOn</c>)
     /// </summary>
     internal static readonly TimeSpan FencePollingTime = 100.Milliseconds();
 
@@ -35,8 +35,9 @@ internal sealed class ActorSlotOwnership
         _cancellation = CancellationTokenSource.CreateLinkedTokenSource(runtime.Cancellation);
         var token = _cancellation.Token;
 
-        // GH-6945. Only with the fence on: with it off, nothing here changes how a slot behaves
-        if (runtime.Options.Durability.FenceExclusiveDatabaseQueueListeners)
+        // GH-6945. Only with the fence on: with it off, nothing here changes how a slot behaves. GH-7056: on for a slot
+        // on PostgreSQL, SQL Server or MySQL queues in Balanced mode, unless the application turned it off
+        if (runtime.Options.Durability.FencesListenerOn(slot.External))
         {
             _fenceWatch = Task.Run(() => watchFenceAsync(token), CancellationToken.None);
         }

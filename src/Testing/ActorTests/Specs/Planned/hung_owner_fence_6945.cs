@@ -8,8 +8,10 @@ namespace ActorTests.Specs.Planned;
 // actor documentation does not mention it. This work is the default, the specifications and the edges: a lost lock,
 // a frozen process, and broker slots.
 //
-// Decided (8.1): the fence stays opt-in, with a startup warning for an unfenced Balanced topology on database queues:
-// built, "An unfenced actor cluster is warned about". Revisit the default for 8.0.
+// Decided (8.1, revisited 12/28 for GH-7056): the fence is on by default for actor slots on PostgreSQL, SQL Server and
+// MySQL queues in Balanced mode, with an explicit opt-out that logs a warning at startup (Oracle stays opt-in, since
+// its fence needs a grant): built, "The database queue fence of a Balanced actor cluster". What an application that
+// turns it off risks is "An actor's version conflicts": without a rule of its own, a second conflict is dead-lettered.
 // Decided (8.2): RabbitMQ slot queues get SingleActiveConsumer() as an opt-in, for new queues: built, "A RabbitMQ
 // slot with a single active consumer". An existing queue is deleted and declared again while the cluster is stopped.
 // Decided (8.3): no lease with an expiry for a frozen owner: "safe but stalled", documented.

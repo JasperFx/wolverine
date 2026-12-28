@@ -213,7 +213,10 @@ it holds it:
   [inbox messages](#inbox-recovery-ownership), and global partitioning sends messages for its slot through the
   slot's queue rather than taking the local shortcut.
 
-The fence is opt-in. It costs **one database connection per fenced queue**, held by the node that owns the
+The fence is opt-in, with one exception: <Badge type="tip" text="7.5" /> the slots of an
+[actor topology](/guide/durability/actors#a-node-that-hangs) on PostgreSQL, SQL Server or MySQL queues are fenced by
+default in `Balanced` mode, unless you set `FenceExclusiveDatabaseQueueListeners = false`. <!-- Jeremy to review -->
+It costs **one database connection per fenced queue**, held by the node that owns the
 queue, plus a connection attempt per polling interval while a new owner waits. With many partitions or slots,
 or a separate database per tenant (one lock per queue per tenant database), count those connections against
 your [connection budget](/guide/durability/connection-budgets).

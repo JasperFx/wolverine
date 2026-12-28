@@ -452,8 +452,16 @@ internal sealed class ActorTopology
         {
             // The companion local queue runs the slot's mailboxes
             slot.Companion.ActorSlot = slot;
+
+            // GH-7056. In Balanced mode, a slot on these database queues is fenced unless the application says otherwise.
+            // Not Oracle, whose fence needs EXECUTE on SYS.DBMS_LOCK: a default that stopped a slot for want of a grant
+            // would be worse than the window it closes
+            slot.External.FencedByDefaultInBalancedMode = FencedByDefaultSchemes.Contains(slot.External.Uri.Scheme);
         }
     }
+
+    /// <summary>GH-7056. The database queue transports whose actor slots are fenced by default in Balanced mode</summary>
+    internal static readonly string[] FencedByDefaultSchemes = ["postgresql", "sqlserver", "mysql"];
 
     public string Name { get; }
 

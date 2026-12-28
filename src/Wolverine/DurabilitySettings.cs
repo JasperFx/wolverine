@@ -2,6 +2,7 @@
 using JasperFx.Core;
 using JasperFx.Descriptors;
 using JasperFx.MultiTenancy;
+using Wolverine.Configuration;
 using Wolverine.Persistence;
 using Wolverine.Persistence.Durability.DeadLetterManagement;
 using Wolverine.Transports;
@@ -699,8 +700,32 @@ public class DurabilitySettings : IDescribeMyself
     ///
     ///     The cost is one database connection per fenced queue on the node that owns it. The default is false.
     ///     SQLite queues are not fenced.
+    ///
+    ///     GH-7056 (7.5). Left unset, the slots of an actor topology on PostgreSQL, SQL Server or MySQL queues are
+    ///     fenced anyway in <see cref="DurabilityMode.Balanced"/> mode, and nothing else is. Set this to false to turn
+    ///     the fence off for those slots too, or to true to fence every exclusive database queue listener.
     /// </summary>
-    public bool FenceExclusiveDatabaseQueueListeners { get; set; }
+    public bool FenceExclusiveDatabaseQueueListeners
+    {
+        get => _fenceExclusiveDatabaseQueueListeners ?? false;
+        set => _fenceExclusiveDatabaseQueueListeners = value;
+    }
+
+    private bool? _fenceExclusiveDatabaseQueueListeners;
+
+    /// <summary>
+    ///     GH-7056. Whether the application set <see cref="FenceExclusiveDatabaseQueueListeners"/> itself, either way
+    /// </summary>
+    internal bool FenceWasSetExplicitly => _fenceExclusiveDatabaseQueueListeners.HasValue;
+
+    /// <summary>
+    ///     GH-7056. Whether the listener of this exclusive database queue endpoint holds the fence's lock: as
+    ///     <see cref="FenceExclusiveDatabaseQueueListeners"/> says when the application set it, and otherwise only for
+    ///     an endpoint that is fenced by default (an actor slot on PostgreSQL, SQL Server or MySQL queues) in
+    ///     <see cref="DurabilityMode.Balanced"/> mode
+    /// </summary>
+    internal bool FencesListenerOn(Endpoint endpoint) =>
+        _fenceExclusiveDatabaseQueueListeners ?? (endpoint.FencedByDefaultInBalancedMode && Mode == DurabilityMode.Balanced);
 
     /// <summary>
     ///     GH-6226. Set by a command that starts the application's host beside the running application, such as

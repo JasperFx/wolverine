@@ -72,3 +72,18 @@ public class TurnstileSpecHost : ActorSpecHost
         opts.Policies.OnException<ConcurrencyException>().RetryTimes(5);
     }
 }
+
+/// <summary>
+///     GH-7056. The actors of <see cref="ActorSpecHost" /> and a turnstile, with no rule of the application's own for a
+///     <see cref="ConcurrencyException" />: what a cluster that turned the database queue fence off has, unless it adds one
+/// </summary>
+public class TurnstileWithoutARuleSpecHost : ActorSpecHost
+{
+    protected override string Schema => "actor_specs_conflicts_no_rule";
+
+    protected override void Configure(WolverineOptions opts)
+    {
+        opts.Discovery.IncludeType<Turnstile>();
+        opts.AddSagaType<Turnstile>();
+    }
+}

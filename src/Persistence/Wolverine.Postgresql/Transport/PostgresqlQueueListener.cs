@@ -112,7 +112,8 @@ internal class PostgresqlQueueListener : IListener, IReportReceiveLoopHealth, IF
         buildTryPopMessagesDirectlySql();
         _queueName = _queue.Name;
 
-        if (_settings.FenceExclusiveDatabaseQueueListeners && queue.ListenerScope != ListenerScope.CompetingConsumers)
+        // GH-7056: an actor slot is fenced by default in Balanced mode
+        if (_settings.FencesListenerOn(queue) && queue.ListenerScope != ListenerScope.CompetingConsumers)
         {
             _fence = new PostgresqlQueueFence(queue, dataSource, _logger, _settings.DrainTimeout);
         }

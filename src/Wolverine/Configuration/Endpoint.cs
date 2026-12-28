@@ -1201,6 +1201,13 @@ public abstract partial class Endpoint : ICircuitParameters, IDescribesPropertie
     internal Uri? GlobalPartitionLocalQueueUri { get; set; }
 
     /// <summary>
+    ///     GH-7056. Set on the slot endpoints of an actor topology on PostgreSQL, SQL Server or MySQL queues: their
+    ///     listeners hold the database queue fence in <see cref="DurabilityMode.Balanced"/> mode unless the application
+    ///     set <see cref="DurabilitySettings.FenceExclusiveDatabaseQueueListeners"/> itself
+    /// </summary>
+    internal bool FencedByDefaultInBalancedMode { get; set; }
+
+    /// <summary>
     /// GH-7020. On a slot of a global partitioned topology whose listener reports its reads of the slot's queue (the
     /// PostgreSQL and SQL Server database queues), the catch-up of the node that has just taken the slot. Null on every
     /// other endpoint, and on a node that has never listened to the slot

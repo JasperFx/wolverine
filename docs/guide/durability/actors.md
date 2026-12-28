@@ -1370,6 +1370,26 @@ hid your own rules for a `ConcurrencyException`, and a second conflict was alway
 - **And** `PassTurnstile` is dead-lettered for `ConcurrencyException`
 - **And** the turnstile `#theTurnstile` has counted `0` passage(s)
 
+**Rule: Without a rule of the application's own, a message that loses its version check a second time is dead-lettered**
+
+*a message that loses twice without an application rule is dead lettered*
+
+- **Given** `InstallTurnstile(TurnstileId: #theTurnstile)` has already been received
+- **And** another writer saves the turnstile `#theTurnstile` first, `2` time(s) in a row
+- **When** `PassTurnstile(TurnstileId: #theTurnstile)` is received
+- **Then** `PassTurnstile` is attempted `2` times
+- **And** `PassTurnstile` is dead-lettered for `ConcurrencyException`
+- **And** the turnstile `#theTurnstile` has counted `0` passage(s)
+
+*a message that loses once without an application rule is still handled*
+
+- **Given** `InstallTurnstile(TurnstileId: #theTurnstile)` has already been received
+- **And** another writer saves the turnstile `#theTurnstile` first, `1` time(s) in a row
+- **When** `PassTurnstile(TurnstileId: #theTurnstile)` is received
+- **Then** `PassTurnstile` is attempted `2` times
+- **And** no `PassTurnstile` is dead-lettered
+- **And** the turnstile `#theTurnstile` has counted `1` passage(s)
+
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/an_actors_version_conflicts.cs' title='Specification source'>an_actors_version_conflicts.cs</a></sup>
 <!-- endSpec -->
 
@@ -1652,8 +1672,10 @@ to `DurabilitySettings.DrainTimeout`), forgets every actor in that slot, and onl
 
 <!-- Jeremy to review -->
 If a handler is still running when the drain gives up, the new owner may already be running the same actor. The old
-handler's save then fails the version check, its copy is thrown away, and its message is retried against the state
-the new owner saved, so the actor's messages are still applied exactly once to its state.
+handler's save then fails the version check, its copy is thrown away, and its message is retried once against the
+state the new owner saved. Nothing is ever applied to the actor's state twice. If that retry loses its version check
+too, your own error handling for a `ConcurrencyException` decides what happens next, and without a rule of your own
+the message is dead-lettered. See [How the State Is Kept](#how-the-state-is-kept).
 
 <!-- Jeremy to review -->
 A handler isn't cancelled just because its slot is moving. The `CancellationToken` an actor's handler gets is
@@ -1681,30 +1703,46 @@ how the node went:
   `Healthy` while a slot has no owner anywhere
 
 <!-- Jeremy to review -->
-### A Node That Hangs {#a-node-that-hangs}
+### A Node That Hangs <Badge type="tip" text="7.5" /> {#a-node-that-hangs}
 
 A node that's hung or cut off from the leader, but not dead -- a long garbage collection, a paused VM, a network
-split -- is the harder case, because nobody gets to tell it to stop. On PostgreSQL, SQL Server or MySQL slot queues, a node
-that wakes up after the leader gave its slots away goes on reading those queues next to the new owner until it hears
-about it. The version check still keeps the two copies of an actor from overwriting each other, so the actor's state
-stays right, but for that window both nodes run handlers for the same actor, and anything a handler does outside its
-own transaction can happen twice.
+split -- is the harder case, because nobody gets to tell it to stop. A node that wakes up after the leader gave its
+slots away would go on reading those queues next to the new owner until it hears about it. The version check keeps
+the two copies of an actor from overwriting each other, so the actor's state stays right, but for that window both
+nodes run handlers for the same actor, anything a handler does outside its own transaction can happen twice, and
+the two nodes' saves conflict.
 
-To close that window, turn on the database queue fence:
-
-```cs
-opts.Durability.FenceExclusiveDatabaseQueueListeners = true;
-```
-
-With the fence on, a slot's listener only reads its queue while it holds a lock the database itself enforces, so the
-new owner waits until the old one is really gone. It costs one more database connection for every slot a node owns,
-and it's off by default. See
+On database queues the **database queue fence** closes that window. With the fence on, a slot's listener only reads
+its queue while it holds a lock the database itself enforces, so the new owner waits until the old one is really
+gone. It costs one more database connection for every slot a node owns. See
 [Fencing Exclusive Database Queues](/guide/messaging/exclusive-node-processing#fencing-exclusive-database-queues).
 
-<!-- Jeremy to review -->
-Because it's off by default, a node in `Balanced` mode whose actor slots are on PostgreSQL, SQL Server, MySQL or
-Oracle queues logs a warning at startup <Badge type="tip" text="7.5" /> when the fence isn't on. A `Solo` node shares its
-slots with no one and isn't warned about.
+Since 7.5, the fence is **on by default** for actor slots on PostgreSQL, SQL Server and MySQL queues in `Balanced`
+mode. You don't need to do anything to get it. That's a change for an existing `Balanced` application with actor
+slots on those queues: each node now holds one more connection per slot it owns. Nothing else changes, and nothing
+outside the actor slots is fenced unless you ask for it. Before 7.5 the fence was off unless you turned it on, and a
+node warned about that at startup. <!-- Jeremy to review -->
+
+To turn it off, say so:
+
+```cs
+opts.Durability.FenceExclusiveDatabaseQueueListeners = false;
+```
+
+If you do, give your actors a rule for the conflicts a hung node causes. After an actor's one retry for a version
+conflict, your own error handling for a `ConcurrencyException` decides, and without a rule a message that loses its
+version check a second time goes to the dead letter queue. The durability chaos rig measured it: a three-node
+cluster without the fence, with nodes frozen past the stale node timeout, dead-lettered 49 of 22,530 actor messages
+in two minutes, and none with the fence on. A rule of your own keeps them:
+
+```cs
+opts.Policies.OnException<ConcurrencyException>().RetryTimes(3);
+```
+
+A `Balanced` node whose actor slots are on database queues without the fence logs a warning at startup that says
+so. That's a node with the fence turned off, or one on Oracle queues, where the fence needs `EXECUTE` on
+`SYS.DBMS_LOCK` and so is still off unless you set `FenceExclusiveDatabaseQueueListeners = true`. A `Solo` node shares
+its slots with no one, isn't fenced by default, and isn't warned about.
 
 <!-- Jeremy to review -->
 A process that's frozen outright (a `SIGSTOP`, a VM suspended with its connections still open) keeps its database
@@ -1712,27 +1750,38 @@ session, so it keeps the lock: its slots are never read twice, but they stand st
 dies and the database drops its session. There's no lease that expires underneath a frozen owner. That's a deliberate
 trade: safe but stalled, and visible, since the waiting node's health for the slot is degraded.
 
-<!-- spec: An unfenced actor cluster is warned about -->
-**Rule: A Balanced cluster with actor slots on database queues and the fence off logs a warning at startup**
+<!-- spec: The database queue fence of a Balanced actor cluster -->
+**Rule: In Balanced mode the owner of an actor slot on a database queue holds the slot's database lock, unless the application turns the fence off**
 
-*an unfenced balanced cluster logs a warning*
+*a balanced node fences its slots by default*
 
-- **When** a `Balanced` node starts with actor slots on PostgreSQL queues and the fence `off`
-- **Then** a warning naming `'fence-warning'` and `FenceExclusiveDatabaseQueueListeners` is logged
+- **When** a `Balanced` node starts with actor slots on PostgreSQL queues, and the fence `left unset`
+- **Then** this node owns both slots, and the database fence of each slot's listener is `Held`
+- **And** no warning naming `FenceExclusiveDatabaseQueueListeners` is logged
 
-*a fenced balanced cluster logs nothing*
+*a balanced node fences its slots when the fence is turned on*
 
-- **When** a `Balanced` node starts with actor slots on PostgreSQL queues and the fence `on`
-- **Then** no warning naming `FenceExclusiveDatabaseQueueListeners` is logged
+- **When** a `Balanced` node starts with actor slots on PostgreSQL queues, and the fence `turned on`
+- **Then** this node owns both slots, and the database fence of each slot's listener is `Held`
+- **And** no warning naming `FenceExclusiveDatabaseQueueListeners` is logged
 
-**Rule: A single node shares its slots with no one, so it needs no fence**
+**Rule: A Balanced cluster whose fence is turned off holds no database lock for its slots, and logs a warning at startup**
 
-*a solo node logs nothing*
+*a balanced node with the fence turned off is warned about*
 
-- **When** a `Solo` node starts with actor slots on PostgreSQL queues and the fence `off`
-- **Then** no warning naming `FenceExclusiveDatabaseQueueListeners` is logged
+- **When** a `Balanced` node starts with actor slots on PostgreSQL queues, and the fence `turned off`
+- **Then** this node owns both slots, and the database fence of each slot's listener is `NotFenced`
+- **And** a warning naming `'fence-default'`, `FenceExclusiveDatabaseQueueListeners` and `ConcurrencyException` is logged
 
-<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/an_unfenced_cluster_is_warned_about.cs' title='Specification source'>an_unfenced_cluster_is_warned_about.cs</a></sup>
+**Rule: A single node shares its slots with no one, so by default it holds no lock and is not warned**
+
+*a solo node holds no lock and logs nothing*
+
+- **When** a `Solo` node starts with actor slots on PostgreSQL queues, and the fence `left unset`
+- **Then** this node owns both slots, and the database fence of each slot's listener is `NotFenced`
+- **And** no warning naming `FenceExclusiveDatabaseQueueListeners` is logged
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/the_fence_of_a_balanced_cluster.cs' title='Specification source'>the_fence_of_a_balanced_cluster.cs</a></sup>
 <!-- endSpec -->
 
 <!-- Jeremy to review -->
@@ -1751,9 +1800,9 @@ listening to a slot gets some of that slot's messages next to the new owner. See
 [what each transport does](#what-keeps-a-second-node-off-a-slot) below.
 
 <!-- spec: The hung-owner fence of a database queue slot -->
-**Rule: By default no database lock fences the owner of a slot**
+**Rule: A Solo node shares its slots with no one, and holds no database lock for them unless the fence is turned on**
 
-*by default a slots owner holds no database lock*
+*a solo slots owner holds no database lock*
 
 - **Then** this node owns `2` slots, and the database fence of each slot's listener is `NotFenced`
 
@@ -1851,7 +1900,8 @@ with the ones a specification checks marked:
 
 | Slots on | Kept to one reader by the transport? | Notes |
 |----------|--------------------------------------|-------|
-| PostgreSQL, SQL Server, MySQL, Oracle queues | **Yes, with the fence on** | `opts.Durability.FenceExclusiveDatabaseQueueListeners = true`. Off by default, with a startup warning in `Balanced` mode. Checked by a specification |
+| PostgreSQL, SQL Server, MySQL queues | **Yes, with the fence on** | On by default in `Balanced` mode since 7.5; `opts.Durability.FenceExclusiveDatabaseQueueListeners = false` turns it off, with a startup warning. Checked by a specification |
+| Oracle queues | **Yes, with the fence on** | Off by default, since it needs `EXECUTE` on `SYS.DBMS_LOCK`: set `opts.Durability.FenceExclusiveDatabaseQueueListeners = true`. A startup warning in `Balanced` mode until you do |
 | SQLite queues | Not needed | A single node only |
 | RabbitMQ queues | **Yes, with `SingleActiveConsumer()`** | Off by default: both nodes get some of the slot's messages. Both are checked by specifications |
 | Kafka topics | **Yes, through the consumer group**, for a slot topic with one partition | Every node joins the same consumer group (the service name by default), and Kafka gives a partition to one member of the group at a time. A slot topic with more than one partition is split between the nodes. A consumer that was hung can still finish messages it fetched before the group took the partition away. Checked by a specification |
@@ -1863,7 +1913,10 @@ with the ones a specification checks marked:
 | Redis streams | No | A consumer group shares a stream's entries between its consumers |
 
 Where the transport doesn't keep a slot to one reader, the version check still keeps each actor's saved state right,
-but for that window both nodes run handlers for the same actor.
+but for that window both nodes run handlers for the same actor, and their saves conflict. After the actor's one retry
+for a conflict, your own rule for a `ConcurrencyException` decides, and without one the message is dead-lettered, so
+give actors on those transports a rule such as `opts.Policies.OnException<ConcurrencyException>().RetryTimes(3)`.
+<!-- Jeremy to review -->
 
 <!-- spec: A Kafka slot read by two nodes -->
 **Rule: On Kafka the consumer group keeps a second node off a slot topic with one partition**

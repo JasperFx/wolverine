@@ -108,7 +108,8 @@ internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth, IFe
         _deleteExpiredSql =
             $"delete from {queueTableIdentifier} where {DatabaseConstants.KeepUntil} IS NOT NULL and {DatabaseConstants.KeepUntil} <= @now;delete from {scheduledTableIdentifier} where {DatabaseConstants.KeepUntil} IS NOT NULL and {DatabaseConstants.KeepUntil} <= @now";
 
-        if (_settings.FenceExclusiveDatabaseQueueListeners && queue.ListenerScope != ListenerScope.CompetingConsumers)
+        // GH-7056: an actor slot is fenced by default in Balanced mode
+        if (_settings.FencesListenerOn(queue) && queue.ListenerScope != ListenerScope.CompetingConsumers)
         {
             _fence = new SqlServerQueueFence(queue, _database, _logger, _settings.DrainTimeout);
         }
