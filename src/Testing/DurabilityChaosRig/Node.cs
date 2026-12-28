@@ -434,6 +434,17 @@ public static class Node
                 opts.Policies.AutoApplyTransactions();
                 opts.Services.AddResourceSetupOnStartup();
 
+                // GH-6937. The actor workload: the producer's batches go to actors, not to the work queue
+                if (ChaosActors.Enabled)
+                {
+                    if (Store != "marten")
+                    {
+                        throw new InvalidOperationException("CHAOS_ACTORS=1 runs with CHAOS_STORE=marten only");
+                    }
+
+                    ChaosActors.Configure(opts);
+                }
+
                 opts.OnException<FlakyException>().ScheduleRetry(RetryCooldown);
 
                 switch (Transport)
@@ -450,6 +461,7 @@ public static class Node
                         // durable one. Without it a send that failed after the commit (the refuse fault) was dropped once
                         // the sending agent's retries ran out, which is not what the rig is measuring. A worker leaves
                         // the endpoint's mode to its listener (CHAOS_LISTENER): one Mode covers both directions
+                        if (ChaosActors.Enabled) break;
                         var route = opts.PublishMessage<Work>().ToRabbitQueue("chaos-work");
                         if (listens) listenWith(opts.ListenToRabbitQueue("chaos-work"));
                         else route.UseDurableOutbox();
@@ -487,6 +499,7 @@ public static class Node
                         break;
 
                     default:
+                        if (ChaosActors.Enabled) break;
                         opts.PublishMessage<Work>().ToPostgresqlQueue("chaos_work");
                         if (listens) listenWith(opts.ListenToPostgresqlQueue("chaos_work"));
                         break;
@@ -576,6 +589,15 @@ public static class Node
         await using var session = factory.OpenSession(context);
         foreach (var sent in batch)
         {
+            if (ChaosActors.Enabled)
+            {
+                // GH-6937. An actor's message has no follow-up steps: only the "work" stage is expected of it
+                sent.Flags = 0;
+                session.Store(sent);
+                await context.SendAsync(new ActorWork(ChaosActors.ActorFor(sent.Id), sent.Id));
+                continue;
+            }
+
             session.Store(sent);
             await context.PublishAsync(new Work(sent.Id, sent.Flags));
         }

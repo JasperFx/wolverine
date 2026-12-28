@@ -70,6 +70,33 @@ The driver waits 2 to 7 seconds between faults and logs each one to `schedule.lo
 After the chaos period the driver stops the producer, resumes anything paused, and polls the ledger every
 5 seconds until the run is clean or stops changing for 3 minutes.
 
+## Actors (GH-6937)
+
+`CHAOS_ACTORS=1` (with `CHAOS_STORE=marten`) sends the producer's batches to a fixed population of document actors
+(`ChaosActor`, kept in Marten with `IRevisioned`) instead of the work queue. Each message goes to the actor its id maps
+to, so the report can work the actor out again. The actors' slots are sharded PostgreSQL queues
+(`CHAOS_TRANSPORT=pgqueue`, the default) or RabbitMQ queues (`CHAOS_TRANSPORT=rabbit`), four of them, shared by the
+workers of a Balanced cluster: a fault that takes a worker away moves its slots to the others.
+
+Every handler writes its ledger row in the actor's own transaction, and the actor keeps a count of what it applied and
+an order-free hash of the message ids. The report holds each actor's count and hash against the ledger's, on top of the
+usual lost, duplicated and stuck checks; an actor that disagrees makes the run unclean and is listed.
+
+| Variable | Values | Default |
+|---|---|---|
+| `CHAOS_ACTORS` | `1` for the actor workload | off |
+| `CHAOS_ACTOR_COUNT` | how many actors share the messages | `40` |
+| `CHAOS_FENCE` | `1` turns `FenceExclusiveDatabaseQueueListeners` on (PostgreSQL slots) | off |
+
+```bash
+# Actors on PostgreSQL slots, default faults
+CHAOS_ACTORS=1 dotnet DurabilityChaosRig.dll driver 120 3 7
+# The same with the fence on, frozen owners only
+CHAOS_ACTORS=1 CHAOS_FENCE=1 CHAOS_FAULTS=pause:1 dotnet DurabilityChaosRig.dll driver 120 3 11
+# Actors on RabbitMQ slots
+CHAOS_ACTORS=1 CHAOS_TRANSPORT=rabbit dotnet DurabilityChaosRig.dll driver 120 3 7
+```
+
 ## Knobs
 
 | Variable | Values | Default |
