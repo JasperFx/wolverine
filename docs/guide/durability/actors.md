@@ -1973,6 +1973,22 @@ give actors on those transports a rule such as `opts.Policies.OnException<Concur
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_kafka_slot_read_by_two_nodes.cs' title='Specification source'>a_kafka_slot_read_by_two_nodes.cs</a></sup>
 <!-- endSpec -->
 
+A SQLite file isn't shared between machines, so actors on SQLite slots run on a single node, and there's no second
+reader to keep off a slot. The fence doesn't cover SQLite queues, and a node on them isn't warned about it.
+<!-- Jeremy to review -->
+
+<!-- spec: Actors on SQLite slots need no fence -->
+**Rule: A single node on SQLite slots needs no fence**
+
+*actors on sqlite slots run without a fence*
+
+- **When** a single node starts with actor slots on SQLite queues
+- **Then** this node owns both slots, and the database fence of each slot's listener is `NotFenced`
+- **And** no warning naming `FenceExclusiveDatabaseQueueListeners` is logged
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_sqlite_slots_need_no_fence.cs' title='Specification source'>actors_on_sqlite_slots_need_no_fence.cs</a></sup>
+<!-- endSpec -->
+
 ## The Registry
 
 Wolverine records every actor in the `wolverine_actors` table right after its first successful message. When a slot

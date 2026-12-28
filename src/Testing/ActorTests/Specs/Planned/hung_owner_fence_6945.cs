@@ -8,9 +8,9 @@ namespace ActorTests.Specs.Planned;
 // actor documentation does not mention it. This work is the default, the specifications and the edges: a lost lock,
 // a frozen process, and broker slots.
 //
-// Decided (8.1, revisited 12/28 for GH-7056): the fence is on by default for actor slots on PostgreSQL, SQL Server and
-// MySQL queues in Balanced mode, with an explicit opt-out that logs a warning at startup (Oracle stays opt-in, since
-// its fence needs a grant): built, "The database queue fence of a Balanced actor cluster". What an application that
+// Decided (8.1, revisited 12/28 for GH-7056): the fence is on by default for actor slots on PostgreSQL, SQL Server,
+// MySQL and Oracle queues in Balanced mode, with an explicit opt-out that logs a warning at startup; a node whose Oracle
+// user lacks EXECUTE on SYS.DBMS_LOCK fails at startup: built, "The database queue fence of a Balanced actor cluster". What an application that
 // turns it off risks is "An actor's version conflicts": without a rule of its own, a second conflict is dead-lettered.
 // Decided (8.2, revisited 12/28 for GH-7057): RabbitMQ actor slot queues get a single active consumer by default since
 // 7.5, WithoutSingleActiveConsumer() opts out, and a slot queue that already exists without the argument is used as it
@@ -28,6 +28,11 @@ namespace ActorTests.Specs.Planned;
 //     was already true (a lost lock is unhealthy) and the specification reads the fence status.
 //   - Two nodes listening to one RabbitMQ slot: "A RabbitMQ slot read by two nodes". Both nodes handle some of the
 //     slot's messages: the broker does nothing to keep a second reader off a slot.
+//   - A single node on SQLite slots: "Actors on SQLite slots need no fence" (12/28).
+//
+// Still planned below: the two-node hung-owner specifications (the new owner waits, takes over when the old owner's
+// session ends; without the fence both handlers run) and the frozen owner (the waiting node's degraded health names
+// the node holding the lock; the new owner takes over when the frozen one dies).
 [BobcatFeature("Planned: the hung-owner story for actor slots (GH-6945)")]
 public class hung_owner_fence_6945
 {
@@ -97,16 +102,5 @@ public class hung_owner_fence_6945
 
         // Then the second node starts reading the slot
         // And the device handles the reading 21.0 once
-    }
-
-    [BobcatSpec(Pending = true, Rule = "A single node on SQLite slots needs no fence")]
-    public void actors_on_sqlite_slots_run_without_a_fence()
-    {
-        // Given actors on SQLite slots, in an application that runs as a single node
-
-        // When the application starts
-
-        // Then its slots hold no lock on the database
-        // And the application starts without a warning about the fence
     }
 }
