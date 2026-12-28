@@ -701,9 +701,11 @@ public class DurabilitySettings : IDescribeMyself
     ///     The cost is one database connection per fenced queue on the node that owns it. The default is false.
     ///     SQLite queues are not fenced.
     ///
-    ///     GH-7056 (7.5). Left unset, the slots of an actor topology on PostgreSQL, SQL Server or MySQL queues are
-    ///     fenced anyway in <see cref="DurabilityMode.Balanced"/> mode, and nothing else is. Set this to false to turn
-    ///     the fence off for those slots too, or to true to fence every exclusive database queue listener.
+    ///     GH-7056 (7.5). Left unset, the slots of an actor topology on PostgreSQL, SQL Server, MySQL or Oracle queues
+    ///     are fenced anyway in <see cref="DurabilityMode.Balanced"/> mode, and nothing else is. Set this to false to
+    ///     turn the fence off for those slots too, or to true to fence every exclusive database queue listener. A node
+    ///     with a fenced Oracle queue listener fails at startup when its database user lacks <c>EXECUTE</c> on
+    ///     <c>SYS.DBMS_LOCK</c>.
     /// </summary>
     public bool FenceExclusiveDatabaseQueueListeners
     {
@@ -721,7 +723,7 @@ public class DurabilitySettings : IDescribeMyself
     /// <summary>
     ///     GH-7056. Whether the listener of this exclusive database queue endpoint holds the fence's lock: as
     ///     <see cref="FenceExclusiveDatabaseQueueListeners"/> says when the application set it, and otherwise only for
-    ///     an endpoint that is fenced by default (an actor slot on PostgreSQL, SQL Server or MySQL queues) in
+    ///     an endpoint that is fenced by default (an actor slot on PostgreSQL, SQL Server, MySQL or Oracle queues) in
     ///     <see cref="DurabilityMode.Balanced"/> mode
     /// </summary>
     internal bool FencesListenerOn(Endpoint endpoint) =>

@@ -17,7 +17,9 @@ namespace Wolverine.Oracle.Transport;
 /// grant. That cannot fence a queue: the row lock lives in an open transaction, and the first pop to commit on
 /// the same connection would release it. <c>DBMS_LOCK</c> belongs to SYS, so the application's user needs
 /// <c>GRANT EXECUTE ON SYS.DBMS_LOCK</c>. Without it the lock is never taken and the listener does not poll: an
-/// application that asked for the fence does not silently run without one.
+/// application that asked for the fence does not silently run without one. GH-7056: the Oracle transport checks the
+/// grant when it connects, so a node with a fenced listener and no grant fails at startup
+/// (<see cref="AssertDatabaseUserMayHoldTheFenceAsync"/>).
 /// </para>
 ///
 /// <para>
@@ -64,6 +66,52 @@ END;";
 
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(qualifiedQueueTable)));
         return $"wolverine-queue-fence:{hash}";
+    }
+
+    /// <summary>
+    /// GH-7056. Compiles a reference to <c>DBMS_LOCK</c> without running it, so it takes no lock and allocates no
+    /// handle: PL/SQL resolves the name when the block compiles, and refuses it (ORA-06550, PLS-00201) when the user
+    /// has no <c>EXECUTE</c> on <c>SYS.DBMS_LOCK</c>.
+    /// </summary>
+    private const string GrantProbeSql = @"
+DECLARE
+  v_result INTEGER;
+BEGIN
+  IF 1 = 0 THEN
+    v_result := DBMS_LOCK.RELEASE(0);
+  END IF;
+END;";
+
+    /// <summary>
+    /// GH-7056. Fails fast, at startup, when the database user cannot run the fence: a fenced listener without
+    /// <c>EXECUTE</c> on <c>SYS.DBMS_LOCK</c> never gets its lock, so it would never read its queue. Since 7.5 the
+    /// slots of an actor topology on Oracle queues are fenced by default in Balanced mode, so the grant is part of
+    /// running them, and the message names both it and the way to turn the fence off.
+    /// </summary>
+    public static async Task AssertDatabaseUserMayHoldTheFenceAsync(OracleDataSource dataSource,
+        IReadOnlyList<string> fencedQueues, CancellationToken token)
+    {
+        await using var connection = dataSource.CreateConnection();
+        await connection.OpenAsync(token);
+
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = GrantProbeSql;
+
+        try
+        {
+            await cmd.ExecuteNonQueryAsync(token);
+        }
+        catch (OracleException e) when (e.Number == 6550 && e.Message.Contains("DBMS_LOCK"))
+        {
+            var user = new OracleConnectionStringBuilder(dataSource.ConnectionString).UserID;
+            var grantee = string.IsNullOrEmpty(user) ? "<the application's user>" : user.ToUpperInvariant();
+
+            throw new InvalidOperationException(
+                $"The database queue fence for Oracle queue(s) {string.Join(", ", fencedQueues)} needs EXECUTE on SYS.DBMS_LOCK, which the database user {grantee} does not have, so the fenced listener(s) could never read their queue. " +
+                $"Have a DBA run 'GRANT EXECUTE ON SYS.DBMS_LOCK TO {grantee}', or turn the fence off with opts.Durability.FenceExclusiveDatabaseQueueListeners = false. " +
+                "Since Wolverine 7.5 the slots of an actor topology on Oracle queues are fenced by default in Balanced mode; with the fence off, give the actors a rule such as opts.Policies.OnException<ConcurrencyException>().RetryTimes(3) for the conflicts a hung node causes.",
+                e);
+        }
     }
 
     protected override string PingSql => "select 1 from dual";

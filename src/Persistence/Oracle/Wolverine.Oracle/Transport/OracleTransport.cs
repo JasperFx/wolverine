@@ -172,6 +172,20 @@ public class OracleTransport : BrokerTransport<OracleQueue>
         }
 
         MessageStorageSchemaName = Store.SchemaName;
+
+        // GH-7056. A fenced listener without EXECUTE on SYS.DBMS_LOCK would start and never read its queue, so the
+        // grant is checked here, once, and a node without it fails to start
+        var fenced = Queues
+            .Where(x => x.IsListener && x.ListenerScope != ListenerScope.CompetingConsumers &&
+                        runtime.Options.Durability.FencesListenerOn(x))
+            .Select(x => x.Name)
+            .ToArray();
+
+        if (fenced.Length > 0)
+        {
+            await OracleQueueFence.AssertDatabaseUserMayHoldTheFenceAsync(Store.OracleDataSource, fenced,
+                runtime.Cancellation);
+        }
     }
 
     internal MultiTenantedMessageStore? Databases { get; set; }

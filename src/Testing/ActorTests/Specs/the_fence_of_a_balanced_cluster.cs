@@ -19,7 +19,7 @@ using Wolverine.Transports;
 
 namespace ActorTests.Specs;
 
-// GH-6945, GH-7056 (7.5). In Balanced mode the slots of an actor topology on PostgreSQL, SQL Server or MySQL queues are
+// GH-6945, GH-7056 (7.5). In Balanced mode the slots of an actor topology on PostgreSQL, SQL Server, MySQL or Oracle queues are
 // fenced by default: each slot's listener only reads its queue while it holds a lock the database enforces, so a hung
 // owner that wakes up after its slots moved cannot read them next to the new owner. An application can turn the fence
 // off, and is warned at startup when it does. Before 7.5 the fence was opt-in, with that warning for every Balanced

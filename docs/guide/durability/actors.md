@@ -419,8 +419,8 @@ A few things to know:
   (`WOLVERINE_ACTORS` and `WOLVERINE_ACTOR_REMINDERS`). A RavenDB or CosmosDB message store <Badge type="tip" text="7.5" />
   keeps the registry and the reminders as documents instead. Applications that don't use actors get no schema change
   at all <!-- Jeremy to review -->
-* A MySQL or Oracle message store has no sharded queues of its own, and RavenDB and CosmosDB have no queues at all, so
-  their actors' slots go on a message broker, such as Rabbit MQ ([#6953](https://github.com/JasperFx/wolverine/issues/6953),
+* An Oracle message store has no sharded queues of its own (MySQL has had `UseShardedMySqlQueues()` since 7.5), and
+  RavenDB and CosmosDB have no queues at all, so their actors' slots go on a message broker, such as Rabbit MQ ([#6953](https://github.com/JasperFx/wolverine/issues/6953),
   [#6954](https://github.com/JasperFx/wolverine/issues/6954)) <!-- Jeremy to review -->
 * Wolverine checks your actor types and their topology at startup, and refuses anything it can't run as an actor with
   an [InvalidActorException](/errors/invalid-actor-exception) that names the type and the rule it broke <!-- Jeremy to review -->
@@ -1717,8 +1717,8 @@ its queue while it holds a lock the database itself enforces, so the new owner w
 gone. It costs one more database connection for every slot a node owns. See
 [Fencing Exclusive Database Queues](/guide/messaging/exclusive-node-processing#fencing-exclusive-database-queues).
 
-Since 7.5, the fence is **on by default** for actor slots on PostgreSQL, SQL Server and MySQL queues in `Balanced`
-mode. You don't need to do anything to get it. That's a change for an existing `Balanced` application with actor
+Since 7.5, the fence is **on by default** for actor slots on database queues in `Balanced` mode: PostgreSQL, SQL
+Server, MySQL and Oracle. You don't need to do anything to get it. That's a change for an existing `Balanced` application with actor
 slots on those queues: each node now holds one more connection per slot it owns. Nothing else changes, and nothing
 outside the actor slots is fenced unless you ask for it. Before 7.5 the fence was off unless you turned it on, and a
 node warned about that at startup. <!-- Jeremy to review -->
@@ -1739,10 +1739,21 @@ in two minutes, and none with the fence on. A rule of your own keeps them:
 opts.Policies.OnException<ConcurrencyException>().RetryTimes(3);
 ```
 
-A `Balanced` node whose actor slots are on database queues without the fence logs a warning at startup that says
-so. That's a node with the fence turned off, or one on Oracle queues, where the fence needs `EXECUTE` on
-`SYS.DBMS_LOCK` and so is still off unless you set `FenceExclusiveDatabaseQueueListeners = true`. A `Solo` node shares
-its slots with no one, isn't fenced by default, and isn't warned about.
+A `Balanced` node whose actor slots are on database queues with the fence turned off logs a warning at startup that
+says so. A `Solo` node shares its slots with no one, isn't fenced by default, and isn't warned about.
+
+On Oracle, the fence holds a `DBMS_LOCK` lock, which needs a grant of its own for the application's database user:
+
+```sql
+GRANT EXECUTE ON SYS.DBMS_LOCK TO your_application_user;
+```
+
+Without it a fenced listener could never take its lock, so it would never read its queue. Rather than start a node
+whose slots would stand still, Wolverine checks the grant when the Oracle transport connects, and a node with any
+fenced Oracle queue listener and no grant **fails at startup** with an error that names the user, the grant, and the
+way to turn the fence off. That covers an exclusive Oracle queue listener with the fence turned on as well. Wolverine
+has no sharded Oracle queues yet, so an application on an Oracle message store puts its actor slots on a broker today;
+the default and the startup check are there for the day it does. <Badge type="tip" text="7.5" /> <!-- Jeremy to review -->
 
 <!-- Jeremy to review -->
 A process that's frozen outright (a `SIGSTOP`, a VM suspended with its connections still open) keeps its database
@@ -1933,7 +1944,7 @@ with the ones a specification checks marked:
 | Slots on | Kept to one reader by the transport? | Notes |
 |----------|--------------------------------------|-------|
 | PostgreSQL, SQL Server, MySQL queues | **Yes, with the fence on** | On by default in `Balanced` mode since 7.5; `opts.Durability.FenceExclusiveDatabaseQueueListeners = false` turns it off, with a startup warning. Checked by a specification |
-| Oracle queues | **Yes, with the fence on** | Off by default, since it needs `EXECUTE` on `SYS.DBMS_LOCK`: set `opts.Durability.FenceExclusiveDatabaseQueueListeners = true`. A startup warning in `Balanced` mode until you do |
+| Oracle queues | **Yes, with the fence on** | On by default in `Balanced` mode since 7.5, like the other database queues. It needs `EXECUTE` on `SYS.DBMS_LOCK`, and a node without that grant fails at startup, naming it and `FenceExclusiveDatabaseQueueListeners = false`, the way out. There are no sharded Oracle queues yet, so this applies once there are |
 | SQLite queues | Not needed | A single node only |
 | RabbitMQ queues | **Yes, with a single active consumer** | On by default for actor slot queues since 7.5 (a queue that already existed without it is used as it is, with a warning); `WithoutSingleActiveConsumer()` opts out, and then both nodes get some of the slot's messages. Both are checked by specifications |
 | Kafka topics | **Yes, through the consumer group**, for a slot topic with one partition | Every node joins the same consumer group (the service name by default), and Kafka gives a partition to one member of the group at a time. A slot topic with more than one partition is split between the nodes. A consumer that was hung can still finish messages it fetched before the group took the partition away. Checked by a specification |

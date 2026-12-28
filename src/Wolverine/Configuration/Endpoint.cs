@@ -1201,7 +1201,7 @@ public abstract partial class Endpoint : ICircuitParameters, IDescribesPropertie
     internal Uri? GlobalPartitionLocalQueueUri { get; set; }
 
     /// <summary>
-    ///     GH-7056. Set on the slot endpoints of an actor topology on PostgreSQL, SQL Server or MySQL queues: their
+    ///     GH-7056. Set on the slot endpoints of an actor topology on PostgreSQL, SQL Server, MySQL or Oracle queues: their
     ///     listeners hold the database queue fence in <see cref="DurabilityMode.Balanced"/> mode unless the application
     ///     set <see cref="DurabilitySettings.FenceExclusiveDatabaseQueueListeners"/> itself
     /// </summary>

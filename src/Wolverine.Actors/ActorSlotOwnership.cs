@@ -36,7 +36,7 @@ internal sealed class ActorSlotOwnership
         var token = _cancellation.Token;
 
         // GH-6945. Only with the fence on: with it off, nothing here changes how a slot behaves. GH-7056: on for a slot
-        // on PostgreSQL, SQL Server or MySQL queues in Balanced mode, unless the application turned it off
+        // on PostgreSQL, SQL Server, MySQL or Oracle queues in Balanced mode, unless the application turned it off
         if (runtime.Options.Durability.FencesListenerOn(slot.External))
         {
             _fenceWatch = Task.Run(() => watchFenceAsync(token), CancellationToken.None);

@@ -624,10 +624,11 @@ internal sealed class ActorRuntime : IActorsRuntime
     // GH-6945. The database queue transports whose listeners can hold the fence's lock
     private static readonly string[] _fenceableSchemes = ["postgresql", "sqlserver", "mysql", "oracle"];
 
-    // GH-6945 / GH-7056. Since 7.5 the slots of a Balanced cluster on PostgreSQL, SQL Server or MySQL queues are fenced
-    // unless the application turned the fence off, and Oracle's only when it turns the fence on. A cluster sharing
-    // database queue slots without the fence is warned about: a hung owner that wakes up after its slots moved reads
-    // them next to the new owner until it hears of the move, and their saves conflict
+    // GH-6945 / GH-7056. Since 7.5 the slots of a Balanced cluster on PostgreSQL, SQL Server, MySQL or Oracle queues are
+    // fenced unless the application turned the fence off (Oracle's since the 7.5 follow-up, with the Oracle transport
+    // failing a node at startup that lacks EXECUTE on SYS.DBMS_LOCK). A cluster sharing database queue slots without the
+    // fence is warned about: a hung owner that wakes up after its slots moved reads them next to the new owner until it
+    // hears of the move, and their saves conflict
     private void warnAboutUnfencedDatabaseSlots()
     {
         var durability = Runtime.Options.Durability;
@@ -640,13 +641,9 @@ internal sealed class ActorRuntime : IActorsRuntime
             if (external == null || scheme == null || !_fenceableSchemes.Contains(scheme)) continue;
             if (durability.FencesListenerOn(external)) continue;
 
-            var why = durability.FenceWasSetExplicitly
-                ? "because opts.Durability.FenceExclusiveDatabaseQueueListeners is set to false"
-                : "because the fence is not on by default for Oracle queues, where it needs EXECUTE on SYS.DBMS_LOCK";
-
             Runtime.Logger.LogWarning(
-                "Actor topology '{Topology}' runs its slots on {Scheme} queues shared by the nodes of a Balanced cluster without the database queue fence, {Why}. A node that hangs and wakes up after its slots moved goes on reading them next to their new owner until it hears of the move: the version check keeps each actor's state right, but both nodes run handlers for the same actor in that window and their saves conflict. After an actor's one retry for a conflict, the application's own error handling for a ConcurrencyException decides, and without a rule such as opts.Policies.OnException<ConcurrencyException>().RetryTimes(3) the message is dead-lettered. Set opts.Durability.FenceExclusiveDatabaseQueueListeners = true to have the database keep a second reader off a slot",
-                topology.Name, scheme, why);
+                "Actor topology '{Topology}' runs its slots on {Scheme} queues shared by the nodes of a Balanced cluster without the database queue fence, because opts.Durability.FenceExclusiveDatabaseQueueListeners is set to false. A node that hangs and wakes up after its slots moved goes on reading them next to their new owner until it hears of the move: the version check keeps each actor's state right, but both nodes run handlers for the same actor in that window and their saves conflict. After an actor's one retry for a conflict, the application's own error handling for a ConcurrencyException decides, and without a rule such as opts.Policies.OnException<ConcurrencyException>().RetryTimes(3) the message is dead-lettered. Leave FenceExclusiveDatabaseQueueListeners unset, or set it to true, to have the database keep a second reader off a slot (on Oracle queues that needs EXECUTE on SYS.DBMS_LOCK)",
+                topology.Name, scheme);
         }
     }
 

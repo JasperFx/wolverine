@@ -215,8 +215,8 @@ it holds it:
   slot's queue rather than taking the local shortcut.
 
 The fence is opt-in, with one exception: <Badge type="tip" text="7.5" /> the slots of an
-[actor topology](/guide/durability/actors#a-node-that-hangs) on PostgreSQL, SQL Server or MySQL queues are fenced by
-default in `Balanced` mode, unless you set `FenceExclusiveDatabaseQueueListeners = false`. <!-- Jeremy to review -->
+[actor topology](/guide/durability/actors#a-node-that-hangs) on PostgreSQL, SQL Server, MySQL or Oracle queues are
+fenced by default in `Balanced` mode, unless you set `FenceExclusiveDatabaseQueueListeners = false`. <!-- Jeremy to review -->
 It costs **one database connection per fenced queue**, held by the node that owns the
 queue, plus a connection attempt per polling interval while a new owner waits. With many partitions or slots,
 or a separate database per tenant (one lock per queue per tenant database), count those connections against
@@ -243,8 +243,12 @@ GRANT EXECUTE ON SYS.DBMS_LOCK TO your_application_user;
 
 Wolverine's Oracle leader election uses a row lock in its `wolverine_locks` table instead, which needs no grant,
 but a row lock cannot fence a queue: it lives in an open transaction, and the first pop to commit on the same
-connection would release it. Without the grant, a fenced Oracle listener never gets its lock and does not poll.
-It does not quietly run unfenced: its health check reports why, and the log names the missing grant.
+connection would release it. Without the grant, a fenced Oracle listener could never get its lock or poll, so
+<Badge type="tip" text="7.5" /> the Oracle transport checks the grant when it connects, and a node with any fenced
+Oracle queue listener fails at startup, with an error naming the database user, the `GRANT` to run, and
+`FenceExclusiveDatabaseQueueListeners = false` for turning the fence off instead. (Before 7.5 the node started, and the
+fenced listener sat idle, logging the missing grant.) A tenant database of a multi-tenanted store is not checked at
+startup: a tenant user without the grant still shows up in that listener's health check and log. <!-- Jeremy to review -->
 
 ::: warning
 A session-level advisory lock needs a real session. Behind PgBouncer in **transaction** pooling mode, the lock

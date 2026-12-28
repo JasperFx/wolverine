@@ -493,9 +493,17 @@ Wolverine uses row-level locks (`SELECT ... FOR UPDATE NOWAIT`) against a `wolve
 to coordinate scheduled message processing across nodes. Each lock is keyed by an integer lock id.
 
 The one exception is the [database queue fence](/guide/messaging/exclusive-node-processing#fencing-exclusive-database-queues)
-<Badge type="tip" text="7.0" /> for exclusive queue listeners, which is opt-in. It holds a session-scoped `DBMS_LOCK`
+<Badge type="tip" text="7.0" /> for exclusive queue listeners. It holds a session-scoped `DBMS_LOCK`
 lock, because a row lock would be released by the first pop to commit, and so it needs
 `GRANT EXECUTE ON SYS.DBMS_LOCK` for the application's user. <!-- Jeremy to review -->
+
+The fence is opt-in for an ordinary exclusive listener (`opts.Durability.FenceExclusiveDatabaseQueueListeners = true`),
+but <Badge type="tip" text="7.5" /> on by default for the slots of an
+[actor topology](/guide/durability/actors#a-node-that-hangs) in `Balanced` mode, as it is on the other databases.
+Either way, a node with a fenced Oracle queue listener checks the grant when the Oracle transport connects, and
+**fails at startup** without it, with an error that names the database user, the `GRANT` to run, and the opt-out,
+`opts.Durability.FenceExclusiveDatabaseQueueListeners = false`. Before 7.5 such a node started and its fenced listener
+never read its queue. <!-- Jeremy to review -->
 
 ### Migrating While Other Nodes Write <Badge type="tip" text="7.4" />
 
