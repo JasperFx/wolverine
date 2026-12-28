@@ -392,6 +392,38 @@ this transport's queue and scheduled-message tables alone. To wipe both in an in
 harness, call [`IHost.ClearAllWolverineStorageAsync()`](/guide/testing.html#resetting-all-wolverine-storage-in-tests),
 which leaves the queue tables built but empty across every tenant database.
 
+### Global Partitioning <Badge type="tip" text="7.5" />
+
+<!-- Jeremy to review -->
+Oracle queues can be the external transport for
+[global partitioned messaging](/guide/messaging/partitioning#global-partitioning), and so for
+[actor slots](/guide/durability/actors), as PostgreSQL, SQL Server and MySQL queues can. Use `UseShardedOracleQueues()`
+inside a `GlobalPartitioned()` configuration:
+
+```cs
+opts.PersistMessagesWithOracle(connectionString, "ORDERS")
+    .EnableMessageTransport(t => t.AutoProvision());
+
+opts.MessagePartitioning.ByMessage<IOrderMessage>(x => x.OrderId.ToString());
+
+opts.MessagePartitioning.GlobalPartitioned(topology =>
+{
+    // Creates Oracle queues named "ORDERS1" through "ORDERS4"
+    // with matching companion local queues for sequential processing
+    topology.UseShardedOracleQueues("orders", 4);
+    topology.MessagesImplementing<IOrderMessage>();
+});
+```
+
+That creates queues named `ORDERS1` through `ORDERS4` (Oracle queue names are upper case), each backed by its own
+`WOLVERINE_QUEUE_ORDERS{n}` / `WOLVERINE_QUEUE_ORDERS{n}_SCHEDULED` table pair in the transport schema, with companion
+local queues `global-orders1` through `global-orders4`. Each shard queue is exclusive, so only one node in the cluster
+listens to it at a time. With `opts.Durability.FenceExclusiveDatabaseQueueListeners = true`, and for the slots of an
+actor topology in `Balanced` mode by default, each shard's listener reads its queue only while it holds the queue's
+`DBMS_LOCK` lock, which needs `GRANT EXECUTE ON SYS.DBMS_LOCK` (see [Advisory Locks](#advisory-locks)). A node that
+takes a slot catches up on what was waiting in the slot's queue before it takes the local shortcut, as described in
+[When a Slot Moves](/guide/messaging/partitioning#when-a-slot-moves).
+
 ## Multi-Tenancy
 
 As of Wolverine 5.x, you can use multi-tenancy through separate databases per tenant with Oracle.

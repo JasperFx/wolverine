@@ -123,6 +123,9 @@ internal class OracleQueueSender : IOracleQueueSender
         {
             await SendAsync(envelope, CancellationToken.None);
         }
+
+        // GH-7020 / GH-7056. A slot this node has just taken counts its writes to the slot's queue while it catches up
+        _queue.GlobalPartitionCatchUp?.Written(envelope);
     }
 
     /// <summary>
