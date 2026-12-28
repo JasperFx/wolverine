@@ -33,6 +33,18 @@ public class end_to_end : IAsyncLifetime
             .Name.ShouldBe(messageNameContent);
     }
 
+    // GH-7031. Protobuf leaves out a field that has its default value, so this message is zero bytes long
+    [Fact]
+    public async Task a_message_with_only_default_values_is_received()
+    {
+        var tracked = await _publishingHost
+            .TrackActivity()
+            .AlsoTrack(_receivingHost)
+            .SendMessageAndWaitAsync(new TestProtobufMessage());
+
+        tracked.Executed.SingleMessage<TestProtobufMessage>().Name.ShouldBeEmpty();
+    }
+
     #region Test setup
 
     public async ValueTask InitializeAsync()

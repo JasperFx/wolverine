@@ -103,6 +103,15 @@ switch (role)
         await WolverineLocalQueue.RunAsync(cfg);
         break;
 
+    // GH-6936: actors, on one node or as a member of a cluster
+    case "actor-solo":
+        await ActorLane.RunAsync(cfg, solo: true);
+        break;
+
+    case "actor-node":
+        await ActorLane.RunAsync(cfg, solo: false);
+        break;
+
     case "asb-consumer":
         await WolverineAsb.RunConsumerAsync(cfg);
         break;

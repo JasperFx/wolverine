@@ -35,6 +35,12 @@ internal class MoveToErrorQueue : IContinuation
         // sender. WolverineOptions.EnableAutomaticFailureAcks, off by default since 4.6, was removed in 7.0.
         // Nothing here reads Envelope.Destination, so a malformed system envelope without one (GH-3013)
         // is safe too.
+        // GH-6943. A message an actor ran that ends in the dead letter queue counts against the actor's failure budget
+        if (lifecycle.Envelope!.ActorActivation != null && lifecycle.Envelope.ActorMailboxOverflow == null)
+        {
+            lifecycle.Envelope.ActorFinalFailure = Exception;
+        }
+
         if (lifecycle.Envelope!.Message != null)
         {
             lifecycle.Envelope.MessageType = lifecycle.Envelope.Message.GetType().ToMessageTypeName();

@@ -213,6 +213,7 @@ public class reminder_policies(ActorSpecHost app) : ActorSpec(app), IClassFixtur
     public async Task a_backlog_of_overdue_reminders_is_spread_over_several_polls()
     {
         GivenTheClockReads("12:00");
+        await GivenNoOtherRemindersAreWaiting();
         var sensors = await GivenSensorsWithAWarningAt(5, "12:05");
 
         GivenAtMostRemindersPerPoll(2);
@@ -228,6 +229,7 @@ public class reminder_policies(ActorSpecHost app) : ActorSpec(app), IClassFixtur
     public async Task a_slot_with_no_limit_delivers_every_due_reminder_at_its_first_poll()
     {
         GivenTheClockReads("12:00");
+        await GivenNoOtherRemindersAreWaiting();
         var sensors = await GivenSensorsWithAWarningAt(5, "12:05");
 
         GivenTheClockReads("12:30");
@@ -334,6 +336,30 @@ public class reminder_policies(ActorSpecHost app) : ActorSpec(app), IClassFixtur
     {
         await WhenResumed(typeof(Sensor), id);
         await WhenSlotsLookForDueReminders();
+    }
+
+    // GH-7049. The specifications of this class share one application and its slots, and the reminders an earlier
+    // one left behind (a poll every five minutes, say) come due at the same times of the same day. A specification
+    // that counts what the slots deliver starts with nothing else waiting
+    [Given("no other actor's reminder is waiting in the slots")]
+    public async Task GivenNoOtherRemindersAreWaiting()
+    {
+        var actors = theRuntime.ActorRuntime()!;
+        var store = App.Host.GetRuntime().Storage.Actors;
+
+        foreach (var slot in actors.AllSlots())
+        {
+            var aliases = actors.Types.Where(x => x.Topology == slot.Topology).Select(x => x.Alias).ToArray();
+            var stored = await store.LoadRemindersAsync(aliases, slot.Index, slot.Topology.Slots.Length,
+                CancellationToken.None);
+            if (stored.Count > 0)
+            {
+                await store.ApplyReminderChangesAsync(
+                    stored.Select(x => ActorReminderChange.Delete(x.ActorUri, x.Name)).ToArray(), CancellationToken.None);
+            }
+
+            slot.Reminders.Clear();
+        }
     }
 
     [Given("the slots deliver at most {max} due reminders per poll")]

@@ -28,11 +28,26 @@ public class TrackedSessionTester : IDisposable
     {
         var guid = Guid.NewGuid();
         theSession.Record(MessageEventType.ExecutionStarted, theEnvelope, "", guid);
-        theSession.Record(MessageEventType.ExecutionFinished, theEnvelope, "", guid, new DivideByZeroException());
+        theSession.Record(MessageEventType.MessageFailed, theEnvelope, "", guid, new DivideByZeroException());
 
         await Should.ThrowAsync<AggregateException>(async () =>
         {
             await theSession.TrackAsync();
         });
+    }
+
+    [Fact]
+    public async Task the_exception_of_one_execution_attempt_is_not_an_exception_the_session_detected()
+    {
+        // GH-7033. An ExecutionFinished record carries the exception of a failed attempt, which a retry may still
+        // recover from, or the caller of an invoke may have handled
+        var guid = Guid.NewGuid();
+        theSession.Record(MessageEventType.ExecutionStarted, theEnvelope, "", guid);
+        theSession.Record(MessageEventType.ExecutionFinished, theEnvelope, "", guid, new DivideByZeroException());
+        theSession.Record(MessageEventType.MessageSucceeded, theEnvelope, "", guid);
+
+        await theSession.TrackAsync();
+
+        theSession.AllExceptions().ShouldBeEmpty();
     }
 }

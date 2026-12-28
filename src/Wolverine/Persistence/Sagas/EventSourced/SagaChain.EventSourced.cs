@@ -62,9 +62,13 @@ public partial class SagaChain
             foreach (var created in call.Creates) created.UseReturnAction(new CascadeMessage(created));
         }
 
+        // GH-7022. A before method that needs the saga runs once it is loaded and before the saga's handler
+        var middlewareOnTheSaga = middlewareThatNeedsTheSaga();
+
         var nullPath = eventSourcedNullPath(container, frameProvider, sagaId, saga, stream, archiveWhenCompleted).ToArray();
         var completedPath = eventSourcedCompletedPath(sagaId, saga).ToArray();
-        var existsPath = eventSourcedExistsPath(container, frameProvider, sagaId, saga, stream, archiveWhenCompleted).ToArray();
+        var existsPath = eventSourcedExistsPath(container, frameProvider, sagaId, saga, stream, archiveWhenCompleted,
+            middlewareOnTheSaga).ToArray();
 
         guard.UsePaths(nullPath, completedPath, existsPath);
 
@@ -73,7 +77,7 @@ public partial class SagaChain
         // GH-6258 / C4: an event-sourced actor's fetch is served from its slot's memory through the store's write cache
         if (IsActor) list.Insert(1, actorsFeature.EnterEventSourcedFrame(SagaType, sagaId));
 
-        var frames = Middleware.Concat(container.TryCreateConstructorFrames(Handlers)).Concat(list)
+        var frames = Middleware.Except(middlewareOnTheSaga).Concat(container.TryCreateConstructorFrames(Handlers)).Concat(list)
             // GH-6898
             .Concat(Wolverine.Middleware.CommitFailureFrame.Wrap(this, Postprocessors, rules,
                 Wolverine.Middleware.CommitFailureStyle.MessageHandler))
@@ -208,8 +212,59 @@ public partial class SagaChain
         }
     }
 
+    /// <summary>
+    ///     GH-7022. The middleware an event-sourced saga's chain can only run once the saga is loaded: a before method
+    ///     (<c>Validate</c>, <c>Before</c>, <c>Load</c> and the like) declared on the saga as an instance method, or one
+    ///     that takes the saga as an argument, together with the frames that act on what it returns, such as the
+    ///     <see cref="HandlerContinuation" /> check. The saga is the aggregate of its stream, and the frame that reads it
+    ///     also holds the handler and the commit, so these go at the top of the branch for a saga that exists. A saga
+    ///     that does not exist yet, or has completed, has nothing to call them on, and they are skipped
+    /// </summary>
+    private Frame[] middlewareThatNeedsTheSaga()
+    {
+        var moved = new List<Frame>();
+        var results = new HashSet<Variable>(ReferenceEqualityComparer.Instance);
+
+        foreach (var frame in Middleware)
+        {
+            if (!callsTheSaga(frame) && !inputsOf(frame).Any(results.Contains)) continue;
+
+            moved.Add(frame);
+            results.UnionWith(frame.Creates);
+        }
+
+        return moved.ToArray();
+    }
+
+    private bool callsTheSaga(Frame frame)
+    {
+        if (frame is not MethodCall call) return false;
+
+        if (!call.Method.IsStatic && call.HandlerType != typeof(object) && SagaType.CanBeCastTo(call.HandlerType) &&
+            call.HandlerType.CanBeCastTo<Saga>())
+        {
+            return true;
+        }
+
+        return call.Method.GetParameters().Any(x => x.ParameterType == SagaType);
+    }
+
+    // What a frame takes, as far as it is known before the frames are arranged
+    private static IEnumerable<Variable> inputsOf(Frame frame)
+    {
+        foreach (var variable in frame.Uses) yield return variable;
+
+        if (frame is MethodCall call)
+        {
+            foreach (var argument in call.Arguments)
+            {
+                if (argument != null) yield return argument;
+            }
+        }
+    }
+
     private IEnumerable<Frame> eventSourcedExistsPath(IServiceContainer container, IPersistenceFrameProvider frameProvider,
-        Variable sagaId, Variable saga, Variable stream, bool archiveWhenCompleted)
+        Variable sagaId, Variable saga, Variable stream, bool archiveWhenCompleted, Frame[] middlewareOnTheSaga)
     {
         // A message that only starts the saga, for a saga that already exists, is refused as a duplicate start
         if (ExistingCalls.Length == 0 && CompensateCalls.Length == 0 && StartingCalls.Length != 0)
@@ -220,7 +275,8 @@ public partial class SagaChain
 
         yield return new SetSagaIdFrame(sagaId, SagaType);
 
-        var body = new List<Frame>();
+        // GH-7022: the saga's own before methods, and their stop checks, ahead of its handler
+        var body = new List<Frame>(middlewareOnTheSaga);
 
         // GH-5673: a step's reply confirms the undo entries pushed before the step
         if (tracksUndoSteps) body.Add(SagaUndoFrame.Before(saga));

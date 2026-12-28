@@ -501,7 +501,7 @@ your base spec class, or pre-generate the code.
 | `ThenMessageScheduled(expected)` | a scheduled message matching `expected`: whole, an `Expect.Value`, or a partial object judged on the members it names |
 | `ThenMessagesScheduled(params messages)` | the act scheduled **exactly** these messages, in any order, and nothing else: whole objects, `Expect.Value`s, partial objects, types (any one of that type), or the rows of `PartialObjects.FromTable`. What a timeout-setting handler scheduled, judged as a whole |
 | `ThenNoMessageScheduled<T>()` | none was scheduled |
-| `ThenHandled<T>()` / `ThenHandled(Type)` | a `T` was handled **successfully** while the act ran: the act's own message, or one it caused. At least one execution completed without an exception |
+| `ThenHandled<T>()` / `ThenHandled(Type)` | a `T` was handled **successfully** while the act ran: the act's own message, or one it caused. At least one execution completed without an exception, whether the message went through a queue or was invoked with `InvokeAsync()` (a generated gRPC service invokes its message too). <Badge type="tip" text="7.5" /> Before 7.5 it passed for an invoked message whose handler threw |
 | `ThenNotHandled<T>()` / `ThenNotHandled(Type)` | no `T` was handled: no execution of it even **started**. A failed attempt still counts as handled, because its handler ran |
 
 A `T` matches its subtypes too.
@@ -662,7 +662,7 @@ than a failed act. Steps that take `by` name a service by its `ServiceName`. The
 |---|---|
 | `ThenDeadLettered<T>(by?)` / `ThenNotDeadLettered<T>(by?)` | a `T` was (not) moved to the error queue |
 | `ThenDeadLettered<T>(by, tagged)` | and its dead letter carries that [tag](/guide/durability/dead-letter-storage#dead-letter-tags), read back from the service's dead letter storage |
-| `ThenHandled<T>(by)` / `ThenNotHandled<T>(by)` | a `T` was (not) handled in that service |
+| `ThenHandled<T>(by)` / `ThenNotHandled<T>(by)` | a `T` was (not) handled in that service. `ThenHandled<T>(by)` counts an execution as `ThenHandled<T>()` does. <Badge type="tip" text="7.5" /> Before 7.5 it failed for an invoked message that the service handled |
 | `ThenAttempted<T>(count, by?)` | a `T` was attempted exactly `count` times, the first attempt and every retry |
 | `ThenTheSagaHandled<TSaga, TMessage>(id)` | the saga with that id handled a `TMessage` |
 | `GivenSaga<TSaga>(saga)`, `ThenSaga<TSaga>(id, expected?)`, `ThenNoSaga<TSaga>(id)` | arrange or check a saga through its own storage: a document store, the lightweight saga tables, or memory |

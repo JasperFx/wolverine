@@ -79,4 +79,69 @@ public class grpc_validate_convention_tests : IClassFixture<ValidateConventionFi
         _fixture.Sink.CountOf(ValidateGreetHandler.Marker).ShouldBe(1,
             "handler runs exactly once per valid call");
     }
+
+    // GH-7028. Every Validate of the stub ran in front of every RPC, on a blank request of the type it takes
+    [Fact]
+    public async Task validate_does_not_run_for_an_rpc_with_another_request_type()
+    {
+        var reply = await _fixture.CreateClient().WaveAsync(new ValidateWaveRequest { Name = "Erik" }, cancellationToken: TestContext.Current.CancellationToken);
+
+        reply.Message.ShouldBe("Erik waves");
+        _fixture.Sink.Contains(ValidateGreeterStub.PartMarker).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task each_rpc_gets_the_validate_for_its_own_request_type()
+    {
+        var client = _fixture.CreateClient();
+
+        var reply = await client.PartAsync(new ValidatePartRequest { Name = "Erik" }, cancellationToken: TestContext.Current.CancellationToken);
+        reply.Message.ShouldBe("Goodbye, Erik");
+        _fixture.Sink.CountOf(ValidateGreeterStub.PartMarker).ShouldBe(1);
+
+        var ex = await Should.ThrowAsync<RpcException>(async () => await client.PartAsync(new ValidatePartRequest { Name = "nobody" }));
+        ex.StatusCode.ShouldBe(StatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task a_hook_that_needs_what_another_hook_returned_runs_only_with_it()
+    {
+        var client = _fixture.CreateClient();
+
+        await client.WaveAsync(new ValidateWaveRequest { Name = "Erik" }, cancellationToken: TestContext.Current.CancellationToken);
+        _fixture.Sink.CountOf("wave from Erik").ShouldBe(1);
+        _fixture.Sink.CountOf("before the wave from Erik").ShouldBe(1);
+
+        _fixture.Sink.Clear();
+        await client.GreetAsync(new ValidateGreetRequest { Name = "Erik" }, cancellationToken: TestContext.Current.CancellationToken);
+        _fixture.Sink.CountOf("wave from ").ShouldBe(0);
+    }
+
+    // The app didn't start: the hook counted as the source of the value that it needs itself
+    [Fact]
+    public async Task a_hook_that_takes_and_returns_the_same_type_is_no_source_of_it()
+    {
+        var reply = await _fixture.CreateClient().GreetAsync(new ValidateGreetRequest { Name = "Erik" }, cancellationToken: TestContext.Current.CancellationToken);
+
+        reply.Message.ShouldBe("Hello, Erik");
+        _fixture.Sink.Contains(ValidateGreeterStub.NormalizeMarker).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task a_hook_that_returns_the_call_context_leaves_the_hooks_of_other_rpcs_alone()
+    {
+        await _fixture.CreateClient().GreetAsync(new ValidateGreetRequest { Name = "Erik" }, cancellationToken: TestContext.Current.CancellationToken);
+
+        _fixture.Sink.CountOf("called with Greet").ShouldBe(1);
+    }
+
+    // The Load of another RPC returns this request type, which doesn't rule out the Validate of this one
+    [Fact]
+    public async Task a_hook_that_returns_a_request_type_leaves_the_validate_of_that_rpc_alone()
+    {
+        var ex = await Should.ThrowAsync<RpcException>(async () =>
+            await _fixture.CreateClient().GreetAsync(new ValidateGreetRequest(), cancellationToken: TestContext.Current.CancellationToken));
+
+        ex.StatusCode.ShouldBe(StatusCode.InvalidArgument);
+    }
 }

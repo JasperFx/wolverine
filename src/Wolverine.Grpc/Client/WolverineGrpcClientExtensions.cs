@@ -125,11 +125,16 @@ public static class WolverineGrpcClientExtensions
         // chain. If the user composes Polly / AddStandardResilienceHandler() around the HTTP
         // handler pipeline, retries fire INSIDE our RpcException catch, preserving retry
         // semantics. Documented in WolverineGrpcClientExceptionInterceptor.
-        httpBuilder.AddInterceptor(sp => new WolverineGrpcClientExceptionInterceptor(
+        //
+        // GH-7016: the propagation interceptor reads the IMessageContext of the scope the client is resolved from, so it
+        // has to be made with the client. The default, InterceptorScope.Channel, makes it once for the channel, which
+        // outlives any message. Client interceptors wrap channel interceptors, so the exception interceptor needs the
+        // same scope to stay outermost.
+        httpBuilder.AddInterceptor(InterceptorScope.Client, sp => new WolverineGrpcClientExceptionInterceptor(
             sp.GetRequiredService<IOptionsMonitor<WolverineGrpcClientOptions>>(),
             name));
 
-        httpBuilder.AddInterceptor(sp => new WolverineGrpcClientPropagationInterceptor(
+        httpBuilder.AddInterceptor(InterceptorScope.Client, sp => new WolverineGrpcClientPropagationInterceptor(
             sp,
             sp.GetRequiredService<IOptionsMonitor<WolverineGrpcClientOptions>>(),
             name));

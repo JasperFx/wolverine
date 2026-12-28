@@ -95,6 +95,7 @@ Wolverine's own actor tests run on these slot transports <Badge type="tip" text=
 |----------------|-------------------|-------------|
 | PostgreSQL queues | `UseShardedPostgresqlQueues()` | every actor specification |
 | SQL Server queues | `UseShardedSqlServerQueues()` | every actor specification |
+| MySQL queues <Badge type="tip" text="7.5" /> | `UseShardedMySqlQueues()` | slots and mailboxes, reminders, failover, with the fence on |
 | Rabbit MQ queues | `UseShardedRabbitQueues()` | slots and mailboxes, the registry, reminders, failover, handover, completed actors, long-running work, pausing |
 | Kafka topics | `UseShardedKafkaTopics()` | the same as Rabbit MQ |
 | Amazon SQS queues | `UseShardedAmazonSqsQueues()` | the same as Rabbit MQ |
@@ -113,6 +114,44 @@ nodes and the rest of your queues in mind.
 :::
 
 ::: details The specifications that run on each broker
+<!-- spec: Actors on MySQL queues -->
+**Rule: On every slot transport, an actor handles its own messages one at a time, in order, on the node that owns its slot**
+
+*readings are handled in order on mysql queue slots*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` is received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21)` is received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21.5)` is received
+- **Then** the device `#theDevice` has stored the readings `20.5, 21.0, 21.5`
+- **And** the `Device` `#theDevice` is held in memory
+
+**Rule: On every slot transport, a reminder fires in the actor's own mailbox on the node that owns the actor**
+
+*a reminder fires on mysql queue slots*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **When** `15 minutes` passes
+- **Then** the device `#theDevice` is marked offline
+
+**Rule: On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged**
+
+*the call chain survives mysql queue slots*
+
+- **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41 actor://customer/7`
+- **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 actor://customer/7 | (none)`
+
+**Rule: With FenceExclusiveDatabaseQueueListeners on, the owner of a MySQL queue slot holds the slot's database lock**
+
+*with the fence on a mysql queue slots owner holds its lock*
+
+- **Then** this node owns `2` slots, and the database fence of each slot's listener is `Held`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
+<!-- endSpec -->
+
 <!-- spec: Actors on Kafka topics -->
 **Rule: On every slot transport, an actor handles its own messages one at a time, in order, on the node that owns its slot**
 
@@ -134,6 +173,13 @@ nodes and the rest of your queues in mind.
 - **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
 - **When** `15 minutes` passes
 - **Then** the device `#theDevice` is marked offline
+
+**Rule: On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged**
+
+*the call chain survives kafka slots*
+
+- **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41 actor://customer/7`
+- **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 actor://customer/7 | (none)`
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
 <!-- endSpec -->
@@ -160,6 +206,13 @@ nodes and the rest of your queues in mind.
 - **When** `15 minutes` passes
 - **Then** the device `#theDevice` is marked offline
 
+**Rule: On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged**
+
+*the call chain survives sqs slots*
+
+- **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41 actor://customer/7`
+- **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 actor://customer/7 | (none)`
+
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
 <!-- endSpec -->
 
@@ -185,6 +238,13 @@ nodes and the rest of your queues in mind.
 - **When** `15 minutes` passes
 - **Then** the device `#theDevice` is marked offline
 
+**Rule: On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged**
+
+*the call chain survives nats slots*
+
+- **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41 actor://customer/7`
+- **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 actor://customer/7 | (none)`
+
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
 <!-- endSpec -->
 
@@ -209,6 +269,13 @@ nodes and the rest of your queues in mind.
 - **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
 - **When** `15 minutes` passes
 - **Then** the device `#theDevice` is marked offline
+
+**Rule: On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged**
+
+*the call chain survives redis slots*
+
+- **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41 actor://customer/7`
+- **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 actor://customer/7 | (none)`
 
 **Rule: On Redis slots, a node that stops lets go of a slot at once, without waiting for the next scheduled-message poll**
 
@@ -254,6 +321,13 @@ nodes and the rest of your queues in mind.
 - **When** `15 minutes` passes
 - **Then** the device `#theDevice` is marked offline
 
+**Rule: On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged**
+
+*the call chain survives pulsar slots*
+
+- **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41 actor://customer/7`
+- **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 actor://customer/7 | (none)`
+
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
 <!-- endSpec -->
 
@@ -279,6 +353,13 @@ nodes and the rest of your queues in mind.
 - **When** `15 minutes` passes
 - **Then** the device `#theDevice` is marked offline
 
+**Rule: On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged**
+
+*the call chain survives pubsub slots*
+
+- **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41 actor://customer/7`
+- **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 actor://customer/7 | (none)`
+
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
 <!-- endSpec -->
 
@@ -303,6 +384,13 @@ nodes and the rest of your queues in mind.
 - **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
 - **When** `15 minutes` passes
 - **Then** the device `#theDevice` is marked offline
+
+**Rule: On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged**
+
+*the call chain survives azure service bus slots*
+
+- **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41 actor://customer/7`
+- **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 actor://customer/7 | (none)`
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_azure_service_bus_slots.cs' title='Specification source'>actors_on_azure_service_bus_slots.cs</a></sup>
 <!-- endSpec -->
@@ -1232,12 +1320,58 @@ at startup too, whether or not it's also mapped in a `DbContext`: EF Core can't 
 - **When** a service starts `with Tally, an event-sourced actor mapped in a DbContext, and no event store`
 - **Then** the service refuses to start: `it is event sourced, and its storage`
 
+**Rule: An actor type that cannot be paused cannot have a failure budget, which parks an actor by pausing it**
+
+*a failure budget on a type that cannot be paused is refused*
+
+- **When** a service starts `with Ledger, an actor type declared with Pausable = false, given a failure budget`
+- **Then** the service refuses to start: `is declared with [Actor(Pausable = false)], so it cannot be parked`
+
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actor_types_refused_at_startup.cs' title='Specification source'>actor_types_refused_at_startup.cs</a></sup>
 <!-- endSpec -->
 
 If a message for an actor fails for any reason, Wolverine throws away the copy in memory, and the retry (or the next
 message) loads the actor from the database again. If something outside the actor's mailbox changed the actor, the
 version check fails, the stale copy is thrown away, and Wolverine retries the message once against a fresh load.
+
+<!-- Jeremy to review -->
+That one retry, on the first attempt, is the only error handling Wolverine adds to an actor's messages. After it, your
+own error handling for a `ConcurrencyException` decides, as it does for any other message. Without a rule of your own,
+a message that loses its version check a second time is dead-lettered. Attempts are counted across all rules, so a
+message that already failed once for another reason does not get the actor's own retry. Before 7.5, the actor's retry
+hid your own rules for a `ConcurrencyException`, and a second conflict was always dead-lettered.
+
+<!-- spec: An actor's version conflicts -->
+**Rule: After an actor's own retry for a version conflict, the application's own error handling decides**
+
+*a message that loses once is handled on its second attempt*
+
+- **Given** `InstallTurnstile(TurnstileId: #theTurnstile)` has already been received
+- **And** another writer saves the turnstile `#theTurnstile` first, `1` time(s) in a row
+- **When** `PassTurnstile(TurnstileId: #theTurnstile)` is received
+- **Then** `PassTurnstile` is attempted `2` times
+- **And** the turnstile `#theTurnstile` has counted `1` passage(s)
+
+*a message that loses twice is retried by the application rule*
+
+- **Given** `InstallTurnstile(TurnstileId: #theTurnstile)` has already been received
+- **And** another writer saves the turnstile `#theTurnstile` first, `2` time(s) in a row
+- **When** `PassTurnstile(TurnstileId: #theTurnstile)` is received
+- **Then** `PassTurnstile` is attempted `3` times
+- **And** no `PassTurnstile` is dead-lettered
+- **And** the turnstile `#theTurnstile` has counted `1` passage(s)
+
+*a message that outlasts the application rule is dead lettered*
+
+- **Given** `InstallTurnstile(TurnstileId: #theTurnstile)` has already been received
+- **And** another writer saves the turnstile `#theTurnstile` first, `10` time(s) in a row
+- **When** `PassTurnstile(TurnstileId: #theTurnstile)` is received
+- **Then** `PassTurnstile` is attempted `6` times
+- **And** `PassTurnstile` is dead-lettered for `ConcurrencyException`
+- **And** the turnstile `#theTurnstile` has counted `0` passage(s)
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/an_actors_version_conflicts.cs' title='Specification source'>an_actors_version_conflicts.cs</a></sup>
+<!-- endSpec -->
 
 <!-- Jeremy to review -->
 The same rules as specifications, where `Device` is an actor that keeps every reading it is sent:
@@ -1499,7 +1633,9 @@ leaves the copy in the owning node's memory one version behind, so the actor's n
 the version check and gets its one retry against a fresh load. Two calls for the same actor at the same time run
 side by side, and the one that loses the version check runs its handler a second time against a fresh load. It never
 waits on a mailbox, so it can't hang, but it isn't a way to talk to an actor either. Send messages to actors
-instead. The specifications under [What Actors Don't Do (Yet)](#what-actors-don-t-do-yet) spell all of this out.
+instead, [ask one through its mailbox](#asking-an-actor-through-its-mailbox) <Badge type="tip" text="7.5" />, or use
+[request, then continue](#request-then-continue) between actors. The specifications under
+[What Actors Don't Do (Yet)](#what-actors-don-t-do-yet) spell all of this out.
 :::
 
 ::: warning A generated gRPC service invokes
@@ -1507,7 +1643,8 @@ A [Wolverine gRPC service](/guide/grpc/handlers) forwards each call with `Invoke
 request type is an actor's own message bypasses the mailbox in the same way. One call at a time looks fine, but
 overlapping calls to one actor run side by side, fail the version check and come back to the callers as `Aborted`.
 Write the gRPC service by hand instead, send the actor's message from it, and return a reply that says the message was
-accepted. See [gRPC and actors](/guide/grpc/handlers#grpc-and-actors).
+accepted. See [gRPC and actors](/guide/grpc/handlers#grpc-and-actors). Since 7.5 a hand-written service can also
+[ask the actor through its mailbox](#asking-an-actor-through-its-mailbox) and return its answer. <!-- Jeremy to review -->
 :::
 
 When a slot moves to another node, the old owner stops taking messages, waits for the running messages to finish (up
@@ -1537,12 +1674,17 @@ how the node went:
 * A node that **crashes** or is killed can't say goodbye. The other nodes give up on it when its last health check is
   older than `opts.Durability.StaleNodeTimeout`, so with the defaults its slots start somewhere else a little over a
   minute later. See [Node Health Checks and Hosts That Pause](/guide/durability/leadership-and-troubleshooting#node-health-checks-and-hosts-that-pause)
+* A **new cluster** has no owner for any slot until the first node is elected leader and assigns them, several seconds
+  after it starts. <Badge type="tip" text="7.5" /> To keep a readiness probe from letting traffic in before then, add
+  the opt-in [global partition health check](/guide/health-checks#global-partition-slots),
+  `AddWolverineGlobalPartitions()`. Wolverine's other health checks only see listeners that exist, so they say
+  `Healthy` while a slot has no owner anywhere
 
 <!-- Jeremy to review -->
 ### A Node That Hangs {#a-node-that-hangs}
 
 A node that's hung or cut off from the leader, but not dead -- a long garbage collection, a paused VM, a network
-split -- is the harder case, because nobody gets to tell it to stop. On PostgreSQL or SQL Server slot queues, a node
+split -- is the harder case, because nobody gets to tell it to stop. On PostgreSQL, SQL Server or MySQL slot queues, a node
 that wakes up after the leader gave its slots away goes on reading those queues next to the new owner until it hears
 about it. The version check still keeps the two copies of an actor from overwriting each other, so the actor's state
 stays right, but for that window both nodes run handlers for the same actor, and anything a handler does outside its
@@ -1869,6 +2011,8 @@ var other = await registry.StateAsync<Device>(deviceId, tenantId: "red");
 * The answer is behind the actor by at most the message it's handling right now, which hasn't been saved yet
 * An event-sourced actor's state is its event stream, so `StateAsync()` refuses it with an
   [InvalidActorException](/errors/invalid-actor-exception). Read its stream from the event store instead
+* `StateAsync()` has a default implementation on the interface, so an `IActorRegistry` you write yourself, a test fake
+  for instance, still compiles without it. Calling it on such a registry throws `NotSupportedException` <!-- Jeremy to review -->
 
 ::: details The specifications
 <!-- spec: Reading an actor's state -->
@@ -1929,6 +2073,14 @@ var other = await registry.StateAsync<Device>(deviceId, tenantId: "red");
 - **Then** the answer says the reindex is `not finished`
 - **When** the step of the reindex `#theReindex` runs to its end, and its state is read again
 - **Then** the answer says the reindex is `finished`
+
+**Rule: A registry written by the application that does not read state says so when asked to**
+
+*a hand written registry refuses to read state as not supported*
+
+- **Given** a registry written by the application, which implements only the members it must
+- **When** the device `#theDevice`'s state is read through that registry
+- **Then** the read is refused with a NotSupportedException
 
 **Rule: A tenant's actor is read from that tenant's storage**
 
@@ -2004,12 +2156,15 @@ A few choices worth knowing about:
 
 * A paused actor's messages count toward its slot's buffering limits like any other messages, so a flood of messages to
   a paused actor eventually applies back pressure to its whole slot. Pause for an incident, not as a place to park
-  traffic for days. The same goes for any actor that gets messages faster than it handles them: a mailbox has no
-  limit of its own, only its slot does <!-- Jeremy to review -->. The limit is checked on a timer, so a slot can take
+  traffic for days. The same goes for any actor that gets messages faster than it handles them: unless you give its
+  actor type a [mailbox limit](#mailbox-limits) <Badge type="tip" text="7.5" />, a mailbox has no limit of its own,
+  only its slot does <!-- Jeremy to review -->. The limit is checked on a timer, so a slot can take
   in more than its maximum before it stops, and while it's stopped a message for an idle actor in the same slot waits
   too. The specification below shows it <!-- Jeremy to review -->
 * Controls that go through the actor's mailbox, like `StopAsync()`, `PassivateAsync()` and the reminder controls, wait
-  behind the pause like everything else. Resume an actor before you stop it
+  behind the pause like everything else. Resume an actor before you stop it, or turn on the
+  [control lane](#the-control-lane) <Badge type="tip" text="7.5" />, which lets a stop or a reminder control through to a
+  paused actor <!-- Jeremy to review -->
 * An actor type can opt out with `[Actor("payments", Pausable = false)]` where holding its messages isn't safe, and
   `PauseAsync()` answers `Refused` for its actors. `ActorDescriptor.Pausable` says which types can be paused
 * `UseActors()` adds a nullable `paused_reason` column to the `wolverine_actors` table
@@ -2038,6 +2193,389 @@ A few choices worth knowing about:
 By default every registered actor stays in memory. An idle timeout (`ForActor<T>(x => x.IdleTimeout = ...)`, above)
 passivates actors of that type after they've sat idle that long. A passivated actor stays registered, its reminders keep
 firing, and its next message loads it again.
+
+### Parking a Broken Actor <Badge type="tip" text="7.5" /> {#parking-a-broken-actor}
+
+<!-- Jeremy to review -->
+Wolverine's error handling deals with a bad message. A failure budget deals with a bad actor: one whose state can't be
+loaded, or whose handlers fail for every message it gets. Give its actor type a budget, and once it has used it up, the
+actor is parked:
+
+```cs
+opts.UseActors(actors =>
+{
+    actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues("actors", 8));
+
+    // Park a pump once 5 of its messages have failed for good within a minute
+    actors.ForActor<Pump>(x => x.ParkAfter(failures: 5, within: 1.Minutes()));
+});
+```
+
+* Parking is a pause that Wolverine makes. A parked actor holds its messages in order, its reminders wait, and its
+  registry row is `Paused`, with the budget and the last failure as the `PausedReason`, and its `IsParked` flag set
+  (`ActorRecord.IsParked`, `ActorSnapshot.IsParked`). The park survives a slot handover or a restart, like any pause
+* Only final failures count: a message that ended in the dead letter queue or was discarded by an error policy, and a
+  reminder's message that failed. A failed load counts through the message whose load failed. An attempt that will be
+  retried doesn't count, nor does the actor's one retry after a stale copy, nor a failed
+  [ask](#asking-an-actor-through-its-mailbox), whose caller hears about it
+* The message that used up the budget has already gone where its error handling sent it. Parking holds what comes after
+* A parked actor only resumes through `IActorRegistry.ResumeAsync()`, from your code, CritterWatch or the MCP tools,
+  which also clears its parked flag. There's no automatic resume yet
+* An ask to a parked actor is refused at once with `ActorAskRefusal.Parked`, and isn't kept
+* A parked actor still counts its held messages toward its slot's buffering limits, so give the actor type a
+  [mailbox limit](#mailbox-limits) too. Off by default. An actor type declared with `[Actor(Pausable = false)]` can't
+  have a failure budget, and is refused at startup if it does
+* `UseActors()` adds a nullable `is_parked` column to the `wolverine_actors` table, and RavenDB and CosmosDB keep an
+  `IsParked` member on the actor's document
+* `wolverine.actors.parked` counts parked actors by `wolverine.actor.alias` and `wolverine.actor.park.reason`
+  (`failures`, or `mailbox` for a full mailbox under the `Park` policy), and a warning is logged with the last failure
+
+::: details The specifications
+<!-- spec: A failure budget that parks a broken actor -->
+**Rule: An actor that uses up its failure budget is parked**
+
+*five failures within a minute park the pump*
+
+- **Given** the application's clock reads `09:00`
+- **And** the pump `#thePump` is installed
+- **And** `4` readings of the pump `#thePump` have failed for good
+- **When** another reading of the pump `#thePump` fails for good
+- **Then** the pump `#thePump` is parked, because `Parked after 5 failure(s) within 00:01:00; the last failure: InvalidOperationException`
+
+*four failures do not park the pump*
+
+- **Given** the application's clock reads `09:00`
+- **And** the pump `#thePump` is installed
+- **And** `3` readings of the pump `#thePump` have failed for good
+- **When** another reading of the pump `#thePump` fails for good
+- **And** `PumpReading(PumpId: #thePump, Value: 20.5)` is received
+- **Then** the pump `#thePump` is not parked
+- **And** the pump `#thePump` has the saved readings `20.5`
+
+*five failures spread over more than a minute do not park the pump*
+
+- **Given** the application's clock reads `09:00`
+- **And** the pump `#thePump` is installed
+- **And** `4` readings of the pump `#thePump` have failed for good, `30 seconds` apart
+- **And** `30 seconds` has passed
+- **When** another reading of the pump `#thePump` fails for good
+- **Then** the pump `#thePump` is not parked
+
+**Rule: A parked actor holds its messages in order, and handles them once it is resumed**
+
+*a parked pump holds its readings until it is resumed*
+
+- **Given** the application's clock reads `09:00`
+- **And** the pump `#thePump` is installed
+- **And** `5` readings of the pump `#thePump` have failed for good
+- **Then** the pump `#thePump` is parked, because `Parked after 5 failure(s)`
+- **Given** the readings `20.5, 21, 21.5` are waiting in the pump `#thePump`'s mailbox
+- **When** an operator resumes the `Pump` `#thePump`
+- **Then** the pump `#thePump` has the saved readings `20.5, 21, 21.5`
+- **And** the pump `#thePump` is not parked
+
+*another pump in the same slot carries on*
+
+- **Given** the application's clock reads `09:00`
+- **And** the pump `#thePump` is installed
+- **And** the pump `#otherPump` is installed
+- **And** `5` readings of the pump `#thePump` have failed for good
+- **When** `PumpReading(PumpId: #otherPump, Value: 20.5)` is received
+- **Then** the pump `#otherPump` has the saved readings `20.5`
+
+**Rule: The park is recorded on the actor's registry row, so the slot's next owner keeps the actor parked**
+
+*the park survives the slot stopping and starting again*
+
+- **Given** the application's clock reads `09:00`
+- **And** the pump `#thePump` is installed
+- **And** `5` readings of the pump `#thePump` have failed for good
+- **Then** the pump `#thePump` is parked, because `Parked after 5 failure(s)`
+- **Given** the slot of the `Pump` `#thePump` has stopped on this node
+- **And** the slot of the `Pump` `#thePump` has started again
+- **When** `PumpReading(PumpId: #thePump, Value: 20.5)` is sent, and nobody waits for it to be handled
+- **Then** the `Pump` `#thePump` is holding `1` message(s) in its mailbox
+- **And** the pump `#thePump` is parked, because `Parked after 5 failure(s)`
+
+**Rule: A message that is dead-lettered and a failed reminder each count as a failure**
+
+*a failing reminder parks the pump and stops being delivered*
+
+- **Given** the application's clock reads `09:00`
+- **And** the pump `#thePump` is installed
+- **And** `BreakPumpSelfTest(PumpId: #thePump)` has already been received
+- **When** `10 minutes` passes
+- **Then** the pump `#thePump` is parked, because `the last failure: InvalidOperationException: The pump failed its self test`
+- **And** the pump `#thePump` has run `0` self test(s)
+
+**Rule: A failed ask does not count as a failure, because its caller hears about it**
+
+*a failed ask does not count*
+
+- **Given** the application's clock reads `09:00`
+- **And** the pump `#thePump` is installed
+- **And** `4` readings of the pump `#thePump` have failed for good
+- **When** a caller asks the pump `#thePump` to take the reading `-1`
+- **Then** the caller is told the ask failed, with the handler's failure `A pump cannot read -1`
+- **And** the pump `#thePump` is not parked
+
+**Rule: An ask to a parked actor is refused at once, with the reason it was parked**
+
+*an ask to a parked pump is refused*
+
+- **Given** the application's clock reads `09:00`
+- **And** the pump `#thePump` is installed
+- **And** `5` readings of the pump `#thePump` have failed for good
+- **Then** the pump `#thePump` is parked, because `Parked after 5 failure(s)`
+- **When** a caller asks the pump `#thePump` to take the reading `20.5`
+- **Then** the caller is told the ask was refused because the actor is `Parked`
+- **And** the caller was told within `4 seconds`
+
+**Rule: The retry after a stale copy does not count as a failure**
+
+*a reading that succeeds on its retry after a stale copy does not count* (planned, not built yet)
+
+- **Given** pumps are parked after 5 failures within 1 minute, and 4 readings of a pump were dead-lettered
+- **When** a reading fails its version check and succeeds on its one retry against a fresh load
+- **Then** the pump is not parked
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_failure_budget.cs' title='Specification source'>a_failure_budget.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: A failure budget is only for actor types that have one -->
+**Rule: No actor is parked unless its type has a failure budget**
+
+*a pump with no budget is never parked*
+
+- **Given** the pump `#thePump` is installed
+- **And** `8` readings of the pump `#thePump` have failed for good
+- **When** `PumpReading(PumpId: #thePump, Value: 20.5)` is received
+- **Then** the pump `#thePump` is not parked
+- **And** the pump `#thePump` has the saved readings `20.5`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_failure_budget.cs' title='Specification source'>a_failure_budget.cs</a></sup>
+<!-- endSpec -->
+:::
+
+### Mailbox Limits <Badge type="tip" text="7.5" /> {#mailbox-limits}
+
+<!-- Jeremy to review -->
+A slow actor doesn't hold up the other actors in its slot, but a flooded one still can: its messages count toward the
+slot's buffering limits, and once those are reached, back pressure stops the slot's listener for every actor in it. A
+mailbox limit bounds one actor's mailbox instead, and says what to do with a message that arrives when it's full:
+
+```cs
+opts.UseActors(actors =>
+{
+    actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues("actors", 8));
+
+    // A device's mailbox holds at most 500 waiting messages. Anything beyond that is dead-lettered
+    actors.ForActor<Device>(x => x.MailboxLimit(500, ActorMailboxOverflow.DeadLetter));
+
+    // Only the latest gauge reading matters
+    actors.ForActor<Gauge>(x => x.MailboxLimit(50, ActorMailboxOverflow.Discard));
+
+    // A full mailbox means something is wrong with the pump: park it
+    actors.ForActor<Pump>(x => x.MailboxLimit(1_000, ActorMailboxOverflow.Park));
+});
+```
+
+| Policy | What happens to a message that arrives at a full mailbox |
+|--------|-------------------------------------------------------------|
+| `DeadLetter` | It goes to the dead letter queue with an `ActorMailboxFullException` |
+| `Discard` | It's dropped, logged and counted |
+| `Park` | It's kept, and the actor is [parked](#parking-a-broken-actor): the limit is a trip wire |
+
+* A mailbox has no limit unless you set one, and there's no default limit yet
+* The messages that were accepted keep their order, whatever the policy
+* A message over the limit is settled at once and never counts toward the slot's buffering limit, so the slot's other
+  actors keep going
+* Wolverine's own controls, `StopAsync()`, `PassivateAsync()` and the reminder controls, are never turned away
+* `wolverine.actors.mailbox.overflows` counts what a full mailbox turned away, by `wolverine.actor.alias` and
+  `wolverine.actor.mailbox.overflow`
+
+#### How Deep Is a Mailbox
+
+* `ActorSnapshot.MailboxDepth` says how many messages wait in an actor's mailbox, when the node you ask holds the actor
+* `IActorRegistry.DeepestMailboxesAsync(count)` answers with the deepest mailboxes across the cluster, deepest first,
+  asking every live node as the other cross-node controls do
+* `wolverine.actors.mailbox.depth_at_enqueue` is a histogram of the depth each message found when it arrived, tagged by
+  `wolverine.actor.alias` only. The actor's id is never a metric tag
+* Set `ActorOptions.DeepMailboxWarning` to log a warning, and count it in `wolverine.actors.mailbox.deep`, when an
+  actor's mailbox reaches that many waiting messages
+* When a slot reaches its listener's buffering limit, and back pressure pauses the listener, a warning names the actors
+  holding the most messages, with their counts
+
+#### The Control Lane
+
+Turn on `ActorOptions.ControlLane` to give every actor a second, small queue for Wolverine's own controls:
+
+```cs
+opts.UseActors(actors =>
+{
+    actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues("actors", 8));
+    actors.ControlLane = true;
+});
+```
+
+* A control waits for the message that is running, not for the messages waiting behind it
+* A stop or a reminder control is handled even while the actor is paused. Passivating a paused actor still waits for the
+  resume, because the pause lives on the actor in memory
+* A long-running step still holds a control up until it ends; `CancelStepAsync()` doesn't wait for anything
+* Only Wolverine's own controls use the lane. Asks wait their turn in the mailbox
+* It's off by default, so a control stays ordered with the actor's own messages, as it always has
+
+::: details The specifications
+<!-- spec: Mailbox limits -->
+**Rule: A mailbox has no limit unless one is set**
+
+*a mailbox with no limit takes every message*
+
+- **Given** the pump `#thePump` is installed
+- **And** the pump `#thePump` is in the middle of a slow reading of `1`
+- **And** the readings `2, 3, 4, 5, 6, 7, 8, 9, 10, 11` are waiting in the pump `#thePump`'s mailbox
+- **Then** `10` message(s) wait in the pump `#thePump`'s mailbox
+- **And** nothing is in the dead letter queue for the pump's readings
+
+**Rule: The depth of one actor's mailbox can be seen**
+
+*the registry says how many messages wait in an actors mailbox*
+
+- **Given** the pump `#thePump` is installed
+- **And** the pump `#thePump` is in the middle of a slow reading of `1`
+- **And** the readings `2, 3, 4, 5, 6, 7, 8` are waiting in the pump `#thePump`'s mailbox
+- **When** the pump `#thePump`'s depth is looked up in the registry
+- **Then** the registry says `7` message(s) wait in the pump's mailbox
+
+*the deepest mailboxes are reported deepest first*
+
+- **Given** the pump `#pumpA` is installed
+- **And** the pump `#pumpB` is installed
+- **And** the pump `#pumpA` is in the middle of a slow reading of `1`
+- **And** the pump `#pumpB` is in the middle of a slow reading of `1`
+- **And** the readings `2, 3` are waiting in the pump `#pumpB`'s mailbox
+- **And** the readings `2, 3, 4, 5, 6` are waiting in the pump `#pumpA`'s mailbox
+- **When** the `2` deepest mailboxes are asked for
+- **Then** the deepest mailboxes are `pump A with 5, pump B with 2`
+
+*the deepest mailboxes across two nodes* (planned, not built yet)
+
+- **Given** two nodes that share the slots between them
+- **And** pump A on the first node has 900 messages waiting, pump B on the second node has 400
+- **When** the 2 deepest mailboxes are asked for on the first node
+- **Then** the answer is pump A with 900 and pump B with 400, in that order
+
+**Rule: A flooded actor with a mailbox limit does not stop the other actors in its slot**
+
+*a flooded actor with a limit does not pause its slots listener* (planned, not built yet)
+
+- **Given** pumps whose mailboxes hold at most 500 messages, in a slot whose listener is paused at 1,000 in flight
+- **And** pump A is slow, and is sent 5,000 readings
+- **When** pump B, in the same slot, receives a reading
+- **Then** pump B handles it as promptly as it does when the slot is quiet, and the listener was never paused
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/mailbox_limits_and_the_control_lane.cs' title='Specification source'>mailbox_limits_and_the_control_lane.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Mailbox limits: dead-letter what does not fit -->
+**Rule: A message that arrives at a full mailbox is dead-lettered with the reason, when that is the policy**
+
+*a reading that does not fit is dead lettered*
+
+- **Given** the pump `#thePump` is installed
+- **And** the pump `#thePump` is in the middle of a slow reading of `20`
+- **And** the readings `20.5, 21, 21.5` are waiting in the pump `#thePump`'s mailbox
+- **When** the reading `22` arrives for the pump `#thePump`
+- **And** the pump `#thePump` is let through
+- **Then** the reading `22` is in the dead letter queue because the pump's mailbox was full
+- **And** the pump `#thePump` has the saved readings `20, 20.5, 21, 21.5`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/mailbox_limits_and_the_control_lane.cs' title='Specification source'>mailbox_limits_and_the_control_lane.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Mailbox limits: discard what does not fit -->
+**Rule: A message that arrives at a full mailbox is dropped, logged and counted, when that is the policy**
+
+*a reading that does not fit is discarded*
+
+- **Given** the pump `#thePump` is installed
+- **And** the pump `#thePump` is in the middle of a slow reading of `20`
+- **And** the readings `20.5, 21, 21.5` are waiting in the pump `#thePump`'s mailbox
+- **When** the reading `22` arrives for the pump `#thePump`
+- **And** the pump `#thePump` is let through
+- **Then** the pump `#thePump` has the saved readings `20, 20.5, 21, 21.5`
+- **And** nothing is in the dead letter queue for the pump's readings
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/mailbox_limits_and_the_control_lane.cs' title='Specification source'>mailbox_limits_and_the_control_lane.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Mailbox limits: park the actor when its mailbox is full -->
+**Rule: A full mailbox parks its actor, when that is the policy**
+
+*a reading that does not fit parks the pump and is held*
+
+- **Given** the pump `#thePump` is installed
+- **And** the pump `#thePump` is in the middle of a slow reading of `20`
+- **And** the readings `20.5, 21, 21.5` are waiting in the pump `#thePump`'s mailbox
+- **When** the reading `22` arrives for the pump `#thePump`
+- **And** the pump `#thePump` is let through
+- **Then** the pump `#thePump` is parked, because `its mailbox was full`
+- **And** `4` message(s) wait in the pump `#thePump`'s mailbox
+- **And** the pump `#thePump` has the saved readings `20`
+
+*a parked pump handles what it held in order once resumed*
+
+- **Given** the pump `#thePump` is installed
+- **And** the pump `#thePump` is in the middle of a slow reading of `20`
+- **And** the readings `20.5, 21, 21.5` are waiting in the pump `#thePump`'s mailbox
+- **When** the reading `22` arrives for the pump `#thePump`
+- **And** the pump `#thePump` is let through
+- **And** an operator resumes the `Pump` `#thePump`
+- **Then** the pump `#thePump` has the saved readings `20, 20.5, 21, 21.5, 22`
+- **And** the `Pump` `#thePump` is registered as `Active`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/mailbox_limits_and_the_control_lane.cs' title='Specification source'>mailbox_limits_and_the_control_lane.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: The control lane -->
+**Rule: With the control lane, a paused actor can be stopped, and its reminders changed, without resuming it**
+
+*a paused pump can be stopped*
+
+- **Given** the pump `#thePump` is installed
+- **And** an operator has paused the `Pump` `#thePump` because `The pump is being serviced`
+- **And** the readings `20.5, 21` are waiting in the pump `#thePump`'s mailbox
+- **When** an operator stops the pump `#thePump`, and it is not resumed
+- **Then** the pump `#thePump` has completed
+
+*a paused pumps reminder can be cancelled*
+
+- **Given** the pump `#thePump` is installed
+- **And** an operator has paused the `Pump` `#thePump` because `The pump is being serviced`
+- **And** the readings `20.5` are waiting in the pump `#thePump`'s mailbox
+- **When** an operator cancels the pump `#thePump`'s `self-test` reminder, and it is not resumed
+- **Then** the `Pump` `#thePump` is holding `1` message(s) in its mailbox
+
+**Rule: Passivating a paused actor still waits for it to be resumed**
+
+*passivating a paused pump waits for the resume*
+
+- **Given** the pump `#thePump` is installed
+- **And** an operator has paused the `Pump` `#thePump` because `The pump is being serviced`
+- **When** an operator asks for the pump `#thePump` to be dropped from memory
+- **Then** the `Pump` `#thePump` is held in memory
+
+**Rule: A control message waits for the message that is running, not for the backlog**
+
+*a stop is handled ahead of a thousand waiting messages* (planned, not built yet)
+
+- **Given** a pump in the middle of a reading, with 1,000 more readings waiting in its mailbox
+- **When** the pump is stopped through the registry
+- **Then** the pump finishes the reading it was handling, and the stop is handled next
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/mailbox_limits_and_the_control_lane.cs' title='Specification source'>mailbox_limits_and_the_control_lane.cs</a></sup>
+<!-- endSpec -->
+:::
 
 ### A Limit on the Actors a Slot Keeps in Memory <Badge type="tip" text="7.5" />
 
@@ -2916,6 +3454,7 @@ how many occurrences it missed can work that out from its own state and the cloc
 *a backlog of overdue reminders is spread over several polls*
 
 - **Given** the application's clock reads `12:00`
+- **And** no other actor's reminder is waiting in the slots
 - **And** `5` sensors are installed, each with a warning to its owner due at `12:05`
 - **And** the slots deliver at most `2` due reminders per poll
 - **And** the application's clock reads `12:30`
@@ -2926,6 +3465,7 @@ how many occurrences it missed can work that out from its own state and the cloc
 *a slot with no limit delivers every due reminder at its first poll*
 
 - **Given** the application's clock reads `12:00`
+- **And** no other actor's reminder is waiting in the slots
 - **And** `5` sensors are installed, each with a warning to its owner due at `12:05`
 - **And** the application's clock reads `12:30`
 - **When** the slots look for due reminders three times
@@ -3005,6 +3545,32 @@ The same rules as specifications:
 - **Then** `PassengerBoarded(Number: 2, Name: "Cy")` are emitted
 - **And** the flight `#theFlight` is bound for `Oslo` with `Ann, Cy` on board
 
+**Rule: An event-sourced actor's own Validate method checks a message against the actor's state before its handler runs**
+
+*validate on the actor stops a message before its handler runs*
+
+- **Given** `ScheduleFlight(FlightId: #theFlight, Destination: "Oslo")` has already been received
+- **And** `BoardPassenger(FlightId: #theFlight, Name: "Ann")` has already been received
+- **And** `CloseBoarding(FlightId: #theFlight)` has already been received
+- **When** `BoardPassenger(FlightId: #theFlight, Name: "Cy")` is received
+- **Then** no events are emitted
+- **And** the flight `#theFlight` is bound for `Oslo` with `Ann` on board
+
+*validate on the actor lets a message through to its handler*
+
+- **Given** `ScheduleFlight(FlightId: #theFlight, Destination: "Oslo")` has already been received
+- **When** `BoardPassenger(FlightId: #theFlight, Name: "Ann")` is received
+- **Then** `PassengerBoarded(Number: 1, Name: "Ann")` are emitted
+- **And** the flight `#theFlight` is bound for `Oslo` with `Ann` on board
+
+**Rule: An event-sourced actor's own Validate method is not called for the message that starts the actor: there is no state to check yet**
+
+*validate on the actor is not called for the message that starts it*
+
+- **When** `ScheduleFlight(FlightId: #theFlight, Destination: "Oslo")` is received
+- **Then** `FlightScheduled(FlightId: #theFlight, Destination: "Oslo")` are emitted
+- **And** the `Flight` `#theFlight` is registered as `Active`
+
 **Rule: An event-sourced actor stays in memory between messages**
 
 *the actor stays in memory between messages*
@@ -3074,6 +3640,24 @@ The same rules as specifications:
 - **Then** the read is refused, and the refusal says to read the flight's stream from the event store
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/event_sourced_actors.cs' title='Specification source'>event_sourced_actors.cs</a></sup>
+<!-- endSpec -->
+
+<!-- Jeremy to review -->
+An event-sourced actor can't answer with a stream. <Badge type="tip" text="7.5" /> Whatever its handler returns is
+appended to its event stream, and its messages are handled one at a time in its mailbox, which a stream a caller kept
+open would run beside. A handler of an event-sourced actor that returns `IAsyncEnumerable<T>` (other than
+`IAsyncEnumerable<object>`, which appends events as they're produced) is refused with an `InvalidHandlerException` that
+names the handler, when the handler is first compiled. Have the actor publish what a caller needs to see instead.
+
+<!-- spec: An event-sourced actor and a stream -->
+**Rule: An event-sourced actor's handler can't answer with a stream: what it returns is appended to its event stream, so a handler that returns IAsyncEnumerable&lt;T&gt; is refused, naming the handler**
+
+*a handler that returns a stream is refused naming the handler*
+
+- **When** a caller asks for a stream of numbers with `CountAlong(NumberLineId: #theNumberLine, Start: 1)`
+- **Then** the call is refused as an invalid handler, and the refusal names `NumberLine.Handle()` and says an event-sourced actor can't return a stream
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/an_event_sourced_actor_and_a_stream.cs' title='Specification source'>an_event_sourced_actor_and_a_stream.cs</a></sup>
 <!-- endSpec -->
 
 ## Long-Running Work
@@ -3662,6 +4246,66 @@ opts.UseActors(actors =>
 Message types are reported as type descriptors, like the rest of the saga descriptor, so the capabilities serialize to
 JSON and travel to a console that isn't running in the same process.
 
+### Actors in the Event Model <Badge type="tip" text="7.5" />
+
+<!-- Jeremy to review -->
+The events an event-sourced actor's handlers return go into its own stream, so
+[`describe-event-model`](/guide/command-line#what-the-derived-model-says-about-a-slice) lists them as the slice's
+emitted events and asks nothing about their delivery. Only what the actor sends, an `OutgoingMessages`, a
+`DeliveryMessage<T>` or a `TimeoutMessage`, is published (GH-7025).
+
+<!-- Jeremy to review -->
+`scaffold` writes a Command slice declared `.Against<T>()` an event-sourced actor (or `.StartsStream<T>()` it) as the
+actor's to decide. The actor gets a `Handle` method for the command, or a `static Start` when the command starts its
+stream, returning the events it appends, and an HTTP command gets an endpoint that sends the command to the actor and
+answers `202 Accepted` at once:
+
+```cs
+public static class CloseDoorEndpoint
+{
+    [WolverinePost("/api/close-door")]
+    public static (Accepted, CloseDoor) Post(CloseDoor command)
+        => (TypedResults.Accepted((string?)null), command);
+}
+```
+
+The command is cascaded, not invoked: Wolverine sends it to the actor's mailbox after the endpoint finishes, through the
+outbox, as an endpoint that starts an actor sends its starting message. The endpoint doesn't wait for the actor, which
+is why it answers 202 Accepted. A command that is a message gets no handler of its own: Wolverine routes it
+to the actor, and a message type an actor handles can't be handled by anything else. Nothing loads the actor's stream
+with `[WriteModel]` past its mailbox. The refusals the slice declares are thrown in the actor's method, so an HTTP caller,
+who has its 202 already, never sees them (GH-7024).
+
+<!-- spec: Actors in the Event Model -->
+**Rule: The event an event-sourced actor's handler returns is appended to the actor's own stream, so the Event Model lists it as an emitted event and never as a published message**
+
+*the event an actor returns is emitted not published*
+
+- **When** the Event Model of a service with the `Door` actor is described
+- **Then** the `OpenDoor` slice emits `DoorOpened`
+- **And** the `OpenDoor` slice publishes nothing, and asks nothing about delivery
+
+**Rule: The scaffold writes a command declared against an event-sourced actor as the actor's to decide: a Handle method on the actor, and an HTTP endpoint that sends the command to it and answers 202 Accepted**
+
+*an http command against an actor is sent to the actor*
+
+- **When** the scaffold writes the `CloseDoor` slice, `an HTTP command declared against the Door actor`
+- **Then** the `Door` actor decides it in `public DoorClosed Handle(CloseDoor command)`
+- **And** the endpoint sends `CloseDoor` to the actor and answers 202 Accepted
+- **And** nothing loads the actor's stream past its mailbox
+
+**Rule: A message declared against an event-sourced actor needs no handler of its own: Wolverine routes it to the actor's mailbox, so the scaffold only gives the actor a Handle method**
+
+*a message against an actor is handled by the actor alone*
+
+- **When** the scaffold writes the `LockDoor` slice, `a message declared against the Door actor`
+- **Then** the `Door` actor decides it in `public DoorLocked Handle(LockDoor command)`
+- **And** no handler of its own is written for `LockDoor`
+- **And** nothing loads the actor's stream past its mailbox
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_in_the_event_model.cs' title='Specification source'>actors_in_the_event_model.cs</a></sup>
+<!-- endSpec -->
+
 ## Metrics and Tracing <Badge type="tip" text="7.0" /> {#metrics-and-tracing}
 
 <!-- Jeremy to review -->
@@ -3681,6 +4325,10 @@ The actor runtime publishes these instruments on Wolverine's own `Wolverine` met
 | `wolverine.actors.reminders.lateness` | Histogram (ms)   | `wolverine.actor.alias`, `wolverine.actor.reminder`        |
 | `wolverine.actors.steps.running`      | Observable gauge | `wolverine.actor.alias`                                    |
 | `wolverine.actors.steps.ended`        | Counter          | `wolverine.actor.alias`, `wolverine.actor.step.transition` |
+| `wolverine.actors.mailbox.depth_at_enqueue` <Badge type="tip" text="7.5" /> | Histogram | `wolverine.actor.alias` |
+| `wolverine.actors.mailbox.overflows` <Badge type="tip" text="7.5" /> | Counter | `wolverine.actor.alias`, `wolverine.actor.mailbox.overflow` |
+| `wolverine.actors.mailbox.deep` <Badge type="tip" text="7.5" /> | Counter | `wolverine.actor.alias` |
+| `wolverine.actors.parked` <Badge type="tip" text="7.5" /> | Counter | `wolverine.actor.alias`, `wolverine.actor.park.reason` |
 
 An activation is an actor's state coming into memory on a node: loaded when its slot starts, or by a message. The
 execution time, succeeded, failed and dead letter instruments get `wolverine.actor.alias` too when an actor handled the
@@ -3690,12 +4338,624 @@ actor.
 Every metric tag is bounded by your configuration. The actor id and the tenant are deliberately never metric tags,
 because one series per actor would be unbounded; the id is on spans only.
 
+## Actors Talking to Actors <Badge type="tip" text="7.5" /> {#actors-talking-to-actors}
+
+### The Call Chain <Badge type="tip" text="7.5" /> {#the-call-chain}
+
+<!-- Jeremy to review -->
+When one actor asks another actor something, or sends it a request and carries on, the envelope says which actors it
+acts for in its `actor-call-chain` header. Wolverine uses the call chain to send a reply back to the actor that asked,
+and to refuse an ask that would leave actors waiting on each other in a circle.
+
+* The value is a list of actor identities (`actor://{name}/{id}`), oldest first, separated by a single space. The last
+  one is the actor that sent the envelope
+* An envelope with no actor behind it carries no call chain at all
+* An ask lists every actor that is waiting on its answer. A request lists only the actor that sent it, which doesn't
+  wait
+* The header is never copied onto the messages a handler sends or cascades. Only an ask or a request writes it
+* It's an ordinary envelope header, so it travels through every slot transport and every serializer as it is
+
+To read it, say in a log message or a diagnostic endpoint, use `ActorCallChain`:
+
+```cs
+public void Handle(CheckCredit command, Envelope envelope, ILogger logger)
+{
+    // The identities of the actors this envelope acts for, oldest first
+    IReadOnlyList<string> chain = ActorCallChain.Of(envelope);
+
+    // The actor that sent it, or null
+    string? origin = ActorCallChain.OriginOf(envelope);
+
+    logger.LogInformation("Credit check for {Origin}, on behalf of {Chain}", origin, string.Join(" > ", chain));
+}
+```
+
+::: details The specifications
+<!-- spec: The call chain an actor's message carries -->
+**Rule: On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged**
+
+*the call chain survives postgresql slots*
+
+- **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41 actor://customer/7`
+- **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 actor://customer/7 | (none)`
+
+**Rule: The call chain is never copied onto the messages a handler sends**
+
+*a message an actor sends does not carry its call chain on*
+
+- **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41`
+- **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 | (none)`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/an_actors_call_chain.cs' title='Specification source'>an_actors_call_chain.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: The call chain an actor's message carries, on RabbitMQ slots -->
+**Rule: On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged**
+
+*the call chain survives rabbitmq slots*
+
+- **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41 actor://customer/7`
+- **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 actor://customer/7 | (none)`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/an_actors_call_chain.cs' title='Specification source'>an_actors_call_chain.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: The call chain an actor's message carries, on SQL Server slots -->
+**Rule: On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged**
+
+*the call chain survives sql server slots*
+
+- **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41 actor://customer/7`
+- **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 actor://customer/7 | (none)`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/an_actors_call_chain.cs' title='Specification source'>an_actors_call_chain.cs</a></sup>
+<!-- endSpec -->
+
+The specifications of the other slot transports, under "Actors on ..." in [Slot transports](#turning-actors-on), each
+include the call chain too.
+:::
+
+### Asking an Actor Through Its Mailbox <Badge type="tip" text="7.5" /> {#asking-an-actor-through-its-mailbox}
+
+<!-- Jeremy to review -->
+`AskActorAsync<T>()` asks an actor a question and waits for the answer. Unlike `InvokeAsync()`, the message goes through
+the actor's mailbox: it waits its turn behind the messages already there, runs on the node that owns the actor against
+the copy of the actor in memory, and the answer is sent back once the actor's state was saved. It's an extension method
+on `IMessageBus` and `IMessageContext` in `Wolverine.Actors`, and the message names its actor the same way a sent message
+does:
+
+```cs
+public static async Task<IResult> Get(Guid id, IMessageBus bus)
+{
+    try
+    {
+        var readings = await bus.AskActorAsync<ThermostatReadings>(new WhatAreYourReadings(id), 2.Seconds());
+        return Results.Ok(readings);
+    }
+    catch (ActorAskRefusedException e) when (e.Reason == ActorAskRefusal.Paused)
+    {
+        return Results.Problem("The thermostat is paused", statusCode: 503);
+    }
+    catch (ActorAskTimeoutException)
+    {
+        return Results.Problem("The thermostat didn't answer in time", statusCode: 504);
+    }
+}
+```
+
+A caller can tell the four outcomes apart:
+
+| Outcome | What the caller gets |
+|---------|----------------------|
+| Answered | The handler ran, the actor's state was saved, and here's the answer |
+| Failed | `ActorAskFailedException`, a `WolverineRequestReplyException`, with the handler's failure. Nothing the handler did was saved. A failed ask isn't retried, apart from the one retry after a stale copy of the actor, and never goes to the dead letter queue: the failure is the caller's to handle |
+| Refused | `ActorAskRefusedException`, also a `WolverineRequestReplyException`, with its `Reason`: the actor is `Paused` (or `Parked`), the ask would close a `Cycle` of waiting actors or make the chain of them too long (`ChainTooLong`), or no actor handles the message (`UnknownActorType`). Nothing ran |
+| Timed out | `ActorAskTimeoutException`, a `TimeoutException`. The message may still have been handled, or may be handled later unless it expired first |
+
+* There's no ask without a timeout. With none of its own, an ask waits `ActorOptions.DefaultAskTimeout`, 5 seconds
+* An ask that has expired by the time it reaches the front of the mailbox is thrown away, not run. One that is running
+  when the caller's time is up has its `CancellationToken` cancelled
+* An ask to a paused actor is refused at once, by the node that owns it, so the caller doesn't wait out its timeout. It
+  isn't kept either, so it doesn't run after the actor is resumed. Ordinary messages sent to a paused actor are still held
+  and run on resume
+* When the actor's slot is on another node, the answer comes back through this node's control endpoint, so asking an
+  actor on another node needs `DurabilityMode.Balanced`
+* `InvokeAsync()` on an actor's message is unchanged: it still runs inline, outside the mailbox
+
+#### Actors Asking Actors
+
+An actor's handler may ask another actor too, and Wolverine keeps that from stalling or deadlocking the actors:
+
+* The ask's [call chain](#the-call-chain) lists every actor waiting on it. An ask whose actor is already in the chain
+  (A asks B, and B asks A back, or A asks itself) is refused as a `Cycle` before anything is sent
+* A chain longer than `ActorOptions.MaxAskChainLength` actors, 8 by default and counting the actor asked, is refused as
+  `ChainTooLong` the same way
+* A handler that is waiting on an ask gives its place under the slot's `MaxConcurrentActorsPerSlot` back for the wait,
+  and takes one again before it carries on, so handlers waiting on actors in their own slot can't take every place in
+  the slot. Its own mailbox stays blocked while it waits
+
+Prefer [request, then continue](#request-then-continue) between actors when you don't need the answer before the
+handler can finish: nothing waits at all.
+
+There's no generated HTTP endpoint or gRPC method for an ask yet. Write one by hand, like the endpoint above, that calls
+`AskActorAsync<T>()` and turns the exceptions into the responses you want.
+
+::: details The specifications
+<!-- spec: Asking an actor through its mailbox -->
+**Rule: An ask waits its turn in the actor's mailbox and is answered from the actor's state**
+
+*an ask is answered after the messages ahead of it*
+
+- **Given** the thermostat `#theThermostat` is installed with the readings `20.5`
+- **And** the thermostat `#theThermostat` is in the middle of recording `21` slowly
+- **And** the reading `21.5` is waiting in the thermostat `#theThermostat`'s mailbox
+- **When** a caller outside any actor asks `WhatAreYourReadings(ThermostatId: #theThermostat)`, and the thermostat `#theThermostat` is let through once the ask waits behind its other messages
+- **Then** the caller is answered with the readings `20.5, 21, 21.5`
+
+*an ask that changes the actor is saved and kept in memory*
+
+- **Given** the thermostat `#theThermostat` is installed with the readings `20.5`
+- **When** a caller outside any actor asks `TakeTemperature(ThermostatId: #theThermostat, Value: 21)`
+- **Then** the caller is answered with the readings `20.5, 21`
+- **And** the thermostat `#theThermostat` has the saved readings `20.5, 21`
+- **And** the `Thermostat` `#theThermostat` is held in memory
+
+**Rule: A handler's failure comes back to the caller as a failure, not as a timeout**
+
+*a handler that throws is reported to the caller*
+
+- **Given** the thermostat `#theThermostat` is installed with the readings `20.5`
+- **When** a caller outside any actor asks `TakeTemperature(ThermostatId: #theThermostat, Value: -1)`, waiting at most `5 seconds`
+- **Then** the caller is told the ask failed, with the handler's failure `A thermostat cannot read -1`
+- **And** the caller was told within `4 seconds`
+
+**Rule: A failed ask is the caller's to handle: it is not retried, and never dead-lettered**
+
+*a failed ask is not retried and never dead lettered*
+
+- **Given** the thermostat `#theThermostat` is installed with the readings `20.5`
+- **When** a caller outside any actor asks `TakeTemperature(ThermostatId: #theThermostat, Value: -1)`
+- **Then** the caller is told the ask failed, with the handler's failure `A thermostat cannot read -1`
+- **And** the thermostat `#theThermostat`'s TakeTemperature handler ran `1` time(s)
+- **And** no TakeTemperature is in the dead letter queue
+
+**Rule: There is no ask without a timeout**
+
+*an ask with no timeout of its own gives up after 5 seconds*
+
+- **Given** the thermostat `#theThermostat` is installed with the readings `20.5`
+- **And** the thermostat `#theThermostat` is in the middle of recording `21` slowly
+- **When** a caller outside any actor asks `WhatAreYourReadings(ThermostatId: #theThermostat)`
+- **Then** the caller is told the ask timed out after `5 seconds`
+
+**Rule: An ask that has expired before its turn comes is thrown away, not run**
+
+*an expired ask is not run*
+
+- **Given** the thermostat `#theThermostat` is installed with the readings `20.5`
+- **And** the thermostat `#theThermostat` is in the middle of recording `21` slowly
+- **When** a caller outside any actor asks `TakeTemperature(ThermostatId: #theThermostat, Value: 22)`, waiting at most `1 second`
+- **Then** the caller is told the ask timed out after `1 second`
+- **When** the caller's `1 second` have passed
+- **And** the thermostat `#theThermostat` is let through
+- **Then** the thermostat `#theThermostat` has the saved readings `20.5, 21`
+- **And** the thermostat `#theThermostat`'s TakeTemperature handler ran `0` time(s)
+
+**Rule: An ask that is running is told to stop at the caller's deadline**
+
+*a running ask is told to stop when the callers time is up*
+
+- **Given** the thermostat `#theThermostat` is installed with the readings `20.5`
+- **When** a caller outside any actor asks `ThinkHardAboutIt(ThermostatId: #theThermostat)`, waiting at most `1 second`
+- **Then** the caller is told the ask timed out after `1 second`
+- **And** the thermostat `#theThermostat`'s long answer was told to stop
+
+**Rule: An ask to a paused actor is refused at once, and does not run after the actor is resumed**
+
+*an ask to a paused actor is refused without waiting*
+
+- **Given** the thermostat `#theThermostat` is installed with the readings `20.5`
+- **And** an operator has paused the `Thermostat` `#theThermostat` because `The sensor is being recalibrated`
+- **When** a caller outside any actor asks `TakeTemperature(ThermostatId: #theThermostat, Value: 21)`, waiting at most `5 seconds`
+- **Then** the caller is told the ask was refused because the actor is `Paused`
+- **And** the caller was told within `4 seconds`
+
+*a refused ask does not run after the resume*
+
+- **Given** the thermostat `#theThermostat` is installed with the readings `20.5`
+- **And** an operator has paused the `Thermostat` `#theThermostat` because `The sensor is being recalibrated`
+- **When** a caller outside any actor asks `TakeTemperature(ThermostatId: #theThermostat, Value: 21)`, waiting at most `5 seconds`
+- **And** an operator resumes the `Thermostat` `#theThermostat`
+- **Then** the thermostat `#theThermostat` has the saved readings `20.5`
+- **And** the thermostat `#theThermostat`'s TakeTemperature handler ran `0` time(s)
+
+**Rule: A message no actor handles cannot be asked**
+
+*asking with a message no actor handles is refused*
+
+- **When** a caller outside any actor asks `InstallThermostatOfAnotherKind(ThermostatId: #theThermostat)`
+- **Then** the caller is told the ask was refused because the actor is `UnknownActorType`
+
+**Rule: An actor may ask another actor from inside its own handler**
+
+*an actor asks another actor from its handler*
+
+- **When** `PassAlong(RelayId: #relayA, Onward: [#relayB])` is sent to start the line
+- **Then** the relay `#relayA` wrote down `answered`
+- **And** the relay `#relayB` wrote down `the end`
+
+**Rule: An ask that would close a circle of waiting actors is refused before it is sent**
+
+*an ask back to an actor that is already waiting is refused*
+
+- **When** `PassAlong(RelayId: #relayA, Onward: [#relayB, #relayA])` is sent to start the line
+- **Then** the relay `#relayB` wrote down `refused: Cycle`
+- **And** the relay `#relayA` wrote down `answered`
+
+*an actor asking itself is refused*
+
+- **When** `PassAlong(RelayId: #relayA, Onward: [#relayA])` is sent to start the line
+- **Then** the relay `#relayA` wrote down `refused: Cycle`
+
+**Rule: A chain of waiting actors longer than the maximum is refused before it is sent**
+
+*a chain of waiting actors longer than eight is refused*
+
+- **When** `PassAlong(RelayId: line[0], Onward: line[1..])` is sent to start the line
+- **Then** the relay `line[7]` wrote down `refused: ChainTooLong`
+- **And** the relay `line[6]` wrote down `answered`
+- **And** the relay `line[0]` wrote down `answered`
+
+**Rule: An actor waiting on an ask does not hold one of its slot's places**
+
+*four actors asking their neighbours all complete in a slot that runs two at a time*
+
+- **When** `PassAlong(RelayId: relays[i], Onward: [relays[i + 4]])` is sent, and nobody waits for it to be handled
+- **Then** the relay `relays[i]` wrote down `answered`
+
+**Rule: An ask reaches the actor on whichever node owns its slot, and the answer comes back to the caller**
+
+*an ask from another node is answered by the owner* (planned, not built yet)
+
+- **Given** two nodes that share the slots between them
+- **And** a thermostat with the reading 20.5 whose slot the second node owns
+- **When** a caller on the first node asks the thermostat for its readings
+- **Then** the caller on the first node is answered with the reading 20.5
+
+**Rule: An ask that would close a circle of waiting actors is refused before it is sent**
+
+*a cycle is caught when the actors are on different nodes* (planned, not built yet)
+
+- **Given** two nodes that share the slots between them
+- **And** a relay on the first node that asks a relay on the second node, which asks the first one back
+- **When** the first relay's message is handled
+- **Then** the second relay's ask is refused at once as a cycle, on the second node
+
+**Rule: A failed ask is the caller's to handle: it is not retried, and never dead-lettered**
+
+*an ask against a stale copy is run once more against a fresh load* (planned, not built yet)
+
+- **Given** a thermostat held in memory with the reading 20.5
+- **And** something outside its mailbox has since saved the reading 21.0 to it
+- **When** a caller asks the thermostat for its readings
+- **Then** the ask is run once more against the thermostat loaded from storage, and answered with 20.5 and 21
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/ask_through_the_mailbox.cs' title='Specification source'>ask_through_the_mailbox.cs</a></sup>
+<!-- endSpec -->
+:::
+
+### Request, Then Continue <Badge type="tip" text="7.5" /> {#request-then-continue}
+
+<!-- Jeremy to review -->
+The safe way for one actor to get an answer from another is not to wait for it. Send the request, finish the message
+you're handling, and handle the reply as a new message when it comes. Nothing waits, so nothing can deadlock, and a
+request in flight survives a restart or a slot moving to another node. `Request()` on `Actor` and `EventSourcedActor`
+does the bookkeeping:
+
+```cs
+[Actor("shop-order")]
+public class ShopOrder : Actor
+{
+    public Guid Id { get; set; }
+    public Dictionary<Guid, Guid> Pending { get; set; } = new();
+    public string Credit { get; set; } = "unknown";
+
+    public void Handle(SubmitOrder command)
+    {
+        // Sent when this message succeeds. If no reply comes in 30 seconds, this order gets a
+        // RequestTimedOut<CheckCredit> in its mailbox instead
+        var requestId = Request(new CheckCredit(command.CustomerId), 30.Seconds());
+        Pending[requestId] = command.CustomerId;
+    }
+
+    // The reply comes to this order's own mailbox, though CreditDecision has no id for the order
+    public void Handle(CreditDecision decision, Envelope envelope)
+    {
+        // Which request this answers
+        var requestId = ActorRequests.RequestIdOf(envelope);
+
+        // A reply can arrive after its timeout was already handled
+        if (requestId is not { } id || !Pending.Remove(id)) return;
+
+        Credit = decision.Approved ? "approved" : "refused";
+    }
+
+    // No reply in time
+    public void Handle(RequestTimedOut<CheckCredit> timedOut)
+    {
+        Pending.Remove(timedOut.RequestId);
+        Credit = "no answer";
+    }
+}
+```
+
+* `Request()` returns the request's id. The request carries it in its `actor-request-id` header, the reply carries it
+  back, and `RequestTimedOut<TRequest>` carries it with the original request. Read it from a reply with
+  `ActorRequests.RequestIdOf(envelope)`
+* The reply is any message the handler of the request sends back, or cascades, that your actor type handles. Wolverine
+  addresses it to the actor that asked, whose identity rides in the request's [call chain](#the-call-chain), so the
+  reply needs no id of its own. The handler that answers doesn't have to be an actor
+* The request is sent, and its timeout written as a one-time reminder, in the actor's own transaction when the message
+  succeeds. A message that fails sends no request and sets no timeout. A handler that completes its actor sends none
+  of its requests
+* Handling the reply cancels the timeout in the same transaction as the reply's change to the actor, so for a reply
+  that comes in time, the actor handles exactly one of the reply or the timeout
+* A reply that comes after the timeout was handled is still delivered. Nothing is dropped, so a reply's handler has to
+  allow for coming late, and decide whether to ignore it or make up for it
+* Nothing about a request is held in memory. The request, the reply and the timeout are ordinary durable messages and
+  a reminder, so a handover between the request and the reply changes nothing
+* If the request is dead-lettered, an actor with a `Handle(Fault<CheckCredit>)` method is told, as it is for any
+  message it sends
+* Generic: call `Request()` with the request's own type, so the timeout is a `RequestTimedOut<CheckCredit>` and not a
+  `RequestTimedOut<object>`
+
+#### Asking Several Actors at Once
+
+There's no built-in fan-out. Call `Request()` once for each actor you need to hear from, keep the ids in the actor's
+state, and tick each one off as its reply or its `RequestTimedOut` arrives. When none are left, carry on:
+
+```cs
+public void Handle(CheckAllCustomers command)
+{
+    foreach (var customer in command.Customers)
+    {
+        Pending[Request(new CheckCredit(customer), 30.Seconds())] = customer;
+    }
+}
+
+public void Handle(CreditDecision decision, Envelope envelope)
+{
+    if (ActorRequests.RequestIdOf(envelope) is not { } id || !Pending.Remove(id)) return;
+
+    Approvals += decision.Approved ? 1 : 0;
+    if (Pending.Count == 0) Decided = true;
+}
+```
+
+::: details The specifications
+<!-- spec: Request, then continue -->
+**Rule: The reply to an actor's request is delivered to that actor's own mailbox**
+
+*the reply finds the asking actor though it does not carry its id*
+
+- **Given** the customer `#theCustomer` has a credit account that will `Approve`
+- **When** `PlaceOrder(OrderId: #theOrder, CustomerId: #theCustomer)` is received
+- **Then** the order `#theOrder` has the log `approved for the customer`
+- **And** the order `#theOrder` is waiting on `0` credit decision(s)
+
+*the one who answers does not have to be an actor*
+
+- **When** `PlaceOrderThroughTheBureau(OrderId: #theOrder, CustomerId: #theCustomer)` is received
+- **Then** `CheckCreditWithTheBureau` is handled
+- **And** the order `#theOrder` has the log `approved for the customer`
+
+*asker and answerer in one slot*
+
+- **Given** the customer `#customer` has a credit account that will `Approve`
+- **When** `PlaceOrder(OrderId: #theOrder, CustomerId: #customer)` is received
+- **Then** the order `#theOrder` and the credit account of `#customer` are in `the same` slot(s)
+- **And** the order `#theOrder` has the log `approved for the customer`
+
+*asker and answerer in different slots*
+
+- **Given** the customer `#customer` has a credit account that will `Approve`
+- **When** `PlaceOrder(OrderId: #theOrder, CustomerId: #customer)` is received
+- **Then** the order `#theOrder` and the credit account of `#customer` are in `different` slot(s)
+- **And** the order `#theOrder` has the log `approved for the customer`
+
+**Rule: The asking actor does not wait for the reply**
+
+*the asker handles other messages between the request and the reply*
+
+- **Given** the customer `#theCustomer` has a credit account that will `ApproveSlowly`
+- **And** `PlaceOrder(OrderId: #theOrder, CustomerId: #theCustomer)` was sent, and nobody waited for it to be handled
+- **And** the credit account of `#theCustomer` has started on a credit check
+- **When** `ChangeDeliveryAddress(OrderId: #theOrder, Address: "12 Elm Street")` is received
+- **Then** the order `#theOrder` has the log `address changed`
+- **And** the order `#theOrder` is waiting on `1` credit decision(s)
+
+**Rule: A request and its timeout are saved with the asking actor's state, or not at all**
+
+*a failed message sends no request and sets no timeout*
+
+- **Given** the customer `#theCustomer` has a credit account that will `Approve`
+- **And** `PlaceOrder(OrderId: #theOrder, CustomerId: #theCustomer)` has already been received
+- **When** `RecheckCreditAndFail(OrderId: #theOrder)` is received
+- **Then** no `CheckCredit` is sent
+- **And** the order `#theOrder` has `0` timeout(s) set for a credit decision
+
+**Rule: Nothing about a request in flight is held in memory**
+
+*the reply finds the asker after its slot stops and starts again*
+
+- **Given** the customer `#theCustomer` has a credit account that will `ApproveSlowly`
+- **And** `PlaceOrder(OrderId: #theOrder, CustomerId: #theCustomer)` was sent, and nobody waited for it to be handled
+- **And** the credit account of `#theCustomer` has started on a credit check
+- **And** the slot of the `ShopOrder` `#theOrder` has stopped on this node
+- **And** the slot of the `ShopOrder` `#theOrder` has started again
+- **When** the credit account of `#theCustomer` is let through, and its answer is handled
+- **Then** the order `#theOrder` has the log `approved for the customer`
+
+*the timeout finds the asker after its slot stops and starts again*
+
+- **Given** the application's clock reads `09:00`
+- **And** the customer `#theCustomer` has a credit account that will `Silent`
+- **And** `PlaceOrder(OrderId: #theOrder, CustomerId: #theCustomer)` has already been received
+- **And** the slot of the `ShopOrder` `#theOrder` has stopped on this node
+- **And** the slot of the `ShopOrder` `#theOrder` has started again
+- **When** `30 seconds` passes
+- **Then** the order `#theOrder` has the log `no credit decision in time for the customer`
+
+**Rule: The asking actor handles exactly one of the reply or the news that none came in time, for a reply in time**
+
+*no reply in time is told to the asker once*
+
+- **Given** the application's clock reads `09:00`
+- **And** the customer `#theCustomer` has a credit account that will `Silent`
+- **And** `PlaceOrder(OrderId: #theOrder, CustomerId: #theCustomer)` has already been received
+- **When** `5 minutes` passes
+- **Then** the order `#theOrder` has the log `no credit decision in time for the customer`
+- **And** the order `#theOrder` has `0` timeout(s) set for a credit decision
+
+*a reply in time cancels the timeout*
+
+- **Given** the application's clock reads `09:00`
+- **And** the customer `#theCustomer` has a credit account that will `Approve`
+- **And** `PlaceOrder(OrderId: #theOrder, CustomerId: #theCustomer)` has already been received
+- **When** `5 minutes` passes
+- **Then** the order `#theOrder` has the log `approved for the customer`
+- **And** the order `#theOrder` has `0` timeout(s) set for a credit decision
+
+*the timeout is cancelled together with the replys change to the state*
+
+- **Given** the customer `#theCustomer` has a credit account that will `ApproveWithAPoisonedDecision`
+- **When** `PlaceOrder(OrderId: #theOrder, CustomerId: #theCustomer)` is received
+- **Then** `CreditDecision` is dead-lettered
+- **And** the order `#theOrder` has the log 
+- **And** the order `#theOrder` has `1` timeout(s) set for a credit decision
+
+**Rule: An actor is still told when the request it sent was dead-lettered**
+
+*the asker is told of a request that failed*
+
+- **Given** the customer `#theCustomer` has a credit account that will `Fail`
+- **When** `PlaceOrder(OrderId: #theOrder, CustomerId: #theCustomer)` is received
+- **Then** `CheckCredit` is dead-lettered
+- **And** the order `#theOrder` has the log `the credit check failed`
+
+**Rule: The asking actor is told which request a reply or a missed timeout belongs to**
+
+*two requests of one kind in flight are told apart*
+
+- **Given** the customer `#customerA` has a credit account that will `Silent`
+- **And** the customer `#customerB` has a credit account that will `Refuse`
+- **When** `PlaceOrderWithChecks(OrderId: #theOrder, Customers: [#customerA, #customerB])` is received
+- **Then** the order `#theOrder` has the log `refused for B`
+- **And** the order `#theOrder` is waiting on `1` credit decision(s)
+
+**Rule: A reply that arrives after its timeout was handled is still delivered, and the actor decides what to do with it**
+
+*a late reply is still handled by the asker*
+
+- **Given** the application's clock reads `09:00`
+- **And** the customer `#theCustomer` has a credit account that will `ApproveSlowly`
+- **And** `PlaceOrder(OrderId: #theOrder, CustomerId: #theCustomer)` was sent, and nobody waited for it to be handled
+- **And** the credit account of `#theCustomer` has started on a credit check
+- **And** `30 seconds` has passed
+- **When** the credit account of `#theCustomer` is let through, and its answer is handled
+- **Then** the order `#theOrder` has the log `no credit decision in time for the customer; approved for the customer, late`
+
+**Rule: Fan-in is a recipe on top of Request(): ask each, keep the ids, continue when every one is answered**
+
+*an order continues once every credit check is answered*
+
+- **Given** the customer `#customerA` has a credit account that will `Approve`
+- **And** the customer `#customerB` has a credit account that will `Approve`
+- **And** the customer `#customerC` has a credit account that will `Approve`
+- **When** `PlaceOrderWithChecks(OrderId: #theOrder, Customers: [#customerA, #customerB, #customerC])` is received
+- **Then** the order `#theOrder` is waiting on `0` credit decision(s)
+- **And** the order `#theOrder`'s log ends with `every check answered`
+
+**Rule: The reply to an actor's request is delivered to that actor's own mailbox**
+
+*asker and answerer on different nodes* (planned, not built yet)
+
+- **Given** two nodes that share the slots between them
+- **And** an order on the first node asks a credit account on the second node for a credit check
+- **When** the credit account answers with an approval
+- **Then** the approval is handled by the order, in its own mailbox on the first node
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/request_then_continue.cs' title='Specification source'>request_then_continue.cs</a></sup>
+<!-- endSpec -->
+:::
+
+#### Pushing an Actor's Changes to Browsers
+
+<!-- Jeremy to review -->
+Wolverine doesn't have its own push from an actor to a browser or a mobile app, because the pieces are already there.
+The actor publishes its change as a cascaded message, which goes through the outbox and so is only sent once the actor's
+state was saved, and Wolverine's [SignalR transport](/guide/messaging/transports/signalr) delivers it to a SignalR group
+named for the actor. A client joins the group with a message of its own:
+
+<!-- snippet: sample_actor_client_push_messages -->
+<a id='snippet-sample_actor_client_push_messages'></a>
+```cs
+// Sent by a browser over SignalR to follow one order
+public record WatchOrder(Guid OrderId) : WebSocketMessage;
+
+// Pushed to every browser following the order
+public record OrderStatusChanged(Guid OrderId, string Status) : WebSocketMessage;
+
+public record ShipOrder([property: SagaIdentity] Guid OrderId);
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/SignalR/Wolverine.SignalR.Tests/Samples/actor_client_push_sample.cs#L12-L22' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_client_push_messages' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+<!-- snippet: sample_actor_client_push -->
+<a id='snippet-sample_actor_client_push'></a>
+```cs
+[WolverineIgnore] // Only the documentation's sample: keeps this test assembly's own discovery away from it
+[Actor("watched-order")]
+public class WatchedOrder : Actor
+{
+    public Guid Id { get; set; }
+    public string Status { get; set; } = "placed";
+
+    public static string GroupFor(Guid orderId) => $"order:{orderId}";
+
+    public SignalRMessage<OrderStatusChanged> Handle(ShipOrder command)
+    {
+        Status = "shipped";
+
+        // Cascaded, so it goes out only if the order's new state was saved
+        return new OrderStatusChanged(Id, Status).ToWebSocketGroup(GroupFor(Id));
+    }
+}
+
+[WolverineIgnore]
+public static class WatchOrderHandler
+{
+    // Received from the browser's own SignalR connection, which joins the order's group. Check that the user may see
+    // the order before letting the connection in: nobody should follow an actor by guessing its id
+    public static AddConnectionToGroup Handle(WatchOrder command) => new(WatchedOrder.GroupFor(command.OrderId));
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/SignalR/Wolverine.SignalR.Tests/Samples/actor_client_push_sample.cs#L24-L52' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_client_push' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+* Check that the user may see the actor before you add their connection to its group. Nobody should be able to follow
+  an actor by guessing its id
+* The actor keeps no state about who's watching. Delivery is best effort to whoever is connected right now, so a client
+  that reconnects should read the actor's current state, with [`StateAsync()`](#reading-an-actors-state) behind an
+  endpoint, and then carry on following it
+
 ## What Actors Don't Do (Yet)
 
 * Request/reply between actors with `InvokeAsync()` doesn't go through a mailbox. It runs against its own copy
   of the actor loaded from storage, as described in [How the State Is Kept](#how-the-state-is-kept), so it can't
   deadlock and it doesn't wait its turn either. When the calls form a cycle, though, the first actor's message fails
-  its version check and ends up dead-lettered. Send messages between actors instead <!-- Jeremy to review -->
+  its version check and ends up dead-lettered. Send messages between actors instead, or use
+  [request, then continue](#request-then-continue) <!-- Jeremy to review -->
 * <!-- Jeremy to review --> Neither the application's execution timeout nor the timeout you pass to `InvokeAsync()` applies
   to an invoked actor message: it runs right there, inline, to the end. The same is true of any inline invoke. Put a
   timeout inside the handler, with a `CancellationToken`, if it needs one

@@ -20,6 +20,8 @@
         <ProjectReference Include="..\..\Persistence\Oracle\Wolverine.Oracle\Wolverine.Oracle.csproj" />
         <ProjectReference Include="..\..\Persistence\Wolverine.Sqlite\Wolverine.Sqlite.csproj" />
         <ProjectReference Include="..\..\Wolverine.RuntimeCompilation\Wolverine.RuntimeCompilation.csproj" />
+        <!-- GH-6937: the actor workload -->
+        <ProjectReference Include="..\..\Wolverine.Actors\Wolverine.Actors.csproj" />
     </ItemGroup>
 
     <ItemGroup>

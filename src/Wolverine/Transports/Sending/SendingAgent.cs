@@ -763,6 +763,16 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
 
     public abstract Task EnqueueForRetryAsync(OutgoingMessageBatch batch);
 
+    /// <summary>
+    ///     GH-7003. Sets a new envelope aside while the agent is latched, behind what is already set aside, as a failed
+    ///     batch is. If sending resumed in the meantime, the replay sends it
+    /// </summary>
+    protected Task holdWhileLatchedAsync(Envelope envelope)
+    {
+        var destination = envelope.Destination ?? Destination;
+        return setAsideForRetryAsync(new OutgoingMessageBatch(destination, new[] { envelope }));
+    }
+
     // Sending may have resumed between the caller seeing the agent latched and the batch being set aside, in which case
     // the replay has already run and nothing else would send this batch until the next outage. Resuming unlatches first
     // and then takes what is set aside, so either that replay took this batch or the agent reads as unlatched here

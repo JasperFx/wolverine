@@ -10,6 +10,7 @@ using JasperFx.Events.Tags;
 using Wolverine.Attributes;
 using Wolverine.Persistence;
 using Wolverine.Persistence.EventSourcing;
+using Wolverine.Persistence.Sagas;
 using Wolverine.Runtime.Handlers;
 
 namespace Wolverine.Configuration.EventModeling;
@@ -226,6 +227,15 @@ public static class EventModelRoles
             readSignature(chain, call, roles);
         }
 
+        // GH-7025. Whatever a handler of an event-sourced saga -- an EventSourcedActor is one -- returns is appended to the
+        // saga's own stream (EventSourcedSagaReturnActionSource), unless it is a message Wolverine sends itself: an
+        // OutgoingMessages, a DeliveryMessage<T> or a TimeoutMessage, which are read as published below. Nothing on the
+        // signature says so, so the returned events were read as cascaded messages and asked about their delivery
+        if (chain is SagaChain { IsEventSourced: true })
+        {
+            roles.IsEventSourced = true;
+        }
+
         // GH-6373. A collection whose element type is one concrete message or event -- IEnumerable<RollAvailability>,
         // RollAvailability[], List<T>, IAsyncEnumerable<T> -- names that type as plainly as a single return value does,
         // so it is read as one. It used to count as an untyped event collection: the element type was lost, and a
@@ -262,6 +272,9 @@ public static class EventModelRoles
         {
             roles.AppendsThroughSideEffect = true;
         }
+
+        // GH-7025: a NotFound method of an event-sourced saga has no stream to append to, so what only it returns is sent
+        var sentByNotFound = chain is SagaChain { IsEventSourced: true } ? returnedOnlyByNotFound(chain) : [];
 
         foreach (var returned in returnTypes)
         {
@@ -303,7 +316,7 @@ public static class EventModelRoles
             // as an emitted event of the slice. A chain that returns an untyped event collection is the
             // opposite case and keeps the old reading: the element types cannot be read off the
             // collection, so the other return values are the events.
-            if (roles.IsEventSourced && (returnsEventCollection || !roles.AppendsThroughStream))
+            if (roles.IsEventSourced && (returnsEventCollection || !roles.AppendsThroughStream) && !sentByNotFound.Contains(returned))
             {
                 roles.EmittedEvents.Add(type);
             }
@@ -1246,6 +1259,20 @@ public static class EventModelRoles
             .ToArray();
 
         return closed.Length == 1 ? closed[0].GetGenericArguments()[0] : null;
+    }
+
+    /// <summary>
+    ///     GH-7025. The types only the <c>NotFound</c> methods of a saga chain return. On an event-sourced saga those are
+    ///     sent (there is no stream to append them to), while what its other methods return is appended to its stream.
+    /// </summary>
+    private static HashSet<Type> returnedOnlyByNotFound(IChain chain)
+    {
+        static bool isNotFound(MethodCall call) => call.Method.Name is SagaChain.NotFound or SagaChain.NotFound + "Async";
+
+        var calls = chain.HandlerCalls();
+        var returned = calls.Where(isNotFound).SelectMany(x => x.Creates).Select(x => x.VariableType).ToHashSet();
+        returned.ExceptWith(calls.Where(x => !isNotFound(x)).SelectMany(x => x.Creates).Select(x => x.VariableType));
+        return returned;
     }
 
     private static IEnumerable<Type> returnedTypes(IChain chain, EventModelSliceSeed seed)

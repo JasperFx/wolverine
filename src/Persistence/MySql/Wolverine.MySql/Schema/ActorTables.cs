@@ -41,6 +41,9 @@ internal class ActorsTable : Table
         // GH-6339. Set while the actor is paused, so the slot's next owner holds it too
         AddColumn(DatabaseConstants.PausedReason, "varchar(500)").AllowNulls();
 
+        // GH-6943. Set while the actor is parked by its failure budget: Paused, with a reason Wolverine wrote
+        AddColumn<bool>(DatabaseConstants.IsParked).AllowNulls();
+
         Indexes.Add(new IndexDefinition($"idx_{DatabaseConstants.ActorsTableName}_alias_status")
         {
             Columns = [DatabaseConstants.ActorAlias, DatabaseConstants.ActorStatus]

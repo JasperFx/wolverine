@@ -141,11 +141,18 @@ public class Bug_4777_companion_backlog_released_when_a_slot_moves : IAsyncLifet
     {
         var bus = _host.MessageBus();
 
-        for (var i = 0; i < 500; i++)
+        // GH-7020: a slot whose listener has just started takes the shortcut once it has caught up with what waited for it
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(30);
+        while (DateTimeOffset.UtcNow < deadline)
         {
-            var candidate = Guid.NewGuid();
-            var destination = bus.PreviewSubscriptions(new SlowSlotMessage(candidate, 0)).Single().Destination;
-            if (destination == companion) return candidate;
+            for (var i = 0; i < 500; i++)
+            {
+                var candidate = Guid.NewGuid();
+                var destination = bus.PreviewSubscriptions(new SlowSlotMessage(candidate, 0)).Single().Destination;
+                if (destination == companion) return candidate;
+            }
+
+            Thread.Sleep(100);
         }
 
         throw new TimeoutException($"Could not find a group id routing to {companion}");

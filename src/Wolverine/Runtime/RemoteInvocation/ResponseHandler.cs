@@ -84,6 +84,15 @@ internal class ReplyTracker : IReplyTracker
         }
     }
 
+    /// <summary>
+    ///     GH-6939. Wait for the answer to an envelope with a listener of the caller's own, which reads the whole reply
+    ///     envelope (an actor ask tells a refused ask from a failed one by a header on the failure acknowledgement)
+    /// </summary>
+    internal void Register(IReplyListener listener)
+    {
+        _listeners.AddOrUpdate(listener.RequestId, listener, (_, _) => listener);
+    }
+
     public bool HasListener(Guid messageId)
     {
         return _listeners.ContainsKey(messageId);

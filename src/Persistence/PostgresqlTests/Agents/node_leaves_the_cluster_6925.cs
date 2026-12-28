@@ -300,6 +300,33 @@ public class node_leaves_the_cluster_6925 : IAsyncLifetime
         _ledger.TwoCopiesOf.ShouldBeEmpty();
     }
 
+    // GH-6994. With newest-first succession the newest node that stays takes over from a leader that leaves, which in a
+    // rolling deploy is usually one with the new release. The older node lets it have the leadership for a health check
+    // period at least
+    [Fact]
+    public async Task with_newest_first_succession_a_leader_that_leaves_is_succeeded_by_the_newest_node()
+    {
+        fewAgents();
+        void newestFirst(WolverineOptions opts) => opts.Durability.LeaderSuccession = LeaderSuccession.NewestFirst;
+
+        var leader = await startAsync(newestFirst);
+        await waitUntilAsync(() => leader.GetRuntime().IsLeader(), 30.Seconds(), () => "No leader");
+        var older = await startAsync(newestFirst);
+        var newest = await startAsync(newestFirst);
+        await settleAsync(leader, older, newest);
+
+        await leader.GetRuntime().Agents.LeaveClusterAsync(TestContext.Current.CancellationToken);
+
+        leader.GetRuntime().IsLeader().ShouldBeFalse();
+        await waitUntilAsync(() => newest.GetRuntime().IsLeader(), 30.Seconds(),
+            () => older.GetRuntime().IsLeader() ? "The older node took the leadership" : "No leader among the nodes that stay");
+        older.GetRuntime().IsLeader().ShouldBeFalse();
+
+        agentsOn(leader).ShouldBe(0);
+        (agentsOn(older) + agentsOn(newest)).ShouldBe(agents.Length);
+        _ledger.TwoCopiesOf.ShouldBeEmpty();
+    }
+
     [Fact]
     public async Task with_no_configuration_a_node_stops_as_it_always_did()
     {

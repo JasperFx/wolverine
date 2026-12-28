@@ -59,14 +59,18 @@ public partial class WolverineScenario
             .Select(x => x.Envelope?.Id).OfType<Guid>().ToHashSet();
 
         // GH-6557: a Discarded record carries the exception its message was discarded for, an outcome the error policy
-        // chose rather than the act failing, as with a dead letter here
+        // chose rather than the act failing, as with a dead letter here. GH-7033: an ExecutionFinished record carries
+        // one attempt's exception, which a retry may still recover from or an invoke's caller may have handled; the
+        // session does not count it as detected either
         var record = session.AllRecordsInOrder()
-            .FirstOrDefault(x => x.Exception is not null && x.MessageEventType != MessageEventType.Discarded &&
+            .FirstOrDefault(x => x.Exception is not null &&
+                                 x.MessageEventType is not (MessageEventType.Discarded or MessageEventType.ExecutionFinished) &&
                                  (x.Envelope is null || !deadLettered.Contains(x.Envelope.Id)));
         if (record is not null) return record.Exception;
 
         // An exception the session captured with no record at all is never accounted for by a dead letter
-        var recorded = session.AllRecordsInOrder().Select(x => x.Exception).OfType<Exception>()
+        var recorded = session.AllRecordsInOrder().Where(x => x.MessageEventType != MessageEventType.ExecutionFinished)
+            .Select(x => x.Exception).OfType<Exception>()
             .ToHashSet(ReferenceEqualityComparer.Instance);
         return session.AllExceptions().FirstOrDefault(x => !recorded.Contains(x));
     }
@@ -267,9 +271,8 @@ public partial class WolverineScenario
     // The act's own failure, as a sentence after one that already ended
     private string actFailure() => failureSuffix() is { Length: > 0 } suffix ? " " + suffix.TrimStart('.', ' ') + "." : "";
 
-    private int succeededIn(Type messageType, string service)
-        => recordsOf(MessageEventType.MessageSucceeded, messageType)
-            .Count(x => string.Equals(x.ServiceName, service, StringComparison.OrdinalIgnoreCase));
+    // GH-7033. Counted as ThenHandled<T>() counts, so an invoked message the service handled counts too
+    private int succeededIn(Type messageType, string service) => successesOf(messageType, service);
 
     // ---- sagas ----------------------------------------------------------------------------------
 

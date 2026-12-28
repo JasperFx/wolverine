@@ -162,5 +162,28 @@ namespace ActorTests.Specs
             ThenTheServiceRefusedToStart("it is event sourced, and its storage",
                 typeof(InvalidActorException), typeof(Tally));
         }
+
+        // GH-6943. Parking is a pause
+        [BobcatSpec(Rule = "An actor type that cannot be paused cannot have a failure budget, which parks an actor by pausing it")]
+        public async Task a_failure_budget_on_a_type_that_cannot_be_paused_is_refused()
+        {
+            await WhenAServiceStarts("with Ledger, an actor type declared with Pausable = false, given a failure budget", opts =>
+            {
+                opts.Durability.Mode = DurabilityMode.Solo;
+                opts.Discovery.DisableConventionalDiscovery().IncludeType<ActorTests.Specs.Ledger>();
+
+                Backend.PersistMessages(opts, Schema);
+                opts.AddSagaType<ActorTests.Specs.Ledger>();
+
+                opts.UseActors(actors =>
+                {
+                    actors.GlobalPartitioned(t => Backend.UseSlots(opts, t, Schema, "refused", 1));
+                    actors.ForActor<ActorTests.Specs.Ledger>(x => x.ParkAfter(5, TimeSpan.FromMinutes(1)));
+                });
+            });
+
+            ThenTheServiceRefusedToStart("is declared with [Actor(Pausable = false)], so it cannot be parked",
+                typeof(InvalidActorException), typeof(ActorTests.Specs.Ledger));
+        }
     }
 }

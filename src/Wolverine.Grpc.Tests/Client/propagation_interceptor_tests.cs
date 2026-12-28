@@ -1,3 +1,4 @@
+using GreeterProtoFirstGrpc.Messages;
 using Microsoft.Extensions.DependencyInjection;
 using PingPongWithGrpc.Messages;
 using Shouldly;
@@ -129,5 +130,53 @@ public class propagation_interceptor_tests
 
         reply.CorrelationId.ShouldBeNull();
         reply.TenantId.ShouldBeNull();
+    }
+
+    // GH-7016: Microsoft's client factory keeps a proto-first client's channel, and what is registered for the channel, across
+    // DI scopes, so each of these calls has to read the message context of its own scope
+    [Fact]
+    public async Task a_proto_first_client_stamps_the_headers_of_the_scope_it_was_resolved_from()
+    {
+        var recorder = new RequestHeaderRecorder(_fixture.ServerHandler);
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddScoped<TestMessageContext>();
+        services.AddScoped<IMessageContext>(sp => sp.GetRequiredService<TestMessageContext>());
+
+        services.AddWolverineGrpcClient<Greeter.GreeterClient>(o => o.Address = new Uri("http://localhost"))
+            .HttpClientBuilder!
+            .ConfigurePrimaryHttpMessageHandler(() => recorder);
+
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+
+        foreach (var number in new[] { 1, 2 })
+        {
+            await using var scope = provider.CreateAsyncScope();
+            var context = scope.ServiceProvider.GetRequiredService<TestMessageContext>();
+            context.CorrelationId = $"corr-{number}";
+            context.TenantId = $"tenant-{number}";
+
+            var client = scope.ServiceProvider.GetRequiredService<Greeter.GreeterClient>();
+            await client.SayHelloAsync(new HelloRequest { Name = "Erik" },
+                cancellationToken: TestContext.Current.CancellationToken);
+        }
+
+        recorder.ValuesOf(EnvelopeConstants.CorrelationIdKey).ShouldBe(["corr-1", "corr-2"]);
+        recorder.ValuesOf(EnvelopeConstants.TenantIdKey).ShouldBe(["tenant-1", "tenant-2"]);
+    }
+
+    private class RequestHeaderRecorder(HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        private readonly List<Dictionary<string, string>> _requests = [];
+
+        // One value for each request, null where the header was missing
+        public string?[] ValuesOf(string header) => _requests.Select(x => x.GetValueOrDefault(header)).ToArray();
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            _requests.Add(request.Headers.ToDictionary(x => x.Key, x => string.Join(",", x.Value)));
+            return base.SendAsync(request, token);
+        }
     }
 }

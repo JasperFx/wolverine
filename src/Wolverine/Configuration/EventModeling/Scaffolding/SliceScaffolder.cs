@@ -7,6 +7,8 @@ using JasperFx.CodeGeneration;
 using JasperFx.Core.Reflection;
 using JasperFx.Descriptors;
 using JasperFx.Events.EventModeling;
+using Wolverine.Actors;
+using Wolverine.Persistence.Sagas;
 
 namespace Wolverine.Configuration.EventModeling.Scaffolding;
 
@@ -286,6 +288,28 @@ public static partial class ScaffoldNoticeCodes
     ///     is written (or left) with its id alone, and gets no <c>Apply</c> methods that would copy what a view already folds.
     /// </summary>
     public const string AggregateNamesStreamOnly = "aggregate-names-stream-only";
+
+    /// <summary>
+    ///     GH-7024. A Command slice declared against an event-sourced actor: the actor decides, so the scaffold added a
+    ///     <c>Handle</c> (or <c>Start</c>, or <c>StartOrHandle</c>) method for the command to the existing actor, instead
+    ///     of writing a handler that loads the actor's stream with <c>[WriteModel]</c>.
+    /// </summary>
+    public const string ActorHandlerAdded = "actor-handler-added";
+
+    /// <summary>
+    ///     GH-7024. The same, when the actor's source file was not found: the notice carries the method to add by hand.
+    /// </summary>
+    public const string ActorHandlerByHand = "actor-handler-by-hand";
+
+    /// <summary>GH-7024. The actor the Command slice is declared against handles the command already, so it was left as it is.</summary>
+    public const string ActorHandlerExists = "actor-handler-exists";
+
+    /// <summary>
+    ///     GH-7024. A slice other than a Command slice (an automation's command, a translation) or one against an actor
+    ///     that is not event sourced is declared against an actor: the handler the scaffold wrote decides against the actor
+    ///     past its mailbox, so the actor's messages no longer run one at a time on the node that owns it.
+    /// </summary>
+    public const string SliceOnActor = "slice-on-actor";
 }
 
 /// <summary>
@@ -1485,12 +1509,12 @@ public static class SliceScaffolder
                     break;
 
                 case TriggerKind.Http:
-                    writeSlice(slice, slice.CommandType, http: true);
+                    writeCommand(slice, http: true);
                     break;
 
                 case TriggerKind.MessageHandler:
                 case TriggerKind.JobScheduler:
-                    writeSlice(slice, slice.CommandType, http: false);
+                    writeCommand(slice, http: false);
                     break;
 
                 case TriggerKind.Human when _options.WolverineHttp:
@@ -1498,12 +1522,12 @@ public static class SliceScaffolder
                     // GH-6004) POSTs a screen-triggered command at RouteFor(command), "the route scaffold writes for
                     // it". So the endpoint at that route is what the generated specs can reach. GH-4884 made this a
                     // message handler when the generated specs still sent every command through the bus.
-                    writeSlice(slice, slice.CommandType, http: true,
+                    writeCommand(slice, http: true,
                         note: " Triggered by a person (TriggerKind.Human), so it is scaffolded as the HTTP endpoint a screen posts to, at the route write-specs --acts board posts to; declare .TriggeredBy(TriggerKind.MessageHandler) instead for a message handler the UI sends.");
                     break;
 
                 case TriggerKind.Human:
-                    writeSlice(slice, slice.CommandType, http: false,
+                    writeCommand(slice, http: false,
                         note: " Triggered by a person (TriggerKind.Human), and the application maps no Wolverine HTTP endpoints, so it is scaffolded as a message handler the UI sends to. Specs from write-specs --acts board post to it: write them with --acts message, or reference WolverineFx.Http, call AddWolverineHttp() and MapWolverineEndpoints(), and scaffold again.");
                     break;
 
@@ -1522,6 +1546,238 @@ public static class SliceScaffolder
                         $"{slice.TriggerKind} triggers are not scaffolded."));
                     break;
             }
+        }
+
+        // GH-7024: a Command slice against an event-sourced actor is the actor's to decide
+        private void writeCommand(EventModelSliceDescriptor slice, bool http, string? note = null)
+        {
+            if (eventSourcedActorOf(slice) is { } actor)
+            {
+                writeActorCommand(slice, actor.Descriptor, actor.Type, http, note);
+                return;
+            }
+
+            writeSlice(slice, slice.CommandType!, http, note);
+        }
+
+        /// <summary>
+        ///     GH-7024. The one stream a slice decides against or starts, when it is an existing <c>EventSourcedActor</c>.
+        ///     A DCB slice, or one against several streams, is never an actor's.
+        /// </summary>
+        private (TypeDescriptor Descriptor, Type Type)? eventSourcedActorOf(EventModelSliceDescriptor slice)
+        {
+            if (slice.AggregateDeclaration == AggregateDeclaration.DeciderModel || slice.DeciderModel is not null) return null;
+
+            var streams = slice.AggregateTypes.Concat(slice.StartsStream is { } started ? [started] : Array.Empty<TypeDescriptor>())
+                .DistinctBy(x => x.Name).ToList();
+            if (streams.Count != 1) return null;
+
+            return _options.ResolveType(streams[0]) is { } type && ActorTypes.IsEventSourcedActorType(type)
+                ? (streams[0], type)
+                : null;
+        }
+
+        /// <summary>
+        ///     GH-7024. A Command slice declared against an event-sourced actor. The actor decides, in its own mailbox on the
+        ///     node that owns it: the command gets a <c>Handle</c> method on the actor (<c>Start</c> when it starts the
+        ///     actor's stream, <c>StartOrHandle</c> when it starts or appends to it) returning the events the actor appends.
+        ///     Over HTTP an endpoint cascades the command to the actor and answers 202 Accepted. A message needs no handler of
+        ///     its own: Wolverine routes it to the actor, and a message type an actor handles can't be handled by anything
+        ///     else.
+        /// </summary>
+        private void writeActorCommand(EventModelSliceDescriptor slice, TypeDescriptor actorDescriptor, Type actor, bool http,
+            string? note)
+        {
+            var command = slice.CommandType!;
+            var identifier = IdentifierFor(slice.Name);
+            var className = identifier + "Endpoint";
+
+            // The endpoint goes where any slice's handler goes: into the file declaring the command when there is one
+            var appendTo = http ? appendTargetFor(slice, command) : null;
+            var path = appendTo ?? pathFor(slice, identifier);
+            if (http && appendTo is null && _options.FileExists(path))
+            {
+                Notices.Add(notice(ScaffoldNoticeCodes.FileExists, ScaffoldNoticeKind.Exists, slice.Name,
+                    "the file already exists and was left exactly as it is.", path));
+                return;
+            }
+
+            // The actor folds what it appends, like any aggregate
+            planEmittedEvents(slice);
+
+            var file = new SliceFile(this, appendTo is null ? namespaceFor(slice) : null,
+                appendTo is null ? null : namespaceOf(slice, command));
+
+            // Stub what exists by name only first, so the actor's method knows where those types are declared
+            var commandName = file.Use(command);
+            foreach (var type in slice.EmittedEvents.Concat(slice.PublishedMessages)) file.Use(type);
+
+            var starts = slice.StartsStream is { } started && EventModelSliceDescriptor.SameType(started, actorDescriptor);
+            var methodName = !starts ? SagaChain.Handle : slice.StartsOrAppends ? SagaChain.StartOrHandle : SagaChain.Start;
+            var routing = http
+                ? $" The {className} endpoint sends it {command.Name} and answers 202 Accepted."
+                : $" Wolverine routes {command.Name} to the actor's mailbox on the node that owns it, so no handler of its own was " +
+                  $"written: a message type an actor handles can't be handled by anything else. Send it with " +
+                  $"bus.SendAsync(new {command.Name}(...)).";
+
+            if (handlesAlready(actor, command))
+            {
+                Notices.Add(notice(ScaffoldNoticeCodes.ActorHandlerExists, ScaffoldNoticeKind.Exists, slice.Name,
+                    $"{actor.Name} is an actor and handles {command.Name} already, so it was left as it is.{routing}",
+                    _options.FindSourceFile(actor)));
+            }
+            else
+            {
+                planActorHandler(slice, actor, methodName, routing);
+            }
+
+            if (http)
+            {
+                writeActorEndpoint(slice, file, actor, className, commandName, methodName);
+
+                if (appendTo is not null)
+                {
+                    Files.Add(new ScaffoldFile(appendTo, file.RenderBody())
+                    {
+                        AppendClass = className,
+                        Usings = file.UsingsToAppend(),
+                        Namespace = namespaceOf(slice, command)
+                    });
+                    Notices.Add(notice(ScaffoldNoticeCodes.HandlerAppended, ScaffoldNoticeKind.Wrote, slice.Name,
+                        $"{className} appended to the file that declares {command.Name}.{note}", appendTo));
+                    return;
+                }
+
+                add(slice.Name, path, file, note);
+                return;
+            }
+
+            // A message slice writes no handler: only the types it declares by name, when there are any
+            if (file.HasStubs && !_options.FileExists(path))
+            {
+                add(slice.Name, path, file,
+                    $" Only the types the slice declares by name: {actor.Name} handles {command.Name} itself.{note}");
+            }
+        }
+
+        // GH-7024: a method of the actor's that takes the command already
+        [UnconditionalSuppressMessage("Trimming", "IL2070",
+            Justification = "CLI scaffold path, run against a built-but-not-started host; never dispatch.")]
+        private static bool handlesAlready(Type actor, TypeDescriptor command)
+            => actor.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static)
+                .Any(x => x.GetParameters() is [var first, ..] && first.ParameterType.Name == command.Name);
+
+        /// <summary>
+        ///     GH-7024. The method the actor decides the command in, inserted into the actor's source file the way the
+        ///     missing <c>Apply</c> methods of an existing aggregate are (GH-4898), or given in an Edit notice when that
+        ///     file is not found.
+        /// </summary>
+        private void planActorHandler(EventModelSliceDescriptor slice, Type actor, string methodName, string routing)
+        {
+            var usings = new SortedSet<string>(StringComparer.Ordinal);
+
+            // Each type as the actor's own file names it
+            string nameOf(TypeDescriptor type)
+            {
+                if (_options.ResolveType(type) is { } resolved)
+                {
+                    if (resolved.Namespace is { } ns && ns != actor.Namespace) usings.Add(ns);
+                    return resolved.ShortNameInCode();
+                }
+
+                if (NamespaceOfNameOnly(type.Name) is { } stubbed && stubbed != actor.Namespace) usings.Add(stubbed);
+                return type.Name;
+            }
+
+            var commandName = nameOf(slice.CommandType!);
+            var emitted = slice.EmittedEvents.Select(nameOf).ToList();
+            var outgoing = slice.PublishedMessages.Select(nameOf).ToList();
+
+            // An event-sourced actor appends the events its handler returns (GH-7025), and sends an OutgoingMessages
+            var parts = emitted.Select(x => (Type: x, Value: $"new {x}(...)")).ToList();
+            if (outgoing.Count > 0)
+            {
+                usings.Add("Wolverine");
+                parts.Add(("OutgoingMessages", $"new OutgoingMessages {{ {string.Join(", ", outgoing.Select(x => $"new {x}(...)"))} }}"));
+            }
+
+            var returnType = parts.Count switch
+            {
+                0 => "void",
+                1 => parts[0].Type,
+                _ => $"({string.Join(", ", parts.Select(x => x.Type))})"
+            };
+            var shape = parts.Count switch
+            {
+                0 => $"change the {actor.Name}'s state",
+                1 => $"return {parts[0].Value};",
+                _ => $"return ({string.Join(", ", parts.Select(x => x.Value))});"
+            };
+
+            var declaration = $"public {(methodName == SagaChain.Start ? "static " : "")}{returnType} {methodName}({commandName} command)";
+
+            var members = new SourceWriter();
+            members.Write($"BLOCK:{declaration}");
+
+            // The actor runs the command as a message, so a refusal throws, and ThenRefusedWith("...") reads its message
+            if (slice.RejectionReasons.Count > 0)
+            {
+                writeRefusalGuards(members, slice.RejectionReasons, reason => $"throw new InvalidOperationException({literal(reason)});");
+                members.BlankLine();
+            }
+
+            foreach (var todo in EventModelInferredHints.TodoLines(slice)) members.WriteLine($"// {todo}");
+            foreach (var line in throwing(null, TodoMessage(slice.Name, [shape]), 8)) members.WriteLine(line);
+            members.FinishBlock();
+
+            if (!_options.ImplicitUsings) usings.Add("System");
+
+            var source = _options.FindSourceFile(actor);
+            if (source is not null)
+            {
+                Files.Add(new ScaffoldFile(source, members.Code())
+                {
+                    InsertInto = actor.Name,
+                    Usings = usings.ToArray()
+                });
+                Notices.Add(notice(ScaffoldNoticeCodes.ActorHandlerAdded, ScaffoldNoticeKind.Wrote, slice.Name,
+                    $"{actor.Name} is an actor, so it decides {slice.CommandType!.Name} in its own mailbox: added {declaration} to it.{routing}",
+                    source));
+                return;
+            }
+
+            Notices.Add(notice(ScaffoldNoticeCodes.ActorHandlerByHand, ScaffoldNoticeKind.Edit, slice.Name,
+                $"{actor.Name} is an actor, so it decides {slice.CommandType!.Name} in its own mailbox. Its source file was not found, so " +
+                $"add this method to it by hand{(usings.Count > 0 ? $" (using {string.Join(", ", usings)})" : "")}:{Environment.NewLine}" +
+                $"{members.Code().TrimEnd()}{Environment.NewLine}{routing.TrimStart()}"));
+        }
+
+        /// <summary>
+        ///     GH-7024. The endpoint of an HTTP command an actor decides: it cascades the command, which Wolverine sends to
+        ///     the actor's mailbox once the endpoint is done, and answers 202 Accepted at once. No async, no bus: the command
+        ///     is the second item of the tuple, as an endpoint that starts an actor cascades its starting message.
+        /// </summary>
+        private void writeActorEndpoint(EventModelSliceDescriptor slice, SliceFile file, Type actor, string className,
+            string commandName, string methodName)
+        {
+            file.Namespaces.Add("Microsoft.AspNetCore.Http");
+            file.Namespaces.Add("Microsoft.AspNetCore.Http.HttpResults");
+            file.Namespaces.Add("Wolverine.Http");
+
+            var writer = file.Body;
+            writer.Write($"BLOCK:public static class {className}");
+            writer.WriteLine($"// {actor.Name} decides {commandName} in its {methodName} method, one message at a time, in its own mailbox");
+            writer.WriteLine($"// on the node that owns it. The command is sent to {actor.Name} once the endpoint returns, and the caller");
+            writer.WriteLine("// gets 202 Accepted at once");
+            if (slice.RejectionReasons.Count > 0)
+            {
+                writer.WriteLine($"// The refusals are {actor.Name}'s to throw, so they never reach the caller, who has its 202 already");
+            }
+
+            writer.WriteLine($"[WolverinePost(\"{RouteFor(IdentifierFor(slice.Name))}\")]");
+            writer.WriteLine($"public static (Accepted, {commandName}) Post({commandName} command)");
+            writer.WriteLine("    => (TypedResults.Accepted((string?)null), command);");
+            writer.FinishBlock();
         }
 
         /// <summary>
@@ -3221,6 +3477,30 @@ public static class SliceScaffolder
             // aggregate for the typed shapes or for Validate
             var multiStream = aggregates.Count > 1;
             var aggregateType = multiStream ? null : aggregates.FirstOrDefault();
+
+            // GH-7024: a Command slice against an event-sourced actor gets the actor path (writeActorCommand). Any other
+            // slice declared against an actor -- an automation's command, a translation, an actor that is not event
+            // sourced -- still gets the handler an aggregate would, which decides against the actor past its mailbox.
+            // Said in a TODO above the handler and in a warning
+            var actorTodos = new List<string>();
+            if (!issuesCommand)
+            {
+                var actorStreams = slice.AggregateTypes.Concat(slice.StartsStream is { } startedStream ? [startedStream] : Array.Empty<TypeDescriptor>())
+                    .DistinctBy(x => x.Name).ToList();
+                foreach (var actor in actorStreams.Where(x => _options.ResolveType(x) is { } resolved && ActorTypes.IsActorType(resolved)))
+                {
+                    var command = slice.CommandType?.Name ?? slice.Name;
+                    actorTodos.Add($"// TODO: {actor.Name} is an actor, and this handler decides against it past the actor's mailbox. " +
+                                   $"Handle {command} on {actor.Name} instead, and send {command} to the actor");
+                    Notices.Add(notice(ScaffoldNoticeCodes.SliceOnActor, ScaffoldNoticeKind.Warning, slice.Name,
+                        $"the slice is declared against {actor.Name}, which is an actor. The handler the scaffold wrote decides against it " +
+                        $"itself, past the actor's mailbox, so the actor's messages no longer run one at a time on the node that owns it. " +
+                        $"Move the decision into a Handle({command}) method on {actor.Name}, and send {command} to the actor. Only a Command " +
+                        "slice against an event-sourced actor gets that from the scaffold.",
+                        path));
+                }
+            }
+
             writer.Write($"BLOCK:public static class {className}");
             var firstMethod = true;
 
@@ -3242,7 +3522,7 @@ public static class SliceScaffolder
                 var shape = new List<string>();
 
                 // GH-6370: the read models the handler queries rather than loads, said above the shape
-                var readTodos = new List<string>();
+                var readTodos = new List<string>(actorTodos);
 
                 // The documents the handler loads with [Entity], as an HTTP endpoint's Validate takes them: the same type
                 // and name with no attribute, so its guards see what the body sees (7.2 rehearsal, F10). Wolverine passes
@@ -4610,6 +4890,9 @@ public static class SliceScaffolder
 
             /// <summary>The namespace the file declares; null for code appended to an existing file.</summary>
             public string? Namespace => _namespace;
+
+            /// <summary>GH-7024. Whether the file declares a type that exists by name only.</summary>
+            public bool HasStubs => _stubs.Count > 0;
 
             // GH-6621: only what the code names. System -- NotImplementedException, Guid -- unless the project's
             // ImplicitUsings brings it in already

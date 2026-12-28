@@ -252,6 +252,9 @@ public class DatabaseConstants
 
     // GH-6339. Why an actor was paused, on its registry row while its status is Paused
     public const string PausedReason = "paused_reason";
+
+    // GH-6943. Whether a Paused actor was parked by its failure budget
+    public const string IsParked = "is_parked";
     public const string Created = "created";
     public const string LastActivity = "last_activity";
     public const string ReminderName = "name";

@@ -22,6 +22,9 @@ public class json_file_message_store_compliance : MessageStoreCompliance, IDispo
     // Otherwise the tests for some of the batched operations are skipped
     protected override bool runsInboxBatchCompliance => true;
 
+    // This store keeps no actor registry, so the actors_* tests are skipped for it
+    public override bool SupportsActorRegistry => false;
+
     protected virtual MessageIdentity Identity => MessageIdentity.IdOnly;
 
     public override Task<IHost> BuildCleanHost()

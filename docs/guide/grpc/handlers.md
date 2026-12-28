@@ -63,6 +63,14 @@ public class CabGrpcService : WolverineGrpcServiceBase, ICabService
 The reply then only means that the message was accepted, not that the actor has handled it. If the caller needs the
 outcome, have the actor publish it, or let the caller look it up afterwards.
 
+<!-- Jeremy to review -->
+A [server stream](./streaming) can't come from an actor's own handler either: a stream runs beside the actor's mailbox,
+and an event-sourced actor's handler that returns `IAsyncEnumerable<T>` is refused with an `InvalidHandlerException`
+naming the handler when it is compiled <Badge type="tip" text="7.5" />. Have the actor publish what changed instead.
+Those messages go wherever they're routed, which isn't necessarily the node holding the caller's stream, so a
+streaming handler that relays them needs them routed to every node that serves streams, or reads them back from
+storage.
+
 ## How gRPC handlers differ from HTTP and messaging handlers
 
 All three handler styles share the same core: Wolverine discovers `Handle` / `Consume` methods and
@@ -201,6 +209,9 @@ public Task<OrderReply> PlaceOrder(PlaceOrderRequest request, CallContext contex
 - Validate is not woven for **bidirectional or client streaming** methods -- there is no single
   request instance in scope before the stream is consumed.
 - Validation runs **before** any `[WolverineBefore]` middleware that is not itself a validate hook.
+- Validate never runs on a **concrete class over a proto-generated base class**, such as
+  `public class GreeterGrpcService : Greeter.GreeterBase`. Wolverine maps that class as it is, without a generated
+  wrapper, and logs a warning if it finds a hook there. Check the request in the RPC method instead.
 
 ::: tip
 For `InvalidArgument` rejections that carry field-level detail, consider returning a
@@ -217,8 +228,9 @@ how targeted or structural the concern is.
 
 The lightest-weight option. Add a static `Validate`, `Before`, or `After` method directly to your
 proto-first stub or hand-written service class. Wolverine weaves it into the generated wrapper for
-that one service automatically -- no registration required. See [Validate convention](#validate-convention)
-for the full rules and an example.
+that one service automatically -- no registration required. A concrete class over a proto-generated base class gets no
+wrapper, so none of these hooks run on it. See [Validate convention](#validate-convention) for the full rules and an
+example.
 
 An RPC method is never one of these hooks, whatever its name <Badge type="tip" text="7.3" />. A service whose contract
 has an RPC called `Authorize`, `Validate` or `Load` serves that RPC and nothing else: Wolverine doesn't run it in front

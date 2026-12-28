@@ -72,6 +72,37 @@ public static class HealthCheckBuilderExtensions
     }
 
     /// <summary>
+    /// GH-7027. Register a <see cref="WolverineGlobalPartitionHealthCheck"/> with the supplied
+    /// <see cref="IHealthChecksBuilder"/>. The check reports the registered failure status until every slot of the
+    /// application's global partitioned topologies (actors' sharded slots included) has an owner somewhere in the
+    /// cluster. Put it on a readiness probe: a slot nobody owns has no listener on any node, which
+    /// <see cref="WolverineListenerHealthCheck"/> cannot see.
+    /// </summary>
+    /// <param name="builder">The health-checks builder.</param>
+    /// <param name="name">Health-check name. Defaults to <c>"wolverine-global-partitions"</c>.</param>
+    /// <param name="failureStatus">Status reported while a slot has no owner. Defaults to <see cref="HealthStatus.Unhealthy"/>.</param>
+    /// <param name="tags">Optional tags. Useful for splitting Kubernetes liveness vs. readiness probes.</param>
+    /// <param name="timeout">Optional per-check timeout.</param>
+    public static IHealthChecksBuilder AddWolverineGlobalPartitions(
+        this IHealthChecksBuilder builder,
+        string name = "wolverine-global-partitions",
+        HealthStatus? failureStatus = null,
+        IEnumerable<string>? tags = null,
+        TimeSpan? timeout = null)
+    {
+        if (builder is null) throw new ArgumentNullException(nameof(builder));
+
+        // One instance, so the slot list is gathered once; IWolverineRuntime is a singleton anyway
+        WolverineGlobalPartitionHealthCheck? check = null;
+        return builder.Add(new HealthCheckRegistration(
+            name,
+            sp => check ??= new WolverineGlobalPartitionHealthCheck(sp.GetRequiredService<IWolverineRuntime>()),
+            failureStatus,
+            tags,
+            timeout));
+    }
+
+    /// <summary>
     /// Register a <see cref="WolverineTransportsHealthCheck"/> with the supplied
     /// <see cref="IHealthChecksBuilder"/>. The check reports the worst connection state among the
     /// Wolverine transports that implement <c>ITransport.BuildHealthCheck()</c>.

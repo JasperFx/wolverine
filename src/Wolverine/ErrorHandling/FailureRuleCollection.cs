@@ -156,4 +156,12 @@ public class FailureRuleCollection : IEnumerable<FailureRule>
     {
         _rules.Add(rule);
     }
+
+    /// <summary>
+    ///     GH-6939. A rule asked before every other rule of the chain, the application's own included
+    /// </summary>
+    internal void InsertFirst(FailureRule rule)
+    {
+        _rules.Insert(0, rule);
+    }
 }

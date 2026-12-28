@@ -89,6 +89,18 @@ public class reading_an_actors_state(ActorSpecHost app) : ActorSpec(app), IClass
         ThenTheReindexIs("finished");
     }
 
+    // Decision 0.2 (12/27). StateAsync() is a default interface member, so a registry an application wrote itself, such as
+    // a test fake, still compiles without it
+    [BobcatSpec(Rule = "A registry written by the application that does not read state says so when asked to")]
+    public async Task a_hand_written_registry_refuses_to_read_state_as_not_supported()
+    {
+        GivenARegistryWrittenByTheApplication();
+
+        await WhenDeviceStateReadThroughThatRegistry(theDevice);
+
+        ThenTheReadIsRefusedAsNotSupported();
+    }
+
     // Not built yet
     [BobcatSpec(Pending = true, Rule = "A tenant's actor is read from that tenant's storage")]
     public void the_same_id_in_two_tenants_reads_two_different_actors()
@@ -137,6 +149,29 @@ public class reading_an_actors_state(ActorSpecHost app) : ActorSpec(app), IClass
         _reindex = await theRegistry.StateAsync<Reindex>(id);
     }
 
+    private IActorRegistry? _handWritten;
+    private Exception? _readFailure;
+
+    [Given("a registry written by the application, which implements only the members it must")]
+    public void GivenARegistryWrittenByTheApplication() => _handWritten = new HandWrittenRegistry();
+
+    [When("the device {id}'s state is read through that registry")]
+    public async Task WhenDeviceStateReadThroughThatRegistry(Guid id)
+    {
+        try
+        {
+            _device = await _handWritten!.StateAsync<Device>(id);
+        }
+        catch (Exception e)
+        {
+            _readFailure = e;
+        }
+    }
+
+    [Then("the read is refused with a NotSupportedException")]
+    public void ThenTheReadIsRefusedAsNotSupported() =>
+        SpecAssert.Check("refused with", _readFailure?.GetType().Name ?? "no exception", nameof(NotSupportedException));
+
     [Then("the answer has the readings {readings}")]
     public void ThenTheAnswerHasTheReadings(string readings) =>
         SpecAssert.Check("readings",
@@ -149,4 +184,33 @@ public class reading_an_actors_state(ActorSpecHost app) : ActorSpec(app), IClass
     [Then("the answer says the reindex is {state}")]
     public void ThenTheReindexIs(string state) =>
         SpecAssert.Check("the reindex is", _reindex == null ? "no reindex" : _reindex.Finished ? "finished" : "not finished", state);
+}
+
+/// <summary>
+///     Decision 0.2. A registry an application could write itself, a test fake for instance: only the members of
+///     <see cref="IActorRegistry" /> that have no default
+/// </summary>
+internal sealed class HandWrittenRegistry : IActorRegistry
+{
+    public Task<Uri> StartAsync(object startMessage, Wolverine.DeliveryOptions? options = null, CancellationToken token = default) =>
+        throw new NotImplementedException();
+
+    public Task<ActorSnapshot?> FindAsync(Uri actor, CancellationToken token = default) => Task.FromResult<ActorSnapshot?>(null);
+
+    public Task<ActorPage> QueryAsync(ActorQuery query, CancellationToken token = default) => throw new NotImplementedException();
+
+    public Task<ActorControlResult> StopAsync(Uri actor, CancellationToken token = default) => throw new NotImplementedException();
+
+    public Task<ActorControlResult> PassivateAsync(Uri actor, CancellationToken token = default) =>
+        throw new NotImplementedException();
+
+    public Task<int> PurgeTenantAsync(string tenantId, CancellationToken token = default) => Task.FromResult(0);
+
+    public Task<IReadOnlyList<ActorReminder>> RemindersAsync(Uri actor, CancellationToken token = default) =>
+        Task.FromResult<IReadOnlyList<ActorReminder>>([]);
+
+    public Task<ActorControlResult> CancelStepAsync(Uri actor, CancellationToken token = default) =>
+        throw new NotImplementedException();
+
+    public ActorProgress? ProgressOf(Uri actor) => null;
 }

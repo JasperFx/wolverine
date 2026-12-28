@@ -6,6 +6,8 @@ using Wolverine.Persistence.Durability;
 using Wolverine.Runtime.Routing;
 using Wolverine.Transports;
 
+using Wolverine.Runtime.Partitioning;
+
 namespace Wolverine.Runtime;
 
 public partial class MessageBus : IMessageBus, IMessageContext
@@ -258,11 +260,14 @@ public partial class MessageBus : IMessageBus, IMessageContext
 
     public IReadOnlyList<Envelope> PreviewSubscriptions(object message)
     {
+        // GH-7020: routed, never sent
+        using var preview = GlobalPartitionCatchUp.Previewing();
         return Runtime.RoutingFor(message.GetType()).RouteForPublish(message, null);
     }
     
     public IReadOnlyList<Envelope> PreviewSubscriptions(object message, DeliveryOptions options)
     {
+        using var preview = GlobalPartitionCatchUp.Previewing();
         return Runtime.RoutingFor(message.GetType()).RouteForPublish(message, options);
     }
 

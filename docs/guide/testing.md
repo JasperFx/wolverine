@@ -690,6 +690,13 @@ public enum MessageEventType
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Wolverine/Tracking/MessageEventType.cs#L3-L21' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_record_collections' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+<Badge type="tip" text="7.5" /> The `ExecutionFinished` record of an execution that threw carries its exception in
+`EnvelopeRecord.Exception`. A message invoked with `InvokeAsync()` gets no `MessageSucceeded` or `MessageFailed`
+record, so that is where a test sees that its handler threw. One attempt's exception is not an exception the session
+detected: an error policy may still retry the message, or the code that invoked it may have caught the exception. So
+`AllExceptions()` leaves it out, and the session does not fail on it, as before 7.5, when the record carried no
+exception at all.
+
 Let's consider we're testing a Wolverine application which publishes a message, when a change to a watched folder is detected. The part we want to test is that a message is actually published when a file is added to the watched folder. We can use the `TrackActivity` method to start a tracked session and then use the `ExecuteAndWaitAsync` method to wait for the message to be published when the file change has happened.
 
 <!-- snippet: sample_send_message_on_file_change -->

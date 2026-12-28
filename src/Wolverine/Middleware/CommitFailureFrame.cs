@@ -32,6 +32,13 @@ public sealed class CommitFailureStyle
     ///     A static <c>bool</c> method taking the exception, used as the catch clause's <c>when</c> filter. Null for none.
     /// </summary>
     public string? Filter { get; init; }
+
+    /// <summary>
+    ///     GH-7035. Builds the frames that run first in every catch clause, ahead of the <c>OnCommitFailed</c> methods:
+    ///     an HTTP endpoint takes back there what its response type already set on the response before the commit, such
+    ///     as the <c>Location</c> of a <c>CreationResponse</c>. Called once per clause. Null for none.
+    /// </summary>
+    public Func<IEnumerable<Frame>>? ResetResponse { get; init; }
 }
 
 /// <summary>
@@ -224,6 +231,8 @@ public class CommitFailureFrame : Frame
                 "commitFailure" + exceptionType.Name.Replace("`", "_"));
 
             var frames = new List<Frame>();
+            if (parent._style.ResetResponse != null) frames.AddRange(parent._style.ResetResponse());
+
             var names = new HashSet<string>(StringComparer.Ordinal);
             foreach (var handler in handlers)
             {
