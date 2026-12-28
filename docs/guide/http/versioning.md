@@ -765,7 +765,7 @@ builder.Services
 
 To generate the documents with `Microsoft.AspNetCore.OpenApi`, add the `Asp.Versioning.OpenApi` package too. Call
 its `AddOpenApi()` on the versioning builder, in place of `builder.Services.AddOpenApi()`, and
-`WithDocumentPerVersion()` where the documents are mapped:
+`WithDocumentPerVersion()` where the documents are mapped: <Badge type="tip" text="7.5" />
 
 ```csharp
 builder.Services
