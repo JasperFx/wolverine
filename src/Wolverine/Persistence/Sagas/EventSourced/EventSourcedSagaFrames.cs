@@ -308,6 +308,24 @@ internal class EventSourcedSagaReturnActionSource : IReturnVariableActionSource
             return frame;
         }
 
+        // GH-7053. Any other IAsyncEnumerable<T> is a stream for a caller, which fell through to the last line and was
+        // appended as one event (and then failed to serialize). An event-sourced saga or actor answers from its own
+        // transaction, and a stream runs beside its mailbox, so it is refused where the handler is compiled
+        if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IAsyncEnumerable<>))
+        {
+            var handler = variable.Creator is MethodCall call
+                ? $"{call.HandlerType.FullNameInCode()}.{call.Method.Name}()"
+                : chain.Description;
+
+            throw new InvalidHandlerException(
+                $"The handler {handler} of the event-sourced saga or actor {_sagaType.FullNameInCode()} returns {type.FullNameInCode()}. " +
+                "An event-sourced saga or actor can't return a stream for a caller to read (StreamAsync<T>() or a gRPC server " +
+                "stream): what it returns is appended to its event stream, and its messages are handled one at a time in its " +
+                "mailbox, which a stream left open would run beside. Return the events (IEnumerable<object>, or " +
+                "IAsyncEnumerable<object> to append events as they are produced), and have the actor publish what a " +
+                "caller needs to see.");
+        }
+
         if (type.CanBeCastTo<IEnumerable<object>>() && type != typeof(string))
         {
             var action = new ReturnVariableAction { Description = "Append events to the saga's stream" };

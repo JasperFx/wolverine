@@ -63,6 +63,14 @@ public class CabGrpcService : WolverineGrpcServiceBase, ICabService
 The reply then only means that the message was accepted, not that the actor has handled it. If the caller needs the
 outcome, have the actor publish it, or let the caller look it up afterwards.
 
+<!-- Jeremy to review -->
+A [server stream](./streaming) can't come from an actor's own handler either: a stream runs beside the actor's mailbox,
+and an event-sourced actor's handler that returns `IAsyncEnumerable<T>` is refused with an `InvalidHandlerException`
+naming the handler when it is compiled <Badge type="tip" text="7.5" />. Have the actor publish what changed instead.
+Those messages go wherever they're routed, which isn't necessarily the node holding the caller's stream, so a
+streaming handler that relays them needs them routed to every node that serves streams, or reads them back from
+storage.
+
 ## How gRPC handlers differ from HTTP and messaging handlers
 
 All three handler styles share the same core: Wolverine discovers `Handle` / `Consume` methods and

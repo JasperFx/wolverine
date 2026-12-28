@@ -3603,6 +3603,25 @@ The same rules as specifications:
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/event_sourced_actors.cs' title='Specification source'>event_sourced_actors.cs</a></sup>
 <!-- endSpec -->
 
+<!-- Jeremy to review -->
+An event-sourced actor can't answer with a stream. <Badge type="tip" text="7.5" /> Whatever its handler returns is
+appended to its event stream, and its messages are handled one at a time in its mailbox, which a stream a caller kept
+open would run beside. A handler of an event-sourced actor that returns `IAsyncEnumerable<T>` (other than
+`IAsyncEnumerable<object>`, which appends events as they're produced) is refused with an `InvalidHandlerException` that
+names the handler, when the handler is first compiled. Have the actor publish what a caller needs to see instead.
+
+<!-- spec: An event-sourced actor and a stream -->
+**Rule: An event-sourced actor's handler can't answer with a stream: what it returns is appended to its event stream, so a handler that returns IAsyncEnumerable&lt;T&gt; is refused, naming the handler**
+
+*a handler that returns a stream is refused naming the handler*
+
+- **Given** `DrawNumberLine(NumberLineId: #theNumberLine)` has already been received
+- **When** a caller asks for a stream of numbers with `CountAlong(NumberLineId: #theNumberLine, Start: 1)`
+- **Then** the call is refused as an invalid handler, and the refusal names `NumberLine.Handle()` and says an event-sourced actor can't return a stream
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/an_event_sourced_actor_and_a_stream.cs' title='Specification source'>an_event_sourced_actor_and_a_stream.cs</a></sup>
+<!-- endSpec -->
+
 ## Long-Running Work
 
 Actors are how you host work that's too long for one message, like a big file import or a projection backfill. There
