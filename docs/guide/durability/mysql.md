@@ -383,6 +383,38 @@ this transport's queue and scheduled-message tables alone. To wipe both in an in
 harness, call [`IHost.ClearAllWolverineStorageAsync()`](/guide/testing.html#resetting-all-wolverine-storage-in-tests),
 which leaves the queue tables built but empty across every tenant database.
 
+### Global Partitioning <Badge type="tip" text="7.5" />
+
+<!-- Jeremy to review -->
+MySQL queues can be the external transport for
+[global partitioned messaging](/guide/messaging/partitioning#global-partitioning), and so for
+[actor slots](/guide/durability/actors), as PostgreSQL and SQL Server queues can. Use `UseShardedMySqlQueues()` inside
+a `GlobalPartitioned()` configuration:
+
+```cs
+opts.UseMySqlPersistenceAndTransport(connectionString, "orders")
+    .AutoProvision();
+
+opts.MessagePartitioning.ByMessage<IOrderMessage>(x => x.OrderId.ToString());
+
+opts.MessagePartitioning.GlobalPartitioned(topology =>
+{
+    // Creates MySQL queues named "orders1" through "orders4"
+    // with matching companion local queues for sequential processing
+    topology.UseShardedMySqlQueues("orders", 4);
+    topology.MessagesImplementing<IOrderMessage>();
+});
+```
+
+That creates queues named `orders1` through `orders4`, each backed by its own `wolverine_queue_orders{n}` /
+`wolverine_queue_orders{n}_scheduled` table pair, with companion local queues `global-orders1` through
+`global-orders4`. Each shard queue is exclusive, so only one node in the cluster listens to it at a time. With
+`opts.Durability.FenceExclusiveDatabaseQueueListeners = true`, each shard's listener reads its queue only while it holds
+the queue's `GET_LOCK`, as on the other database queues
+(see [Fencing Exclusive Database Queues](/guide/messaging/exclusive-node-processing#fencing-exclusive-database-queues)).
+A node that takes a slot catches up on what was waiting in the slot's queue before it takes the local shortcut, as
+described in [When a Slot Moves](/guide/messaging/partitioning#when-a-slot-moves).
+
 ## Multi-Tenancy
 
 As of Wolverine 5.x, you can use multi-tenancy through separate databases per tenant with MySQL:
@@ -525,16 +557,20 @@ MySQL saga storage uses the native `JSON` column type for saga state and support
 <!-- Jeremy to review -->
 A MySQL message store can hold [actors](/guide/durability/actors): `opts.UseActors()` adds the `wolverine_actors` and
 `wolverine_actor_reminders` tables to it, and actors kept in the lightweight saga tables work as they do on PostgreSQL
-and SQL Server. There are no sharded MySQL queues, so put the actor topology's slots on a message broker:
+and SQL Server. Put the actor topology's slots on MySQL queues in the same database with
+`UseShardedMySqlQueues()` <Badge type="tip" text="7.5" />, or on a message broker:
 
 ```cs
-opts.PersistMessagesWithMySql(connectionString, "orders");
-opts.UseRabbitMq().AutoProvision();
+opts.UseMySqlPersistenceAndTransport(connectionString, "orders").AutoProvision();
 
 opts.UseActors(actors =>
 {
-    actors.GlobalPartitioned(t => t.UseShardedRabbitQueues("orders-actors", 8));
+    actors.GlobalPartitioned(t => t.UseShardedMySqlQueues("orders-actors", 8));
 });
+
+// Or on a broker:
+// opts.UseRabbitMq().AutoProvision();
+// opts.UseActors(actors => actors.GlobalPartitioned(t => t.UseShardedRabbitQueues("orders-actors", 8)));
 ```
 
 <!-- spec: Actors in a MySQL message store -->

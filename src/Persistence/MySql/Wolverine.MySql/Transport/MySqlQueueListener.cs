@@ -7,6 +7,7 @@ using Wolverine.Configuration;
 using Wolverine.RDBMS;
 using Wolverine.RDBMS.Transport;
 using Wolverine.Runtime;
+using Wolverine.Runtime.Partitioning;
 using Wolverine.Runtime.Serialization;
 using Wolverine.Transports;
 
@@ -15,7 +16,7 @@ namespace Wolverine.MySql.Transport;
 // The ids are kept as read back, whatever type the connector's GuidFormat maps CHAR(36) to
 internal record UnconfirmedPop(object[] Ids, int NodeNumber);
 
-internal class MySqlQueueListener : IListener, IFencedListener
+internal class MySqlQueueListener : IListener, IFencedListener, IReportGlobalPartitionReads
 {
     // GH-6340: null unless this is an exclusive queue and DurabilitySettings.FenceExclusiveDatabaseQueueListeners
     // is on. Every pop then runs through the connection that holds the queue's session lock.
@@ -31,6 +32,28 @@ internal class MySqlQueueListener : IListener, IFencedListener
 
     public ListenerFenceStatus FenceStatus => _fence?.Status ?? ListenerFenceStatus.NotFenced;
     public string? FenceDescription => _fence?.Description;
+
+    /// <summary>
+    ///     GH-7020 / GH-7046. Set on a global partition slot's listener: every read of the queue is reported, so the node
+    ///     that has just taken the slot knows when it has read everything that was waiting
+    /// </summary>
+    public GlobalPartitionCatchUp? CatchUp { get; set; }
+
+    public async Task<bool> QueueIsEmptyAsync(CancellationToken token)
+    {
+        await using var conn = await _dataSource.OpenConnectionAsync(token);
+        try
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = $"select exists (select 1 from {_queueTableName})";
+            var exists = await cmd.ExecuteScalarAsync(token);
+            return Convert.ToInt64(exists) == 0;
+        }
+        finally
+        {
+            await conn.CloseAsync();
+        }
+    }
 
     private readonly CancellationTokenSource _cancellation = new();
     private readonly MySqlQueue _queue;
@@ -352,9 +375,7 @@ WHERE id IN (SELECT id FROM {_tempMoveTable})");
         {
             if (BeforePollForTesting != null) await BeforePollForTesting(token);
 
-            return _queue.Mode == EndpointMode.Durable
-                ? await tryPopDurablyAsync(_queue.MaximumMessagesToReceive, _settings, _logger, null, token)
-                : await tryPopAsync(_queue.MaximumMessagesToReceive, _logger, null, token);
+            return await readAsync(null, token);
         }
 
         // GH-6340. No lock, no poll: another session holds it, most likely the node that owned this listener
@@ -369,9 +390,7 @@ WHERE id IN (SELECT id FROM {_tempMoveTable})");
 
             // Through the lock's own session: if that session has died, its lock has gone with it, and so has
             // any chance of this pop running
-            return _queue.Mode == EndpointMode.Durable
-                ? await tryPopDurablyAsync(_queue.MaximumMessagesToReceive, _settings, _logger, connection, token)
-                : await tryPopAsync(_queue.MaximumMessagesToReceive, _logger, connection, token);
+            return await readAsync(connection, token);
         }
         catch (Exception e)
         {
@@ -382,6 +401,21 @@ WHERE id IN (SELECT id FROM {_tempMoveTable})");
         {
             await _fence.ExitAsync(failure);
         }
+    }
+
+    // GH-7020 / GH-7046. One read of the queue, reported to the slot's catch-up when there is one
+    private async Task<PoppedBatch> readAsync(MySqlConnection? fencedConnection, CancellationToken token)
+    {
+        var count = _queue.MaximumMessagesToReceive;
+        var catchUp = CatchUp;
+        var started = catchUp?.StartRead(count) ?? 0;
+
+        var popped = _queue.Mode == EndpointMode.Durable
+            ? await tryPopDurablyAsync(count, _settings, _logger, fencedConnection, token)
+            : await tryPopAsync(count, _logger, fencedConnection, token);
+
+        catchUp?.FinishRead(started, popped.RowCount);
+        return popped;
     }
 
     private async Task listenForMessagesAsync()
@@ -417,8 +451,11 @@ WHERE id IN (SELECT id FROM {_tempMoveTable})");
                     await FullBatchPacing.PaceAfterFullBatchAsync(_receiver, _queue.BufferingLimits,
                         _cancellation.Token);
                 }
-                // Slow down if this is a periodically used queue
-                else if (!await pauseAsync(_pollingInterval))
+                // Slow down if this is a periodically used queue. GH-7020: a slot catching up reads again soon, so it
+                // finds the queue empty, and switches to the shortcut, as soon as it has read what waited
+                else if (!await pauseAsync(CatchUp is { IsCaughtUp: false } && _pollingInterval > GlobalPartitionCatchUp.ReadAgainAfter
+                             ? GlobalPartitionCatchUp.ReadAgainAfter
+                             : _pollingInterval))
                 {
                     break;
                 }

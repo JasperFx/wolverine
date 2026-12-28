@@ -95,6 +95,7 @@ Wolverine's own actor tests run on these slot transports <Badge type="tip" text=
 |----------------|-------------------|-------------|
 | PostgreSQL queues | `UseShardedPostgresqlQueues()` | every actor specification |
 | SQL Server queues | `UseShardedSqlServerQueues()` | every actor specification |
+| MySQL queues <Badge type="tip" text="7.5" /> | `UseShardedMySqlQueues()` | slots and mailboxes, reminders, failover, with the fence on |
 | Rabbit MQ queues | `UseShardedRabbitQueues()` | slots and mailboxes, the registry, reminders, failover, handover, completed actors, long-running work, pausing |
 | Kafka topics | `UseShardedKafkaTopics()` | the same as Rabbit MQ |
 | Amazon SQS queues | `UseShardedAmazonSqsQueues()` | the same as Rabbit MQ |
@@ -113,6 +114,44 @@ nodes and the rest of your queues in mind.
 :::
 
 ::: details The specifications that run on each broker
+<!-- spec: Actors on MySQL queues -->
+**Rule: On every slot transport, an actor handles its own messages one at a time, in order, on the node that owns its slot**
+
+*readings are handled in order on mysql queue slots*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` is received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21)` is received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21.5)` is received
+- **Then** the device `#theDevice` has stored the readings `20.5, 21.0, 21.5`
+- **And** the `Device` `#theDevice` is held in memory
+
+**Rule: On every slot transport, a reminder fires in the actor's own mailbox on the node that owns the actor**
+
+*a reminder fires on mysql queue slots*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **When** `15 minutes` passes
+- **Then** the device `#theDevice` is marked offline
+
+**Rule: On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged**
+
+*the call chain survives mysql queue slots*
+
+- **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41 actor://customer/7`
+- **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 actor://customer/7 | (none)`
+
+**Rule: With FenceExclusiveDatabaseQueueListeners on, the owner of a MySQL queue slot holds the slot's database lock**
+
+*with the fence on a mysql queue slots owner holds its lock*
+
+- **Then** this node owns `2` slots, and the database fence of each slot's listener is `Held`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
+<!-- endSpec -->
+
 <!-- spec: Actors on Kafka topics -->
 **Rule: On every slot transport, an actor handles its own messages one at a time, in order, on the node that owns its slot**
 
@@ -1645,7 +1684,7 @@ how the node went:
 ### A Node That Hangs {#a-node-that-hangs}
 
 A node that's hung or cut off from the leader, but not dead -- a long garbage collection, a paused VM, a network
-split -- is the harder case, because nobody gets to tell it to stop. On PostgreSQL or SQL Server slot queues, a node
+split -- is the harder case, because nobody gets to tell it to stop. On PostgreSQL, SQL Server or MySQL slot queues, a node
 that wakes up after the leader gave its slots away goes on reading those queues next to the new owner until it hears
 about it. The version check still keeps the two copies of an actor from overwriting each other, so the actor's state
 stays right, but for that window both nodes run handlers for the same actor, and anything a handler does outside its

@@ -855,7 +855,8 @@ slot's groups may still be waiting at that moment: in the slot's queue, sent whi
 what the old owner had taken off the queue and handed back when it stopped. If the new owner took the shortcut to its
 companion local queue at once, a message it sends next would run ahead of the earlier messages of the same group.
 
-On the **PostgreSQL and SQL Server database queues** (`UseShardedPostgresqlQueues()`, `UseShardedSqlServerQueues()`),
+On the **PostgreSQL, SQL Server and MySQL database queues** (`UseShardedPostgresqlQueues()`, `UseShardedSqlServerQueues()`,
+`UseShardedMySqlQueues()` <Badge type="tip" text="7.5" />),
 the node that takes a slot first **catches up**. Until it has, it sends the slot's messages through the slot's queue,
 as a node that does not own the slot does, behind everything already waiting there. It turns the shortcut on once
 both of these are true:
@@ -882,8 +883,8 @@ A few things this does not cover:
 
 On the **message brokers** (RabbitMQ, Azure Service Bus, Amazon SQS, Kafka and the others) and the other database
 queues, there is no catch-up: the new owner takes the shortcut as soon as it listens to the slot, and the order of a
-group's messages is **best effort** around the moment its slot moves. Use the PostgreSQL or SQL Server queues for the
-slots if a group must keep its order through a move.
+group's messages is **best effort** around the moment its slot moves. Use the PostgreSQL, SQL Server or MySQL queues
+for the slots if a group must keep its order through a move.
 
 ### Configuration
 
@@ -911,8 +912,9 @@ Each supported transport has its own extension method for configuring the extern
 | Redis Streams | `UseShardedRedisStreams()` | [Redis Global Partitioning](/guide/messaging/transports/redis#global-partitioning) |
 | PostgreSQL | `UseShardedPostgresqlQueues()` | [PostgreSQL Global Partitioning](/guide/durability/postgresql#global-partitioning) |
 | Sql Server | `UseShardedSqlServerQueues()` | [Sql Server Global Partitioning](/guide/durability/sqlserver#global-partitioning) |
+| MySQL <Badge type="tip" text="7.5" /> | `UseShardedMySqlQueues()` | [MySQL Global Partitioning](/guide/durability/mysql#global-partitioning) |
 
-All ten extension methods share the same signature, `(string baseName, int numberOfEndpoints)`, and create endpoints named `baseName1`, `baseName2`, and so on, with matching companion local queues. Swap the RabbitMQ call in the example below for any of the others to use a different transport, for example `topology.UseShardedAzureServiceBusQueues("sequenced", 5)` or `topology.UseShardedNatsSubjects("sequenced", 5)`.
+All eleven extension methods share the same signature, `(string baseName, int numberOfEndpoints)`, and create endpoints named `baseName1`, `baseName2`, and so on, with matching companion local queues. Swap the RabbitMQ call in the example below for any of the others to use a different transport, for example `topology.UseShardedAzureServiceBusQueues("sequenced", 5)` or `topology.UseShardedNatsSubjects("sequenced", 5)`.
 
 To put the slots on a named broker ([RabbitMQ](/guide/messaging/transports/rabbitmq/multiple-brokers), [Pub/Sub](/guide/messaging/transports/gcp-pubsub/#multiple-named-brokers)) instead of the default one, use `UseShardedRabbitQueuesOnNamedBroker()` or `UseShardedPubsubTopicsOnNamedBroker()`, which take the `BrokerName` first:
 
