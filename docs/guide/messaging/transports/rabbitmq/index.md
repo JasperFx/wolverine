@@ -558,7 +558,11 @@ to one consumer at a time, and any other consumer on that queue waits as a stand
 The same option works on `PublishToShardedRabbitQueues()`.
 
 It's off by default, and here's why. RabbitMQ won't add an argument to a queue that already exists, so you have to
-plan the switch:
+plan the switch. The one exception is the slot queues of an [actor](/guide/durability/actors) topology, which have a
+single active consumer by default since 7.5 <Badge type="tip" text="7.5" />, with `WithoutSingleActiveConsumer()` to opt
+out; an actor slot queue that already exists without the argument is used as it is, with a warning. See
+[A Single Active Consumer on RabbitMQ](/guide/durability/actors#a-single-active-consumer-on-rabbitmq) for that default
+and its upgrade steps. <!-- Jeremy to review --> For everything else:
 
 * **Set it on every node that uses the topology, including nodes that only publish to it.** Any node that declares
   the queues declares their arguments. If one node declares a queue without the argument and another with it, the

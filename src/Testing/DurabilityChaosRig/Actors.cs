@@ -43,10 +43,16 @@ public static class ChaosActors
 
     /// <summary>
     ///     GH-7057. <c>CHAOS_RABBIT_SAC=1</c> declares the RabbitMQ slot queues with a single active consumer, so the
-    ///     broker hands a slot's messages to one node at a time. The driver deletes the slot queues before each run, since
-    ///     RabbitMQ refuses to declare an existing queue again with other arguments
+    ///     broker hands a slot's messages to one node at a time, and <c>0</c> without one; unset leaves Wolverine's default,
+    ///     which since 7.5 is a single active consumer for actor slot queues. The driver deletes the slot queues before
+    ///     each run, since RabbitMQ refuses to declare an existing queue again with other arguments
     /// </summary>
-    public static bool SingleActiveConsumer => Environment.GetEnvironmentVariable("CHAOS_RABBIT_SAC") == "1";
+    public static bool? SingleActiveConsumer => Environment.GetEnvironmentVariable("CHAOS_RABBIT_SAC") switch
+    {
+        "1" => true,
+        "0" => false,
+        _ => null
+    };
 
     public const string RabbitSlotBaseName = "chaos-actors";
     public const int SlotCount = 4;
@@ -74,14 +80,11 @@ public static class ChaosActors
             {
                 if (Node.Transport == "rabbit")
                 {
-                    if (SingleActiveConsumer)
+                    t.UseShardedRabbitQueues(RabbitSlotBaseName, SlotCount, queues =>
                     {
-                        t.UseShardedRabbitQueues(RabbitSlotBaseName, SlotCount, queues => queues.SingleActiveConsumer());
-                    }
-                    else
-                    {
-                        t.UseShardedRabbitQueues(RabbitSlotBaseName, SlotCount);
-                    }
+                        if (SingleActiveConsumer == true) queues.SingleActiveConsumer();
+                        if (SingleActiveConsumer == false) queues.WithoutSingleActiveConsumer();
+                    });
                 }
                 else
                 {

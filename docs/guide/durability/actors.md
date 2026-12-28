@@ -1794,10 +1794,10 @@ moves to another node instead, they go back to the inbox for the new owner, just
 listener hasn't taken its lock yet, right after it starts on a node, waits the same way before it loads its actors.
 
 The fence only exists for database queues. On a message broker, what keeps a second node off a slot is whatever the
-broker itself does with a second reader, and on most of them that's nothing but the leader's assignment. By default
-Wolverine's RabbitMQ slot queues don't ask the broker for a single active consumer, so a node that wakes up still
-listening to a slot gets some of that slot's messages next to the new owner. See
-[what each transport does](#what-keeps-a-second-node-off-a-slot) below.
+broker itself does with a second reader, and on most of them that's nothing but the leader's assignment. Since 7.5,
+Wolverine declares RabbitMQ actor slot queues with a single active consumer, so the broker keeps a node that wakes up
+off a slot; see [below](#a-single-active-consumer-on-rabbitmq). See
+[what each transport does](#what-keeps-a-second-node-off-a-slot) for the rest.
 
 <!-- spec: The hung-owner fence of a database queue slot -->
 **Rule: A Solo node shares its slots with no one, and holds no database lock for them unless the fence is turned on**
@@ -1845,11 +1845,11 @@ listening to a slot gets some of that slot's messages next to the new owner. See
 <!-- endSpec -->
 
 <!-- spec: A RabbitMQ slot read by two nodes -->
-**Rule: On RabbitMQ only the leader's assignment keeps a second node off a slot: the broker lets both read it**
+**Rule: With WithoutSingleActiveConsumer(), only the leader's assignment keeps a second node off a RabbitMQ slot: the broker lets both read it**
 
 *two nodes listening to one rabbitmq slot both receive its messages*
 
-- **Given** two nodes, each listening to every slot queue of one actor topology on RabbitMQ
+- **Given** two nodes, each listening to every slot queue of one actor topology on RabbitMQ queues declared without a single active consumer
 - **When** `100` devices are registered through the first slot's queue
 - **Then** both nodes handled some of the `100` registrations, `100` in all
 
@@ -1859,34 +1859,66 @@ listening to a slot gets some of that slot's messages next to the new owner. See
 <!-- Jeremy to review -->
 ### A Single Active Consumer on RabbitMQ <Badge type="tip" text="7.5" /> {#a-single-active-consumer-on-rabbitmq}
 
-To have RabbitMQ keep a second reader off a slot, declare the slot queues with a single active consumer:
+Since 7.5, Wolverine declares the slot queues of an actor topology on RabbitMQ with a
+[single active consumer](https://www.rabbitmq.com/docs/consumers#single-active-consumer). You don't need to do anything
+to get it. The broker hands a slot queue's messages to one consumer at a time, so a node that hangs and wakes up after
+its slot moved waits as a standby instead of reading the slot next to its new owner, and takes over only when the
+active consumer goes away. Only actor slot queues get this default; every other Wolverine queue, the slot queues of a
+global partitioned topology without actors included, is declared as before.
+
+The durability chaos rig is why. Three nodes on four RabbitMQ actor slots, with nodes killed, stopped, frozen past the
+stale node timeout and cut off from the database and the broker for two minutes, dead-lettered 4 and 3 actor messages
+(two seeds) for a `ConcurrencyException` without a single active consumer, with 24 and 12 handler runs of one actor
+overlapping on two nodes. With it, both runs were clean, with 2 and 0 overlapping runs. The price is a slower typical
+handover: the new owner only gets messages once the old consumer is gone (the median handover took 4 to 10 seconds
+instead of 2 to 3), while the slowest were about the same.
+
+To opt out, and have the broker hand a slot's messages to every node that listens to it, say so:
 
 ```cs
 opts.UseActors(actors =>
 {
-    actors.GlobalPartitioned(t => t.UseShardedRabbitQueues("actors", 8, queues => queues.SingleActiveConsumer()));
+    actors.GlobalPartitioned(t => t.UseShardedRabbitQueues("actors", 8, queues => queues.WithoutSingleActiveConsumer()));
 });
 ```
 
-The broker then hands a queue's messages to one consumer at a time. A second node listening to the queue gets
-nothing until the first consumer goes away, and then takes over. It works for any global partitioned topology on
-sharded RabbitMQ queues, not only actors.
+Then give your actors a rule for the conflicts a second reader causes, such as
+`opts.Policies.OnException<ConcurrencyException>().RetryTimes(3)`.
 
-::: warning
+::: warning Upgrading an application whose slot queues already exist
 RabbitMQ only takes `x-single-active-consumer` when a queue is first declared, and refuses to declare an existing queue
-again with different arguments. To turn it on for slot queues that already exist, stop every node, let the queues
-drain, delete them, and start the nodes again with `SingleActiveConsumer()` so they're declared afresh. The same is
-true of turning it off again.
+again with different arguments. So an actor slot queue that an earlier version of Wolverine declared keeps working as
+it is, without a single active consumer, and each node logs a warning at startup that names the queue. To get the
+single active consumer for those queues:
+
+1. Stop every node that uses the actor topology, including nodes that only send to it
+2. Let the slot queues drain
+3. Delete the slot queues (`rabbitmqctl delete_queue actors1`, and so on, or the management UI)
+4. Start the nodes on 7.5, which declare the queues again with the argument
+
+To keep the existing queues as they are, and stop the warning, use `WithoutSingleActiveConsumer()`. Turning the
+single active consumer off again later needs the same four steps. `SingleActiveConsumer()` still asks for it
+explicitly; a queue that asks for it explicitly and already exists without it fails at startup with these steps, as
+before.
 :::
 
 <!-- spec: A RabbitMQ slot with a single active consumer -->
-**Rule: With SingleActiveConsumer(), the broker hands a slot's messages to only one of the nodes listening to it**
+**Rule: By default an actor slot queue on RabbitMQ has a single active consumer, so the broker hands a slot's messages to only one of the nodes listening to it**
 
 *only one node reads a rabbitmq slot*
 
-- **Given** two nodes, each listening to every slot queue of one actor topology on RabbitMQ queues declared with a single active consumer
+- **Given** two nodes, each listening to every slot queue of one actor topology on RabbitMQ queues left at the default
 - **When** `100` devices are registered through the first slot's queue
 - **Then** one node handled all `100` registrations, and the other none
+
+**Rule: A slot queue that already exists without a single active consumer is used as it is, with a warning that says how to migrate**
+
+*an existing slot queue is used as it is and the node warns*
+
+- **Given** the slot queues already existed on the broker without a single active consumer when the node started
+- **When** `RegisterDevice(DeviceId: #theDevice)` is received
+- **Then** the `Device` `#theDevice` is registered as `Active`
+- **And** a warning naming `x-single-active-consumer` and `WithoutSingleActiveConsumer` was logged
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_rabbitmq_slot_read_by_two_nodes.cs' title='Specification source'>a_rabbitmq_slot_read_by_two_nodes.cs</a></sup>
 <!-- endSpec -->
@@ -1903,7 +1935,7 @@ with the ones a specification checks marked:
 | PostgreSQL, SQL Server, MySQL queues | **Yes, with the fence on** | On by default in `Balanced` mode since 7.5; `opts.Durability.FenceExclusiveDatabaseQueueListeners = false` turns it off, with a startup warning. Checked by a specification |
 | Oracle queues | **Yes, with the fence on** | Off by default, since it needs `EXECUTE` on `SYS.DBMS_LOCK`: set `opts.Durability.FenceExclusiveDatabaseQueueListeners = true`. A startup warning in `Balanced` mode until you do |
 | SQLite queues | Not needed | A single node only |
-| RabbitMQ queues | **Yes, with `SingleActiveConsumer()`** | Off by default: both nodes get some of the slot's messages. Both are checked by specifications |
+| RabbitMQ queues | **Yes, with a single active consumer** | On by default for actor slot queues since 7.5 (a queue that already existed without it is used as it is, with a warning); `WithoutSingleActiveConsumer()` opts out, and then both nodes get some of the slot's messages. Both are checked by specifications |
 | Kafka topics | **Yes, through the consumer group**, for a slot topic with one partition | Every node joins the same consumer group (the service name by default), and Kafka gives a partition to one member of the group at a time. A slot topic with more than one partition is split between the nodes. A consumer that was hung can still finish messages it fetched before the group took the partition away. Checked by a specification |
 | Pulsar topics | **Yes, by default** | Wolverine subscribes `Exclusive` unless told otherwise, so the broker refuses a second consumer. `Failover` also keeps to one reader; `Shared` and `KeyShared` don't |
 | Azure Service Bus queues | No | Competing consumers. Sessions would hold a lock per session, but slot queues don't use them |

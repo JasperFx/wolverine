@@ -42,6 +42,27 @@ public class PartitionedMessageTopologyWithQueues : PartitionedMessageTopology<R
         return this;
     }
 
+    /// <summary>
+    /// GH-7057 (7.5). Declare the sharded queues without <c>x-single-active-consumer</c>. Since 7.5 the slot queues of an
+    /// actor topology have a single active consumer by default; this opts them out, so RabbitMQ hands a slot's messages
+    /// to every node that listens to it, and only the leader's assignment keeps a second node off a slot. Every other
+    /// sharded queue is declared without it already.
+    /// <para>
+    /// Without it, give the actors a rule for the version conflicts a second reader causes, such as
+    /// <c>opts.Policies.OnException&lt;ConcurrencyException&gt;().RetryTimes(3)</c>. As with
+    /// <see cref="SingleActiveConsumer"/>, RabbitMQ can't change the argument of a queue that already exists.
+    /// </para>
+    /// </summary>
+    public PartitionedMessageTopologyWithQueues WithoutSingleActiveConsumer()
+    {
+        foreach (var queue in Slots.OfType<RabbitMqQueue>())
+        {
+            queue.SingleActiveConsumer = false;
+        }
+
+        return this;
+    }
+
     protected override Endpoint buildEndpoint(WolverineOptions options, string name)
     {
         var transport = options.RabbitMqTransport(_brokerName);

@@ -1208,6 +1208,12 @@ public abstract partial class Endpoint : ICircuitParameters, IDescribesPropertie
     internal bool FencedByDefaultInBalancedMode { get; set; }
 
     /// <summary>
+    ///     GH-7057. Set on the slot endpoints of an actor topology, whatever their transport, so a transport can give an
+    ///     actor slot defaults of its own: RabbitMQ declares an actor slot queue with a single active consumer
+    /// </summary>
+    internal bool IsActorSlot { get; set; }
+
+    /// <summary>
     /// GH-7020. On a slot of a global partitioned topology whose listener reports its reads of the slot's queue (the
     /// PostgreSQL and SQL Server database queues), the catch-up of the node that has just taken the slot. Null on every
     /// other endpoint, and on a node that has never listened to the slot

@@ -12,8 +12,10 @@ namespace ActorTests.Specs.Planned;
 // MySQL queues in Balanced mode, with an explicit opt-out that logs a warning at startup (Oracle stays opt-in, since
 // its fence needs a grant): built, "The database queue fence of a Balanced actor cluster". What an application that
 // turns it off risks is "An actor's version conflicts": without a rule of its own, a second conflict is dead-lettered.
-// Decided (8.2): RabbitMQ slot queues get SingleActiveConsumer() as an opt-in, for new queues: built, "A RabbitMQ
-// slot with a single active consumer". An existing queue is deleted and declared again while the cluster is stopped.
+// Decided (8.2, revisited 12/28 for GH-7057): RabbitMQ actor slot queues get a single active consumer by default since
+// 7.5, WithoutSingleActiveConsumer() opts out, and a slot queue that already exists without the argument is used as it
+// is, with a warning: built, "A RabbitMQ slot with a single active consumer". To migrate an existing queue, it is
+// deleted and declared again while the cluster is stopped.
 // Decided (8.3): no lease with an expiry for a frozen owner: "safe but stalled", documented.
 // Decided (8.4): the per-transport fencing table is in the docs, with a two-reader specification for Kafka, "A Kafka
 // slot read by two nodes".

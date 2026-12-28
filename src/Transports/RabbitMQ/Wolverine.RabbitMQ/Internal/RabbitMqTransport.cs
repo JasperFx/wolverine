@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using RabbitMQ.Client;
+using RabbitMQ.Client.Exceptions;
 using Spectre.Console;
 using Wolverine.Configuration;
 using Wolverine.Runtime;
@@ -607,6 +608,47 @@ public partial class RabbitMqTransport : BrokerTransport<RabbitMqEndpoint>, IAsy
         if (_sendingConnection != null) return _sendingConnection.CreateChannelAsync();
         throw new InvalidOperationException(
             "The Rabbit MQ transport has neither a listening nor a sending connection, so no administrative channel can be opened. Either UseRabbitMq() was never called on WolverineOptions, or the Wolverine host has not been started yet -- connections are opened during host startup.");
+    }
+
+    /// <summary>
+    /// GH-7057. Whether this queue already exists on the broker without the single active consumer its declaration now
+    /// asks for: the declaration is tried on a channel of its own, since the broker closes a channel it refuses one on.
+    /// Anything else that goes wrong is left to the real declaration to report
+    /// </summary>
+    internal async Task<bool> ExistsWithoutSingleActiveConsumerAsync(RabbitMqQueue queue)
+    {
+        IChannel? channel = null;
+        try
+        {
+            channel = await createAdminChannelAsync();
+            await channel.QueueDeclareAsync(queue.QueueName, queue.IsDurable, queue.IsExclusive, queue.AutoDelete,
+                queue.Arguments);
+            return false;
+        }
+        catch (OperationInterruptedException e) when (e.Message.Contains("inequivalent arg") &&
+                                                       e.Message.Contains(SingleActiveConsumerHeader))
+        {
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+        finally
+        {
+            if (channel != null)
+            {
+                try
+                {
+                    if (channel.IsOpen) await channel.CloseAsync();
+                    await channel.DisposeAsync();
+                }
+                catch (Exception)
+                {
+                    // Closed by the broker already
+                }
+            }
+        }
     }
 
     public async Task WithAdminChannelAsync(Func<IChannel, Task> operation)

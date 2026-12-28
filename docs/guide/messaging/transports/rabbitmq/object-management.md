@@ -401,7 +401,9 @@ The broker then delivers the queue's messages to one consumer at a time. A secon
 waits as a standby and only takes over when the active consumer goes away. For the slot queues of global
 partitioning, see [one reader per slot](/guide/messaging/transports/rabbitmq/#single-active-consumer).
 
-It's off by default, and it's only applied when Wolverine declares a classic or quorum queue. RabbitMQ won't add the
+It's off by default, apart from actor slot queues <Badge type="tip" text="7.5" /> (see
+[A Single Active Consumer on RabbitMQ](/guide/durability/actors#a-single-active-consumer-on-rabbitmq)), and it's only
+applied when Wolverine declares a classic or quorum queue. RabbitMQ won't add the
 argument to a queue that already exists, and Wolverine fails at startup with an "inequivalent arg" error that names
 `x-single-active-consumer` if you try. To switch an existing queue over, stop every node that uses it, let it drain,
 delete it, and start the nodes with the option.

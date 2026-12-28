@@ -92,12 +92,28 @@ public partial class RabbitMqQueue : RabbitMqEndpoint, IBrokerQueue, IRabbitMqQu
 
     /// <summary>
     /// GH-6992. Declare this queue with <c>x-single-active-consumer: true</c>, so RabbitMQ delivers to only one
-    /// consumer at a time and any other consumer waits as a standby. Off by default. Only used when Wolverine
-    /// declares the queue, and only for classic and quorum queues. RabbitMQ can't add the argument to a queue that
-    /// already exists, so an existing queue has to be deleted and declared again; every node that declares the
-    /// queue, publishers included, needs the same setting.
+    /// consumer at a time and any other consumer waits as a standby. Only used when Wolverine declares the queue, and
+    /// only for classic and quorum queues. RabbitMQ can't add the argument to a queue that already exists, so an
+    /// existing queue has to be deleted and declared again; every node that declares the queue, publishers included,
+    /// needs the same setting.
+    /// <para>
+    /// GH-7057 (7.5). Off by default, except for the slot queue of an actor topology, which is on unless this is set to
+    /// false. An actor slot queue that already exists without the argument is used as it is, with a warning, rather
+    /// than refused.
+    /// </para>
     /// </summary>
-    public bool SingleActiveConsumer { get; set; }
+    public bool SingleActiveConsumer
+    {
+        get => _singleActiveConsumer ?? IsActorSlot;
+        set => _singleActiveConsumer = value;
+    }
+
+    private bool? _singleActiveConsumer;
+
+    /// <summary>GH-7057. A single active consumer only because this queue backs an actor slot, not because it was asked for</summary>
+    internal bool SingleActiveConsumerByDefault => !_singleActiveConsumer.HasValue && IsActorSlot;
+
+    private bool _checkedForAnExistingQueueWithoutSingleActiveConsumer;
 
     private bool _warnedAboutDeliveryLimit;
 
@@ -440,6 +456,8 @@ public partial class RabbitMqQueue : RabbitMqEndpoint, IBrokerQueue, IRabbitMqQu
             Arguments.Remove(RabbitMqTransport.DeadLetterQueueHeader);
         }
 
+        await keepAnExistingActorSlotQueueAsItIsAsync(logger);
+
         try
         {
             await channel.QueueDeclareAsync(QueueName, IsDurable, IsExclusive, AutoDelete, Arguments);
@@ -480,6 +498,29 @@ public partial class RabbitMqQueue : RabbitMqEndpoint, IBrokerQueue, IRabbitMqQu
     }
 
     /// <summary>
+    /// GH-7057. An actor slot queue gets a single active consumer by default since 7.5, but RabbitMQ refuses to redeclare
+    /// a queue that already exists without the argument, and refusing would stop every existing actor application on
+    /// RabbitMQ from starting after the upgrade. So once, before the first declaration, try the declaration on a channel
+    /// of its own: if the broker objects to exactly that argument, declare the queue as it is and warn. Only for the
+    /// default: a queue whose application asked for SingleActiveConsumer() is still refused, with the migration steps
+    /// </summary>
+    private async Task keepAnExistingActorSlotQueueAsItIsAsync(ILogger logger)
+    {
+        if (!SingleActiveConsumerByDefault || _checkedForAnExistingQueueWithoutSingleActiveConsumer) return;
+        if (!Arguments.ContainsKey(RabbitMqTransport.SingleActiveConsumerHeader)) return;
+
+        _checkedForAnExistingQueueWithoutSingleActiveConsumer = true;
+        if (!await _parent.ExistsWithoutSingleActiveConsumerAsync(this)) return;
+
+        _singleActiveConsumer = false;
+        Arguments.Remove(RabbitMqTransport.SingleActiveConsumerHeader);
+
+        logger.LogWarning(
+            "Rabbit MQ queue '{Queue}' backs an actor slot, which Wolverine declares with {Argument} since 7.5 so the broker keeps a second node off the slot, but the queue already exists without it, and Rabbit MQ cannot add it to an existing queue. The queue is used as it is: only the leader's assignment keeps a node that hangs and wakes up off the slot, and the actors need a rule such as opts.Policies.OnException<ConcurrencyException>().RetryTimes(3) for the conflicts that causes. To get the single active consumer, stop every node that reads or publishes to the queue, let it drain, delete it, and start the nodes again. To keep the queue as it is without this warning, declare the slots with UseShardedRabbitQueues(..., queues => queues.WithoutSingleActiveConsumer())",
+            QueueName, RabbitMqTransport.SingleActiveConsumerHeader);
+    }
+
+    /// <summary>
     /// GH-5123. Both ways in are opt-in: with neither set, the declared arguments are exactly what they were, which
     /// matters because RabbitMQ refuses to redeclare an existing queue with different arguments.
     /// </summary>
@@ -501,8 +542,8 @@ public partial class RabbitMqQueue : RabbitMqEndpoint, IBrokerQueue, IRabbitMqQu
     }
 
     /// <summary>
-    /// GH-6992. Opt-in only: with it off, the declared arguments are exactly what they were, because RabbitMQ refuses to
-    /// redeclare an existing queue with different arguments.
+    /// GH-6992. Opt-in, apart from actor slot queues (GH-7057): with it off, the declared arguments are exactly what they
+    /// were, because RabbitMQ refuses to redeclare an existing queue with different arguments.
     /// </summary>
     private void applySingleActiveConsumer(ILogger logger)
     {

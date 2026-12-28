@@ -171,7 +171,8 @@ actually running (and `Accepting`) somewhere in the cluster. Nothing else will p
 An exclusive listener runs on one node because the leader assigned it there. On a **database queue** (PostgreSQL,
 SQL Server, MySQL or Oracle) the leader's assignment is the only thing in the way, and a node
 can lose track of it. <!-- Jeremy to review --> (The same is true of Wolverine's RabbitMQ queues, which don't
-declare a single active consumer by default: a second node listening to the same queue gets some of its messages.
+declare a single active consumer by default, apart from actor slot queues since 7.5: a second node listening to the
+same queue gets some of its messages.
 For sharded RabbitMQ queues, `UseShardedRabbitQueues(..., queues => queues.SingleActiveConsumer())` has the broker keep
 a second reader off <Badge type="tip" text="7.5" />; see
 [A Single Active Consumer on RabbitMQ](/guide/durability/actors#a-single-active-consumer-on-rabbitmq) and

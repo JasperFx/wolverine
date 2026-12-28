@@ -457,6 +457,9 @@ internal sealed class ActorTopology
             // Not Oracle, whose fence needs EXECUTE on SYS.DBMS_LOCK: a default that stopped a slot for want of a grant
             // would be worse than the window it closes
             slot.External.FencedByDefaultInBalancedMode = FencedByDefaultSchemes.Contains(slot.External.Uri.Scheme);
+
+            // GH-7057. And a transport can give its actor slots defaults of their own (RabbitMQ: a single active consumer)
+            slot.External.IsActorSlot = true;
         }
     }
 

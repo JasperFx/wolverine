@@ -97,7 +97,7 @@ Two more figures are measured and printed on the report's `actors:` line, but ne
 | `CHAOS_ACTORS` | `1` for the actor workload | off |
 | `CHAOS_ACTOR_COUNT` | how many actors share the messages | `40` |
 | `CHAOS_FENCE` | `1` turns `FenceExclusiveDatabaseQueueListeners` on, `0` turns it off; unset leaves Wolverine's default, which since 7.5 (#7056) is on for actor slots on PostgreSQL queues in a Balanced cluster | unset |
-| `CHAOS_RABBIT_SAC` | `1` declares the RabbitMQ slot queues with `SingleActiveConsumer()` (#7057). The driver deletes the slot queues before every actor run on RabbitMQ, since the broker refuses to declare an existing queue again with other arguments | off |
+| `CHAOS_RABBIT_SAC` | `1` declares the RabbitMQ slot queues with `SingleActiveConsumer()`, `0` with `WithoutSingleActiveConsumer()`; unset leaves Wolverine's default, which since 7.5 (#7057) is a single active consumer for actor slot queues. The driver deletes the slot queues before every actor run on RabbitMQ, since the broker refuses to declare an existing queue again with other arguments | unset |
 
 ```bash
 # Actors on PostgreSQL slots, default faults
@@ -124,7 +124,8 @@ after the actor's one built-in retry the message was dead-lettered, because the 
 `ConcurrencyException`. The fence (PostgreSQL) closed it.
 
 **Ledger, 2026-12-28, afternoon** (main at d0c3b0635, where the fence is on by default for Balanced actor slots on
-PostgreSQL queues, #7056; same laptop, compose PostgreSQL and RabbitMQ only, 3 workers, 40 actors, 120 s of chaos).
+PostgreSQL queues, #7056, and RabbitMQ actor slot queues did not have a single active consumer by default yet, so the
+plain "RabbitMQ slots" rows are what `CHAOS_RABBIT_SAC=0` runs now; same laptop, compose PostgreSQL and RabbitMQ only, 3 workers, 40 actors, 120 s of chaos).
 With the overlap and time-without-an-owner figures (#6937) and the `CHAOS_RABBIT_SAC` knob (#7057):
 
 | Run | Faults (seed) | Result | Overlapping runs (actors) | Handovers, time without an owner p50 / p95 / max |
