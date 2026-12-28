@@ -3,6 +3,7 @@ using Microsoft.Extensions.Hosting;
 using Shouldly;
 using Wolverine.ComplianceTests;
 using Wolverine.Configuration;
+using Wolverine.Persistence.Durability;
 using Wolverine.Runtime;
 using Wolverine.Runtime.Routing;
 using Xunit;
@@ -33,6 +34,11 @@ public class Bug_2588_durable_outbox_with_handler_and_conventional_routing : IAs
                     .AutoPurgeOnStartup();
 
                 opts.Policies.UseDurableOutboxOnAllSendingEndpoints();
+
+                // The conventional queue is both this message's sender and its listener, so the durable outbox
+                // makes the listener durable too, and a durable listener refuses to start without a message store
+                // (6f2bc8128). A stand-in store, as the GH-5139 fan-out test uses
+                opts.Services.AddSingleton<IMessageStore>(new InboxOutageMessageStore());
 
                 opts.DisableConventionalDiscovery().IncludeType<Bug2588AsbHandler>();
             }).StartAsync();
