@@ -398,11 +398,24 @@ public class Driver
             await dockerAsync("exec wolverine-rabbitmq-1 rabbitmqctl delete_queue chaos-work");
             await dockerAsync("exec wolverine-rabbitmq-1 rabbitmqctl purge_queue wolverine-dead-letter-queue");
 
+            // GH-7057. The actor slot queues too: CHAOS_RABBIT_SAC changes their arguments, and RabbitMQ refuses to
+            // declare an existing queue again with other arguments. delete_queue fails harmlessly for a missing queue
+            if (ChaosActors.Enabled)
+            {
+                for (var slot = 1; slot <= ChaosActors.SlotCount; slot++)
+                {
+                    await dockerAsync($"exec wolverine-rabbitmq-1 rabbitmqctl delete_queue {ChaosActors.RabbitSlotBaseName}{slot}");
+                }
+            }
+
             // The nodes' own user, with every permission, whatever a run that died in a refuse fault left behind.
             // add_user fails harmlessly when the user is already there
             await dockerAsync("exec", "wolverine-rabbitmq-1", "rabbitmqctl", "add_user", Node.RabbitUser, Node.RabbitUser);
             await setRabbitWritePermissionAsync(".*");
         }
+
+        // GH-6937. The actors' run table, written outside the actors' own transactions
+        if (ChaosActors.Enabled) await ChaosActors.CreateRunsTableAsync();
 
         log("reset the database schemas");
     }
@@ -453,6 +466,10 @@ public class Report
     /// <summary>GH-6937. Actors whose own applied count and hash disagree with the ledger</summary>
     public long ActorMismatches { get; private set; }
     public string Latency { get; private set; } = "";
+
+    /// <summary>GH-6937. Overlapping handler runs and time without an owner. Measured, never part of Clean</summary>
+    public string ActorMeasures { get; private set; } = "";
+
     public List<string> Details { get; } = new();
 
     /// <summary>
@@ -477,6 +494,7 @@ public class Report
 
     public override string ToString() =>
         (Clean ? "CLEAN: " : "PROBLEMS: ") + Summary + Environment.NewLine + "  latency: " + Latency +
+        (ActorMeasures == "" ? "" : Environment.NewLine + "  actors: " + ActorMeasures) +
         (Details.Count == 0 ? "" : Environment.NewLine + string.Join(Environment.NewLine, Details));
 
     private static bool marten => Db.MartenLedger;
@@ -522,6 +540,7 @@ public class Report
                 var mismatches = await ChaosActors.CompareWithLedgerAsync(conn);
                 report.ActorMismatches = mismatches.Count;
                 report.Details.AddRange(mismatches);
+                report.ActorMeasures = await ChaosActors.MeasureAsync(conn);
             }
 
             var latencies = new List<string>();

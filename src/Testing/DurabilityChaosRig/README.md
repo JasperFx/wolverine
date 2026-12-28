@@ -82,11 +82,22 @@ Every handler writes its ledger row in the actor's own transaction, and the acto
 an order-free hash of the message ids. The report holds each actor's count and hash against the ledger's, on top of the
 usual lost, duplicated and stuck checks; an actor that disagrees makes the run unclean and is listed.
 
+Two more figures are measured and printed on the report's `actors:` line, but never make a run unclean (#6937):
+
+* **Overlapping runs**: every handler run also writes a row to `chaos_actor_runs` (actor, node, start, end) on a
+  connection of its own, outside the actor's transaction, so a run whose save then loses its version check counts too.
+  Two runs of one actor on two nodes whose times overlap are two live copies of that actor. Expected to be zero with the
+  fence on, or with a single active consumer on RabbitMQ
+* **Time without an owner**: for every time an actor's committed messages move from one node to another, the time from
+  the last one on the old node to the first on the new one, as p50, p95 and max. With a steady producer that is close
+  to how long the actor's slot was without an owner after the fault that moved it
+
 | Variable | Values | Default |
 |---|---|---|
 | `CHAOS_ACTORS` | `1` for the actor workload | off |
 | `CHAOS_ACTOR_COUNT` | how many actors share the messages | `40` |
-| `CHAOS_FENCE` | `1` turns `FenceExclusiveDatabaseQueueListeners` on (PostgreSQL slots) | off |
+| `CHAOS_FENCE` | `1` turns `FenceExclusiveDatabaseQueueListeners` on, `0` turns it off; unset leaves Wolverine's default, which since 7.5 (#7056) is on for actor slots on PostgreSQL queues in a Balanced cluster | unset |
+| `CHAOS_RABBIT_SAC` | `1` declares the RabbitMQ slot queues with `SingleActiveConsumer()` (#7057). The driver deletes the slot queues before every actor run on RabbitMQ, since the broker refuses to declare an existing queue again with other arguments | off |
 
 ```bash
 # Actors on PostgreSQL slots, default faults
@@ -112,9 +123,34 @@ the two unclean runs is the same thing: a frozen owner woke up next to the slot'
 after the actor's one built-in retry the message was dead-lettered, because the rig has no application rule for
 `ConcurrencyException`. The fence (PostgreSQL) closed it.
 
-Not built yet from the planned scenarios: counting the handler runs of one actor that overlapped on two nodes, and
-recording how long a slot was without an owner. A knob for `SingleActiveConsumer()` on the RabbitMQ slots is the next
-thing to add (#7057).
+**Ledger, 2026-12-28, afternoon** (main at d0c3b0635, where the fence is on by default for Balanced actor slots on
+PostgreSQL queues, #7056; same laptop, compose PostgreSQL and RabbitMQ only, 3 workers, 40 actors, 120 s of chaos).
+With the overlap and time-without-an-owner figures (#6937) and the `CHAOS_RABBIT_SAC` knob (#7057):
+
+| Run | Faults (seed) | Result | Overlapping runs (actors) | Handovers, time without an owner p50 / p95 / max |
+|---|---|---|---|---|
+| PostgreSQL slots, `CHAOS_FENCE=0` | `pause:3,kill:1` (13) | **9 dead letters** (`ConcurrencyException`), state = ledger | 32 (10) | 48, 13.5 / 27.3 / 27.3 s |
+| PostgreSQL slots, fence left at the default (on) | `pause:3,kill:1` (13) | CLEAN, 23,010 sent | 0 | 28, 14.9 / 22.5 / 23.4 s |
+| RabbitMQ slots | `kill:6,term:2,pause:2,dbdown:1,brokerdown:1` (7) | **4 dead letters** (`ConcurrencyException`), state = ledger | 24 (7) | 136, 1.6 / 11.1 / 14.7 s |
+| RabbitMQ slots, `CHAOS_RABBIT_SAC=1` | the same (7) | CLEAN, 20,520 sent | 2 (2) | 44, 10.3 / 12.4 / 12.6 s |
+| RabbitMQ slots | the same (21) | **3 dead letters** (`ConcurrencyException`), state = ledger | 12 (4) | 66, 2.7 / 13.9 / 14.1 s |
+| RabbitMQ slots, `CHAOS_RABBIT_SAC=1` | the same (21) | CLEAN, 19,290 sent | 0 | 30, 4.1 / 10.1 / 10.7 s |
+
+What it says:
+
+* The fence's new default does what the opt-in did: no overlapping runs, no dead letters. With it turned off the same
+  schedule dead-letters again (9 here, 49 in the morning's run: the count depends on how the pauses line up)
+* On RabbitMQ, `SingleActiveConsumer()` closed the dead letters on both seeds, and nearly all the overlap. The 2
+  overlapping runs left on seed 7 resolved through the actor's own retry (the run was clean); the likeliest cause is the
+  handover itself, where the broker hands a departing consumer's unacknowledged messages to the next one while the old
+  node may still be finishing them
+* The price on RabbitMQ is a longer typical handover (p50 1.6-2.7 s without, 4.1-10.3 s with), because the new owner
+  only gets messages once the old consumer is gone; the worst case is about the same (p95 10-14 s either way)
+* "Time without an owner" counts from the last message an actor committed on the old node to the first on the new
+  one, so it includes the gap the fault itself made (a frozen node's 13-21 s pause, a killed node's stale timeout)
+
+Not built yet from the planned scenarios: the event-sourced, stepped, reminder and long-step actors, actor-to-actor
+cascades, the Toxiproxy network cut, five workers with rolling restarts, and the stuck-registry check.
 
 ## Knobs
 
