@@ -90,6 +90,12 @@ public static class Node
                 opts.Durability.OrphanedMessageSweepPollingTime = 1.Seconds();
                 opts.Durability.AssignmentSettlePeriod = Topology.Number("ROLLOUT_SETTLE_SECONDS", 0).Seconds();
 
+                if (Topology.Number("ROLLOUT_HAND_OVER", 0) == 1)
+                {
+                    opts.Durability.HandOverAgentsOnShutdown = true;
+                    opts.Durability.LeaderSuccession = LeaderSuccession.NewestFirst;
+                }
+
                 opts.Services.AddMarten(m => ConfigureStore(m, release))
                     .IntegrateWithWolverine(m =>
                     {
