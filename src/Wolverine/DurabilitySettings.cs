@@ -1451,6 +1451,24 @@ public class DurabilitySettings : IDescribeMyself
     public NodeWorkloads Workloads { get; set; } = NodeWorkloads.All;
 
     /// <summary>
+    ///     GH-7059. What this node is, in words the application chooses: <c>"imports"</c> on the nodes with the memory
+    ///     or the file share an import needs, <c>"big-disk"</c>, <c>"eu-west"</c>. A global partitioned topology (an actor
+    ///     type's included) can be kept to the nodes with a label through <c>OnlyOnNodesWith()</c>, and an operator can pin
+    ///     an agent to a label with <see cref="Runtime.Agents.AgentRestrictions.PinAgentToNodeLabel" />, a pin that outlasts a
+    ///     restart because a restarted node comes back with the same labels, if not the same node number. Read them from
+    ///     deployment configuration, e.g. <c>Wolverine__Durability__NodeLabels__0=imports</c>.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         Labels are compared trimmed and in lower case. They travel to the leader as markers in the node's capabilities
+    ///         (<c>wolverine://node-label/imports</c>), the same way <see cref="Workloads"/> does, so no node table changes on
+    ///         any store. A node of a Wolverine older than 7.5 carries no labels, so it never takes a labelled topology's slots.
+    ///     </para>
+    ///     <para>Only <see cref="DurabilityMode.Balanced"/> uses them: a Solo node runs everything.</para>
+    /// </remarks>
+    public List<string> NodeLabels { get; set; } = new();
+
+    /// <summary>
     ///     GH-5601. Run this node as an HTTP / publish-only node: it serves requests, invokes handlers inline, runs
     ///     its local queues and publishes through the outbox, but starts no application listeners, holds no agents,
     ///     does not poll for scheduled messages and never leads. Sets <see cref="Workloads"/> to
@@ -2042,6 +2060,7 @@ public class DurabilitySettings : IDescribeMyself
         desc.AddValue(nameof(DurabilityAgentEnabled), DurabilityAgentEnabled);
         desc.AddValue(nameof(FenceExclusiveDatabaseQueueListeners), FenceExclusiveDatabaseQueueListeners);
         desc.AddValue(nameof(Workloads), Workloads);
+        desc.AddValue(nameof(NodeLabels), NodeLabels.Count == 0 ? "(none)" : string.Join(", ", NodeLabels));
         desc.AddValue(nameof(NodeRole), NodeRole);
         desc.AddValue(nameof(RecoveryBatchSize), RecoveryBatchSize);
         desc.AddValue(nameof(OrphanedMessageSweepPollingTime), OrphanedMessageSweepPollingTime);

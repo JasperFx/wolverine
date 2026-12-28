@@ -299,6 +299,22 @@ public class exclusive_queue_fence_6331 : IAsyncLifetime
         var spareHealth = listeningAgentOf(spare)!.FenceHealth(QueueName);
         spareHealth.ShouldNotBeNull().Status.ShouldBe(HealthStatus.Degraded);
 
+        // GH-6945: on PostgreSQL the waiting node's health names the node whose session holds the lock. Read now,
+        // while the owner is hung, and checked once it resumes, so a failure does not leave the owner frozen
+        var ownerNumber = owner.GetRuntime().Options.Durability.AssignedNodeNumber;
+
+        // The spare starts out Waiting before its first attempt at the lock, so this reads the health once that
+        // attempt has failed
+        for (var i = 0; i < 100 && spareHealth?.Description?.Contains("another session holds") != true; i++)
+        {
+            await Task.Delay(100.Milliseconds(), TestContext.Current.CancellationToken);
+            spareHealth = listeningAgentOf(spare)!.FenceHealth(QueueName);
+        }
+
+        var describedWhileHung = spareHealth?.Description;
+        var holderInTheHealthData = spareHealth?.Data["holder"].ToString();
+        var holderWhileHung = listenerOf(spare)!.FenceHolder;
+
         // Work arrives while the owner is hung. Without the fence the new owner would take it now.
         await sendStepsAsync(leader, 1, 10);
         await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
@@ -307,6 +323,10 @@ public class exclusive_queue_fence_6331 : IAsyncLifetime
 
         // The hung node resumes, still holding the lock, and is the only one that polls
         resume.SetResult();
+
+        describedWhileHung.ShouldNotBeNull().ShouldContain($"'wolverine node {ownerNumber}");
+        holderInTheHealthData.ShouldNotBeNull().ShouldContain($"wolverine node {ownerNumber}");
+        holderWhileHung.ShouldNotBeNull().ShouldContain($"wolverine node {ownerNumber}");
 
         await waitForAsync(() => FencedStepHandler.Handled.Count >= 10, 20.Seconds(),
             () => $"handled {FencedStepHandler.Handled.Count} of 10");

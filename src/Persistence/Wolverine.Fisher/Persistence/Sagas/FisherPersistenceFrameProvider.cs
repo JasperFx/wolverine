@@ -313,6 +313,38 @@ internal partial class FisherPersistenceFrameProvider : IPersistenceFrameProvide
         return await session.LoadAsync<TActor>(id, token).ConfigureAwait(false) as Saga;
     }
 
+    // GH-7060. Rebuild an aggregate from its stream's events alone, never from the stored snapshot, for the round-trip
+    // check of an event-sourced actor
+    [UnconditionalSuppressMessage("AOT", "IL3050",
+        Justification = "Aggregate types are classes rooted by handler discovery, and a generic method closed over a reference type shares canonical code.")]
+    public async Task<object?> AggregateStreamAsync(IWolverineRuntime runtime, Type aggregateType, object streamId,
+        long version, string? tenantId, CancellationToken token)
+    {
+        if (runtime.Services.GetService(typeof(IDocumentStore)) is not IDocumentStore store)
+        {
+            throw new InvalidOperationException("There is no Fisher IDocumentStore registered in this application");
+        }
+
+        await using var session = tenantId == null ? store.QuerySession() : store.QuerySession(tenantId);
+        var method = typeof(FisherPersistenceFrameProvider)
+            .GetMethod(nameof(aggregateStreamAsync), BindingFlags.Static | BindingFlags.NonPublic)!
+            .MakeGenericMethod(aggregateType);
+
+        return await ((Task<object?>)method.Invoke(null, [session, streamId, version, token])!).ConfigureAwait(false);
+    }
+
+    private static async Task<object?> aggregateStreamAsync<TAggregate>(IQuerySession session, object streamId,
+        long version, CancellationToken token) where TAggregate : class
+    {
+        return streamId switch
+        {
+            Guid id => await session.Events.AggregateStreamAsync<TAggregate>(id, version, token: token).ConfigureAwait(false),
+            string key => await session.Events.AggregateStreamAsync<TAggregate>(key, version, token: token).ConfigureAwait(false),
+            _ => throw new ArgumentOutOfRangeException(nameof(streamId),
+                $"A Fisher stream is identified by a Guid or a string, not by {streamId.GetType().FullNameInCode()}")
+        };
+    }
+
     public Frame DetermineInsertFrame(Variable saga, IServiceContainer container)
     {
         return new DocumentSessionOperationFrame(saga, nameof(IDocumentSession.Insert));

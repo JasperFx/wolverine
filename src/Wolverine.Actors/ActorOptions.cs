@@ -246,6 +246,25 @@ public sealed class ActorTypeOptions
     internal ActorTopology? Topology { get; private set; }
 
     /// <summary>
+    ///     GH-7059. Keep this actor type's own slots (<see cref="GlobalPartitioned" />) to the nodes that carry every one of
+    ///     <paramref name="labels" /> in <c>opts.Durability.NodeLabels</c>: imports on the nodes with the memory or the file
+    ///     share for them. When no live node carries the labels, the slots stay unassigned, their actors run nowhere else,
+    ///     and that is logged and reported on each slot's agent until a labelled node joins. The same as calling
+    ///     <c>OnlyOnNodesWith()</c> on the topology inside <see cref="GlobalPartitioned" />
+    /// </summary>
+    public ActorTypeOptions OnlyOnNodesWith(params string[] labels)
+    {
+        if (Topology == null)
+        {
+            throw new InvalidOperationException(
+                $"Give this actor type a topology of its own with {nameof(GlobalPartitioned)}() before {nameof(OnlyOnNodesWith)}(), or call OnlyOnNodesWith() on the default topology inside actors.GlobalPartitioned(...)");
+        }
+
+        Topology.Global.OnlyOnNodesWith(labels);
+        return this;
+    }
+
+    /// <summary>
     ///     GH-6947. Place each actor of this type by a key worked out from its id, instead of by its whole identity, so
     ///     related actors share a slot: every actor of any type placed under the same <paramref name="name" /> with the
     ///     same key lands in the same slot. The key is worked out on every node from the id alone, so a message is still

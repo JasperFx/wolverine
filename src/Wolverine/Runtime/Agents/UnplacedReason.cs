@@ -61,5 +61,13 @@ public enum UnplacedReason
     ///     GH-5840. The agent belongs to a tenant database that was deregistered from the running fleet. The leader
     ///     stops it wherever it still runs and never places it again. It disappears from the grid once no node runs it.
     /// </summary>
-    TenantRemoved
+    TenantRemoved,
+
+    /// <summary>
+    ///     GH-7059. The agent may only run on a node carrying certain labels (<see cref="DurabilitySettings.NodeLabels" />),
+    ///     because its topology was kept to them with <c>OnlyOnNodesWith()</c> or an operator pinned it to a label, and no
+    ///     live node carries them. It is not placed anywhere else. Start a node with those labels; the labels the agent needs
+    ///     are in <see cref="AssignmentGrid.Agent.RequiredNodeLabels" />.
+    /// </summary>
+    NoNodeWithLabels
 }

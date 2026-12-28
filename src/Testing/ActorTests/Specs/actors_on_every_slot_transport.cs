@@ -427,3 +427,67 @@ public class actors_on_mysql_queue_slots(MySqlQueueSlotsSpecHost app) : ActorSpe
     }
 }
 
+/// <summary>
+///     GH-7056. The application of <see cref="ActorSpecHost" /> with its message store in Oracle and its slots on Oracle
+///     queues, each slot's listener holding its queue's lock (DBMS_LOCK) while it reads it
+/// </summary>
+public class OracleQueueSlotsSpecHost : ActorSpecHost
+{
+    protected override string Schema => new OracleQueueActors().SchemaFor("actor_specs_slots");
+
+    protected override IActorBackend Backend { get; } = new OracleQueueActors();
+
+    // In Balanced mode an actor slot on Oracle queues is fenced by default; this host is Solo, so it says so
+    protected override void Configure(WolverineOptions opts) =>
+        opts.Durability.FenceExclusiveDatabaseQueueListeners = true;
+}
+
+[Trait(ActorBackends.Trait, ActorBackends.Oracle)]
+[BobcatFeature("Actors on Oracle queues")]
+public class actors_on_oracle_queue_slots(OracleQueueSlotsSpecHost app) : ActorSpec(app), IClassFixture<OracleQueueSlotsSpecHost>
+{
+    private readonly Guid theDevice = Guid.NewGuid();
+
+    [BobcatSpec(Rule = "On every slot transport, an actor handles its own messages one at a time, in order, on the node that owns its slot")]
+    public async Task readings_are_handled_in_order_on_oracle_queue_slots()
+    {
+        await GivenReceived(new RegisterDevice(theDevice));
+
+        await WhenReceived(new DeviceReading(theDevice, 20.5));
+        await WhenReceived(new DeviceReading(theDevice, 21.0));
+        await WhenReceived(new DeviceReading(theDevice, 21.5));
+
+        await ThenDeviceReadings(theDevice, "20.5, 21.0, 21.5");
+        ThenInMemory(typeof(Device), theDevice);
+    }
+
+    [BobcatSpec(Rule = "On every slot transport, a reminder fires in the actor's own mailbox on the node that owns the actor")]
+    public async Task a_reminder_fires_on_oracle_queue_slots()
+    {
+        GivenTheClockReads("09:00");
+        await GivenReceived(new RegisterDevice(theDevice));
+        await GivenReceived(new DeviceReading(theDevice, 20.5));
+
+        await WhenElapsed("15 minutes");
+
+        await ThenDeviceIsOffline(theDevice);
+    }
+
+    // Actors wave 2: the call chain header shared by the ask (GH-6939) and request-then-continue (GH-6940)
+    [BobcatSpec(Rule = "On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged")]
+    public async Task the_call_chain_survives_oracle_queue_slots()
+    {
+        var theSwitchboard = Guid.NewGuid();
+
+        await WhenCallSentThroughTheSlotQueue(theSwitchboard, "actor://order/41 actor://customer/7");
+
+        await ThenTheSwitchboardSawTheCallChains(theSwitchboard, $"actor://order/41 actor://customer/7 | {Switchboard.NoChain}");
+    }
+
+    // GH-6340. The fence a database queue slot has on PostgreSQL and SQL Server (GH-6331)
+    [BobcatSpec(Rule = "With FenceExclusiveDatabaseQueueListeners on, the owner of an Oracle queue slot holds the slot's database lock")]
+    public async Task with_the_fence_on_an_oracle_queue_slots_owner_holds_its_lock()
+    {
+        await ThenSlotsOwnedWithFence(2, ListenerFenceStatus.Held);
+    }
+}

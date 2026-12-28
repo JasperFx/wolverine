@@ -855,8 +855,8 @@ slot's groups may still be waiting at that moment: in the slot's queue, sent whi
 what the old owner had taken off the queue and handed back when it stopped. If the new owner took the shortcut to its
 companion local queue at once, a message it sends next would run ahead of the earlier messages of the same group.
 
-On the **PostgreSQL, SQL Server and MySQL database queues** (`UseShardedPostgresqlQueues()`, `UseShardedSqlServerQueues()`,
-`UseShardedMySqlQueues()` <Badge type="tip" text="7.5" />),
+On the **PostgreSQL, SQL Server, MySQL and Oracle database queues** (`UseShardedPostgresqlQueues()`, `UseShardedSqlServerQueues()`,
+`UseShardedMySqlQueues()` <Badge type="tip" text="7.5" />, `UseShardedOracleQueues()` <Badge type="tip" text="7.5" />),
 the node that takes a slot first **catches up**. Until it has, it sends the slot's messages through the slot's queue,
 as a node that does not own the slot does, behind everything already waiting there. It turns the shortcut on once
 both of these are true:
@@ -883,8 +883,8 @@ A few things this does not cover:
 
 On the **message brokers** (RabbitMQ, Azure Service Bus, Amazon SQS, Kafka and the others) and the other database
 queues, there is no catch-up: the new owner takes the shortcut as soon as it listens to the slot, and the order of a
-group's messages is **best effort** around the moment its slot moves. Use the PostgreSQL, SQL Server or MySQL queues
-for the slots if a group must keep its order through a move.
+group's messages is **best effort** around the moment its slot moves. Use the PostgreSQL, SQL Server, MySQL or Oracle
+queues for the slots if a group must keep its order through a move.
 
 ### Configuration
 
@@ -913,8 +913,9 @@ Each supported transport has its own extension method for configuring the extern
 | PostgreSQL | `UseShardedPostgresqlQueues()` | [PostgreSQL Global Partitioning](/guide/durability/postgresql#global-partitioning) |
 | Sql Server | `UseShardedSqlServerQueues()` | [Sql Server Global Partitioning](/guide/durability/sqlserver#global-partitioning) |
 | MySQL <Badge type="tip" text="7.5" /> | `UseShardedMySqlQueues()` | [MySQL Global Partitioning](/guide/durability/mysql#global-partitioning) |
+| Oracle <Badge type="tip" text="7.5" /> | `UseShardedOracleQueues()` | [Oracle Global Partitioning](/guide/durability/oracle#global-partitioning) |
 
-All eleven extension methods share the same signature, `(string baseName, int numberOfEndpoints)`, and create endpoints named `baseName1`, `baseName2`, and so on, with matching companion local queues. Swap the RabbitMQ call in the example below for any of the others to use a different transport, for example `topology.UseShardedAzureServiceBusQueues("sequenced", 5)` or `topology.UseShardedNatsSubjects("sequenced", 5)`.
+All twelve extension methods share the same signature, `(string baseName, int numberOfEndpoints)`, and create endpoints named `baseName1`, `baseName2`, and so on, with matching companion local queues. Swap the RabbitMQ call in the example below for any of the others to use a different transport, for example `topology.UseShardedAzureServiceBusQueues("sequenced", 5)` or `topology.UseShardedNatsSubjects("sequenced", 5)`.
 
 To put the slots on a named broker ([RabbitMQ](/guide/messaging/transports/rabbitmq/multiple-brokers), [Pub/Sub](/guide/messaging/transports/gcp-pubsub/#multiple-named-brokers)) instead of the default one, use `UseShardedRabbitQueuesOnNamedBroker()` or `UseShardedPubsubTopicsOnNamedBroker()`, which take the `BrokerName` first:
 
@@ -1123,6 +1124,28 @@ done by the node agent framework, which needs a message store to persist node re
 where *every* node starts *every* listener, so a multi-node storage-free deployment has to assign slots to
 nodes itself (each node listening only to the slots it owns). Single-node deployments are unaffected.
 :::
+
+<!-- Jeremy to review -->
+### Keeping the Slots to Some Nodes <Badge type="tip" text="7.5" />
+
+The leader spreads a topology's slots over every live node. To keep them to the nodes that can do the work, give those
+nodes a label and name it on the topology:
+
+```cs
+// On the nodes that can run this work
+opts.Durability.NodeLabels.Add("imports");
+
+opts.MessagePartitioning.GlobalPartitioned(t =>
+{
+    t.UseShardedPostgresqlQueues("imports", 4);
+    t.OnlyOnNodesWith("imports");
+    t.MessagesImplementing<IImportMessage>();
+});
+```
+
+A node needs every label named. While no live node carries them the slots stay unassigned, are placed nowhere else, and
+the leader logs a warning and reports them with `UnplacedReason.NoNodeWithLabels`. The details, and a pin that names a
+label so it survives a restart, are on the actors page: [Keeping Slots to Some Nodes](/guide/durability/actors#keeping-slots-to-some-nodes).
 
 ### What a Re-Routed Message Keeps <Badge type="tip" text="7.5" />
 

@@ -24,7 +24,10 @@ public static class DeviceStateEndpoints
     public static Device Get([ActorState] Device device) => device;
 }
 
-/// <summary>The actors of <see cref="ActorSpecHost" />, on one node, behind Wolverine.Http with <see cref="DeviceStateEndpoints" /></summary>
+/// <summary>
+///     The actors of <see cref="ActorSpecHost" />, on one node, behind Wolverine.Http with <see cref="DeviceStateEndpoints" />
+///     and the ask endpoints of <see cref="asking_an_actor_over_http" />
+/// </summary>
 public class HttpActorSpecHost : IAsyncLifetime
 {
     private const string Schema = "actor_specs_http";
@@ -60,11 +63,17 @@ public class HttpActorSpecHost : IAsyncLifetime
         builder.Services.AddWolverineHttp();
 
         Host = await AlbaHost.For(builder, app => app.MapWolverineEndpoints(opts =>
+        {
             opts.CustomizeHttpEndpointDiscovery(q =>
             {
                 q.Excludes.WithCondition("Not the device state endpoint", t => t != typeof(DeviceStateEndpoints));
                 q.Includes.WithCondition("The device state endpoint", t => t == typeof(DeviceStateEndpoints));
-            })));
+            });
+
+            // GH-7047. The generated endpoints of asking_an_actor_over_http
+            opts.AskActor<TakeTemperature, ThermostatReadings>("/thermostats/temperatures");
+            opts.AskActor<ThinkHardAboutIt, ThermostatReadings>("/thermostats/questions", timeout: 1.Seconds());
+        }));
 
         await Host.ResetResourceState();
     }

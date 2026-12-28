@@ -96,6 +96,7 @@ Wolverine's own actor tests run on these slot transports <Badge type="tip" text=
 | PostgreSQL queues | `UseShardedPostgresqlQueues()` | every actor specification |
 | SQL Server queues | `UseShardedSqlServerQueues()` | every actor specification |
 | MySQL queues <Badge type="tip" text="7.5" /> | `UseShardedMySqlQueues()` | slots and mailboxes, reminders, failover, with the fence on |
+| Oracle queues <Badge type="tip" text="7.5" /> | `UseShardedOracleQueues()` | slots and mailboxes, reminders, failover, with the fence on, and the startup check of the fence's grant |
 | Rabbit MQ queues | `UseShardedRabbitQueues()` | slots and mailboxes, the registry, reminders, failover, handover, completed actors, long-running work, pausing |
 | Kafka topics | `UseShardedKafkaTopics()` | the same as Rabbit MQ |
 | Amazon SQS queues | `UseShardedAmazonSqsQueues()` | the same as Rabbit MQ |
@@ -146,6 +147,44 @@ nodes and the rest of your queues in mind.
 **Rule: With FenceExclusiveDatabaseQueueListeners on, the owner of a MySQL queue slot holds the slot's database lock**
 
 *with the fence on a mysql queue slots owner holds its lock*
+
+- **Then** this node owns `2` slots, and the database fence of each slot's listener is `Held`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Actors on Oracle queues -->
+**Rule: On every slot transport, an actor handles its own messages one at a time, in order, on the node that owns its slot**
+
+*readings are handled in order on oracle queue slots*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` is received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21)` is received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21.5)` is received
+- **Then** the device `#theDevice` has stored the readings `20.5, 21.0, 21.5`
+- **And** the `Device` `#theDevice` is held in memory
+
+**Rule: On every slot transport, a reminder fires in the actor's own mailbox on the node that owns the actor**
+
+*a reminder fires on oracle queue slots*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **When** `15 minutes` passes
+- **Then** the device `#theDevice` is marked offline
+
+**Rule: On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged**
+
+*the call chain survives oracle queue slots*
+
+- **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41 actor://customer/7`
+- **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 actor://customer/7 | (none)`
+
+**Rule: With FenceExclusiveDatabaseQueueListeners on, the owner of an Oracle queue slot holds the slot's database lock**
+
+*with the fence on an oracle queue slots owner holds its lock*
 
 - **Then** this node owns `2` slots, and the database fence of each slot's listener is `Held`
 
@@ -419,8 +458,9 @@ A few things to know:
   (`WOLVERINE_ACTORS` and `WOLVERINE_ACTOR_REMINDERS`). A RavenDB or CosmosDB message store <Badge type="tip" text="7.5" />
   keeps the registry and the reminders as documents instead. Applications that don't use actors get no schema change
   at all <!-- Jeremy to review -->
-* An Oracle message store has no sharded queues of its own (MySQL has had `UseShardedMySqlQueues()` since 7.5), and
-  RavenDB and CosmosDB have no queues at all, so their actors' slots go on a message broker, such as Rabbit MQ ([#6953](https://github.com/JasperFx/wolverine/issues/6953),
+* MySQL and Oracle message stores have sharded queues of their own since 7.5 (`UseShardedMySqlQueues()`,
+  `UseShardedOracleQueues()`), or their actors' slots can go on a message broker. RavenDB and CosmosDB have no queues at
+  all, so their actors' slots go on a message broker, such as Rabbit MQ ([#6953](https://github.com/JasperFx/wolverine/issues/6953),
   [#6954](https://github.com/JasperFx/wolverine/issues/6954)) <!-- Jeremy to review -->
 * Wolverine checks your actor types and their topology at startup, and refuses anything it can't run as an actor with
   an [InvalidActorException](/errors/invalid-actor-exception) that names the type and the rule it broke <!-- Jeremy to review -->
@@ -1227,6 +1267,92 @@ Changing a layout while keeping the messages waiting in the old slots (a "relayo
 <!-- endSpec -->
 
 <!-- Jeremy to review -->
+### Keeping Slots to Some Nodes <Badge type="tip" text="7.5" /> {#keeping-slots-to-some-nodes}
+
+By default the leader spreads every slot evenly over the live nodes, and doesn't care what a node can do. When some work
+needs something only some of your nodes have, such as the memory or the file share an import needs, give those nodes a
+label and keep the actor type's own slots to them:
+
+```cs
+// On the nodes that can run imports, usually read from deployment configuration
+// (Wolverine__Durability__NodeLabels__0=imports)
+opts.Durability.NodeLabels.Add("imports");
+```
+
+<!-- snippet: sample_actor_slots_only_on_labelled_nodes -->
+<a id='snippet-sample_actor_slots_only_on_labelled_nodes'></a>
+```cs
+actors.ForActor<Importer>(x => x
+    .GlobalPartitioned(t => t.UseShardedPostgresqlQueues("imports", ImportSlots))
+    .OnlyOnNodesWith("imports"));
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/TwoNodes/slots_kept_to_labelled_nodes.cs#L98-L104' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_slots_only_on_labelled_nodes' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+`OnlyOnNodesWith()` is on the topology itself too (`t.OnlyOnNodesWith("imports")` inside any `GlobalPartitioned(...)`),
+so it works for the default actor topology and for global partitioned topologies that have nothing to do with actors.
+A node needs every label you name. Labels are compared trimmed and in lower case.
+
+* The leader spreads the slots evenly over the labelled nodes only, and moves a slot off a node without the labels.
+* When no live node carries the labels, the slots stay unassigned, and their actors don't run anywhere else. The leader
+  logs a warning, and each slot's agent in the assignment grid says why with `UnplacedReason.NoNodeWithLabels`, which is
+  what CritterWatch shows. The slots start on the first labelled node that joins.
+* A slot an operator pinned to a node number stays there, labels or not.
+* A node of a Wolverine older than 7.5 has no labels, so it never takes these slots in a rolling upgrade.
+
+::: tip Why new labels, and not `NodeWorkloads`
+`Durability.Workloads` (`NodeWorkloads`) is a fixed set of flags for the work Wolverine itself splits between tiers
+(messaging, durability, projections), and an application can't add a word to it. A label is the application's own word.
+It travels to the leader the way the workloads do, as a marker in the node's capabilities
+(`wolverine://node-label/imports`), so no node table changes on any store. `CapacityAwareAssignment` doesn't help here
+either: it places agents by how loaded a node says it is, not by what the node is.
+:::
+
+<!-- spec: Slots kept to the nodes with a label -->
+**Rule: A topology's slots run only on the nodes that carry its labels**
+
+*the import slots all run on the one node labelled for imports*
+
+- **Given** node `one` has started, labelled `imports`
+- **And** node `two` has started, labelled `nothing`
+- **When** node `three` starts, labelled `nothing`
+- **Then** node `one` owns `4` of the 4 import slots
+- **And** node `two` owns `0` of the 4 import slots
+- **And** node `three` owns `0` of the 4 import slots
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/TwoNodes/slots_kept_to_labelled_nodes.cs' title='Specification source'>slots_kept_to_labelled_nodes.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Slots kept to the nodes with a label, when no such node is alive -->
+**Rule: With no live node carrying a topology's labels, its slots stay unassigned, and that is reported**
+
+*with no labelled node alive the slots stay unassigned and that is reported*
+
+- **Given** node `one` has started, labelled `imports`
+- **And** node `two` has started, labelled `nothing`
+- **And** node `one` owns `4` of the 4 import slots
+- **When** node `one` stops
+- **Then** the leader reports `4` slots that no live node labelled `imports` can run
+- **And** node `two` owns `0` of the 4 import slots
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/TwoNodes/slots_kept_to_labelled_nodes.cs' title='Specification source'>slots_kept_to_labelled_nodes.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Slots kept to the nodes with a label, when a labelled node joins -->
+**Rule: Slots waiting for a labelled node start on the first node with the labels that joins**
+
+*the slots move to a labelled node when one starts*
+
+- **Given** node `one` has started, labelled `nothing`
+- **And** the leader reports `4` slots that no live node labelled `imports` can run
+- **When** node `two` starts, labelled `imports`
+- **Then** node `two` owns `4` of the 4 import slots
+- **And** node `one` owns `0` of the 4 import slots
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/TwoNodes/slots_kept_to_labelled_nodes.cs' title='Specification source'>slots_kept_to_labelled_nodes.cs</a></sup>
+<!-- endSpec -->
+
+<!-- Jeremy to review -->
 ### Pinning and Pausing a Slot <Badge type="tip" text="7.0" /> {#pinning-and-pausing-a-slot}
 
 You can't pin one actor to one node, and that's on purpose. An actor's slot is a function of its identity (or of its
@@ -1267,6 +1393,50 @@ An actor's slot has to depend only on its identity, or two nodes could load the 
 `GroupId` of every message to an actor itself, and refuses a message to an actor that was sent with a different
 `GroupId` of its own.
 :::
+
+<!-- Jeremy to review -->
+#### A Pin That Survives a Restart <Badge type="tip" text="7.5" /> {#a-pin-that-survives-a-restart}
+
+A pin to a node number doesn't survive that node restarting. A restarted node usually comes back under a new number, and
+the leader drops a pin whose node number is gone. Pin the slot to a [node label](#keeping-slots-to-some-nodes) instead:
+
+```cs
+// Node "big-disk" carries opts.Durability.NodeLabels.Add("big-disk")
+restrictions.PinAgentToNodeLabel(new Uri("wolverine-listener://postgresql/imports1"), "big-disk");
+await runtime.Agents.ApplyRestrictionsAsync(restrictions, CancellationToken.None);
+```
+
+The slot goes to a live node with the label, staying where it is if its node already has it. While no live node carries
+the label, the pin waits: the slot runs nowhere else, and the leader reports it with `UnplacedReason.NoNodeWithLabels`.
+When the node comes back, whatever its number, the slot goes back to it. `PinAgent()` and `PinAgentToNodeLabel()` replace
+each other on the same slot, and `RemovePin()` removes either.
+
+::: tip Why a pin names a label, and not a pin that waits for its node number
+A node number belongs to one run of a process. A label is part of the node's configuration, so it's the same after a
+restart, and on a replacement machine as well. A pin to a label is stored as an ordinary restriction row (its type is
+`PinnedToLabel`, and the row's URI carries both the slot and the label), so no store's table changes. A node of a
+Wolverine older than 7.5 skips the row on the relational stores, as it does any restriction type it doesn't know. RavenDB
+and CosmosDB keep the type as a typed value an older node may fail to read, so on those stores pin to a label only once
+every node runs 7.5.
+:::
+
+<!-- spec: A slot pinned to a node label -->
+**Rule: A slot pinned to a node label is owned by a node with that label, even after it restarts under a new number**
+
+*a pin survives its node restarting*
+
+- **Given** node `one` has started, labelled `imports`
+- **And** node `two` has started, labelled `big-disk`
+- **And** an operator has pinned beacon slot `1` to the nodes labelled `big-disk`
+- **And** node `two` owns beacon slot `1`
+- **And** node `two` has stopped
+- **And** the leader reports `1` slots that no live node labelled `big-disk` can run
+- **When** node `two` starts, labelled `big-disk`
+- **Then** node `two` owns beacon slot `1`
+- **And** beacon slot `1` is still pinned to the nodes labelled `big-disk`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/TwoNodes/slots_kept_to_labelled_nodes.cs' title='Specification source'>slots_kept_to_labelled_nodes.cs</a></sup>
+<!-- endSpec -->
 
 ## How the State Is Kept
 
@@ -1569,7 +1739,46 @@ var roundTrip = await host.CheckActorRoundTripAsync<Gauge>(gaugeId);
 roundTrip.AssertPassed();
 ```
 
-The check doesn't cover event-sourced actors yet.
+<!-- Jeremy to review -->
+**An event-sourced actor is rebuilt from its stream** <Badge type="tip" text="7.5" />. For an `EventSourcedActor`, the
+same `CheckActorRoundTripAsync<T>(id)` compares the copy in memory with the actor rebuilt from its stream's events
+alone, up to the stream version the copy in memory reflects. It never reads the inline snapshot: that snapshot is
+written from the very copy in memory, so a member a handler set directly, instead of in the `Apply` method of an event,
+is in the snapshot too, and only a rebuild from the events shows it's lost:
+
+```cs
+var roundTrip = await host.CheckActorRoundTripAsync<Flight>(flightId);
+
+// Throws, naming each member that differs, e.g.
+// "Gate is "B12" in memory and null after the rebuild from its stream"
+roundTrip.AssertPassed();
+```
+
+`roundTrip.RebuiltFromStream` tells you which kind of check ran. It works with Marten, Polecat and Fisher, through
+`IEventSourcingFrameProvider.AggregateStreamAsync()`, and another event store integration can implement that method to
+get the same check.
+
+<!-- spec: Checking that an event-sourced actor survives a rebuild from its stream -->
+**Rule: The round-trip check rebuilds an event-sourced actor from its stream and compares it with the copy in memory**
+
+*an actor whose whole state comes from its events passes the check*
+
+- **Given** `ScheduleFlight(FlightId: #theFlight, Destination: "Oslo")` has already been received
+- **And** `BoardPassenger(FlightId: #theFlight, Name: "Ann")` has already been received
+- **And** `BoardPassenger(FlightId: #theFlight, Name: "Cy")` has already been received
+- **When** the test checks that the flight `#theFlight` survives a rebuild from its stream
+- **Then** the check passes
+
+*a member no event records fails the check with a readable difference*
+
+- **Given** `ScheduleFlight(FlightId: #theFlight, Destination: "Oslo")` has already been received
+- **And** `BoardPassenger(FlightId: #theFlight, Name: "Ann")` has already been received
+- **And** `AnnounceGate(FlightId: #theFlight, Gate: "B12")` has already been received
+- **When** the test checks that the flight `#theFlight` survives a rebuild from its stream
+- **Then** the check fails on `Gate`, which is `B12` in memory and `null` after the rebuild
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/testing_actors.cs' title='Specification source'>testing_actors.cs</a></sup>
+<!-- endSpec -->
 
 **Read the reminders a handler asked for.** In a unit test that calls an actor's handler directly, with no host
 running, `RequestedReminders()` lists the reminders the handler scheduled or cancelled, with their due time, interval
@@ -1618,15 +1827,6 @@ reminder.IsCancelled.ShouldBeFalse();
 - **And** `RecordPressure(GaugeId: #theGauge, Value: 20.5)` has already been received
 - **When** the test checks that the gauge `#theGauge` survives a reload, ignoring its `LastSeen`
 - **Then** the check passes
-
-**Rule: LATER: the round-trip check rebuilds an event-sourced actor from its stream and compares it**
-
-*an event sourced actor is rebuilt from its stream and compared* (planned, not built yet)
-
-- **Given** an event-sourced device A whose stream holds readings 20.5 and 21.0
-- **And** device A's copy in memory holds a reading count that none of its events record
-- **When** the test checks that device A survives a reload
-- **Then** the check fails, naming the reading count as the difference
 
 **Rule: A unit test of a handler can read the reminders the handler scheduled and cancelled**
 
@@ -1751,9 +1951,32 @@ GRANT EXECUTE ON SYS.DBMS_LOCK TO your_application_user;
 Without it a fenced listener could never take its lock, so it would never read its queue. Rather than start a node
 whose slots would stand still, Wolverine checks the grant when the Oracle transport connects, and a node with any
 fenced Oracle queue listener and no grant **fails at startup** with an error that names the user, the grant, and the
-way to turn the fence off. That covers an exclusive Oracle queue listener with the fence turned on as well. Wolverine
-has no sharded Oracle queues yet, so an application on an Oracle message store puts its actor slots on a broker today;
-the default and the startup check are there for the day it does. <Badge type="tip" text="7.5" /> <!-- Jeremy to review -->
+way to turn the fence off. That covers the actor slots of `UseShardedOracleQueues()` and an exclusive Oracle queue
+listener with the fence turned on. <Badge type="tip" text="7.5" /> <!-- Jeremy to review -->
+
+<!-- spec: The database queue fence of a Balanced actor cluster on Oracle queues -->
+**Rule: In Balanced mode the owner of an actor slot on an Oracle queue holds the slot's DBMS_LOCK lock, unless the application turns the fence off**
+
+*a balanced node fences its oracle queue slots by default*
+
+- **When** a Balanced node starts with actor slots on Oracle queues, and the fence `left unset`
+- **Then** this node owns both slots, and the database fence of each slot's listener is `Held`
+
+**Rule: A Balanced node whose Oracle user may not execute DBMS_LOCK is refused at startup while its actor slots are fenced**
+
+*a balanced node without the grant is refused at startup*
+
+- **When** a Balanced node whose database user lacks EXECUTE on SYS.DBMS_LOCK starts with actor slots on Oracle queues, and the fence `left unset`
+- **Then** the node was refused at startup, with a message naming `GRANT EXECUTE ON SYS.DBMS_LOCK TO WOLV_ACTORS_NO_DBMS_LOCK`, `FenceExclusiveDatabaseQueueListeners = false` and the slot queue `FENCEORA1`
+
+*a balanced node without the grant starts with the fence turned off*
+
+- **When** a Balanced node whose database user lacks EXECUTE on SYS.DBMS_LOCK starts with actor slots on Oracle queues, and the fence `turned off`
+- **Then** the node started
+- **And** this node owns both slots, and the database fence of each slot's listener is `NotFenced`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/the_fence_of_a_balanced_cluster_on_oracle_queues.cs' title='Specification source'>the_fence_of_a_balanced_cluster_on_oracle_queues.cs</a></sup>
+<!-- endSpec -->
 
 <!-- Jeremy to review -->
 A process that's frozen outright (a `SIGSTOP`, a VM suspended with its connections still open) keeps its database
@@ -1855,6 +2078,99 @@ off a slot; see [below](#a-single-active-consumer-on-rabbitmq). See
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/the_hung_owner_fence.cs' title='Specification source'>the_hung_owner_fence.cs</a></sup>
 <!-- endSpec -->
 
+#### Who Holds the Lock <Badge type="tip" text="7.5" /> {#who-holds-the-lock}
+
+<!-- Jeremy to review -->
+On PostgreSQL, a node that's waiting for a slot's lock tells you who has it. The session holding a slot's lock calls
+itself `wolverine node {node number} {service name}` in `pg_stat_activity.application_name`, and the waiting node's
+degraded health for that slot names it, along with the session's process id and client address, for example
+`held by 'wolverine node 3 Orders', pid 4321 from 10.0.0.7/32`. The same text is the `holder` entry in the health
+check's data, and `IFencedListener.FenceHolder` in code. That's how you find a frozen owner: its node number, and the
+process id to hand to `pg_terminate_backend()` if the process won't die on its own.
+
+SQL Server, MySQL and Oracle report the holder as unknown. Each of them can name the holder of a lock, but only to a
+database user with permissions an application user rarely has (`VIEW SERVER STATE` on SQL Server, `performance_schema`
+on MySQL, `v$lock` on Oracle), so Wolverine doesn't ask.
+
+These are the same stories on a real cluster of two nodes, where node `one` is the leader and node `two` is the one
+that hangs:
+
+<!-- spec: A hung owner of an actor slot -->
+**Rule: With the fence on, an actor is never in memory on two nodes, even when the old owner never hears its slot moved**
+
+*the new owner waits while the old owner still holds the slot*
+
+- **Given** node `one` is the leader
+- **And** node `two` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `two`
+- **And** the beacon `#theBeacon` is held in memory on node `two`
+- **And** from now on, a watch notes any moment the beacon `#theBeacon` is held in memory on both nodes
+- **And** node `two` stops hearing from the cluster, and is never told that its slot moved
+- **And** the leader gives the slot of the beacon `#theBeacon` to node `one`
+- **When** `Signal(BeaconId: #theBeacon)` is sent from node `one`
+- **Then** node `one` is waiting for the slot of the beacon `#theBeacon`, and reads nothing from it
+- **And** the beacon `#theBeacon` is not held in memory on node `one`
+- **And** the messages of the beacon `#theBeacon` were handled on nodes `two, two`, in that order
+- **And** at no moment was the beacon `#theBeacon` held in memory on both nodes
+
+*the new owner takes over when the old owners session ends*
+
+- **Given** node `one` is the leader
+- **And** node `two` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `two`
+- **And** from now on, a watch notes any moment the beacon `#theBeacon` is held in memory on both nodes
+- **And** node `two` stops hearing from the cluster, and is never told that its slot moved
+- **And** the leader gives the slot of the beacon `#theBeacon` to node `one`
+- **And** node `one` is waiting for the slot of the beacon `#theBeacon`
+- **When** node `two` shuts down, which ends its session with the database
+- **Then** node `one` starts reading the slot of the beacon `#theBeacon`
+- **When** `Signal(BeaconId: #theBeacon)` is sent from node `one`
+- **Then** the messages of the beacon `#theBeacon` were handled on nodes `two, one`, in that order
+- **And** at no moment was the beacon `#theBeacon` held in memory on both nodes
+
+**Rule: With the fence off, the version check still keeps an actor's state right, but both nodes' handlers run**
+
+*two owners without the fence keep the state right at the cost of running twice*
+
+- **Given** node `one` is the leader
+- **And** node `two` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `two`
+- **And** node `two` stops hearing from the cluster, and is never told that its slot moved
+- **And** the leader gives the slot of the beacon `#theBeacon` to node `one`
+- **And** node `one` has caught up on the slot of the beacon `#theBeacon`
+- **When** a Signal for the beacon `#theBeacon` is sent from each node at the same moment
+- **Then** the beacon `#theBeacon` first handled its light on node `two`, then one Signal on each node
+
+**Rule: A frozen owner keeps its lock, so its slot stands still but is never read twice**
+
+*the new owner waits for a frozen owner and says who holds the lock*
+
+- **Given** node `one` is the leader
+- **And** node `two` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `two`
+- **And** node `two` freezes while it owns the slot of the beacon `#theBeacon`, and keeps its database session
+- **And** the leader gives the slot of the beacon `#theBeacon` to node `one`
+- **When** `Signal(BeaconId: #theBeacon)` is sent from node `one`, and nothing waits for it to be handled
+- **Then** node `one` is waiting for the slot of the beacon `#theBeacon`, and reads nothing from it
+- **And** after `2 seconds`, the messages of the beacon `#theBeacon` are still only the ones handled on nodes `two`
+- **And** the health of node `one`'s listener for the beacon `#theBeacon`'s slot is `Degraded`, and names node `two` as holding its lock
+
+*the new owner takes the slot when the frozen owner dies*
+
+- **Given** node `one` is the leader
+- **And** node `two` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `two`
+- **And** node `two` freezes while it owns the slot of the beacon `#theBeacon`, and keeps its database session
+- **And** the leader gives the slot of the beacon `#theBeacon` to node `one`
+- **And** node `one` is waiting for the slot of the beacon `#theBeacon`
+- **When** `Signal(BeaconId: #theBeacon)` is sent from node `one`, and nothing waits for it to be handled
+- **And** node `two`'s process is killed while it holds the lock of the beacon `#theBeacon`'s slot
+- **Then** node `one` starts reading the slot of the beacon `#theBeacon`
+- **And** the messages of the beacon `#theBeacon` were handled on nodes `two, one`, in that order
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/TwoNodes/a_hung_owner_on_two_nodes.cs' title='Specification source'>a_hung_owner_on_two_nodes.cs</a></sup>
+<!-- endSpec -->
+
 <!-- spec: A RabbitMQ slot read by two nodes -->
 **Rule: With WithoutSingleActiveConsumer(), only the leader's assignment keeps a second node off a RabbitMQ slot: the broker lets both read it**
 
@@ -1944,7 +2260,7 @@ with the ones a specification checks marked:
 | Slots on | Kept to one reader by the transport? | Notes |
 |----------|--------------------------------------|-------|
 | PostgreSQL, SQL Server, MySQL queues | **Yes, with the fence on** | On by default in `Balanced` mode since 7.5; `opts.Durability.FenceExclusiveDatabaseQueueListeners = false` turns it off, with a startup warning. Checked by a specification |
-| Oracle queues | **Yes, with the fence on** | On by default in `Balanced` mode since 7.5, like the other database queues. It needs `EXECUTE` on `SYS.DBMS_LOCK`, and a node without that grant fails at startup, naming it and `FenceExclusiveDatabaseQueueListeners = false`, the way out. There are no sharded Oracle queues yet, so this applies once there are |
+| Oracle queues | **Yes, with the fence on** | On by default in `Balanced` mode since 7.5, like the other database queues. It needs `EXECUTE` on `SYS.DBMS_LOCK`, and a node without that grant fails at startup, naming it and `FenceExclusiveDatabaseQueueListeners = false`, the way out. Checked by a specification |
 | SQLite queues | Not needed | A single node only |
 | RabbitMQ queues | **Yes, with a single active consumer** | On by default for actor slot queues since 7.5 (a queue that already existed without it is used as it is, with a warning); `WithoutSingleActiveConsumer()` opts out, and then both nodes get some of the slot's messages. Both are checked by specifications |
 | Kafka topics | **Yes, through the consumer group**, for a slot topic with one partition | Every node joins the same consumer group (the service name by default), and Kafka gives a partition to one member of the group at a time. A slot topic with more than one partition is split between the nodes. A consumer that was hung can still finish messages it fetched before the group took the partition away. Checked by a specification |
@@ -4765,9 +5081,6 @@ An actor's handler may ask another actor too, and Wolverine keeps that from stal
 Prefer [request, then continue](#request-then-continue) between actors when you don't need the answer before the
 handler can finish: nothing waits at all.
 
-There's no generated HTTP endpoint or gRPC method for an ask yet. Write one by hand, like the endpoint above, that calls
-`AskActorAsync<T>()` and turns the exceptions into the responses you want.
-
 ::: details The specifications
 <!-- spec: Asking an actor through its mailbox -->
 **Rule: An ask waits its turn in the actor's mailbox and is answered from the actor's state**
@@ -4929,6 +5242,120 @@ There's no generated HTTP endpoint or gRPC method for an ask yet. Write one by h
 - **Then** the ask is run once more against the thermostat loaded from storage, and answered with 20.5 and 21
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/ask_through_the_mailbox.cs' title='Specification source'>ask_through_the_mailbox.cs</a></sup>
+<!-- endSpec -->
+:::
+
+#### Over HTTP and gRPC <Badge type="tip" text="7.5" /> {#over-http-and-grpc}
+
+<!-- Jeremy to review -->
+You don't have to write the endpoint above by hand. Wolverine generates an HTTP endpoint or a gRPC method that asks an
+actor, and answers each outcome of the ask with a fixed status:
+
+| Outcome | HTTP | gRPC |
+|---------|------|------|
+| Answered | `200`, with the answer as the body | `OK`, with the answer as the response |
+| Refused | `409 Conflict`, ProblemDetails with the `reason` (`Paused`, `Parked`, ...) and the `actor` | `FAILED_PRECONDITION` |
+| Timed out | `504 Gateway Timeout`, ProblemDetails with the `timeoutMilliseconds` and the `actor` | `DEADLINE_EXCEEDED` |
+| Failed | `500 Internal Server Error`, ProblemDetails with the handler's failure as the `detail` and the `actor` | `INTERNAL`, with the handler's failure as the detail |
+
+<!-- Jeremy to review -->
+Why those: a refused ask was turned down because of the state the actor is in, and asking again is no use until an
+operator resumes it, which is what `409` and `FAILED_PRECONDITION` say; `503` and `UNAVAILABLE` would tell a client, a
+load balancer or a retry policy that the server itself is down. The endpoint is a gateway to the actor that didn't
+answer in time, hence `504` rather than `408`, which is about the client's request. A handler that throws is a failure
+on the server's side, so `500` and `INTERNAL`; to answer a broken business rule with a `4xx` instead, validate the
+request before it is asked (the `customize` argument below takes the endpoint's validation middleware like any other).
+
+For HTTP, declare the endpoint in `MapWolverineEndpoints()`, the way `SendMessage<T>()` and `PublishMessage<T>()` forward a
+message. The JSON request body is the message, which names its actor as a sent message does:
+
+<!-- snippet: sample_asking_an_actor_over_http -->
+<a id='snippet-sample_asking_an_actor_over_http'></a>
+```cs
+// POST the message as JSON; the boiler's answer is the response body
+opts.AskActor<TakeBoilerReading, BoilerReadings>("/boilers/readings");
+
+// With a timeout of its own, in place of ActorOptions.DefaultAskTimeout
+opts.AskActor<MullItOver, BoilerReadings>("/boilers/mull", timeout: 500.Milliseconds());
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Tests/Actors/asking_an_actor_over_http_7047.cs#L94-L102' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_asking_an_actor_over_http' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+* `AskActor<TMessage, TAnswer>(url)` is a `POST`; `AskActor<TMessage, TAnswer>(HttpMethod, url)` takes another method
+* `timeout` is the ask's, in place of `ActorOptions.DefaultAskTimeout`
+* The OpenAPI description lists the `200` with `TAnswer`, and the `409`, `500` and `504` as ProblemDetails
+* `customize` gets the endpoint's `HttpChain`, as it does for `SendMessage<T>()`
+
+For gRPC, put `[AskActor]` on a method of a code-first contract whose implementation Wolverine generates (one marked
+`[WolverineGrpcService]`, or registered with `IncludeCodeFirstContract<T>()`). The request is the message and the method's
+response type is the answer. Without `[AskActor]` the same method invokes the request's handler inline:
+
+<!-- snippet: sample_asking_an_actor_over_grpc -->
+<a id='snippet-sample_asking_an_actor_over_grpc'></a>
+```cs
+// A code-first contract whose implementation Wolverine generates. [AskActor] asks the request's actor through its
+// mailbox, where an unmarked method would invoke the request's handler inline
+[ServiceContract]
+public interface IKettleService
+{
+    [AskActor]
+    Task<KettleReadings> TakeReading(TakeKettleReading request, CallContext context = default);
+
+    // With a timeout of its own, in place of ActorOptions.DefaultAskTimeout
+    [AskActor(TimeoutMilliseconds = 500)]
+    Task<KettleReadings> Ponder(PonderTheKettle request, CallContext context = default);
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Grpc/asking_an_actor_over_grpc_7047.cs#L79-L94' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_asking_an_actor_over_grpc' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+* Only a unary method can ask: a streaming method marked `[AskActor]` is refused when Wolverine generates the service
+* `TimeoutMilliseconds` is the ask's, in place of `ActorOptions.DefaultAskTimeout`
+* `MapException<T>()` on the gRPC options still overrides any of the status codes above
+* `[AskActor]` and the ask's exceptions are in core `WolverineFx` (namespace `Wolverine.Actors`), so neither
+  `WolverineFx.Http` nor `WolverineFx.Grpc` references the actor package. The application turns actors on with
+  `WolverineFx.Actors` as usual. Proto-first services aren't covered: write those by hand with `AskActorAsync<T>()`
+
+::: details The specifications
+<!-- spec: Asking an actor over HTTP -->
+**Rule: An answered ask is the 200 response, with the actor's answer as its body**
+
+*an answered ask is the response*
+
+- **Given** the thermostat `#theThermostat` is installed with the readings `20.5`
+- **When** POST /thermostats/temperatures asks the thermostat `#theThermostat` to take the temperature `21`
+- **Then** the response status is `200`
+- **And** the response body is the thermostat's answer, with the readings `20.5, 21`
+
+**Rule: A refused ask answers 409, with the reason it was refused**
+
+*an ask to a paused actor answers 409*
+
+- **Given** the thermostat `#theThermostat` is installed with the readings `20.5`
+- **And** an operator has paused the thermostat `#theThermostat` because `The sensor is being recalibrated`
+- **When** POST /thermostats/temperatures asks the thermostat `#theThermostat` to take the temperature `21`
+- **Then** the response status is `409`
+- **And** the response is the problem `The actor refused the ask`, whose `reason` is `Paused`
+
+**Rule: An ask that is not answered in time answers 504**
+
+*an ask that is not answered in time answers 504*
+
+- **Given** the thermostat `#theThermostat` is installed with the readings `20.5`
+- **When** POST /thermostats/questions, whose ask waits 1 second, asks the thermostat `#theThermostat` to think hard about it
+- **Then** the response status is `504`
+- **And** the response is the problem `The actor did not answer in time`, whose `timeoutMilliseconds` is `1000`
+
+**Rule: An ask whose handler fails answers 500, with the handler's failure**
+
+*an ask whose handler fails answers 500*
+
+- **Given** the thermostat `#theThermostat` is installed with the readings `20.5`
+- **When** POST /thermostats/temperatures asks the thermostat `#theThermostat` to take the temperature `-1`
+- **Then** the response status is `500`
+- **And** the response is the problem `The actor's handler failed the ask`, whose detail includes `A thermostat cannot read -1`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/asking_an_actor_over_http.cs' title='Specification source'>asking_an_actor_over_http.cs</a></sup>
 <!-- endSpec -->
 :::
 

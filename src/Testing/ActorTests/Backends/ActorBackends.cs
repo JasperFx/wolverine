@@ -145,7 +145,7 @@ public class SqlServerActors : IActorBackend
 
 /// <summary>
 ///     Store-neutral reads and writes for the specifications that look at the database directly. Parameters are
-///     written as <c>@name</c>, which both Npgsql and SqlClient accept
+///     written as <c>@name</c>, which Npgsql, SqlClient and MySqlConnector accept; on Oracle they become <c>:name</c>
 /// </summary>
 public static class ActorDatabase
 {
@@ -181,12 +181,17 @@ public static class ActorDatabase
     private static DbCommand command(DbConnection conn, string sql, (string Name, object Value)[] parameters)
     {
         var cmd = conn.CreateCommand();
-        cmd.CommandText = sql;
+
+        // GH-7056. Oracle binds :name, by position unless told otherwise, and keeps a Guid as RAW(16)
+        var oracle = conn is Oracle.ManagedDataAccess.Client.OracleConnection;
+        if (oracle) ((Oracle.ManagedDataAccess.Client.OracleCommand)cmd).BindByName = true;
+
+        cmd.CommandText = oracle ? System.Text.RegularExpressions.Regex.Replace(sql, @"@(\w+)", ":$1") : sql;
         foreach (var (name, value) in parameters)
         {
             var parameter = cmd.CreateParameter();
             parameter.ParameterName = name;
-            parameter.Value = value;
+            parameter.Value = oracle && value is Guid guid ? guid.ToByteArray() : value;
             cmd.Parameters.Add(parameter);
         }
 

@@ -32,6 +32,7 @@ public partial class NodeAgentController
     private int _lastUndeclaredAssignmentCount;
     private int _lastAwaitingCapacityCount;
     private string _lastNoNodeForWorkloadReport = "";
+    private string _lastNoNodeWithLabelsReport = "";
 
     /// <summary>
     ///     GH-4897. How many assignment evaluations this node has run since it last assumed leadership; null
@@ -367,6 +368,7 @@ public partial class NodeAgentController
         WarnAboutUndeclaredAssignments(grid, issued, _logger, ref _lastUndeclaredAssignmentCount);
         ReportAgentsAwaitingCapacity(grid, _logger, ref _lastAwaitingCapacityCount);
         WarnAboutAgentsWithNoNodeForWorkload(grid, _logger, ref _lastNoNodeForWorkloadReport);
+        WarnAboutAgentsWithNoNodeWithLabels(grid, _logger, ref _lastNoNodeWithLabelsReport);
 
         // GH-3604 / D3+D6: before the observer logs anything, so a slow start isn't punished with a
         // duplicate control-queue flood and a matching burst of AssignmentChanged telemetry rows.

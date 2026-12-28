@@ -56,6 +56,8 @@
         <ProjectReference Include="..\..\Transports\GCP\Wolverine.Pubsub\Wolverine.Pubsub.csproj" />
         <ProjectReference Include="..\..\Transports\Azure\Wolverine.AzureServiceBus\Wolverine.AzureServiceBus.csproj" />
         <ProjectReference Include="..\..\Http\Wolverine.Http\Wolverine.Http.csproj" />
+        <!-- GH-7047: the generated code-first gRPC methods that ask an actor -->
+        <ProjectReference Include="..\..\Wolverine.Grpc\Wolverine.Grpc.csproj" />
         <ProjectReference Include="..\..\Bobcat\Wolverine.Bobcat\Wolverine.Bobcat.csproj" />
     </ItemGroup>
 

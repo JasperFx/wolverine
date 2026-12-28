@@ -209,7 +209,9 @@ it holds it:
   new owner starts as soon as the stale node stops or its connection goes away.
 * **A listener that loses its lock stops polling.** When the connection holding the lock fails, the listener
   stops at once and reports itself `Unhealthy` in the agent health checks until it gets the lock back. A
-  listener waiting for a lock that another session holds reports `Degraded`.
+  listener waiting for a lock that another session holds reports `Degraded`. On PostgreSQL that health check also
+  names the node holding the lock; the other databases report the holder as unknown. See
+  [Who Holds the Lock](/guide/durability/actors#who-holds-the-lock). <Badge type="tip" text="7.5" /> <!-- Jeremy to review -->
 * While a listener does not hold its lock, it does none of the other work only an owner may do: it recovers no
   [inbox messages](#inbox-recovery-ownership), and global partitioning sends messages for its slot through the
   slot's queue rather than taking the local shortcut.

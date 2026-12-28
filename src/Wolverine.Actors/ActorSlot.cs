@@ -972,6 +972,20 @@ internal sealed class ActorActivation : IActorActivation
     }
 
     /// <summary>
+    ///     GH-7060. The event-sourced actor kept in memory, without taking it, and the stream version it reflects, for the
+    ///     round-trip check. A store may keep a copy that reflects an earlier version than the stream's latest, and catch
+    ///     it up at the next message's fetch
+    /// </summary>
+    public Saga? PeekEventSourced(out long version)
+    {
+        lock (_locker)
+        {
+            version = _version;
+            return _instance;
+        }
+    }
+
+    /// <summary>
     ///     Keep the instance after a message succeeded
     /// </summary>
     public void Retain(Saga saga)

@@ -12,7 +12,57 @@ public enum AgentRestrictionType
 {
     Pinned,
     Paused,
-    None
+    None,
+
+    /// <summary>
+    ///     GH-7059. The agent is pinned to whichever live node carries a label (<see cref="DurabilitySettings.NodeLabels" />)
+    ///     rather than to a node number, so the pin outlasts that node restarting under a new number. The row's
+    ///     <see cref="AgentRestriction.AgentUri" /> is a label pin URI (<see cref="NodeLabelPin.UriFor" />) naming both the
+    ///     agent and the label, which is why no store's restriction table changes. A node of a Wolverine older than 7.5
+    ///     skips the row, as it does any restriction type it does not know.
+    /// </summary>
+    PinnedToLabel
+}
+
+/// <summary>
+///     GH-7059. A pin of <paramref name="AgentUri" /> to the nodes carrying <paramref name="Label" />. See
+///     <see cref="AgentRestrictions.PinAgentToNodeLabel" />.
+/// </summary>
+public sealed record NodeLabelPin(Uri AgentUri, string Label)
+{
+    /// <summary>
+    ///     The scheme of the URI a label pin is stored under: <c>wolverine-label-pin://node-label/imports?agent=...</c>
+    /// </summary>
+    public const string Scheme = "wolverine-label-pin";
+
+    /// <summary>
+    ///     The URI a pin of <paramref name="agentUri" /> to <paramref name="label" /> is stored under, in the restriction's
+    ///     <see cref="AgentRestriction.AgentUri" />.
+    /// </summary>
+    public static Uri UriFor(Uri agentUri, string label)
+    {
+        ArgumentNullException.ThrowIfNull(agentUri);
+        var normalized = NodeAgentController.NormalizeLabel(label);
+        return new Uri(
+            $"{Scheme}://{NodeAgentController.LabelMarkerHost}/{Uri.EscapeDataString(normalized)}?agent={Uri.EscapeDataString(agentUri.ToString())}");
+    }
+
+    /// <summary>
+    ///     Read a label pin back from the URI it is stored under, or null when <paramref name="uri" /> is not one.
+    /// </summary>
+    public static NodeLabelPin? TryRead(Uri uri)
+    {
+        if (!uri.Scheme.Equals(Scheme, StringComparison.OrdinalIgnoreCase)) return null;
+
+        var label = Uri.UnescapeDataString(uri.AbsolutePath.Trim('/'));
+        var query = uri.Query.TrimStart('?');
+        const string prefix = "agent=";
+        if (!query.StartsWith(prefix, StringComparison.Ordinal) || label.IsEmpty()) return null;
+
+        return Uri.TryCreate(Uri.UnescapeDataString(query[prefix.Length..]), UriKind.Absolute, out var agentUri)
+            ? new NodeLabelPin(agentUri, NodeAgentController.NormalizeLabel(label))
+            : null;
+    }
 }
 
 public record AgentRestriction(Guid Id, Uri AgentUri, AgentRestrictionType Type, int NodeNumber)
@@ -256,6 +306,13 @@ public class AgentRestrictions
 
     public void PinAgent(Uri agentUri, int nodeNumber)
     {
+        // GH-7059: a pin to a node number replaces a pin of the same agent to a node label
+        if (labelPinRowFor(agentUri) is { } labelPin)
+        {
+            _current.Remove(labelPin);
+            _current.Add(labelPin with { Type = AgentRestrictionType.None });
+        }
+
         var candidate = _current.FirstOrDefault(x => x.AgentUri == agentUri && x.Type == AgentRestrictionType.Pinned);
 
         if (candidate == null)
@@ -317,8 +374,80 @@ public class AgentRestrictions
     public IReadOnlyList<AgentRestriction> Pins() =>
         _current.Where(x => x.Type == AgentRestrictionType.Pinned).ToList();
 
+    /// <summary>
+    ///     GH-7059. Pin <paramref name="agentUri" /> to whichever live node carries <paramref name="label" />
+    ///     (<see cref="DurabilitySettings.NodeLabels" />) instead of to a node number. A node that restarts usually comes
+    ///     back under a new number, which drops a pin made with <see cref="PinAgent" />; it comes back with the same
+    ///     labels, so this pin holds. While no live node carries the label, the agent runs nowhere and the pin waits for
+    ///     one. Replaces a pin of the same agent to a node number, and is replaced by one.
+    /// </summary>
+    public void PinAgentToNodeLabel(Uri agentUri, string label)
+    {
+        ArgumentNullException.ThrowIfNull(agentUri);
+        var uri = NodeLabelPin.UriFor(agentUri, label);
+
+        removeNumberPin(agentUri);
+
+        var existing = labelPinRowFor(agentUri);
+        if (existing != null)
+        {
+            if (existing.AgentUri == uri) return;
+
+            _current.Remove(existing);
+            _current.Add(existing with { Type = AgentRestrictionType.None });
+        }
+
+        _current.Add(new AgentRestriction(SequentialGuid.NextPostgresOrder(), uri, AgentRestrictionType.PinnedToLabel, 0));
+        _paused = null;
+    }
+
+    /// <summary>
+    ///     GH-7059. The pins that name a node label (<see cref="PinAgentToNodeLabel" />).
+    /// </summary>
+    public IReadOnlyList<NodeLabelPin> LabelPins() =>
+        _current.Where(x => x.Type == AgentRestrictionType.PinnedToLabel)
+            .Select(x => NodeLabelPin.TryRead(x.AgentUri))
+            .OfType<NodeLabelPin>()
+            .ToList();
+
+    private AgentRestriction? labelPinRowFor(Uri agentUri) =>
+        _current.FirstOrDefault(x =>
+            x.Type == AgentRestrictionType.PinnedToLabel && NodeLabelPin.TryRead(x.AgentUri)?.AgentUri == agentUri);
+
+    private void removeNumberPin(Uri agentUri)
+    {
+        var current = _current.FirstOrDefault(x => x.AgentUri == agentUri && x.Type == AgentRestrictionType.Pinned);
+        if (current == null) return;
+
+        _current.Remove(current);
+        _current.Add(current with { Type = AgentRestrictionType.None, NodeNumber = 0 });
+        _paused = null;
+    }
+
     public void RemovePin(Uri agentUri)
     {
+        // GH-7059: the URI a label pin is stored under removes exactly that pin, which is how a removal merges
+        if (NodeLabelPin.TryRead(agentUri) != null)
+        {
+            var row = _current.FirstOrDefault(x => x.Type == AgentRestrictionType.PinnedToLabel && x.AgentUri == agentUri);
+            if (row != null)
+            {
+                _current.Remove(row);
+                _current.Add(row with { Type = AgentRestrictionType.None });
+                _paused = null;
+            }
+
+            return;
+        }
+
+        // An agent's own URI removes either kind of pin
+        if (labelPinRowFor(agentUri) is { } labelPin)
+        {
+            _current.Remove(labelPin);
+            _current.Add(labelPin with { Type = AgentRestrictionType.None });
+            _paused = null;
+        }
+
         var current = _current.FirstOrDefault(x => x.AgentUri == agentUri && x.Type == AgentRestrictionType.Pinned);
         if (current == null) return; // Miss, just get out of here
         
@@ -345,6 +474,14 @@ public class AgentRestrictions
                 
                 case AgentRestrictionType.Pinned:
                     PinAgent(restriction.AgentUri, restriction.NodeNumber);
+                    break;
+
+                case AgentRestrictionType.PinnedToLabel:
+                    if (NodeLabelPin.TryRead(restriction.AgentUri) is { } pin)
+                    {
+                        PinAgentToNodeLabel(pin.AgentUri, pin.Label);
+                    }
+
                     break;
             }
         }

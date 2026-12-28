@@ -5,6 +5,7 @@ using Wolverine.Configuration;
 using Wolverine.Oracle.Transport;
 using Wolverine.Persistence.Durability;
 using Wolverine.RDBMS.MultiTenancy;
+using Wolverine.Runtime.Partitioning;
 
 namespace Wolverine.Oracle;
 
@@ -149,5 +150,33 @@ public static class OracleConfigurationExtensions
         publishing.To(queue.Uri);
 
         return new OracleSubscriberConfiguration(queue);
+    }
+
+    /// <summary>
+    /// GH-7056. Use sharded Oracle queues for global partitioned message processing, actor slots included.
+    /// Queues will be named baseName1, baseName2, etc. (upper-cased, as every Oracle queue name is). Needs the
+    /// Oracle queue transport, as from <c>PersistMessagesWithOracle(...).EnableMessageTransport()</c>. An actor slot
+    /// in Balanced mode is fenced by default, which needs EXECUTE on SYS.DBMS_LOCK for the database user: a node
+    /// without it fails at startup.
+    /// </summary>
+    /// <param name="topology"></param>
+    /// <param name="baseName"></param>
+    /// <param name="numberOfEndpoints"></param>
+    /// <param name="configure"></param>
+    /// <returns></returns>
+    public static GlobalPartitionedMessageTopology UseShardedOracleQueues(
+        this GlobalPartitionedMessageTopology topology, string baseName, int numberOfEndpoints,
+        Action<PartitionedMessageTopologyWithDatabaseQueues>? configure = null)
+    {
+        topology.SetExternalTopology(opts =>
+        {
+            var t = new PartitionedMessageTopologyWithDatabaseQueues(opts, PartitionSlots.Five, baseName,
+                numberOfEndpoints);
+            t.ConfigureListening(x => { });
+            configure?.Invoke(t);
+            return t;
+        }, baseName);
+
+        return topology;
     }
 }

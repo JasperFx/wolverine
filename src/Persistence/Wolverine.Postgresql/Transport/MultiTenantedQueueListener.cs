@@ -20,6 +20,10 @@ public class MultiTenantedQueueListener : IListener, ITenantDatabaseListener, IF
     public string? FenceDescription => _listeners.Enumerate().Select(x => x.Value.FenceDescription)
         .FirstOrDefault(x => x != null);
 
+    // GH-6945
+    public string? FenceHolder => _listeners.Enumerate().Select(x => x.Value.FenceHolder)
+        .FirstOrDefault(x => x != null);
+
     private readonly ILogger _logger;
     private readonly PostgresqlQueue _queue;
     private readonly MultiTenantedMessageStore _stores;

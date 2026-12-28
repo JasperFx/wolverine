@@ -89,6 +89,64 @@ public class reloading_an_event_sourced_actor_for_every_message(FlightReloadSpec
     }
 }
 
+// GH-7060. The round-trip check of an event-sourced actor: the copy held in memory against the actor rebuilt from its
+// stream's events alone. The inline snapshot is written from the copy in memory, so reading it back would hide a member a
+// handler changed without an event; the rebuild does not
+[BobcatFeature("Checking that an event-sourced actor survives a rebuild from its stream")]
+public class checking_that_an_event_sourced_actor_survives_a_rebuild(FlightSpecHost app)
+    : FlightSpec(app), IClassFixture<FlightSpecHost>
+{
+    private readonly Guid theFlight = Guid.NewGuid();
+    private ActorRoundTrip? _roundTrip;
+
+    [BobcatSpec(Rule = "The round-trip check rebuilds an event-sourced actor from its stream and compares it with the copy in memory")]
+    public async Task an_actor_whose_whole_state_comes_from_its_events_passes_the_check()
+    {
+        await GivenReceived(new ScheduleFlight(theFlight, "Oslo"));
+        await GivenReceived(new BoardPassenger(theFlight, "Ann"));
+        await GivenReceived(new BoardPassenger(theFlight, "Cy"));
+
+        await WhenTheFlightIsCheckedForARebuild(theFlight);
+
+        ThenTheCheckPasses();
+    }
+
+    [BobcatSpec(Rule = "The round-trip check rebuilds an event-sourced actor from its stream and compares it with the copy in memory")]
+    public async Task a_member_no_event_records_fails_the_check_with_a_readable_difference()
+    {
+        await GivenReceived(new ScheduleFlight(theFlight, "Oslo"));
+        await GivenReceived(new BoardPassenger(theFlight, "Ann"));
+        await GivenReceived(new AnnounceGate(theFlight, "B12"));
+
+        await WhenTheFlightIsCheckedForARebuild(theFlight);
+
+        ThenTheCheckFailsOn("Gate", "B12", "null");
+    }
+
+    [When("the test checks that the flight {id} survives a rebuild from its stream")]
+    public async Task WhenTheFlightIsCheckedForARebuild(Guid id) =>
+        _roundTrip = await App.Host.CheckActorRoundTripAsync<Flight>(id);
+
+    [Then("the check passes")]
+    public void ThenTheCheckPasses() => SpecAssert.Fact(_roundTrip?.Passed == true, $"the check passes: {_roundTrip}");
+
+    [Then("the check fails on {member}, which is {inMemory} in memory and {rebuilt} after the rebuild")]
+    public void ThenTheCheckFailsOn(string member, string inMemory, string rebuilt)
+    {
+        SpecAssert.Fact(_roundTrip?.Passed == false, $"the check fails: {_roundTrip}");
+        var difference = _roundTrip?.Differences.SingleOrDefault();
+        SpecAssert.Check("member", difference?.Member ?? "none", member);
+        // A value is written as JSON, so a text value comes in quotes
+        SpecAssert.Check("in memory", difference?.InMemory.Trim('"') ?? "none", inMemory);
+        SpecAssert.Check("after the rebuild", difference?.Reloaded.Trim('"') ?? "none", rebuilt);
+
+        var failure = Record.Exception(() => _roundTrip!.AssertPassed());
+        SpecAssert.Fact(failure is ActorRoundTripException && failure.Message.Contains($"{member} is ") &&
+                        failure.Message.Contains("after the rebuild from its stream"),
+            "AssertPassed() throws, naming the member and the rebuild");
+    }
+}
+
 [BobcatFeature("Reloading an actor for every message outside Development")]
 public class reloading_outside_development : IAsyncDisposable
 {
@@ -200,17 +258,6 @@ public class checking_that_an_actor_survives_a_reload(ActorSpecHost app) : Actor
         await WhenTheGaugeIsCheckedIgnoring(theGauge, "LastSeen");
 
         ThenTheCheckPasses();
-    }
-
-    [BobcatSpec(Pending = true, Rule = "LATER: the round-trip check rebuilds an event-sourced actor from its stream and compares it")]
-    public void an_event_sourced_actor_is_rebuilt_from_its_stream_and_compared()
-    {
-        // Given an event-sourced device A whose stream holds readings 20.5 and 21.0
-        // And device A's copy in memory holds a reading count that none of its events record
-
-        // When the test checks that device A survives a reload
-
-        // Then the check fails, naming the reading count as the difference
     }
 
     [BobcatSpec(Rule = "A unit test of a handler can read the reminders the handler scheduled and cancelled")]

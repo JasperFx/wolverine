@@ -80,20 +80,52 @@ END;");
 
     private Task<IHost> startAsync(bool? fence)
     {
-        return Host.CreateDefaultBuilder()
+        return startAsync(opts =>
+        {
+            if (fence.HasValue) opts.Durability.FenceExclusiveDatabaseQueueListeners = fence.Value;
+
+            // An exclusive listener, which the fence covers
+            opts.ListenToOracleQueue(QueueName).PollingInterval(100.Milliseconds()).ListenWithStrictOrdering();
+        });
+    }
+
+    private async Task<IHost> startAsync(Action<WolverineOptions> configure)
+    {
+        var host = Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
                 opts.Durability.Mode = DurabilityMode.Solo;
-                if (fence.HasValue) opts.Durability.FenceExclusiveDatabaseQueueListeners = fence.Value;
 
                 opts.Discovery.DisableConventionalDiscovery();
                 // The queue tables in the user's own schema too: this user may not create another
                 opts.PersistMessagesWithOracle(connectionStringWithoutTheGrant(), User)
                     .EnableMessageTransport(t => t.TransportSchemaName(User));
 
-                // An exclusive listener, which the fence covers
-                opts.ListenToOracleQueue(QueueName).PollingInterval(100.Milliseconds()).ListenWithStrictOrdering();
-            }).StartAsync();
+                configure(opts);
+            }).Build();
+
+        try
+        {
+            await host.StartAsync();
+            return host;
+        }
+        catch (Exception)
+        {
+            // A host whose start failed is still running its durability agent and connection pool: stopped here, or it
+            // goes on connecting (with a password the next test changes) until the Oracle container runs out of
+            // processes for every class after this one
+            try
+            {
+                await host.StopAsync();
+            }
+            catch (Exception)
+            {
+                // Already broken
+            }
+
+            host.Dispose();
+            throw;
+        }
     }
 
     [Fact]
@@ -105,6 +137,29 @@ END;");
         message.ShouldContain("GRANT EXECUTE ON SYS.DBMS_LOCK TO " + User);
         message.ShouldContain("FenceExclusiveDatabaseQueueListeners = false");
         message.ShouldContain(QueueName.ToUpperInvariant());
+    }
+
+    [Fact]
+    public async Task fenced_sharded_oracle_slots_without_execute_on_dbms_lock_fail_at_startup()
+    {
+        // GH-7056. The slots of UseShardedOracleQueues() are exclusive Oracle queue listeners, so the same check
+        // covers them (an actor topology's slots are fenced by default in Balanced mode)
+        var ex = await Should.ThrowAsync<Exception>(async () => _host = await startAsync(opts =>
+        {
+            opts.Durability.FenceExclusiveDatabaseQueueListeners = true;
+
+            opts.MessagePartitioning.ByMessage<FenceGrantSlotMessage>(x => x.Id.ToString());
+            opts.MessagePartitioning.GlobalPartitioned(topology =>
+            {
+                topology.UseShardedOracleQueues("grantslot7056", 2);
+                topology.Message<FenceGrantSlotMessage>();
+            });
+        }));
+
+        var message = ex.ToString();
+        message.ShouldContain("GRANT EXECUTE ON SYS.DBMS_LOCK TO " + User);
+        message.ShouldContain("GRANTSLOT70561");
+        message.ShouldContain("GRANTSLOT70562");
     }
 
     [Fact]
@@ -124,3 +179,5 @@ END;");
         _host.Services.ShouldNotBeNull();
     }
 }
+
+public record FenceGrantSlotMessage(Guid Id);

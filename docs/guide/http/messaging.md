@@ -95,6 +95,10 @@ app.MapWolverineEndpoints(opts =>
 Middleware policies from Wolverine.Http are applicable to these endpoints, so for example, it's feasible to use
 the FluentValidation middleware for HTTP with these forwarding endpoints.
 
+<!-- Jeremy to review -->
+To ask an actor through its mailbox and answer with what it says, `AskActor<TMessage, TAnswer>(url)` declares an endpoint
+the same way <Badge type="tip" text="7.5" />. See [Asking an actor over HTTP and gRPC](/guide/durability/actors#over-http-and-grpc).
+
 ## Cascading Messages
 
 To utilize *cascaded messages* from HTTP endpoints (messages that are returned form the HTTP handler method), you have two main options.

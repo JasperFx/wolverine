@@ -1,6 +1,7 @@
 using Grpc.Core;
 using JasperFx;
 using JasperFx.Events;
+using Wolverine.Actors;
 using Wolverine.Persistence;
 using Wolverine.Persistence.Sagas;
 
@@ -35,6 +36,13 @@ public static class WolverineGrpcExceptionMapper
         return exception switch
         {
             RpcException rpc => rpc.StatusCode,
+
+            // GH-7047. An actor ask: refused without being run (the actor is paused or parked, or the chain of asks
+            // would close a cycle) is the actor's state, not a fault, and retrying is no use until that changes. A
+            // failed one is the actor's handler throwing. A timed-out one is a TimeoutException, DEADLINE_EXCEEDED below
+            ActorAskRefusedException => StatusCode.FailedPrecondition,
+            ActorAskFailedException => StatusCode.Internal,
+
             OperationCanceledException => StatusCode.Cancelled,
             TimeoutException => StatusCode.DeadlineExceeded,
 

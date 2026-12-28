@@ -288,7 +288,20 @@ public class exclusive_queue_fence_6331 : IAsyncLifetime
         await waitForAsync(() => isAccepting(spare) && fenceOf(spare) == ListenerFenceStatus.Waiting, 30.Seconds(),
             () => $"the listener was not reassigned: spare accepting={isAccepting(spare)}, spare fence={fenceOf(spare)}");
 
-        listeningAgentOf(spare)!.FenceHealth(QueueName).ShouldNotBeNull().Status.ShouldBe(HealthStatus.Degraded);
+        var spareHealth = listeningAgentOf(spare)!.FenceHealth(QueueName);
+        spareHealth.ShouldNotBeNull().Status.ShouldBe(HealthStatus.Degraded);
+
+        // GH-6945: only PostgreSQL names the holder. SQL Server would need VIEW SERVER STATE to say who holds an applock
+        // Checked once the owner resumes, so a failure does not leave it frozen. The spare starts out Waiting before its
+        // first attempt at the lock, so this reads the health once that attempt has failed
+        for (var i = 0; i < 100 && spareHealth?.Description?.Contains("another session holds") != true; i++)
+        {
+            await Task.Delay(100.Milliseconds(), TestContext.Current.CancellationToken);
+            spareHealth = listeningAgentOf(spare)!.FenceHealth(QueueName);
+        }
+
+        var describedWhileHung = spareHealth?.Description;
+        var holderInTheHealthData = spareHealth?.Data["holder"];
 
         // Work arrives while the owner is hung. Without the fence the new owner would take it now.
         await sendStepsAsync(leader, 1, 10);
@@ -298,6 +311,9 @@ public class exclusive_queue_fence_6331 : IAsyncLifetime
 
         // The hung node resumes, still holding the lock, and is the only one that polls
         resume.SetResult();
+
+        describedWhileHung.ShouldNotBeNull().ShouldContain("holder unknown");
+        holderInTheHealthData.ShouldBe(ListenerFenceStatusExtensions.UnknownHolder);
 
         await waitForAsync(() => SqlFencedStepHandler.Handled.Count >= 10, 20.Seconds(),
             () => $"handled {SqlFencedStepHandler.Handled.Count} of 10");

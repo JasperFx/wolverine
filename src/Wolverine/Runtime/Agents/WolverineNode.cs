@@ -39,6 +39,13 @@ public class WolverineNode
     public NodeWorkloads Workloads => NodeAgentController.WorkloadsOf(Capabilities);
 
     /// <summary>
+    ///     GH-7059. The labels this node carries (<see cref="DurabilitySettings.NodeLabels" />), read from the markers in
+    ///     its <see cref="Capabilities" />.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<string> Labels => NodeAgentController.LabelsOf(Capabilities);
+
+    /// <summary>
     ///     GH-6925. Whether this node said it is leaving the cluster (<see cref="NodeAgentController.LeavingRoleUri" />).
     ///     It still runs, but takes no new agents, never leads, and hands over the agents it has.
     /// </summary>

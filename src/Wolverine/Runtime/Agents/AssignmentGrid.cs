@@ -113,7 +113,7 @@ public partial class AssignmentGrid
     
     public IReadOnlyList<Agent> AvailableAgentsForScheme(string scheme)
     {
-        return _agents.Values.Where(x => x.Uri.Scheme.EqualsIgnoreCase(scheme) && !x.IsPaused && !x.StaysOnLeavingNode).ToList();
+        return _agents.Values.Where(x => x.Uri.Scheme.EqualsIgnoreCase(scheme) && !x.IsPaused && !x.StaysOnLeavingNode && !x.WaitsForLabelledNode).ToList();
     }
 
     /// <summary>
@@ -124,7 +124,7 @@ public partial class AssignmentGrid
     public IReadOnlyList<Agent> AvailableAgentsForScheme(string scheme, Func<Uri, bool> filter)
     {
         return _agents.Values
-            .Where(x => x.Uri.Scheme.EqualsIgnoreCase(scheme) && !x.IsPaused && !x.StaysOnLeavingNode && filter(x.Uri)).ToList();
+            .Where(x => x.Uri.Scheme.EqualsIgnoreCase(scheme) && !x.IsPaused && !x.StaysOnLeavingNode && !x.WaitsForLabelledNode && filter(x.Uri)).ToList();
     }
 
     /// <summary>
@@ -400,6 +400,9 @@ public partial class AssignmentGrid
                 }
             }
         }
+
+        // GH-7059: a pin that names a node label, after the pins to a node number, which win on the same agent
+        applyLabelPins(restrictions);
 
         foreach (var agentUri in restrictions.FindPausedAgentUris())
         {

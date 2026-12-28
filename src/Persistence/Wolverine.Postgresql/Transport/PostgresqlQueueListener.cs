@@ -79,6 +79,7 @@ internal class PostgresqlQueueListener : IListener, IReportReceiveLoopHealth, IF
 
     public ListenerFenceStatus FenceStatus => _fence?.Status ?? ListenerFenceStatus.NotFenced;
     public string? FenceDescription => _fence?.Description;
+    public string? FenceHolder => _fence?.Holder;
 
     /// <summary>
     ///     The resolved interval between passes of the scheduled message loop
@@ -115,7 +116,10 @@ internal class PostgresqlQueueListener : IListener, IReportReceiveLoopHealth, IF
         // GH-7056: an actor slot is fenced by default in Balanced mode
         if (_settings.FencesListenerOn(queue) && queue.ListenerScope != ListenerScope.CompetingConsumers)
         {
-            _fence = new PostgresqlQueueFence(queue, dataSource, _logger, _settings.DrainTimeout);
+            // GH-6945: the session holding the lock names this node, so a node waiting for it can say who holds it
+            var options = runtime.Options;
+            _fence = new PostgresqlQueueFence(queue, dataSource, _logger, _settings.DrainTimeout,
+                () => PostgresqlQueueFence.ApplicationNameFor(_settings.AssignedNodeNumber, options.ServiceName));
         }
     }
 

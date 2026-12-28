@@ -11,8 +11,8 @@ namespace ActorTests.Specs;
 // IMessageContext extension (name not final); a refused, failed or timed out ask is a typed exception derived from what
 // a remote invoke throws; an ask to a paused actor is refused at once and not kept; an actor may ask from inside its own
 // handler, with the whole breaker (the call chain refuses a cycle and a chain that is too long before anything is sent,
-// and a waiting handler gives its slot's permit back); there is always a timeout. A generated HTTP or gRPC surface is
-// later, in its own issue (#7047).
+// and a waiting handler gives its slot's permit back); there is always a timeout. The generated HTTP and gRPC surface
+// came later, in #7047: asking_an_actor_over_http.cs, and ActorTests/Grpc for gRPC.
 //
 // From the Pending specifications (Planned/ask_through_the_mailbox_6939.cs, now gone):
 // - "an ask to a paused actor waits out its timeout" was decided against (2.3)
