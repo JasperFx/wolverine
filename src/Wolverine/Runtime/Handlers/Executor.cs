@@ -433,7 +433,13 @@ internal class Executor : IExecutor
 
         try
         {
-            await InvokeAsync(context, cancellation).ConfigureAwait(false);
+            // GH-7052. Nothing has gone to the caller yet, so a retry rule that matches a failure before the handler
+            // returned its stream runs the handler again, as InvokeInlineAsync() does. An exception left after the
+            // retries is thrown from InvokeAsync() and reaches the caller below
+            while (await InvokeAsync(context, cancellation).ConfigureAwait(false) == InvokeResult.TryAgain)
+            {
+                envelope.Attempts++;
+            }
 
             await context.FlushOutgoingMessagesFromPipelineAsync().ConfigureAwait(false);
             stream = envelope.Response as IAsyncEnumerable<T>;

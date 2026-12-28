@@ -303,7 +303,9 @@ but your detached tasks keep running. Always thread the token through.
   can spike before backpressure propagates. For large payloads, consider chunking at the contract
   level (smaller messages) rather than relying on transport-level flow control alone.
 - **Exception timing:** an exception thrown **before** the first `yield return` surfaces on the
-  client via the trailers as expected. An exception thrown **mid-stream** surfaces as a trailer
+  client via the trailers as expected. That holds for a handler that loads something before it returns its stream
+  too: when an error policy matches, the handler is run again first, and the client sees the exception only if
+  the retries run out <Badge type="tip" text="7.5" />. An exception thrown **mid-stream** surfaces as a trailer
   after messages the client has already received -- well-behaved clients must still check the final
   status even after consuming messages successfully. Server-side, the OpenTelemetry activity for
   the handler is marked `Error` in both cases (including cancellation) -- the activity stays open
