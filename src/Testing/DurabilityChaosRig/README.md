@@ -97,6 +97,25 @@ CHAOS_ACTORS=1 CHAOS_FENCE=1 CHAOS_FAULTS=pause:1 dotnet DurabilityChaosRig.dll 
 CHAOS_ACTORS=1 CHAOS_TRANSPORT=rabbit dotnet DurabilityChaosRig.dll driver 120 3 7
 ```
 
+**Ledger, 2026-12-28** (main at cb5c21eda, one M-series laptop, 3 workers, 40 actors, 120 s of chaos):
+
+| Run | Faults (seed) | Result |
+|---|---|---|
+| PostgreSQL slots, calm | none (1), 30 s | CLEAN, 6,250 sent; actors' state = ledger |
+| PostgreSQL slots | `kill:6,term:2,pause:2,dbdown:1` (7) | CLEAN, 17,330 sent |
+| PostgreSQL slots, fence on | `pause:3,kill:1` (11) | CLEAN, 21,720 sent |
+| PostgreSQL slots, fence off | `pause:3,kill:1` (13) | **49 dead letters** (`ConcurrencyException`), state = ledger: #7056 |
+| RabbitMQ slots | `kill:6,term:2,pause:2,dbdown:1,brokerdown:1` (7) | **10 dead letters** (`ConcurrencyException`), state = ledger: #7057 |
+
+No run lost or duplicated an applied message, and no actor's state ever disagreed with the ledger. What went wrong in
+the two unclean runs is the same thing: a frozen owner woke up next to the slot's new owner, their saves conflicted, and
+after the actor's one built-in retry the message was dead-lettered, because the rig has no application rule for
+`ConcurrencyException`. The fence (PostgreSQL) closed it.
+
+Not built yet from the planned scenarios: counting the handler runs of one actor that overlapped on two nodes, and
+recording how long a slot was without an owner. A knob for `SingleActiveConsumer()` on the RabbitMQ slots is the next
+thing to add (#7057).
+
 ## Knobs
 
 | Variable | Values | Default |
