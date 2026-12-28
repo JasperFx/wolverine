@@ -38,6 +38,14 @@ internal class AdvertisedChainStateHandler
     public string Get() => "chain-state";
 }
 
+// Public, so that a real host discovers it
+[ApiVersion("1.0")]
+public class AttributeVersionedStartupEndpoint
+{
+    [WolverineGet("/chain-state/startup")]
+    public string Get() => "chain-state";
+}
+
 // ---------- Tests ----------
 
 /// <summary>
@@ -105,6 +113,16 @@ public class IgnoredChainStateTests : HostlessAspVersioningContext
         warning.ShouldContain(method);
         warning.ShouldContain("2.0");
         warning.ShouldContain(role);
+        warning.ShouldNotContain("[MapToApiVersion]");
+    }
+
+    // [ApiVersion] can't join [MapToApiVersion] on a method, so the usual advice would stop the application starting
+    [Fact]
+    public void advises_a_method_with_MapToApiVersion_to_list_the_version_there()
+    {
+        warningsFor(VersioningHarness.ChainFor<MappedChainStateHandler>(x => x.Get()), chain => chain.HasApiVersion(2.0))
+            .ShouldHaveSingleItem()
+            .ShouldContain("[MapToApiVersion]");
     }
 
     [Fact]
@@ -119,6 +137,14 @@ public class IgnoredChainStateTests : HostlessAspVersioningContext
         // Nothing maps an endpoint that only advertises versions, so it serves the ones it is given
         warningsFor(VersioningHarness.ChainFor<AdvertisedChainStateHandler>(x => x.Get()),
             chain => chain.HasApiVersion(2.0)).ShouldBeEmpty();
+    }
+
+    // Asp.Versioning drops every version of an endpoint made neutral, and reports none
+    [Fact]
+    public void does_not_warn_about_a_fluent_version_on_an_endpoint_made_neutral()
+    {
+        warningsFor(VersioningHarness.ChainFor<AttributeVersionedChainStateHandler>(x => x.Get()),
+            chain => chain.HasApiVersion(2.0).IsApiVersionNeutral()).ShouldBeEmpty();
     }
 
     [Fact]
@@ -147,6 +173,32 @@ public class IgnoredChainStateTests : HostlessAspVersioningContext
     [InlineData(false)]
     public async Task warns_at_startup_wherever_ConfigureEndpoints_is_registered(bool configureFirst)
     {
+        var warnings = await startupWarningsFor(chain => chain.MarkDeprecated(), configureFirst);
+
+        // One warning per endpoint the ConfigureEndpoints() call marked deprecated
+        warnings.ShouldNotBeEmpty();
+        warnings.ShouldAllBe(x => x.Contains("HttpChain.DeprecationPolicy"));
+    }
+
+    // Asp.Versioning's fluent calls need the version set to be there already, so one registered first used to
+    // stop the application starting
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task warns_at_startup_about_a_fluent_version_wherever_ConfigureEndpoints_is_registered(
+        bool configureFirst)
+    {
+        var warnings = await startupWarningsFor(chain =>
+        {
+            if (chain.Method.HandlerType == typeof(AttributeVersionedStartupEndpoint)) chain.HasApiVersion(2.0);
+        }, configureFirst);
+
+        warnings.ShouldHaveSingleItem().ShouldContain("`HasApiVersion()`");
+    }
+
+    private static async Task<IReadOnlyList<string>> startupWarningsFor(Action<HttpChain> configure,
+        bool configureFirst)
+    {
         var logs = new WarningLog();
 
         var builder = WebApplication.CreateBuilder();
@@ -154,7 +206,7 @@ public class IgnoredChainStateTests : HostlessAspVersioningContext
         builder.Host.UseWolverine(opts =>
         {
             opts.Discovery.DisableConventionalDiscovery();
-            opts.Discovery.IncludeAssembly(GetType().Assembly);
+            opts.Discovery.IncludeAssembly(typeof(IgnoredChainStateTests).Assembly);
         });
         builder.Services.AddWolverineHttp();
         builder.Services.AddApiVersioning();
@@ -163,14 +215,12 @@ public class IgnoredChainStateTests : HostlessAspVersioningContext
         // The application still starts
         app.MapWolverineEndpoints(opts =>
         {
-            if (configureFirst) opts.ConfigureEndpoints(chain => chain.MarkDeprecated());
+            if (configureFirst) opts.ConfigureEndpoints(configure);
             opts.UseAspVersioning();
-            if (!configureFirst) opts.ConfigureEndpoints(chain => chain.MarkDeprecated());
+            if (!configureFirst) opts.ConfigureEndpoints(configure);
         });
 
-        // One warning per endpoint the ConfigureEndpoints() call marked deprecated
-        logs.Warnings.ShouldNotBeEmpty();
-        logs.Warnings.ShouldAllBe(x => x.Contains("HttpChain.DeprecationPolicy"));
+        return logs.Warnings;
     }
 }
 

@@ -41,6 +41,14 @@ public partial class HttpChain : IEndpointConventionBuilder
         _builderConfigurations.Add(convention);
     }
 
+    /// <summary>
+    /// Adds a convention that runs before every convention added so far, for metadata that those need to find.
+    /// </summary>
+    internal void AddFirst(Action<EndpointBuilder> convention)
+    {
+        _builderConfigurations.Insert(0, convention);
+    }
+
     public void Finally(Action<EndpointBuilder> finallyConvention)
     {
         _finallyBuilderConfigurations.Add(finallyConvention);
