@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Marten;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Mvc.ApiExplorer;
 using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
 using Wolverine.Http.Tests.DifferentAssembly.OpenApi;
@@ -31,6 +32,8 @@ namespace Wolverine.Http.Tests;
 public class OpenApiShapeFixture : IAsyncLifetime
 {
     public JsonDocument Document { get; private set; } = null!;
+
+    public IReadOnlyList<ApiDescription> ApiDescriptions { get; private set; } = null!;
 
     public async ValueTask InitializeAsync()
     {
@@ -66,6 +69,9 @@ public class OpenApiShapeFixture : IAsyncLifetime
         await documentProvider!.GenerateAsync("v1", writer);
 
         Document = JsonDocument.Parse(writer.ToString());
+
+        ApiDescriptions = app.Services.GetRequiredService<IApiDescriptionGroupCollectionProvider>()
+            .ApiDescriptionGroups.Items.SelectMany(x => x.Items).ToArray();
     }
 
     public ValueTask DisposeAsync()
@@ -84,6 +90,31 @@ public class openapi_shape_tests : IClassFixture<OpenApiShapeFixture>
     public openapi_shape_tests(OpenApiShapeFixture fixture)
     {
         _fixture = fixture;
+    }
+
+    // ApiParameterDescription.ParameterDescriptor is declared non-nullable, and document generators read its Name
+    [Fact]
+    public void every_described_parameter_has_a_parameter_descriptor()
+    {
+        _fixture.ApiDescriptions
+            .SelectMany(api => api.ParameterDescriptions
+                .Where(x => x.ParameterDescriptor is null)
+                .Select(x => $"{api.HttpMethod} /{api.RelativePath}: {x.Name}"))
+            .ShouldBeEmpty();
+    }
+
+    // XML comments are written against the method's own parameter name, not the name on the wire
+    [Theory]
+    [InlineData("shapes/header-annotated", "x-tenant", "tenant")]
+    [InlineData("shapes/complex-query", "pageNumber", "PageNumber")]
+    [InlineData("shapes/wrapper", "x-no", "headerNumber")]
+    [InlineData("shapes/postprocessor-header", "x-audit", "audit")]
+    public void a_renamed_query_or_header_value_keeps_its_parameter_name_in_the_descriptor(string path, string name,
+        string parameterName)
+    {
+        _fixture.ApiDescriptions.Single(x => x.RelativePath == path)
+            .ParameterDescriptions.Single(x => x.Name == name)
+            .ParameterDescriptor.ShouldNotBeNull().Name.ShouldBe(parameterName);
     }
 
     [Fact]

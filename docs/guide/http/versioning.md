@@ -762,6 +762,32 @@ builder.Services
     });
 ```
 
+To generate the documents with `Microsoft.AspNetCore.OpenApi`, add the `Asp.Versioning.OpenApi` package too. Call
+its `AddOpenApi()` on the versioning builder, in place of `builder.Services.AddOpenApi()`, and
+`WithDocumentPerVersion()` where the documents are mapped:
+
+```csharp
+builder.Services
+    .AddApiVersioning()
+    .AddApiExplorer(options => options.GroupNameFormat = "'v'VVV")
+    .AddOpenApi();
+
+// ...
+
+app.MapWolverineEndpoints(opts => opts.UseAspVersioning());
+app.MapOpenApi().WithDocumentPerVersion();
+```
+
+This serves one document per API version, named by `GroupNameFormat`: `/openapi/v1.json`, `/openapi/v2.json` and so
+on. When the application is built with `<GenerateDocumentationFile>true</GenerateDocumentationFile>`, the summaries,
+remarks and parameter descriptions in your endpoints' XML comments are added to the documents.
+
+::: warning
+Before Wolverine 7.5, the document request fails with a `NullReferenceException` in `XmlCommentsTransformer` when the
+XML comments are present and an endpoint takes a `PageRequest`, uses `[ConditionalRequest]` or `[ValidateOnly]`, binds a
+strong-typed identifier from the query string or a header, or has an `After` method that reads one of either.
+:::
+
 ::: warning
 Do not mix in the native [document-name strategy](#openapi-integration) or `DescribeWolverineApiVersions()`;
 those belong to the native versioning path described above.
