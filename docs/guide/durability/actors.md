@@ -3654,7 +3654,6 @@ names the handler, when the handler is first compiled. Have the actor publish wh
 
 *a handler that returns a stream is refused naming the handler*
 
-- **Given** `DrawNumberLine(NumberLineId: #theNumberLine)` has already been received
 - **When** a caller asks for a stream of numbers with `CountAlong(NumberLineId: #theNumberLine, Start: 1)`
 - **Then** the call is refused as an invalid handler, and the refusal names `NumberLine.Handle()` and says an event-sourced actor can't return a stream
 

@@ -59,8 +59,9 @@ namespace ActorTests.Specs
         [BobcatSpec(Rule = "An event-sourced actor's handler can't answer with a stream: what it returns is appended to its event stream, so a handler that returns IAsyncEnumerable<T> is refused, naming the handler")]
         public async Task a_handler_that_returns_a_stream_is_refused_naming_the_handler()
         {
-            await GivenReceived(new DrawNumberLine(theNumberLine));
-
+            // No tracked step first: Bobcat warms a host's handlers before its first tracked act, and the compiler it
+            // primes may pick this host's one refused handler, failing the warm-up instead of the call specified here.
+            // The refusal comes from compiling the handler, so the number line need not exist
             var refusal = await WhenAStreamIsAskedFor(new CountAlong(theNumberLine, 1));
 
             ThenRefusedNaming(refusal, "NumberLine.Handle()");
