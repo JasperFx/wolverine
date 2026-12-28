@@ -3416,6 +3416,7 @@ how many occurrences it missed can work that out from its own state and the cloc
 *a backlog of overdue reminders is spread over several polls*
 
 - **Given** the application's clock reads `12:00`
+- **And** no other actor's reminder is waiting in the slots
 - **And** `5` sensors are installed, each with a warning to its owner due at `12:05`
 - **And** the slots deliver at most `2` due reminders per poll
 - **And** the application's clock reads `12:30`
@@ -3426,6 +3427,7 @@ how many occurrences it missed can work that out from its own state and the cloc
 *a slot with no limit delivers every due reminder at its first poll*
 
 - **Given** the application's clock reads `12:00`
+- **And** no other actor's reminder is waiting in the slots
 - **And** `5` sensors are installed, each with a warning to its owner due at `12:05`
 - **And** the application's clock reads `12:30`
 - **When** the slots look for due reminders three times
