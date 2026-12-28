@@ -225,6 +225,26 @@ public interface IEventSourcingFrameProvider
     /// </remarks>
     IReadOnlyList<Type> DetermineMappedNaturalKeyTypes(Type aggregateType, IChain chain,
         IServiceContainer container) => [];
+
+    /// <summary>
+    /// GH-7060. Rebuild an aggregate from its stream's events alone, outside of any message and without generated code:
+    /// the store's <c>session.Events.AggregateStreamAsync&lt;T&gt;(id, version)</c> on a query session of the default
+    /// store, for <paramref name="tenantId"/> when one is given. Never reads a stored snapshot. <paramref name="streamId"/>
+    /// is the stream's <see cref="Guid"/> or string key; <paramref name="version"/> stops the rebuild at that stream
+    /// version, and 0 rebuilds from every event. Null when the stream has no events.
+    /// </summary>
+    /// <remarks>
+    /// Used by the actors' round-trip check (<c>CheckActorRoundTripAsync</c>) to compare an event-sourced actor held in
+    /// memory with the same actor rebuilt from its stream. Optional, following the
+    /// <see cref="BuildLoadBoundaryFrame"/> precedent: a store that has not implemented it throws
+    /// <see cref="NotSupportedException"/>, so a provider written before this member keeps compiling.
+    /// </remarks>
+    Task<object?> AggregateStreamAsync(Wolverine.Runtime.IWolverineRuntime runtime, Type aggregateType,
+        object streamId, long version, string? tenantId, CancellationToken token)
+        => throw new NotSupportedException(
+            $"The {StoreName} integration cannot rebuild an aggregate from its stream outside of a message. " +
+            $"The round-trip check of an event-sourced actor requires " +
+            $"{nameof(IEventSourcingFrameProvider)}.{nameof(AggregateStreamAsync)}.");
 }
 
 internal static class EventSourcingFrameProviderExtensions

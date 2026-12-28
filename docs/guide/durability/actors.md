@@ -1609,7 +1609,46 @@ var roundTrip = await host.CheckActorRoundTripAsync<Gauge>(gaugeId);
 roundTrip.AssertPassed();
 ```
 
-The check doesn't cover event-sourced actors yet.
+<!-- Jeremy to review -->
+**An event-sourced actor is rebuilt from its stream** <Badge type="tip" text="7.5" />. For an `EventSourcedActor`, the
+same `CheckActorRoundTripAsync<T>(id)` compares the copy in memory with the actor rebuilt from its stream's events
+alone, up to the stream version the copy in memory reflects. It never reads the inline snapshot: that snapshot is
+written from the very copy in memory, so a member a handler set directly, instead of in the `Apply` method of an event,
+is in the snapshot too, and only a rebuild from the events shows it's lost:
+
+```cs
+var roundTrip = await host.CheckActorRoundTripAsync<Flight>(flightId);
+
+// Throws, naming each member that differs, e.g.
+// "Gate is "B12" in memory and null after the rebuild from its stream"
+roundTrip.AssertPassed();
+```
+
+`roundTrip.RebuiltFromStream` tells you which kind of check ran. It works with Marten, Polecat and Fisher, through
+`IEventSourcingFrameProvider.AggregateStreamAsync()`, and another event store integration can implement that method to
+get the same check.
+
+<!-- spec: Checking that an event-sourced actor survives a rebuild from its stream -->
+**Rule: The round-trip check rebuilds an event-sourced actor from its stream and compares it with the copy in memory**
+
+*an actor whose whole state comes from its events passes the check*
+
+- **Given** `ScheduleFlight(FlightId: #theFlight, Destination: "Oslo")` has already been received
+- **And** `BoardPassenger(FlightId: #theFlight, Name: "Ann")` has already been received
+- **And** `BoardPassenger(FlightId: #theFlight, Name: "Cy")` has already been received
+- **When** the test checks that the flight `#theFlight` survives a rebuild from its stream
+- **Then** the check passes
+
+*a member no event records fails the check with a readable difference*
+
+- **Given** `ScheduleFlight(FlightId: #theFlight, Destination: "Oslo")` has already been received
+- **And** `BoardPassenger(FlightId: #theFlight, Name: "Ann")` has already been received
+- **And** `AnnounceGate(FlightId: #theFlight, Gate: "B12")` has already been received
+- **When** the test checks that the flight `#theFlight` survives a rebuild from its stream
+- **Then** the check fails on `Gate`, which is `B12` in memory and `null` after the rebuild
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/testing_actors.cs' title='Specification source'>testing_actors.cs</a></sup>
+<!-- endSpec -->
 
 **Read the reminders a handler asked for.** In a unit test that calls an actor's handler directly, with no host
 running, `RequestedReminders()` lists the reminders the handler scheduled or cancelled, with their due time, interval
@@ -1658,15 +1697,6 @@ reminder.IsCancelled.ShouldBeFalse();
 - **And** `RecordPressure(GaugeId: #theGauge, Value: 20.5)` has already been received
 - **When** the test checks that the gauge `#theGauge` survives a reload, ignoring its `LastSeen`
 - **Then** the check passes
-
-**Rule: LATER: the round-trip check rebuilds an event-sourced actor from its stream and compares it**
-
-*an event sourced actor is rebuilt from its stream and compared* (planned, not built yet)
-
-- **Given** an event-sourced device A whose stream holds readings 20.5 and 21.0
-- **And** device A's copy in memory holds a reading count that none of its events record
-- **When** the test checks that device A survives a reload
-- **Then** the check fails, naming the reading count as the difference
 
 **Rule: A unit test of a handler can read the reminders the handler scheduled and cancelled**
 

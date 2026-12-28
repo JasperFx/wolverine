@@ -17,6 +17,9 @@ public record LandFlight([property: SagaIdentity] Guid FlightId);
 
 public record CloseBoarding([property: SagaIdentity] Guid FlightId);
 
+/// <summary>GH-7060. Announce the flight's gate</summary>
+public record AnnounceGate([property: SagaIdentity] Guid FlightId, string Gate);
+
 // A reminder's message is always for the actor whose reminder it is, so it needs no id of its own
 public class CheckFlightStatus;
 
@@ -31,6 +34,9 @@ public record FlightStatusChecked(int Number);
 public record FlightLanded;
 
 public record FlightBoardingClosed;
+
+/// <summary>GH-7060. The flight's gate was announced. The flight's Apply method for it does nothing, on purpose</summary>
+public record GateAnnounced(string Gate);
 
 /// <summary>
 ///     One flight, kept as its own event stream. Every passenger is numbered from the passengers already on board,
@@ -48,6 +54,13 @@ public class Flight : EventSourcedActor
     public int StatusChecks { get; set; }
     public bool BoardingIsClosed { get; set; }
 
+    /// <summary>
+    ///     GH-7060. A mistake on purpose: the gate is set by the handler, not by the Apply method of its event, so it is in
+    ///     the copy held in memory (and in the inline snapshot written from it) but not in the flight rebuilt from its
+    ///     events
+    /// </summary>
+    public string? Gate { get; set; }
+
     public static FlightScheduled Start(ScheduleFlight command) => new(command.FlightId, command.Destination);
 
     // GH-7022. Checks a message against the flight's own state, once the flight is loaded and before its handler runs.
@@ -61,6 +74,12 @@ public class Flight : EventSourcedActor
     public FlightStatusChecked Handle(CheckFlightStatus reminder) => new(StatusChecks + 1);
 
     public FlightBoardingClosed Handle(CloseBoarding command) => new();
+
+    public GateAnnounced Handle(AnnounceGate command)
+    {
+        Gate = command.Gate;
+        return new GateAnnounced(command.Gate);
+    }
 
     public FlightLanded Handle(LandFlight command)
     {
@@ -79,6 +98,11 @@ public class Flight : EventSourcedActor
     public void Apply(FlightStatusChecked e) => StatusChecks++;
 
     public void Apply(FlightBoardingClosed e) => BoardingIsClosed = true;
+
+    // GH-7060. The mistake: the handler set the gate, and this does not
+    public void Apply(GateAnnounced e)
+    {
+    }
 
     public void Apply(FlightLanded e)
     {

@@ -7,6 +7,13 @@ namespace ActorTests.Specs.Planned;
 // storage failures on demand. Parts 1, 2 and 5 (the reload switch, the round-trip check and the reminder reader) ship in
 // WolverineFx.Actors: see testing_actors.cs.
 //
+// Made real (GH-7060, the LATER part of the round-trip check): "Checking that an event-sourced actor survives a rebuild
+// from its stream", in testing_actors.cs. It replaces the Pending specification that sat in the round-trip feature.
+// CHANGED: the flights stand in for the event-sourced device the Pending specification named, and the lost member is a
+// gate the handler set without an event rather than a reading count. The copy in memory is compared with the stream
+// rebuilt up to the version that copy reflects, not to the stream's latest: Polecat and Fisher keep a copy one message
+// behind and catch it up at the next message's fetch.
+//
 // Not specified: the Bobcat steps for actors (a later pull request); the issue names them without saying what each does.
 [BobcatFeature("Planned: a cluster and storage faults for actor tests (GH-6949, parts 3 and 4)")]
 public class actor_test_helper_6949

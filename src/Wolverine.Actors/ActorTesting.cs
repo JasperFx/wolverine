@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Text.Json;
 using JasperFx.Core.Reflection;
 using Microsoft.Extensions.Hosting;
+using Wolverine.Persistence.EventSourcing;
 using Wolverine.Runtime;
 using Wolverine.Tracking;
 
@@ -20,7 +21,9 @@ public static class ActorTesting
     ///     members of Wolverine's own base classes. A member that is not saved with the actor's state
     ///     (<c>[JsonIgnore]</c>, or one the serializer cannot write) shows up as a difference. The actor has to be held in
     ///     memory on this node, and not running a message. <paramref name="ignoring" /> names members to leave out, such
-    ///     as a cache the actor rebuilds on its own
+    ///     as a cache the actor rebuilds on its own. GH-7060: an event-sourced actor is compared with the same actor rebuilt
+    ///     from its stream's events alone, never from the stored snapshot, so a member a handler changed without an event
+    ///     (which the inline snapshot still saves) shows up as a difference
     /// </summary>
     [RequiresUnreferencedCode("Compares the actor's members by reflection")]
     [RequiresDynamicCode("Serializes the actor's members with reflection-based System.Text.Json")]
@@ -35,17 +38,17 @@ public static class ActorTesting
         var type = actors.TypeFor(typeof(TActor)) ?? throw new InvalidActorException(
             $"{typeof(TActor).FullNameInCode()} is not an actor type of this application");
 
-        if (typeof(TActor).IsAssignableTo(typeof(EventSourcedActor)))
-        {
-            throw new InvalidActorException(
-                $"{typeof(TActor).FullNameInCode()} is an event-sourced actor. The round-trip check compares document actors only: an event-sourced actor is rebuilt from its stream");
-        }
+        var eventSourced = typeof(TActor).IsAssignableTo(typeof(EventSourcedActor));
 
         var typedId = id is string text ? type.ParseId(text) ?? id : id;
         var identity = type.IdentityFor(ActorIdentity.IdToString(typedId), tenantId);
 
         var slot = actors.SlotFor(type, identity, tenantId);
-        if (!slot.TryFind(identity, out var activation) || activation.PeekInstance() is not TActor inMemory)
+        // GH-7060. An event-sourced actor in memory reflects a stream version, which may be earlier than the stream's
+        // latest: a store may catch the copy up at the next message's fetch instead of after the commit
+        long version = 0;
+        if (!slot.TryFind(identity, out var activation) ||
+            (eventSourced ? activation.PeekEventSourced(out version) : activation.PeekInstance()) is not TActor inMemory)
         {
             throw new InvalidOperationException(
                 $"Actor {identity} is not held in memory on this node, or is running a message, so there is no copy in memory to compare");
@@ -53,12 +56,31 @@ public static class ActorTesting
 
         var persistence = type.Persistence ?? throw new InvalidActorException(
             $"The storage of {typeof(TActor).FullNameInCode()} cannot read an actor's saved state");
-        var reloaded = await persistence.LoadActorAsync(runtime, typeof(TActor), typedId, tenantId, token)
-            .ConfigureAwait(false) as TActor;
+
+        TActor? reloaded;
+        if (eventSourced)
+        {
+            // GH-7060. The actor rebuilt from its events alone, up to the version the copy in memory reflects: the inline
+            // snapshot is written from the very copy held in memory, so reading it back would hide a member a handler
+            // changed without an event
+            var eventStore = persistence as IEventSourcingFrameProvider ?? throw new InvalidActorException(
+                $"The storage of {typeof(TActor).FullNameInCode()} is not an event store, so the actor cannot be rebuilt from its stream");
+            reloaded = await eventStore.AggregateStreamAsync(runtime, typeof(TActor), typedId, version, tenantId, token)
+                .ConfigureAwait(false) as TActor;
+        }
+        else
+        {
+            reloaded = await persistence.LoadActorAsync(runtime, typeof(TActor), typedId, tenantId, token)
+                .ConfigureAwait(false) as TActor;
+        }
 
         if (reloaded == null)
         {
-            return new ActorRoundTrip(identity, [new ActorMemberDifference("(the actor)", "held in memory", "not found in storage")]);
+            return new ActorRoundTrip(identity,
+                [new ActorMemberDifference("(the actor)", "held in memory", eventSourced ? "its stream has no events" : "not found in storage")])
+            {
+                RebuiltFromStream = eventSourced
+            };
         }
 
         var ignored = new HashSet<string>(ignoring ?? [], StringComparer.Ordinal);
@@ -70,7 +92,7 @@ public static class ActorTesting
             if (before != after) differences.Add(new ActorMemberDifference(member.Name, before, after));
         }
 
-        return new ActorRoundTrip(identity, differences);
+        return new ActorRoundTrip(identity, differences) { RebuiltFromStream = eventSourced };
     }
 
     /// <summary>
@@ -145,13 +167,27 @@ public sealed record ActorRoundTrip(string Actor, IReadOnlyList<ActorMemberDiffe
         if (!Passed) throw new ActorRoundTripException(this);
     }
 
-    public override string ToString() => Passed
-        ? $"Actor {Actor} survives a reload"
-        : $"Actor {Actor} does not survive a reload: " + string.Join("; ",
-            Differences.Select(x => $"{x.Member} is {x.InMemory} in memory and {x.Reloaded} after the reload"));
+    /// <summary>
+    ///     GH-7060. Whether the actor was rebuilt from its stream's events (an event-sourced actor) rather than loaded
+    ///     from its saved state (a document actor)
+    /// </summary>
+    public bool RebuiltFromStream { get; init; }
+
+    public override string ToString()
+    {
+        var reload = RebuiltFromStream ? "a rebuild from its stream" : "a reload";
+        var after = RebuiltFromStream ? "after the rebuild from its stream" : "after the reload";
+        return Passed
+            ? $"Actor {Actor} survives {reload}"
+            : $"Actor {Actor} does not survive {reload}: " + string.Join("; ",
+                Differences.Select(x => $"{x.Member} is {x.InMemory} in memory and {x.Reloaded} {after}"));
+    }
 }
 
-/// <summary>GH-6949. One member of an actor that differs between the copy in memory and the reloaded one</summary>
+/// <summary>
+///     GH-6949. One member of an actor that differs between the copy in memory and the reloaded one. For an event-sourced
+///     actor (GH-7060), <see cref="Reloaded" /> is the value rebuilt from its stream
+/// </summary>
 public sealed record ActorMemberDifference(string Member, string InMemory, string Reloaded);
 
 /// <summary>GH-6949. An actor that does not survive a save and a load</summary>
