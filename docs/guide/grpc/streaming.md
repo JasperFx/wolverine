@@ -287,6 +287,11 @@ parameter (`[EnumeratorCancellation]` on streaming handlers). Any
 promptly, and the resulting `OperationCanceledException` maps to `StatusCode.Cancelled`
 automatically (see [Error Handling](./errors)).
 
+A client cancelling its own call is how a server stream normally ends, so Wolverine's exception interceptor logs it at
+`Debug`, without the exception, rather than as a warning with a stack trace <Badge type="tip" text="7.5" />. An
+`OperationCanceledException` while the caller's token is not cancelled (something inside the handler gave up) is still
+a warning.
+
 ::: warning
 If your handler spawns background work via `Task.Run(...)` without passing the `CancellationToken`,
 that work won't be cancelled when the client disconnects. The gRPC frame stops flowing immediately
