@@ -107,13 +107,16 @@ public abstract partial class ActorSpec
         var actors = theRuntime.ActorRuntime()!;
         var end = clock.GetUtcNow() + duration;
 
-        // A reminder that cannot be delivered where the clock stands is not tried again in this window
         for (var fired = 0; fired < 10_000; fired++)
         {
             if (actors.NextReminderDue() is not { } due || due > end) break;
 
             if (due > clock.GetUtcNow()) clock.SetUtcNow(due);
-            if (actors.FireDueReminders() == 0) break;
+
+            // A slot that skips a missed occurrence delivers nothing, but moves the reminder on, so time keeps passing.
+            // Only a reminder still due where the clock stands, one that cannot be delivered now, ends the window, as
+            // a tracked session's own reminder play does
+            if (actors.FireDueReminders() == 0 && actors.NextReminderDue() is { } still && still <= clock.GetUtcNow()) break;
 
             await dueRemindersAreHandledAsync();
         }

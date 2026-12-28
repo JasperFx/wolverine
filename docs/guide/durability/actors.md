@@ -3389,6 +3389,19 @@ how many occurrences it missed can work that out from its own state and the cloc
 - **Then** the sensor `#theSensor` has been polled `3` time(s)
 - **And** the sensor `#theSensor` has no poll reminder
 
+**Rule: A skipped occurrence of one reminder does not hold up the reminders that come due after it**
+
+*a skipped occurrence does not hold up a later reminder*
+
+- **Given** the application's clock reads `11:00`
+- **And** `InstallSensor(SensorId: #theOtherSensor)` has already been received
+- **And** `PollSensorEvery(SensorId: #theOtherSensor, Minutes: 5, SkipMissed: true, Times: 0, JitterSeconds: 0, DeliverWithinMinutes: 0, Until: null)` has already been received
+- **And** the application's clock reads `12:00`
+- **And** `InstallSensor(SensorId: #theSensor)` has already been received
+- **And** `PollSensorEvery(SensorId: #theSensor, Minutes: 5, SkipMissed: false, Times: 3, JitterSeconds: 0, DeliverWithinMinutes: 0, Until: null)` has already been received
+- **When** `30 minutes` passes
+- **Then** the sensor `#theSensor` has been polled `3` time(s)
+
 **Rule: A reminder with jitter moves each occurrence later by a random amount, never more than its bound**
 
 *each occurrence is moved by no more than the jitter*

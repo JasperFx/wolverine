@@ -20,6 +20,7 @@ namespace ActorTests.Specs;
 public class reminder_policies(ActorSpecHost app) : ActorSpec(app), IClassFixture<ActorSpecHost>, IAsyncLifetime
 {
     private readonly Guid theSensor = Guid.NewGuid();
+    private readonly Guid theOtherSensor = Guid.NewGuid();
     private readonly Guid theBeacon = Guid.NewGuid();
     private Action? _restore;
 
@@ -133,6 +134,24 @@ public class reminder_policies(ActorSpecHost app) : ActorSpec(app), IClassFixtur
 
         await ThenPolled(theSensor, 3);
         await ThenNoPollReminder(theSensor);
+    }
+
+    // The specifications of this class share one application and its slots, so a reminder that skips missed
+    // occurrences, left behind by an earlier specification at an earlier time of day, is found missed by the next one.
+    // Skipping it delivers nothing, and that must not end the time that is passing
+    [BobcatSpec(Rule = "A skipped occurrence of one reminder does not hold up the reminders that come due after it")]
+    public async Task a_skipped_occurrence_does_not_hold_up_a_later_reminder()
+    {
+        GivenTheClockReads("11:00");
+        await GivenReceived(new InstallSensor(theOtherSensor));
+        await GivenReceived(new PollSensorEvery(theOtherSensor, 5, SkipMissed: true));
+        GivenTheClockReads("12:00");
+        await GivenReceived(new InstallSensor(theSensor));
+        await GivenReceived(new PollSensorEvery(theSensor, 5, Times: 3));
+
+        await WhenElapsed("30 minutes");
+
+        await ThenPolled(theSensor, 3);
     }
 
     [BobcatSpec(Rule = "A reminder with jitter moves each occurrence later by a random amount, never more than its bound")]

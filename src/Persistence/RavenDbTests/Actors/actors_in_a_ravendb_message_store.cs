@@ -249,7 +249,8 @@ public class actors_in_a_ravendb_message_store(RavenDbActorHost app)
             if (actors.NextReminderDue() is not { } due || due > end) break;
 
             if (due > clock.GetUtcNow()) clock.SetUtcNow(due);
-            if (actors.FireDueReminders() == 0) break;
+            // A skipped occurrence delivers nothing but moves its reminder on; only one still due here ends the window
+            if (actors.FireDueReminders() == 0 && actors.NextReminderDue() is { } still && still <= clock.GetUtcNow()) break;
         }
 
         clock.SetUtcNow(end);
