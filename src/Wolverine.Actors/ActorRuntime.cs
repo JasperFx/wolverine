@@ -851,6 +851,10 @@ internal sealed class ActorRuntime : IActorsRuntime
         }
     }
 
+    /// <summary>GH-7047. The ask of the HTTP endpoints and gRPC methods Wolverine generates</summary>
+    public Task<T> AskAsync<T>(IMessageBus bus, object message, TimeSpan? timeout, CancellationToken cancellation) =>
+        bus.AskActorAsync<T>(message, timeout, cancellation);
+
     /// <summary>
     ///     GH-6256. Forget every actor of a tenant: its copies and reminders on every live node, then its registry and
     ///     reminder rows. Run by <see cref="IActorRegistry.PurgeTenantAsync" /> and by a tenant deregistration (GH-5840),

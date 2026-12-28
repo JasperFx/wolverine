@@ -103,6 +103,9 @@ internal interface IActorsRuntime
 
     Task<int> PurgeTenantAsync(string tenantId, CancellationToken token);
 
+    /// <summary>GH-7047. <c>AskActorAsync&lt;T&gt;()</c>, for the HTTP endpoints and gRPC methods Wolverine generates</summary>
+    Task<T> AskAsync<T>(IMessageBus bus, object message, TimeSpan? timeout, CancellationToken cancellation);
+
     /// <summary>
     ///     GH-6410. Testing support: when the earliest reminder held on the slots this node owns comes due on the
     ///     application's clock, leaving out reminders already on their way and those of paused actors. Null for none.

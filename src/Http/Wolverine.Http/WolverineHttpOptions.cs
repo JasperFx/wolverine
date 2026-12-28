@@ -1171,4 +1171,52 @@ public class WolverineHttpOptions : Wolverine.ErrorHandling.IWithFailurePolicies
     {
         return SendMessage<T>(HttpMethod.Post, url, customize);
     }
+
+    /// <summary>
+    ///     GH-7047. From this url, ask an actor: the JSON request body is the message, which names its actor the way a
+    ///     sent message does, and goes through the actor's mailbox (<c>AskActorAsync&lt;TAnswer&gt;()</c> from
+    ///     WolverineFx.Actors). The answer is the 200 response. A refused ask answers 409, one that timed out 504 and one
+    ///     whose handler failed 500, each as ProblemDetails, and the OpenAPI description lists all four
+    /// </summary>
+    /// <param name="timeout">How long to wait for the answer. <c>ActorOptions.DefaultAskTimeout</c> when null</param>
+    /// <param name="customize">Optionally customize the HttpChain handling for elements like validation</param>
+    /// <typeparam name="TMessage">The message asked of the actor</typeparam>
+    /// <typeparam name="TAnswer">The actor's answer</typeparam>
+    public RouteHandlerBuilder AskActor<TMessage, TAnswer>(HttpMethod httpMethod, string url, TimeSpan? timeout = null,
+        Action<HttpChain>? customize = null) where TMessage : notnull
+    {
+        if (timeout is { } wait && wait <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(timeout), "An ask needs a positive timeout");
+        }
+
+        var method = new MethodCall(typeof(ActorAskEndpoint<TMessage, TAnswer>),
+            nameof(ActorAskEndpoint<TMessage, TAnswer>.AskAsync));
+        var chain = Endpoints!.Add(method, httpMethod, url);
+
+        chain.DisplayName = $"Ask the actor of {typeof(TMessage).FullNameInCode()}";
+        chain.UseGeneratedOperationId($"AskActor:{typeof(TMessage).FullNameInCode()}",
+            OpenApiNameHint.For("AskActor", typeof(TMessage)));
+
+        chain.Metadata.WithMetadata(new Wolverine.Actors.AskActorAttribute
+        {
+            TimeoutMilliseconds = timeout.HasValue ? (int)Math.Ceiling(timeout.Value.TotalMilliseconds) : 0
+        });
+        chain.Metadata.ProducesProblem(ActorAskProblems.RefusedStatusCode);
+        chain.Metadata.ProducesProblem(ActorAskProblems.FailedStatusCode);
+        chain.Metadata.ProducesProblem(ActorAskProblems.TimedOutStatusCode);
+
+        customize?.Invoke(chain);
+
+        return chain.Metadata;
+    }
+
+    /// <summary>
+    ///     GH-7047. <see cref="AskActor{TMessage,TAnswer}(HttpMethod,string,TimeSpan?,Action{HttpChain}?)" /> as a POST
+    /// </summary>
+    public RouteHandlerBuilder AskActor<TMessage, TAnswer>(string url, TimeSpan? timeout = null,
+        Action<HttpChain>? customize = null) where TMessage : notnull
+    {
+        return AskActor<TMessage, TAnswer>(HttpMethod.Post, url, timeout, customize);
+    }
 }

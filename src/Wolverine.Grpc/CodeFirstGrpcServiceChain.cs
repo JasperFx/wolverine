@@ -6,6 +6,7 @@ using JasperFx.CodeGeneration.Frames;
 using JasperFx.CodeGeneration.Model;
 using JasperFx.Core.Reflection;
 using ProtoBuf.Grpc;
+using Wolverine.Actors;
 using Wolverine.Attributes;
 using Wolverine.Configuration;
 using Wolverine.Grpc.MultiTenancy;
@@ -362,6 +363,13 @@ public partial class CodeFirstGrpcServiceChain : Chain<CodeFirstGrpcServiceChain
             if (hasAfters)
                 generatedMethod.AsyncMode = AsyncMode.AsyncTask;
 
+            // GH-7047. An ask goes through the actor's mailbox and has one answer, so only a unary method can be one
+            if (rpc.Kind != CodeFirstMethodKind.Unary && rpc.Method.IsDefined(typeof(AskActorAttribute), inherit: false))
+            {
+                throw new InvalidOperationException(
+                    $"{ServiceContractType.FullNameInCode()}.{rpc.Method.Name} is marked [AskActor], but an actor ask has exactly one request and one answer, so only a unary method (Task<TResponse> Name(TRequest[, CallContext])) can be one");
+            }
+
             switch (rpc.Kind)
             {
                 case CodeFirstMethodKind.Unary:
@@ -707,8 +715,10 @@ internal sealed class ForwardCodeFirstUnaryFrame : SyncFrame
         var requestName = parameters[0].Name ?? "arg0";
         var responseType = _rpc.ReturnType.GetGenericArguments()[0];
 
-        var busInvoke =
-            $"{_busField.Usage}.{nameof(IMessageBus.InvokeAsync)}<{responseType.FullNameInCode()}>({requestName}, {_cancellationToken!.Usage})";
+        var busInvoke = _rpc.GetCustomAttribute<AskActorAttribute>() is { } ask
+            // GH-7047. Asked of the request's actor through its mailbox, not invoked inline
+            ? $"{typeof(ActorAsks).FullNameInCode()}.{nameof(ActorAsks.AskAsync)}<{responseType.FullNameInCode()}>({_busField.Usage}, {requestName}, {timeoutUsage(ask)}, {_cancellationToken!.Usage})"
+            : $"{_busField.Usage}.{nameof(IMessageBus.InvokeAsync)}<{responseType.FullNameInCode()}>({requestName}, {_cancellationToken!.Usage})";
 
         if (Next == null && !ForceAwait)
         {
@@ -731,11 +741,20 @@ internal sealed class ForwardCodeFirstUnaryFrame : SyncFrame
     public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
     {
         var responseType = _rpc.ReturnType.GetGenericArguments()[0];
-        var busInvoke =
-            $"{_busField.FSharpUsage}.{nameof(IMessageBus.InvokeAsync)}<{responseType.FSharpName()}>({CodeFirstFSharp.RequestUsage(_request, _rpc)}, {_cancellationToken!.FSharpUsage})";
+        var busInvoke = _rpc.GetCustomAttribute<AskActorAttribute>() is { } ask
+            ? $"{typeof(ActorAsks).FullNameInCode()}.{nameof(ActorAsks.AskAsync)}<{responseType.FSharpName()}>({_busField.FSharpUsage}, {CodeFirstFSharp.RequestUsage(_request, _rpc)}, {fsharpTimeoutUsage(ask)}, {_cancellationToken!.FSharpUsage})"
+            : $"{_busField.FSharpUsage}.{nameof(IMessageBus.InvokeAsync)}<{responseType.FSharpName()}>({CodeFirstFSharp.RequestUsage(_request, _rpc)}, {_cancellationToken!.FSharpUsage})";
 
         CodeFirstFSharp.WriteForward(method, writer, busInvoke, Next);
     }
+
+    private static string timeoutUsage(AskActorAttribute ask) => ask.TimeoutMilliseconds > 0
+        ? $"global::System.TimeSpan.FromMilliseconds({ask.TimeoutMilliseconds})"
+        : "null";
+
+    private static string fsharpTimeoutUsage(AskActorAttribute ask) => ask.TimeoutMilliseconds > 0
+        ? $"System.Nullable(System.TimeSpan.FromMilliseconds({ask.TimeoutMilliseconds}.0))"
+        : "System.Nullable<System.TimeSpan>()";
 }
 
 /// <summary>

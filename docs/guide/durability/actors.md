@@ -4828,9 +4828,6 @@ An actor's handler may ask another actor too, and Wolverine keeps that from stal
 Prefer [request, then continue](#request-then-continue) between actors when you don't need the answer before the
 handler can finish: nothing waits at all.
 
-There's no generated HTTP endpoint or gRPC method for an ask yet. Write one by hand, like the endpoint above, that calls
-`AskActorAsync<T>()` and turns the exceptions into the responses you want.
-
 ::: details The specifications
 <!-- spec: Asking an actor through its mailbox -->
 **Rule: An ask waits its turn in the actor's mailbox and is answered from the actor's state**
@@ -4992,6 +4989,120 @@ There's no generated HTTP endpoint or gRPC method for an ask yet. Write one by h
 - **Then** the ask is run once more against the thermostat loaded from storage, and answered with 20.5 and 21
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/ask_through_the_mailbox.cs' title='Specification source'>ask_through_the_mailbox.cs</a></sup>
+<!-- endSpec -->
+:::
+
+#### Over HTTP and gRPC <Badge type="tip" text="7.5" /> {#over-http-and-grpc}
+
+<!-- Jeremy to review -->
+You don't have to write the endpoint above by hand. Wolverine generates an HTTP endpoint or a gRPC method that asks an
+actor, and answers each outcome of the ask with a fixed status:
+
+| Outcome | HTTP | gRPC |
+|---------|------|------|
+| Answered | `200`, with the answer as the body | `OK`, with the answer as the response |
+| Refused | `409 Conflict`, ProblemDetails with the `reason` (`Paused`, `Parked`, ...) and the `actor` | `FAILED_PRECONDITION` |
+| Timed out | `504 Gateway Timeout`, ProblemDetails with the `timeoutMilliseconds` and the `actor` | `DEADLINE_EXCEEDED` |
+| Failed | `500 Internal Server Error`, ProblemDetails with the handler's failure as the `detail` and the `actor` | `INTERNAL`, with the handler's failure as the detail |
+
+<!-- Jeremy to review -->
+Why those: a refused ask was turned down because of the state the actor is in, and asking again is no use until an
+operator resumes it, which is what `409` and `FAILED_PRECONDITION` say; `503` and `UNAVAILABLE` would tell a client, a
+load balancer or a retry policy that the server itself is down. The endpoint is a gateway to the actor that didn't
+answer in time, hence `504` rather than `408`, which is about the client's request. A handler that throws is a failure
+on the server's side, so `500` and `INTERNAL`; to answer a broken business rule with a `4xx` instead, validate the
+request before it is asked (the `customize` argument below takes the endpoint's validation middleware like any other).
+
+For HTTP, declare the endpoint in `MapWolverineEndpoints()`, the way `SendMessage<T>()` and `PublishMessage<T>()` forward a
+message. The JSON request body is the message, which names its actor as a sent message does:
+
+<!-- snippet: sample_asking_an_actor_over_http -->
+<a id='snippet-sample_asking_an_actor_over_http'></a>
+```cs
+// POST the message as JSON; the boiler's answer is the response body
+opts.AskActor<TakeBoilerReading, BoilerReadings>("/boilers/readings");
+
+// With a timeout of its own, in place of ActorOptions.DefaultAskTimeout
+opts.AskActor<MullItOver, BoilerReadings>("/boilers/mull", timeout: 500.Milliseconds());
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Tests/Actors/asking_an_actor_over_http_7047.cs#L94-L102' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_asking_an_actor_over_http' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+* `AskActor<TMessage, TAnswer>(url)` is a `POST`; `AskActor<TMessage, TAnswer>(HttpMethod, url)` takes another method
+* `timeout` is the ask's, in place of `ActorOptions.DefaultAskTimeout`
+* The OpenAPI description lists the `200` with `TAnswer`, and the `409`, `500` and `504` as ProblemDetails
+* `customize` gets the endpoint's `HttpChain`, as it does for `SendMessage<T>()`
+
+For gRPC, put `[AskActor]` on a method of a code-first contract whose implementation Wolverine generates (one marked
+`[WolverineGrpcService]`, or registered with `IncludeCodeFirstContract<T>()`). The request is the message and the method's
+response type is the answer. Without `[AskActor]` the same method invokes the request's handler inline:
+
+<!-- snippet: sample_asking_an_actor_over_grpc -->
+<a id='snippet-sample_asking_an_actor_over_grpc'></a>
+```cs
+// A code-first contract whose implementation Wolverine generates. [AskActor] asks the request's actor through its
+// mailbox, where an unmarked method would invoke the request's handler inline
+[ServiceContract]
+public interface IKettleService
+{
+    [AskActor]
+    Task<KettleReadings> TakeReading(TakeKettleReading request, CallContext context = default);
+
+    // With a timeout of its own, in place of ActorOptions.DefaultAskTimeout
+    [AskActor(TimeoutMilliseconds = 500)]
+    Task<KettleReadings> Ponder(PonderTheKettle request, CallContext context = default);
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Grpc/asking_an_actor_over_grpc_7047.cs#L79-L94' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_asking_an_actor_over_grpc' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+* Only a unary method can ask: a streaming method marked `[AskActor]` is refused when Wolverine generates the service
+* `TimeoutMilliseconds` is the ask's, in place of `ActorOptions.DefaultAskTimeout`
+* `MapException<T>()` on the gRPC options still overrides any of the status codes above
+* `[AskActor]` and the ask's exceptions are in core `WolverineFx` (namespace `Wolverine.Actors`), so neither
+  `WolverineFx.Http` nor `WolverineFx.Grpc` references the actor package. The application turns actors on with
+  `WolverineFx.Actors` as usual. Proto-first services aren't covered: write those by hand with `AskActorAsync<T>()`
+
+::: details The specifications
+<!-- spec: Asking an actor over HTTP -->
+**Rule: An answered ask is the 200 response, with the actor's answer as its body**
+
+*an answered ask is the response*
+
+- **Given** the thermostat `#theThermostat` is installed with the readings `20.5`
+- **When** POST /thermostats/temperatures asks the thermostat `#theThermostat` to take the temperature `21`
+- **Then** the response status is `200`
+- **And** the response body is the thermostat's answer, with the readings `20.5, 21`
+
+**Rule: A refused ask answers 409, with the reason it was refused**
+
+*an ask to a paused actor answers 409*
+
+- **Given** the thermostat `#theThermostat` is installed with the readings `20.5`
+- **And** an operator has paused the thermostat `#theThermostat` because `The sensor is being recalibrated`
+- **When** POST /thermostats/temperatures asks the thermostat `#theThermostat` to take the temperature `21`
+- **Then** the response status is `409`
+- **And** the response is the problem `The actor refused the ask`, whose `reason` is `Paused`
+
+**Rule: An ask that is not answered in time answers 504**
+
+*an ask that is not answered in time answers 504*
+
+- **Given** the thermostat `#theThermostat` is installed with the readings `20.5`
+- **When** POST /thermostats/questions, whose ask waits 1 second, asks the thermostat `#theThermostat` to think hard about it
+- **Then** the response status is `504`
+- **And** the response is the problem `The actor did not answer in time`, whose `timeoutMilliseconds` is `1000`
+
+**Rule: An ask whose handler fails answers 500, with the handler's failure**
+
+*an ask whose handler fails answers 500*
+
+- **Given** the thermostat `#theThermostat` is installed with the readings `20.5`
+- **When** POST /thermostats/temperatures asks the thermostat `#theThermostat` to take the temperature `-1`
+- **Then** the response status is `500`
+- **And** the response is the problem `The actor's handler failed the ask`, whose detail includes `A thermostat cannot read -1`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/asking_an_actor_over_http.cs' title='Specification source'>asking_an_actor_over_http.cs</a></sup>
 <!-- endSpec -->
 :::
 
