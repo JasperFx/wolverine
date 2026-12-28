@@ -3,6 +3,7 @@ using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine.Http;
+using Wolverine.Http.Paging;
 
 namespace Wolverine.Http.Tests.DifferentAssembly.OpenApi;
 
@@ -404,6 +405,48 @@ public static class QueryArrayRenderingEndpoint
 {
     [WolverineGet("/shapes/query-array")]
     public static string Get([FromQuery] string[]? tags, [FromQuery] int[]? ids) => "ok";
+}
+
+#endregion
+
+#region parameters Wolverine describes without a method parameter of the same type
+
+public readonly record struct ShapeNumber(int Value);
+
+public static class SingleValueWrapperShapeEndpoint
+{
+    [WolverineGet("/shapes/wrapper")]
+    public static string Get(ShapeNumber number, [FromHeader(Name = "x-no")] ShapeNumber headerNumber) => "ok";
+}
+
+public static class PageRequestShapeEndpoint
+{
+    [WolverineGet("/shapes/paging")]
+    public static string Get(PageRequest page) => "ok";
+}
+
+public record VersionedShape(string Name, int Version);
+
+public static class ConditionalRequestShapeEndpoint
+{
+    [ConditionalRequest]
+    [WolverineGet("/shapes/conditional")]
+    public static VersionedShape Get() => new("shape", 1);
+}
+
+public record ValidateOnlyShape(string Name);
+
+public static class ValidateOnlyShapeEndpoint
+{
+    [ValidateOnly]
+    [WolverinePost("/shapes/validate-only")]
+    public static string Post(ValidateOnlyShape shape) => "ok";
+}
+
+public static class RawBodyShapeEndpoint
+{
+    [WolverinePost("/shapes/raw-body")]
+    public static string Post([RawBody] string body) => "ok";
 }
 
 #endregion

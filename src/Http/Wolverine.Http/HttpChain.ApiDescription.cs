@@ -145,41 +145,15 @@ public partial class HttpChain
 
         foreach (var parameter in FileParameters)
         {
-            var parameterDescription = new ApiParameterDescription
-            {
-                // GH-6322: the form field the file is read from
-                Name = CodeGen.CodeGenExtensions.FormNameFor(parameter),
-                ModelMetadata = new EndpointModelMetadata(parameter.ParameterType),
-                Source = BindingSource.FormFile,
-                ParameterDescriptor = new ParameterDescriptor
-                {
-                    Name = parameter.Name!,
-                    ParameterType = parameter.ParameterType
-                },
-                Type = parameter.ParameterType,
-                IsRequired = true
-            };
-
-            apiDescription.ParameterDescriptions.Add(parameterDescription);
+            // GH-6322: the form field the file is read from
+            apiDescription.ParameterDescriptions.Add(describeParameter(CodeGen.CodeGenExtensions.FormNameFor(parameter),
+                parameter.ParameterType, BindingSource.FormFile, isRequired: true, parameterName: parameter.Name));
         }
 
         foreach (var formMetadata in Endpoint.Metadata.OfType<IFromFormMetadata>())
         {
-            var parameterDescription = new ApiParameterDescription
-            {
-                Name = formMetadata.Name!,
-                ModelMetadata = new EndpointModelMetadata(typeof(IFormFile)),
-                Source = BindingSource.Form,
-                ParameterDescriptor = new ParameterDescriptor
-                {
-                    Name = formMetadata.Name!,
-                    ParameterType = typeof(IFormFile)
-                },
-                Type = typeof(IFormFile),
-                IsRequired = true
-            };
-
-            apiDescription.ParameterDescriptions.Add(parameterDescription);
+            apiDescription.ParameterDescriptions.Add(describeParameter(formMetadata.Name!, typeof(IFormFile),
+                BindingSource.Form, isRequired: true));
         }
 
         // fillRequestType only honors [Consumes] / IAcceptsMetadata when the
@@ -407,18 +381,10 @@ public partial class HttpChain
         // IsFormData being (wrongly) true; now that IsFormData reflects reality, this is the guard.
         if (HasRequestType && ReadsRequestBody && !IsFormData && apiDescription.HttpMethod != "GET")
         {
-            var describedType = MergePatchTypes.DescribedRequestType(RequestType);
-            var parameterDescription = new ApiParameterDescription
-            {
-                Name = RequestType.NameInCode(),
-                ModelMetadata = new EndpointModelMetadata(describedType),
-                Source = BindingSource.Body,
-                Type = describedType,
-                // A nullable [FromBody] member inside an [AsParameters] type is an optional body. See GH-3135.
-                IsRequired = !RequestBodyIsOptional
-            };
-
-            apiDescription.ParameterDescriptions.Add(parameterDescription);
+            // A nullable [FromBody] member inside an [AsParameters] type is an optional body. See GH-3135.
+            apiDescription.ParameterDescriptions.Add(describeParameter(RequestType.NameInCode(),
+                MergePatchTypes.DescribedRequestType(RequestType), BindingSource.Body,
+                isRequired: !RequestBodyIsOptional));
 
             copyAcceptsMetadataToRequestFormats(apiDescription);
         }
@@ -441,14 +407,8 @@ public partial class HttpChain
         // base64 string a byte[] serializes to as JSON
         var described = isText ? typeof(string) : typeof(Stream);
 
-        apiDescription.ParameterDescriptions.Add(new ApiParameterDescription
-        {
-            Name = "body",
-            ModelMetadata = new EndpointModelMetadata(described),
-            Source = BindingSource.Body,
-            Type = described,
-            IsRequired = true
-        });
+        apiDescription.ParameterDescriptions.Add(describeParameter("body", described, BindingSource.Body,
+            isRequired: true));
 
         copyAcceptsMetadataToRequestFormats(apiDescription);
 
@@ -468,14 +428,8 @@ public partial class HttpChain
             (conditional.IsRead || conditional.EntityType != null))
         {
             var name = conditional.IsRead ? "If-None-Match" : "If-Match";
-            apiDescription.ParameterDescriptions.Add(new ApiParameterDescription
-            {
-                Name = name,
-                ModelMetadata = new EndpointModelMetadata(typeof(string)),
-                Source = BindingSource.Header,
-                Type = typeof(string),
-                IsRequired = !conditional.IsRead && conditional.RequireIfMatch
-            });
+            apiDescription.ParameterDescriptions.Add(describeParameter(name, typeof(string), BindingSource.Header,
+                isRequired: !conditional.IsRead && conditional.RequireIfMatch));
         }
 
         foreach (var headerGroup in _headerVariables.GroupBy(x => x.Name))
@@ -495,28 +449,15 @@ public partial class HttpChain
         {
             foreach (var name in new[] { Paging.PageRequest.PageParameter, Paging.PageRequest.PageSizeParameter })
             {
-                apiDescription.ParameterDescriptions.Add(new ApiParameterDescription
-                {
-                    Name = name,
-                    ModelMetadata = new EndpointModelMetadata(typeof(int)),
-                    Source = BindingSource.Query,
-                    Type = typeof(int),
-                    IsRequired = false
-                });
+                apiDescription.ParameterDescriptions.Add(describeParameter(name, typeof(int), BindingSource.Query));
             }
         }
 
         // GH-6283: the flag that asks for a validate-only request
         if (TakesValidateOnlyRequests)
         {
-            apiDescription.ParameterDescriptions.Add(new ApiParameterDescription
-            {
-                Name = ValidateOnlyRequest.QueryParameter,
-                ModelMetadata = new EndpointModelMetadata(typeof(bool)),
-                Source = BindingSource.Query,
-                Type = typeof(bool),
-                IsRequired = false
-            });
+            apiDescription.ParameterDescriptions.Add(describeParameter(ValidateOnlyRequest.QueryParameter, typeof(bool),
+                BindingSource.Query));
         }
 
         foreach (var querystringVariable in _querystringVariables)
@@ -537,6 +478,34 @@ public partial class HttpChain
     }
 
     /// <summary>
+    /// Every parameter description is created here, so that none goes without the parameter descriptor that
+    /// document generators read. The descriptor carries the name of the method's parameter where there is one,
+    /// because that is the name XML comments are written against, and otherwise the name on the wire.
+    /// </summary>
+    private static ApiParameterDescription describeParameter(string name, Type type, BindingSource source,
+        bool isRequired = false, string? parameterName = null, ParameterInfo? boundParameter = null)
+    {
+        parameterName ??= name;
+
+        return new ApiParameterDescription
+        {
+            Name = name,
+            ModelMetadata = new EndpointModelMetadata(type),
+            Source = source,
+            Type = type,
+            IsRequired = isRequired,
+            ParameterDescriptor = boundParameter is null
+                ? new ParameterDescriptor { Name = parameterName, ParameterType = type }
+                : new ControllerParameterDescriptor
+                {
+                    Name = parameterName,
+                    ParameterType = type,
+                    ParameterInfo = boundParameter
+                }
+        };
+    }
+
+    /// <summary>
     /// Describes a query, header or form value, handing the parameter (or property) it was bound for to the
     /// document generator so it reads that parameter's data annotations.
     /// </summary>
@@ -551,25 +520,15 @@ public partial class HttpChain
             ? variable.BoundParameter
             : null;
 
-        return new ApiParameterDescription
-        {
-            Name = name,
-            ModelMetadata = new EndpointModelMetadata(variableType),
-            Source = source,
-            DefaultValue = variable.DeclaredDefaultValue, // GH-5099
-            ParameterDescriptor = boundParameter is not null
-                ? new ControllerParameterDescriptor
-                {
-                    Name = name,
-                    ParameterType = variableType,
-                    ParameterInfo = boundParameter
-                }
-                : source == BindingSource.Form
-                    ? new ParameterDescriptor { Name = name, ParameterType = variableType }
-                    : null!,
-            Type = variableType,
-            IsRequired = boundParameter?.IsDefined(typeof(RequiredAttribute), true) ?? false
-        };
+        // ASP.NET Core's OpenAPI generator groups form values by the descriptor's name and fails when two share one,
+        // so a form value keeps its name on the wire, which is unique
+        var parameterName = source == BindingSource.Form ? name : variable.BoundParameter?.Name;
+
+        var description = describeParameter(name, variableType, source,
+            boundParameter?.IsDefined(typeof(RequiredAttribute), true) ?? false, parameterName, boundParameter);
+        description.DefaultValue = variable.DeclaredDefaultValue; // GH-5099
+
+        return description;
     }
 
     /// <summary>
@@ -623,21 +582,7 @@ public partial class HttpChain
                             ?? declaredRouteParameterType(routeParameter.Name)
                             ?? typeof(string));
 
-        var parameter = new ApiParameterDescription
-        {
-            Name = routeParameter.Name,
-            ModelMetadata = new EndpointModelMetadata(parameterType),
-            Source = BindingSource.Path,
-            //DefaultValue = parameter.DefaultValue,
-            Type = parameterType,
-            IsRequired = true,
-            ParameterDescriptor = new ParameterDescriptor
-            {
-                Name = routeParameter.Name,
-                ParameterType = parameterType
-            }
-        };
-        return parameter;
+        return describeParameter(routeParameter.Name, parameterType, BindingSource.Path, isRequired: true);
     }
 
     /// <summary>
@@ -797,7 +742,7 @@ public partial class HttpChain
             {
                 if (tryDescribePostprocessorBinding(parameter, out var name, out var source))
                 {
-                    addChainBoundParameter(apiDescription, name, parameter.ParameterType, source);
+                    addChainBoundParameter(apiDescription, name, parameter, source);
                 }
             }
         }
@@ -877,7 +822,7 @@ public partial class HttpChain
                && isBindableRouteType(parameter.ParameterType);
     }
 
-    private static void addChainBoundParameter(ApiDescription apiDescription, string name, Type parameterType,
+    private static void addChainBoundParameter(ApiDescription apiDescription, string name, ParameterInfo parameter,
         BindingSource source)
     {
         if (apiDescription.ParameterDescriptions.Any(x => x.Source == source && x.Name.EqualsIgnoreCase(name)))
@@ -885,14 +830,8 @@ public partial class HttpChain
             return;
         }
 
-        apiDescription.ParameterDescriptions.Add(new ApiParameterDescription
-        {
-            Name = name,
-            ModelMetadata = new EndpointModelMetadata(parameterType),
-            Source = source,
-            Type = parameterType,
-            IsRequired = false
-        });
+        apiDescription.ParameterDescriptions.Add(describeParameter(name, parameter.ParameterType, source,
+            parameterName: parameter.Name));
     }
 
     // Maps an inline route constraint to the CLR type ASP.NET's own route binding would use, so the
