@@ -85,6 +85,12 @@ public class query_verb_support : IntegrationContext
         var generator = Host.Services.GetRequiredService<ISwaggerProvider>();
         var doc = generator.GetSwagger("default");
 
+        // GH-6576. Swashbuckle 10 (net10.0) cannot write the QUERY verb, so the endpoint stays out of the document;
+        // Swashbuckle 11 on Microsoft.OpenApi 3.x (net11.0) writes it as an OpenAPI 3.2 query operation
+#if NET11_0_OR_GREATER
+        doc.Paths.ContainsKey("/search").ShouldBeTrue();
+#else
         doc.Paths.ContainsKey("/search").ShouldBeFalse();
+#endif
     }
 }

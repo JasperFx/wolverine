@@ -53,11 +53,16 @@ public class AntiforgeryMetadataTests
     [Fact]
     public void form_endpoint_without_auto_antiforgery_does_not_get_metadata()
     {
-        // Default behavior - auto-antiforgery is opt-in
+        // Default behavior - auto-antiforgery is opt-in on .NET 10, and on by default on .NET 11 (GH-5147,
+        // WolverineHttpOptions.AutoAntiforgeryOnFormEndpointsByDefault)
         var chain = HttpChain.ChainFor<AntiforgeryTestEndpoints>(x => x.PostForm(""));
         var endpoint = chain.BuildEndpoint(RouteWarmup.Lazy);
 
         var antiforgeryMeta = endpoint.Metadata.GetMetadata<IAntiforgeryMetadata>();
+#if NET11_0_OR_GREATER
+        antiforgeryMeta.ShouldNotBeNull().RequiresValidation.ShouldBeTrue();
+#else
         antiforgeryMeta.ShouldBeNull();
+#endif
     }
 }
