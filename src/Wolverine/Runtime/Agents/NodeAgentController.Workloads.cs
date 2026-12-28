@@ -106,6 +106,9 @@ public partial class NodeAgentController
             capabilities.Add(marker);
         }
 
+        // GH-7059: one marker per node label, so a topology kept to labelled nodes and a pin to a label can find it
+        capabilities.AddRange(LabelMarkersFor(durability));
+
         // Every node of this version understands pattern agent restrictions; see PatternRestrictionsCapabilityUri
         capabilities.Add(PatternRestrictionsCapabilityUri);
 
@@ -192,9 +195,15 @@ public partial class NodeAgentController
         {
             self.Capabilities.AddRange(LeavingCapabilities());
         }
-        else if (WorkloadsMarkerFor(_runtime.Options.Durability.Workloads) is { } marker)
+        else
         {
-            self.Capabilities.Add(marker);
+            if (WorkloadsMarkerFor(_runtime.Options.Durability.Workloads) is { } marker)
+            {
+                self.Capabilities.Add(marker);
+            }
+
+            // GH-7059: a synthetic row keeps this node's labels too
+            self.Capabilities.AddRange(LabelMarkersFor(_runtime.Options.Durability));
         }
 
         self.Capabilities.Add(PatternRestrictionsCapabilityUri);

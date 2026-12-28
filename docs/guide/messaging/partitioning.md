@@ -1125,6 +1125,28 @@ where *every* node starts *every* listener, so a multi-node storage-free deploym
 nodes itself (each node listening only to the slots it owns). Single-node deployments are unaffected.
 :::
 
+<!-- Jeremy to review -->
+### Keeping the Slots to Some Nodes <Badge type="tip" text="7.5" />
+
+The leader spreads a topology's slots over every live node. To keep them to the nodes that can do the work, give those
+nodes a label and name it on the topology:
+
+```cs
+// On the nodes that can run this work
+opts.Durability.NodeLabels.Add("imports");
+
+opts.MessagePartitioning.GlobalPartitioned(t =>
+{
+    t.UseShardedPostgresqlQueues("imports", 4);
+    t.OnlyOnNodesWith("imports");
+    t.MessagesImplementing<IImportMessage>();
+});
+```
+
+A node needs every label named. While no live node carries them the slots stay unassigned, are placed nowhere else, and
+the leader logs a warning and reports them with `UnplacedReason.NoNodeWithLabels`. The details, and a pin that names a
+label so it survives a restart, are on the actors page: [Keeping Slots to Some Nodes](/guide/durability/actors#keeping-slots-to-some-nodes).
+
 ### What a Re-Routed Message Keeps <Badge type="tip" text="7.5" />
 
 A message that matches a global partitioned topology but arrives on a listener outside it is re-routed to its slot,

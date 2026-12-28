@@ -20,7 +20,8 @@ public class unplaced_reason_names_are_a_stable_contract
         "Paused",
         "TakeoverHold",
         "Superseded",
-        "NoNodeForWorkload"
+        "NoNodeForWorkload",
+        "NoNodeWithLabels"
     ];
 
     [Theory]

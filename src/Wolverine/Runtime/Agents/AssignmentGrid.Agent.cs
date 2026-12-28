@@ -110,6 +110,18 @@ public partial class AssignmentGrid
         internal bool StaysOnLeavingNode { get; set; }
 
         /// <summary>
+        ///     GH-7059. The node labels this agent needs on this evaluation: the labels of its topology's
+        ///     <c>OnlyOnNodesWith()</c>, or the label it is pinned to. Empty for an agent that may run anywhere.
+        /// </summary>
+        public IReadOnlyList<string> RequiredNodeLabels { get; internal set; } = [];
+
+        /// <summary>
+        ///     GH-7059. The agent is pinned to a node label and no live node carries it, so it waits, unassigned, for one.
+        ///     Left out of the distribution, which would otherwise place it on any node.
+        /// </summary>
+        internal bool WaitsForLabelledNode { get; set; }
+
+        /// <summary>
         /// Possible nodes that can support this agent. NOTE: this is only applied through
         /// MatchAgentsToNodesFor()
         /// </summary>

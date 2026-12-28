@@ -72,6 +72,7 @@ public partial class AssignmentGrid
             _capabilityLookup = null;
             _capabilityKeys = null;
             _workloads = null;
+            _labels = null;
             _orderedByScheme.Clear();
             return this;
         }
@@ -126,6 +127,20 @@ public partial class AssignmentGrid
         ///     GH-5601. Whether this node runs every workload in <paramref name="workloads" />.
         /// </summary>
         public bool Runs(NodeWorkloads workloads) => (Workloads & workloads) == workloads;
+
+        /// <summary>
+        ///     GH-7059. The labels this node carries (<see cref="DurabilitySettings.NodeLabels" />), normalized, read from the
+        ///     markers it published (<see cref="NodeAgentController.LabelMarkerFor" />).
+        /// </summary>
+        public IReadOnlyList<string> Labels => _labels ??= NodeAgentController.LabelsOf(_capabilities);
+
+        private IReadOnlyList<string>? _labels;
+
+        /// <summary>
+        ///     GH-7059. Whether this node carries every one of <paramref name="labels" />. True for no labels at all.
+        /// </summary>
+        public bool HasLabels(IEnumerable<string> labels)
+            => labels.All(x => Labels.Contains(NodeAgentController.NormalizeLabel(x)));
 
         public bool IsLeader { get; internal set; }
 

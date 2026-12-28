@@ -192,6 +192,15 @@ the same node so the database only sees one node's connection pool, but it can't
 connection pools instead of one. If that matters for your [connection budget](/guide/durability/connection-budgets),
 give your projection nodes `Durability` too.
 
+<!-- Jeremy to review -->
+## Labels for your own placement rules <Badge type="tip" text="7.5" />
+
+Workloads are Wolverine's own fixed tiers. For what your application means by a node, such as "this one has the GPU" or
+"this one can reach the file share", use `opts.Durability.NodeLabels` and keep a global partitioned topology to the
+labelled nodes with `OnlyOnNodesWith()`, or pin an agent to a label with `AgentRestrictions.PinAgentToNodeLabel()`. Labels
+travel to the leader as `wolverine://node-label/{label}` markers in the node's capabilities, beside the workloads marker,
+so they need no node table change either. See [Keeping Slots to Some Nodes](/guide/durability/actors#keeping-slots-to-some-nodes).
+
 ## Rolling it out
 
 ::: warning

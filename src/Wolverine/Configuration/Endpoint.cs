@@ -1235,6 +1235,12 @@ public abstract partial class Endpoint : ICircuitParameters, IDescribesPropertie
     internal List<Endpoint> ListenOnlySlots { get; } = new();
 
     /// <summary>
+    /// GH-7059. The node labels (<see cref="DurabilitySettings.NodeLabels"/>) a node must carry to be given this endpoint's
+    /// exclusive-listener agent, from <c>GlobalPartitionedMessageTopology.OnlyOnNodesWith()</c>. Empty for anywhere
+    /// </summary>
+    internal string[] RequiredNodeLabels { get; set; } = [];
+
+    /// <summary>
     /// GH-6499. True on the slots of a global partitioned topology's listen-only slot sets
     /// </summary>
     internal bool IsListenOnlyGlobalPartitionSlot => PublishTargetSlot != null;

@@ -129,9 +129,19 @@ internal class ExclusiveListenerFamily : IStaticAgentFamily, IExternalListenerAg
     {
         _runtime = runtime;
 
-        _agents = _runtime.Endpoints.ExclusiveListeners().Select(e => new ExclusiveListenerAgent(e, runtime))
+        var endpoints = _runtime.Endpoints.ExclusiveListeners().ToArray();
+        _agents = endpoints.Select(e => new ExclusiveListenerAgent(e, runtime))
             .ToDictionary(e => e.Uri);
+
+        // GH-7059: the slots of a topology kept to labelled nodes, grouped by the labels they need
+        _labelled = endpoints
+            .Where(x => x.RequiredNodeLabels.Length > 0)
+            .GroupBy(x => x.RequiredNodeLabels.Join(","))
+            .Select(g => (g.First().RequiredNodeLabels, g.Select(ExclusiveListenerAgent.AgentUriFor).ToHashSet()))
+            .ToArray();
     }
+
+    private readonly (string[] Labels, HashSet<Uri> Agents)[] _labelled;
 
     public string Scheme { get; set; } = SchemeName;
     public ValueTask<IReadOnlyList<Uri>> AllKnownAgentsAsync()
@@ -158,7 +168,18 @@ internal class ExclusiveListenerFamily : IStaticAgentFamily, IExternalListenerAg
 
     public ValueTask EvaluateAssignmentsAsync(AssignmentGrid assignments)
     {
-        assignments.DistributeEvenly(SchemeName);
+        if (_labelled.Length == 0)
+        {
+            assignments.DistributeEvenly(SchemeName);
+            return new ValueTask();
+        }
+
+        // GH-7059: the listeners that may run anywhere, then each set of slots kept to labelled nodes, over those nodes only
+        assignments.DistributeEvenly(SchemeName, uri => !_labelled.Any(x => x.Agents.Contains(uri)));
+        foreach (var (labels, agents) in _labelled)
+        {
+            assignments.DistributeEvenlyOnNodesWith(SchemeName, agents.Contains, labels);
+        }
 
         return new ValueTask();
     }

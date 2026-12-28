@@ -1267,6 +1267,92 @@ Changing a layout while keeping the messages waiting in the old slots (a "relayo
 <!-- endSpec -->
 
 <!-- Jeremy to review -->
+### Keeping Slots to Some Nodes <Badge type="tip" text="7.5" /> {#keeping-slots-to-some-nodes}
+
+By default the leader spreads every slot evenly over the live nodes, and doesn't care what a node can do. When some work
+needs something only some of your nodes have, such as the memory or the file share an import needs, give those nodes a
+label and keep the actor type's own slots to them:
+
+```cs
+// On the nodes that can run imports, usually read from deployment configuration
+// (Wolverine__Durability__NodeLabels__0=imports)
+opts.Durability.NodeLabels.Add("imports");
+```
+
+<!-- snippet: sample_actor_slots_only_on_labelled_nodes -->
+<a id='snippet-sample_actor_slots_only_on_labelled_nodes'></a>
+```cs
+actors.ForActor<Importer>(x => x
+    .GlobalPartitioned(t => t.UseShardedPostgresqlQueues("imports", ImportSlots))
+    .OnlyOnNodesWith("imports"));
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/TwoNodes/slots_kept_to_labelled_nodes.cs#L98-L104' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_slots_only_on_labelled_nodes' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+`OnlyOnNodesWith()` is on the topology itself too (`t.OnlyOnNodesWith("imports")` inside any `GlobalPartitioned(...)`),
+so it works for the default actor topology and for global partitioned topologies that have nothing to do with actors.
+A node needs every label you name. Labels are compared trimmed and in lower case.
+
+* The leader spreads the slots evenly over the labelled nodes only, and moves a slot off a node without the labels.
+* When no live node carries the labels, the slots stay unassigned, and their actors don't run anywhere else. The leader
+  logs a warning, and each slot's agent in the assignment grid says why with `UnplacedReason.NoNodeWithLabels`, which is
+  what CritterWatch shows. The slots start on the first labelled node that joins.
+* A slot an operator pinned to a node number stays there, labels or not.
+* A node of a Wolverine older than 7.5 has no labels, so it never takes these slots in a rolling upgrade.
+
+::: tip Why new labels, and not `NodeWorkloads`
+`Durability.Workloads` (`NodeWorkloads`) is a fixed set of flags for the work Wolverine itself splits between tiers
+(messaging, durability, projections), and an application can't add a word to it. A label is the application's own word.
+It travels to the leader the way the workloads do, as a marker in the node's capabilities
+(`wolverine://node-label/imports`), so no node table changes on any store. `CapacityAwareAssignment` doesn't help here
+either: it places agents by how loaded a node says it is, not by what the node is.
+:::
+
+<!-- spec: Slots kept to the nodes with a label -->
+**Rule: A topology's slots run only on the nodes that carry its labels**
+
+*the import slots all run on the one node labelled for imports*
+
+- **Given** node `one` has started, labelled `imports`
+- **And** node `two` has started, labelled `nothing`
+- **When** node `three` starts, labelled `nothing`
+- **Then** node `one` owns `4` of the 4 import slots
+- **And** node `two` owns `0` of the 4 import slots
+- **And** node `three` owns `0` of the 4 import slots
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/TwoNodes/slots_kept_to_labelled_nodes.cs' title='Specification source'>slots_kept_to_labelled_nodes.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Slots kept to the nodes with a label, when no such node is alive -->
+**Rule: With no live node carrying a topology's labels, its slots stay unassigned, and that is reported**
+
+*with no labelled node alive the slots stay unassigned and that is reported*
+
+- **Given** node `one` has started, labelled `imports`
+- **And** node `two` has started, labelled `nothing`
+- **And** node `one` owns `4` of the 4 import slots
+- **When** node `one` stops
+- **Then** the leader reports `4` slots that no live node labelled `imports` can run
+- **And** node `two` owns `0` of the 4 import slots
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/TwoNodes/slots_kept_to_labelled_nodes.cs' title='Specification source'>slots_kept_to_labelled_nodes.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Slots kept to the nodes with a label, when a labelled node joins -->
+**Rule: Slots waiting for a labelled node start on the first node with the labels that joins**
+
+*the slots move to a labelled node when one starts*
+
+- **Given** node `one` has started, labelled `nothing`
+- **And** the leader reports `4` slots that no live node labelled `imports` can run
+- **When** node `two` starts, labelled `imports`
+- **Then** node `two` owns `4` of the 4 import slots
+- **And** node `one` owns `0` of the 4 import slots
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/TwoNodes/slots_kept_to_labelled_nodes.cs' title='Specification source'>slots_kept_to_labelled_nodes.cs</a></sup>
+<!-- endSpec -->
+
+<!-- Jeremy to review -->
 ### Pinning and Pausing a Slot <Badge type="tip" text="7.0" /> {#pinning-and-pausing-a-slot}
 
 You can't pin one actor to one node, and that's on purpose. An actor's slot is a function of its identity (or of its
@@ -1307,6 +1393,50 @@ An actor's slot has to depend only on its identity, or two nodes could load the 
 `GroupId` of every message to an actor itself, and refuses a message to an actor that was sent with a different
 `GroupId` of its own.
 :::
+
+<!-- Jeremy to review -->
+#### A Pin That Survives a Restart <Badge type="tip" text="7.5" /> {#a-pin-that-survives-a-restart}
+
+A pin to a node number doesn't survive that node restarting. A restarted node usually comes back under a new number, and
+the leader drops a pin whose node number is gone. Pin the slot to a [node label](#keeping-slots-to-some-nodes) instead:
+
+```cs
+// Node "big-disk" carries opts.Durability.NodeLabels.Add("big-disk")
+restrictions.PinAgentToNodeLabel(new Uri("wolverine-listener://postgresql/imports1"), "big-disk");
+await runtime.Agents.ApplyRestrictionsAsync(restrictions, CancellationToken.None);
+```
+
+The slot goes to a live node with the label, staying where it is if its node already has it. While no live node carries
+the label, the pin waits: the slot runs nowhere else, and the leader reports it with `UnplacedReason.NoNodeWithLabels`.
+When the node comes back, whatever its number, the slot goes back to it. `PinAgent()` and `PinAgentToNodeLabel()` replace
+each other on the same slot, and `RemovePin()` removes either.
+
+::: tip Why a pin names a label, and not a pin that waits for its node number
+A node number belongs to one run of a process. A label is part of the node's configuration, so it's the same after a
+restart, and on a replacement machine as well. A pin to a label is stored as an ordinary restriction row (its type is
+`PinnedToLabel`, and the row's URI carries both the slot and the label), so no store's table changes. A node of a
+Wolverine older than 7.5 skips the row on the relational stores, as it does any restriction type it doesn't know. RavenDB
+and CosmosDB keep the type as a typed value an older node may fail to read, so on those stores pin to a label only once
+every node runs 7.5.
+:::
+
+<!-- spec: A slot pinned to a node label -->
+**Rule: A slot pinned to a node label is owned by a node with that label, even after it restarts under a new number**
+
+*a pin survives its node restarting*
+
+- **Given** node `one` has started, labelled `imports`
+- **And** node `two` has started, labelled `big-disk`
+- **And** an operator has pinned beacon slot `1` to the nodes labelled `big-disk`
+- **And** node `two` owns beacon slot `1`
+- **And** node `two` has stopped
+- **And** the leader reports `1` slots that no live node labelled `big-disk` can run
+- **When** node `two` starts, labelled `big-disk`
+- **Then** node `two` owns beacon slot `1`
+- **And** beacon slot `1` is still pinned to the nodes labelled `big-disk`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/TwoNodes/slots_kept_to_labelled_nodes.cs' title='Specification source'>slots_kept_to_labelled_nodes.cs</a></sup>
+<!-- endSpec -->
 
 ## How the State Is Kept
 

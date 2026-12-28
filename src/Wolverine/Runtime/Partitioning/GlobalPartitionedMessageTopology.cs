@@ -204,6 +204,47 @@ public class GlobalPartitionedMessageTopology : IPartitionedTopology
         return this;
     }
 
+    private string[] _requiredNodeLabels = [];
+
+    /// <summary>
+    /// GH-7059. The node labels a node must carry, every one of them, to own one of this topology's slots
+    /// </summary>
+    internal IReadOnlyList<string> RequiredNodeLabels => _requiredNodeLabels;
+
+    /// <summary>
+    /// GH-7059. Keep this topology's slots to the nodes that carry every one of <paramref name="labels"/>
+    /// (<c>opts.Durability.NodeLabels</c>), for work that needs what only some nodes have: the memory or the file share an
+    /// import needs, a GPU, a region. The leader spreads the slots evenly over those nodes alone. When no live node
+    /// carries the labels, the slots stay unassigned, are placed nowhere else, and that is logged and reported on each
+    /// slot's agent (<see cref="Agents.UnplacedReason.NoNodeWithLabels"/>) until a labelled node joins.
+    /// Order-independent: may be called before or after the sharded endpoints are configured.
+    /// </summary>
+    /// <remarks>
+    /// <para>Only a <see cref="DurabilityMode.Balanced"/> cluster assigns slots; a Solo node owns every slot whatever its
+    /// labels. A slot an operator pinned to a node number stays on that node, labels or not.</para>
+    /// </remarks>
+    public GlobalPartitionedMessageTopology OnlyOnNodesWith(params string[] labels)
+    {
+        ArgumentNullException.ThrowIfNull(labels);
+        if (labels.Length == 0)
+        {
+            throw new ArgumentException("Name at least one node label", nameof(labels));
+        }
+
+        _requiredNodeLabels = labels.Select(Agents.NodeAgentController.NormalizeLabel).Distinct()
+            .OrderBy(x => x, StringComparer.Ordinal).ToArray();
+        applyNodeLabels();
+        return this;
+    }
+
+    private void applyNodeLabels()
+    {
+        foreach (var slot in allExternalSlots())
+        {
+            slot.RequiredNodeLabels = _requiredNodeLabels;
+        }
+    }
+
     private void applyMode()
     {
         foreach (var slot in allExternalSlots())
@@ -282,6 +323,9 @@ public class GlobalPartitionedMessageTopology : IPartitionedTopology
         // class rather than on the individual slots: a per-slot Mode set in the callback would be
         // overwritten here.
         applyMode();
+
+        // GH-7059: OnlyOnNodesWith() may have come first
+        applyNodeLabels();
 
         // Tag each external slot endpoint with its companion local queue URI. ListeningAgent wires the
         // GlobalPartitionedReceiverBridge off exactly this property, so leaving it null on a native-ack
