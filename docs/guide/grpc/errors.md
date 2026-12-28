@@ -27,7 +27,7 @@ into `RpcException` with the canonical status code from the table below. See
 | `OperationCanceledException`  | `Cancelled`             |
 | `TimeoutException`            | `DeadlineExceeded`      |
 | `ActorAskRefusedException` (an [actor ask](/guide/durability/actors#over-http-and-grpc) refused: the actor is paused or parked) | `FailedPrecondition` <Badge type="tip" text="7.5" /> |
-| `ActorAskFailedException` (the asked actor's handler failed) | `Internal` <Badge type="tip" text="7.5" /> |
+| `ActorAskFailedException` (the asked actor's handler failed; the detail is a fixed message and the failure is logged at `Error`, see [actor asks](/guide/durability/actors#over-http-and-grpc)) | `Internal` <Badge type="tip" text="7.5" /> |
 | `IndeterminateSagaStateIdException` | `InvalidArgument` (see [Sagas](./sagas#saga-identity-must-ride-on-the-message)) |
 | `JasperFx.ConcurrencyException` (& `StreamLockedException`) | `Aborted` <Badge type="tip" text="7.0" /> |
 | `JasperFx.Events.ExistingStreamIdCollisionException` | `AlreadyExists` <Badge type="tip" text="7.0" /> |

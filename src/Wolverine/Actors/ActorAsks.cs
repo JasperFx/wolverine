@@ -74,6 +74,13 @@ public class ActorAskRefusedException : WolverineRequestReplyException
 /// </summary>
 public class ActorAskFailedException : WolverineRequestReplyException
 {
+    /// <summary>
+    ///     GH-7047. What the generated HTTP endpoints and gRPC methods tell a client whose ask failed: a ProblemDetails
+    ///     <c>detail</c> or a gRPC status detail. The handler's failure stays on the server, in its log, as Wolverine.HTTP
+    ///     keeps an unhandled exception's message from its clients
+    /// </summary>
+    public const string DetailForClients = "The actor's handler failed the ask. The failure is logged on the server.";
+
     public ActorAskFailedException(string? actor, string failure)
         : base($"The ask to actor {actor ?? "(unknown)"} failed: {failure}")
     {

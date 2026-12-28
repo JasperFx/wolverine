@@ -53,7 +53,7 @@ public class asking_an_actor_over_http(HttpActorSpecHost app)
         await ThenTheProblemIs("The actor did not answer in time", "timeoutMilliseconds", "1000");
     }
 
-    [BobcatSpec(Rule = "An ask whose handler fails answers 500, with the handler's failure")]
+    [BobcatSpec(Rule = "An ask whose handler fails answers 500, without the handler's failure, which is logged on the server")]
     public async Task an_ask_whose_handler_fails_answers_500()
     {
         await GivenThermostat(theThermostat, "20.5");
@@ -61,7 +61,8 @@ public class asking_an_actor_over_http(HttpActorSpecHost app)
         await WhenPostedTakeTemperature(theThermostat, -1.0);
 
         ThenTheStatusIs(500);
-        await ThenTheProblemDetailHas("The actor's handler failed the ask", "A thermostat cannot read -1");
+        await ThenTheProblemDetailIs("The actor's handler failed the ask",
+            "The actor's handler failed the ask. The failure is logged on the server.", "A thermostat cannot read -1");
     }
 
     [Given("the thermostat {id} is installed with the readings {readings}")]
@@ -118,12 +119,13 @@ public class asking_an_actor_over_http(HttpActorSpecHost app)
             problem?.Extensions.TryGetValue(extension, out var found) == true ? stringOf(found) : null, value);
     }
 
-    [Then("the response is the problem {title}, whose detail includes {failure}")]
-    public async Task ThenTheProblemDetailHas(string title, string failure)
+    [Then("the response is the problem {title}, whose detail is {detail} and leaves out the handler's failure {failure}")]
+    public async Task ThenTheProblemDetailIs(string title, string detail, string failure)
     {
         var problem = await _response!.ReadAsJsonAsync<ProblemDetails>();
         SpecAssert.Check("title", problem?.Title, title);
-        SpecAssert.Fact(problem?.Detail?.Contains(failure) == true, $"the detail includes '{failure}'");
+        SpecAssert.Check("detail", problem?.Detail, detail);
+        SpecAssert.Fact(problem?.Detail?.Contains(failure) != true, $"the detail leaves out '{failure}'");
     }
 
     private static string? stringOf(object? value) =>
