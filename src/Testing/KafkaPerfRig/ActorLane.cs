@@ -271,6 +271,10 @@ public class RigCounter : Actor
 {
     public static int HandlerMs;
 
+    // GH-6936, cell 5: the population cell's one probe message, handled by whichever actor it is sent to
+    public const int ProbeSeq = -6936;
+    public static TaskCompletionSource? Probe;
+
     // Post-warmup handler times, so the commit can be worked out from the execution time
     public static readonly ConcurrentQueue<double> HandlerTimes = new();
 
@@ -282,6 +286,12 @@ public class RigCounter : Actor
 
     public async Task Handle(RigTick tick)
     {
+        if (tick.Seq == ProbeSeq)
+        {
+            Probe?.TrySetResult();
+            return;
+        }
+
         var t3 = Stopwatch.GetTimestamp();
 
         if (HandlerMs > 0)

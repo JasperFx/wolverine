@@ -112,6 +112,11 @@ switch (role)
         await ActorLane.RunAsync(cfg, solo: false);
         break;
 
+    // GH-6936, cell 5: a large population of registered actors, then a fresh node
+    case "actor-population":
+        await ActorPopulationLane.RunAsync(cfg);
+        break;
+
     case "asb-consumer":
         await WolverineAsb.RunConsumerAsync(cfg);
         break;

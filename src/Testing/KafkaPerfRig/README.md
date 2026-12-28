@@ -116,6 +116,30 @@ Every published message was handled in all four runs. At saturation the PostgreS
 backlog at the publishers' full rate, not idle latency. A rate-controlled latency cell per transport is the next thing
 to measure.
 
+**Population: a fresh node over many registered actors** (cell 5, role `actor-population`, measured 2026-12-28 at
+d0c3b0635; `./cells-actors.sh population`, `RIG_POPULATIONS` for the sizes). One Solo node registers `RIG_GAMES` actors
+through their own starting messages, stops, and a fresh node starts on the same database. Its four PostgreSQL queue
+slots load every registered actor in the background (`LoadSlotAsync`, then the actors' state in batches of
+`LoadBatchSize`, 100); "loaded" is when the last slot logged its "Loaded N registered actor(s)" event, and the probe is
+one message sent to one of the actors as soon as `StartAsync()` returned. Heap is `GC.GetTotalMemory(true)` before the
+fresh node is built and after its slots loaded, so it includes the host itself.
+
+| registered actors | seeding | `StartAsync()` | all slots loaded | first message handled (after start / after send) | heap growth | per actor |
+|---|---|---|---|---|---|---|
+| 10,000 | 7.4 s | 1.6 s | 1.7 s | 1.7 s / 70 ms | 21.6 MB | 2.3 KB (host included) |
+| 100,000 | 39.7 s | 2.4 s | 5.8 s | 2.5 s / 112 ms | 124 MB | 1.3 KB |
+| 1,000,000 | 382 s | 6.5 s | 49.2 s | 6.8 s / 278 ms | 589 MB | 0.6 KB |
+
+No errors were logged while any of the three nodes started. A message to an actor doesn't wait for its slot to finish
+loading: at a million actors the probe was handled 6.8 s after the node started, 42 s before the slots had loaded
+everything. Loading is about 20,000 actors a second for the node, and the slot's in-memory actors cost well under
+1 KB each at that size (the 10,000 row is mostly the host). `StartAsync()` itself grows with the population (1.6 s to
+6.5 s); this cell does not say where that time goes.
+
+The first try of this cell found #7061: seeding 10,000 new actors at the default `MaxConcurrentActorsPerSlot` of 50
+across 4 slots (200 handlers, each holding a connection) exhausted Npgsql's default pool of 100, and 1,431 starts were
+dead-lettered for `NpgsqlException`. The cell now seeds with `MaxConcurrentActorsPerSlot = 10`.
+
 What these numbers are for: the 8.0 default mailbox bound (decision 5.3) — a hot actor's unbounded mailbox grew to
 seconds of wait here — and the gated #6956 (group commit, 0.81 ms per message at stake) and #6957. They decide neither.
 

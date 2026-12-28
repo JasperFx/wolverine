@@ -3,7 +3,7 @@
 # slot queues afterwards), and the arms of each comparison run in turns, more than once.
 #
 #   ./cells-actors.sh                  # every cell
-#   ./cells-actors.sh saga-vs-actor    # one cell: saga-vs-actor | hot-actor | concurrency | transport
+#   ./cells-actors.sh saga-vs-actor    # one cell: saga-vs-actor | hot-actor | concurrency | transport | population
 #
 # Needs PostgreSQL (and RabbitMQ for the transport cell): docker compose up -d postgresql rabbitmq
 # Results: rig-results/<cell>-<arm>-<round>-<time>/, summarised into rig-results/actors-<time>.tsv
@@ -139,6 +139,21 @@ if want transport; then
   for round in 1 2; do
     cluster transport postgresql "$round" RIG_GAMES=100 RIG_SMALL_RATE=-1 RIG_PUBLISHERS=8 RIG_ACTOR_SLOTS=postgresql
     cluster transport rabbitmq "$round" RIG_GAMES=100 RIG_SMALL_RATE=-1 RIG_PUBLISHERS=8 RIG_ACTOR_SLOTS=rabbitmq
+  done
+fi
+
+# Cell 5: a large population of registered actors, then a fresh node: how long its slots take to load them, the heap
+# they take, and how long until a message to one of them is handled. RIG_POPULATIONS overrides the sizes
+if want population; then
+  for population in ${RIG_POPULATIONS:-10000 100000}; do
+    run_id="population-p${population}-$(date +%H%M%S)"
+    out="$(pwd)/rig-results/${run_id}"
+    mkdir -p "$out"
+    clean_schema
+    RIG_RUN_ID="$run_id" RIG_OUT="$out" RIG_GAMES="$population" "$BIN" actor-population >"$out/population.log" 2>&1 \
+      || echo "[cells-actors] $run_id exited non-zero; see $out/population.log"
+    cat "$out/actor-population-summary.json" 2>/dev/null || true
+    echo "[cells-actors] $run_id done"
   done
 fi
 
