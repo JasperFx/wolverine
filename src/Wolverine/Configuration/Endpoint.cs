@@ -1201,6 +1201,13 @@ public abstract partial class Endpoint : ICircuitParameters, IDescribesPropertie
     internal Uri? GlobalPartitionLocalQueueUri { get; set; }
 
     /// <summary>
+    /// GH-7020. On a slot of a global partitioned topology whose listener reports its reads of the slot's queue (the
+    /// PostgreSQL and SQL Server database queues), the catch-up of the node that has just taken the slot. Null on every
+    /// other endpoint, and on a node that has never listened to the slot
+    /// </summary>
+    internal Wolverine.Runtime.Partitioning.GlobalPartitionCatchUp? GlobalPartitionCatchUp { get; set; }
+
+    /// <summary>
     /// GH-6499 / GH-6501. On a slot of a global partitioned topology's listen-only slot set
     /// (<c>GlobalPartitionedMessageTopology.AllowListenOnlySlots()</c>), the publish target's slot with the same index.
     /// The listen-only slot bridges into the same companion queue, is never published or re-routed to, and has no

@@ -84,6 +84,12 @@ internal interface IActorsRuntime
     /// <summary>Is this message type handled by an actor?</summary>
     bool HandlesMessage(Type messageType);
 
+    /// <summary>
+    ///     GH-6940. A message sent by a handler of an actor's request-then-continue request is its reply when the asking
+    ///     actor's type handles it: address it to the asking actor, with the request's id. Anything else is unchanged
+    /// </summary>
+    DeliveryOptions? AddressReply(Envelope incoming, Type messageType, DeliveryOptions? options);
+
     ActorDescriptor? Describe(Type actorType);
 
     Task DeclareWellKnownActorsAsync(CancellationToken token);
@@ -173,6 +179,11 @@ internal interface IActorActivation
     /// </summary>
     bool HoldsInterruptedStep();
 }
+
+/// <summary>
+///     GH-6939. Why an actor's node refused an ask without running it, and what to tell the caller
+/// </summary>
+internal sealed record ActorAskRefusalNotice(string Reason, string Message);
 
 /// <summary>
 ///     Called by the generated handler code of actor types. Not meant for application code.

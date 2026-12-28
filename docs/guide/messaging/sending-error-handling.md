@@ -153,7 +153,7 @@ using var host = await Host.CreateDefaultBuilder()
     }).StartAsync();
 ```
 
-When paused, the sending agent drains any in-flight messages and latches its [sending circuit](#sending-circuit-breaker): failed sends are held back for retry instead of being sent again right away. New messages published to the endpoint while it is paused are **not** held back, though. They are still handed to the sender, and one that gets through closes the circuit early on a buffered endpoint (see below). Whether new sends should wait while the circuit is open is an open question, tracked in [GH-7003](https://github.com/JasperFx/wolverine/issues/7003). After the specified duration elapses, Wolverine automatically attempts to resume the sender. If the resume attempt fails (e.g., the broker is still unreachable), Wolverine falls back to its built-in circuit watcher which will keep retrying periodically.
+When paused, the sending agent drains any in-flight messages and latches its [sending circuit](#sending-circuit-breaker): failed sends are held back for retry instead of being sent again right away, and so are new messages published to the endpoint while it is paused <Badge type="tip" text="7.5" /> (see [Where the held messages live](#where-the-held-messages-live)). After the specified duration elapses, Wolverine automatically attempts to resume the sender. If the resume attempt fails (e.g., the broker is still unreachable), Wolverine falls back to its built-in circuit watcher which will keep retrying periodically.
 
 ## Sending Circuit Breaker <Badge type="tip" text="7.5" />
 
@@ -180,16 +180,22 @@ opts.PublishAllMessages().ToRabbitQueue("outgoing")
 
 ### Where the held messages live
 
-While the circuit is open, messages that fail to send are held back for retry. Where they are held depends on the
-endpoint's mode:
+A pause latches the sending agent just as an open circuit does. The only difference is what unlatches it: the end of
+the pause, rather than a ping that gets through. While the agent is latched, messages that fail to send are held back
+for retry. Where they are held depends on the endpoint's mode:
 
-* **Buffered (in memory) endpoints** hold them in memory, up to `MaximumEnvelopeRetryStorage` (100 by default). Past
+* **Buffered (in memory) endpoints** hold them in memory, up to `MaximumEnvelopeRetryStorage` (100 by default). New
+  messages are held there too, behind the ones already waiting, in the order they were sent
+  <Badge type="tip" text="7.5" />: a message a handler cascades, and a message published or sent through `IMessageBus`
+  outside a handler, which before 7.5 went straight to the broker while the agent was latched (GH-7003). Held messages
+  count against the same cap. Past
   that cap, the **oldest are dropped** to make room. Wolverine logs a warning naming the endpoint the first time that
   happens in an outage, and another with the total dropped when sending resumes, and it counts every dropped message
   in the `wolverine.sending.envelopes_dropped` metric, tagged with the endpoint (`message.destination`). If you see that
   metric move, raise the cap or make the endpoint durable.
 * **Durable endpoints** keep their messages in the transactional outbox, so nothing is lost. Past
-  `MaximumEnvelopeRetryStorage`, the overflow is released back to the outbox, and outbox recovery sends it later.
+  `MaximumEnvelopeRetryStorage`, the overflow is released back to the outbox, and outbox recovery sends it later. A new
+  message is written to the outbox first, as always.
 
 ### When the held messages go out
 
@@ -197,8 +203,9 @@ The held messages are sent again whenever the circuit closes, whatever closes it
 
 * a circuit watcher ping that gets through,
 * the end of a [pause](#pausing-the-sender), or `ResumeSendingAsync()` in a test,
-* on a buffered endpoint, any send that gets through: a batch the sender was already holding when the circuit opened, or
-  a new message published while the circuit was open.
+* on a buffered endpoint, a send that gets through: a batch the sender was already holding when the circuit opened. A new
+  message published while the circuit is open no longer closes it, because it is held rather than sent
+  <Badge type="tip" text="7.5" />.
 
 Each held message is sent once. Messages held back while the application shuts down are not sent: a durable endpoint's
 stay in the outbox for recovery, and a buffered endpoint's are lost along with everything else it held in memory.

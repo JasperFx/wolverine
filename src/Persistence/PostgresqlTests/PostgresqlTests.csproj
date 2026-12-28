@@ -28,6 +28,8 @@
         <ProjectReference Include="..\Wolverine.Marten\Wolverine.Marten.csproj"/>
         <ProjectReference Include="..\..\Transports\RabbitMQ\Wolverine.RabbitMQ\Wolverine.RabbitMQ.csproj" />
         <ProjectReference Include="..\..\Testing\Wolverine.ComplianceTests\Wolverine.ComplianceTests.csproj" />
+        <!-- GH-7027: the global partition health check over a real Balanced cluster -->
+        <ProjectReference Include="..\..\Wolverine.HealthChecks\Wolverine.HealthChecks.csproj" />
 
     </ItemGroup>
 

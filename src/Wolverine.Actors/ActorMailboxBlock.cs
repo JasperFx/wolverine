@@ -1,5 +1,6 @@
 using JasperFx.Blocks;
 using JasperFx.Core;
+using Microsoft.Extensions.Logging;
 using Wolverine.Runtime;
 
 namespace Wolverine.Actors;
@@ -81,16 +82,81 @@ internal sealed class ActorMailboxBlock : BlockBase<Envelope>
         while (true)
         {
             var activation = _slot.Activate(actorId!);
-            var start = activation.Enqueue(item, out var dropped);
-            if (dropped) continue;
+            var outcome = activation.Enqueue(item, out var refusal, out var depth);
+            switch (outcome)
+            {
+                case ActorEnqueued.Dropped:
+                    continue;
 
-            if (start)
+                // GH-6939 / 2.3. An ask to a paused or parked actor is refused at once and not kept
+                case ActorEnqueued.Refused:
+                    refuse(item, refusal!);
+                    return;
+
+                // GH-6942. Over the actor's mailbox limit: dead-lettered or discarded at once, so it never counts toward
+                // the slot's buffering limit
+                case ActorEnqueued.Overflowed:
+                    overflow(item, activation);
+                    return;
+            }
+
+            afterEnqueued(activation, depth);
+
+            if (outcome == ActorEnqueued.Parked)
+            {
+                RefuseHeldAsks(activation);
+                _slot.Actors?.ParkInBackground(activation, ActorMetrics.ParkedForFullMailbox, null);
+            }
+            else if (outcome == ActorEnqueued.Start)
             {
                 _ = Task.Run(() => runMailboxAsync(activation));
             }
 
             return;
         }
+    }
+
+    // GH-6942. The depth this message found, and the warning when a mailbox gets deep
+    private void afterEnqueued(ActorActivation activation, int depth)
+    {
+        _slot.Metrics?.DepthAtEnqueue(activation.Alias, depth);
+
+        if (_slot.Actors?.Options.DeepMailboxWarning is { } warning && depth + 1 == warning)
+        {
+            _slot.Metrics?.MailboxDeep(activation.Alias);
+            _slot.Actors.Runtime.Logger.LogWarning(
+                "The mailbox of actor {Actor} holds {Depth} waiting messages, the deep-mailbox warning of the actors' settings",
+                activation.ActorUri, depth + 1);
+        }
+
+        // GH-6942. Back pressure from a slot is about to pause its listener: say which actors hold the most messages
+        var maximum = _slot.External.BufferingLimits.Maximum;
+        var inFlight = Volatile.Read(ref _inFlight);
+        if (inFlight == maximum)
+        {
+            var deepest = _slot.Activations.Select(x => (x.ActorUri, Depth: x.QueueCount))
+                .Where(x => x.Depth > 0).OrderByDescending(x => x.Depth).Take(3)
+                .Select(x => $"{x.ActorUri} ({x.Depth})");
+            _slot.Actors?.Runtime.Logger.LogWarning(
+                "Actor slot {Slot} holds {InFlight} messages, its listener's buffering limit, so back pressure pauses the listener. The actors holding the most messages: {Deepest}",
+                _slot.External.Uri, inFlight, string.Join(", ", deepest));
+        }
+    }
+
+    private void overflow(Envelope envelope, ActorActivation activation)
+    {
+        var type = _slot.Actors?.TypeForAlias(activation.Alias);
+        var policy = type?.MailboxOverflow ?? ActorMailboxOverflow.DeadLetter;
+        envelope.ActorMailboxOverflow = new ActorMailboxFullException(activation.ActorUri, type?.MailboxLimit ?? 0);
+        envelope.ActorMailboxOverflowDiscards = policy == ActorMailboxOverflow.Discard;
+
+        _slot.Metrics?.Overflowed(activation.Alias, policy);
+        _slot.Actors?.Runtime.Logger.LogWarning(
+            "The mailbox of actor {Actor} was full ({Limit} message(s)), so {MessageType} {EnvelopeId} was {Outcome}",
+            activation.ActorUri, type?.MailboxLimit, envelope.MessageType, envelope.Id,
+            policy == ActorMailboxOverflow.Discard ? "discarded" : "dead-lettered");
+
+        runOutOfBand(envelope);
     }
 
     private async Task runMailboxAsync(ActorActivation activation)
@@ -104,8 +170,9 @@ internal sealed class ActorMailboxBlock : BlockBase<Envelope>
             try
             {
                 var processed = 0;
-                // GH-6945. IsHolding: paused, or the slot is without its database lock
-                while (processed < Fairness && !activation.IsHolding && activation.TryDequeue(out var envelope))
+                // GH-6945. TryDequeue holds a paused actor, or a slot without its database lock. GH-6942: apart from the
+                // controls that run while an actor is paused
+                while (processed < Fairness && activation.TryDequeue(out var envelope))
                 {
                     processed++;
                     try
@@ -143,6 +210,9 @@ internal sealed class ActorMailboxBlock : BlockBase<Envelope>
                         {
                             _onError(envelope, e);
                         }
+
+                        // GH-6943. A message that ended for good counts against the actor's failure budget
+                        if (envelope.ActorFinalFailure is { } failure) chargeFailure(activation, failure);
 
                         finishOne();
                     }
@@ -191,6 +261,76 @@ internal sealed class ActorMailboxBlock : BlockBase<Envelope>
             _slot.Reminders.Finished(reminder, _slot.Clock.GetUtcNow().Add(_reminderRetryDelay));
         }
     }
+
+    // GH-6939. Answered with the refusal by the executor, out of the actor's mailbox: it never waits behind the actor
+    private void refuse(Envelope envelope, ActorAskRefusalNotice refusal)
+    {
+        envelope.ActorAskRefusal = refusal;
+        runOutOfBand(envelope);
+    }
+
+    // GH-6939 / GH-6942. Through the pipeline, so the inbox row and the tracking are settled as for any message, but
+    // without waiting in the actor's mailbox
+    private void runOutOfBand(Envelope envelope)
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await _execute(envelope, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                try
+                {
+                    _onError(envelope, e);
+                }
+                catch
+                {
+                    // Nothing may escape here
+                }
+            }
+            finally
+            {
+                finishOne();
+            }
+        });
+    }
+
+    private void chargeFailure(ActorActivation activation, Exception failure)
+    {
+        var actors = _slot.Actors;
+        if (actors?.TypeForAlias(activation.Alias)?.FailureBudget is not { } budget) return;
+
+        if (activation.ChargeFailure(_slot.Clock.GetUtcNow(), budget))
+        {
+            var reason = $"Parked after {budget}; the last failure: {failure.GetType().Name}: {failure.Message}";
+            if (activation.Park(reason))
+            {
+                RefuseHeldAsks(activation);
+                actors.ParkInBackground(activation, ActorMetrics.ParkedForFailures, failure);
+            }
+        }
+    }
+
+    /// <summary>
+    ///     GH-6939. Refuse the asks an actor held when it was paused: the caller is told at once, and they do not run after
+    ///     the resume
+    /// </summary>
+    public void RefuseHeldAsks(ActorActivation activation)
+    {
+        var (asks, refusal) = activation.TakeHeldAsks();
+        foreach (var ask in asks) refuse(ask, refusal!);
+    }
+
+    /// <summary>
+    ///     GH-6939 / 2.4. A handler that waits on an ask gives its permit under the slot's
+    ///     <see cref="ActorTopology.MaxConcurrentActorsPerSlot" /> back for the wait, and takes one again before it
+    ///     carries on (<see cref="TakePermitAsync" />)
+    /// </summary>
+    public void ReleasePermit() => _gate.Release();
+
+    public Task TakePermitAsync() => _gate.WaitAsync();
 
     /// <summary>
     ///     GH-6339. Start the mailbox of an actor that was resumed with messages held

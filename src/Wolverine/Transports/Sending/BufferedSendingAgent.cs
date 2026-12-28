@@ -132,6 +132,15 @@ internal class BufferedSendingAgent : SendingAgent
 
     protected override async Task storeAndForwardAsync(Envelope envelope)
     {
+        // GH-7003. A latched agent (its circuit is open, or a PauseSending rule paused it) holds a new send as
+        // Envelope.QuickSendAsync does: set aside behind what is already waiting, under the same
+        // MaximumEnvelopeRetryStorage cap, and sent when the agent resumes. It used to go straight to the sender
+        if (Latched)
+        {
+            await holdWhileLatchedAsync(envelope);
+            return;
+        }
+
         using var activity = Endpoint.TelemetryEnabled ? WolverineTracing.StartSending(envelope) : null;
         try
         {

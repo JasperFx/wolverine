@@ -295,6 +295,11 @@ A few things worth knowing about `StreamAsync<T>`:
 - **Partial results surface before an exception.** If the handler yields N items and then throws, the caller
   sees those N items on the enumerator, then observes the exception on the next `MoveNextAsync`. Nothing is
   swallowed.
+- **A failure before the stream starts is retried.** <Badge type="tip" text="7.5" /> When a handler fails before it
+  returns its `IAsyncEnumerable<T>` (a load that times out, say) and an error policy such as
+  `OnException<TimeoutException>().RetryTimes(3)` matches, the handler runs again, as it would for `InvokeAsync<T>()`.
+  Nothing has reached the caller yet. If the retries run out, the caller gets the exception. Once items have been
+  yielded, a failure is not retried: the caller has already seen them.
 - **Middleware still runs.** Streaming calls go through the same Wolverine pipeline as `InvokeAsync` -- 
   activities, middleware, and error-handling rules apply.
 - **`DeliveryOptions` is supported** for headers, tenant id, and correlation metadata via the overload

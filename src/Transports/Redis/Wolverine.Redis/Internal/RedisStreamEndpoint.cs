@@ -421,7 +421,12 @@ public class RedisStreamEndpoint : Endpoint<IRedisEnvelopeMapper, RedisEnvelopeM
         try
         {
             var db = _transport.GetDatabase(database: DatabaseId);
-            if (await db.KeyDeleteAsync(StreamKey))
+
+            // GH-7051. Trim the entries away and keep the key. Deleting the key took the consumer groups with it, under
+            // a listener that might already be running (AutoPurgeOnStartup of a slot taken later, ResetResourceState):
+            // a message sent before that listener's next poll recreated the stream without its group, the listener
+            // recreated the group at "$", after that message, and never read it
+            if (await db.StreamTrimAsync(StreamKey, 0) > 0)
                 logger.LogInformation("Purged Redis stream {StreamKey}", StreamKey);
 
             // GH-4035. The scheduled sorted set is part of this queue's storage just as the

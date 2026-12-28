@@ -88,32 +88,9 @@ public class set_aside_sends_follow_ups : IAsyncDisposable
         protocol.SentIds.ShouldBe(envelopes.Select(x => x.Id), ignoreOrder: true);
     }
 
-    /// <summary>
-    ///     New traffic does not check the latch, so a <see cref="SendingAgent.StoreAndForwardAsync" /> that gets through
-    ///     closes the circuit, and what was set aside has to go out with it, once
-    /// </summary>
-    [Fact]
-    public async Task a_new_send_that_gets_through_while_latched_replays_what_was_set_aside_once()
-    {
-        var protocol = new StubProtocol();
-        protocol.Open();
-        var agent = bufferedAgentFor(protocol);
-
-        var setAside = await latchWithSetAsideAsync(agent, 5);
-        agent.Latched.ShouldBeTrue();
-        protocol.SentIds.ShouldBeEmpty();
-
-        var fresh = ObjectMother.Envelope();
-        await agent.StoreAndForwardAsync(fresh);
-
-        await assertEachSentOnceAsync(protocol, [fresh, .. setAside]);
-        agent.Latched.ShouldBeFalse();
-
-        // A later send has nothing left to replay
-        var later = ObjectMother.Envelope();
-        await agent.StoreAndForwardAsync(later);
-        await assertEachSentOnceAsync(protocol, [fresh, .. setAside, later]);
-    }
+    // GH-7003 replaced "a new send that gets through while latched replays what was set aside once": a new
+    // StoreAndForwardAsync no longer gets through while the agent is latched, it is held. See
+    // held_store_and_forward_sends_7003
 
     /// <summary>
     ///     A replay that the shutdown races fails sending through a sender that is going away. That is the shutdown,

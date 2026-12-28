@@ -253,6 +253,24 @@ internal class Executor : IExecutor
         _tracker.ExecutionStarted(envelope!);
         _executionStarted(_logger, envelope!.CorrelationId!, _messageTypeName, envelope.Id, null);
 
+        // GH-6939. An ask the actor's mailbox refused without running it, such as one to a paused actor: the caller is
+        // told at once, and the message is done with
+        if (envelope.ActorAskRefusal is { } refusal)
+        {
+            await context.SendActorAskFailureAsync(EnvelopeConstants.ActorAskRefusedKey, refusal.Reason, refusal.Message)
+                .ConfigureAwait(false);
+            _tracker.ExecutionFinished(envelope);
+            return MessageSucceededContinuation.Instance;
+        }
+
+        // GH-6942. A message that arrived at its actor's full mailbox goes where the actor type's overflow policy says,
+        // without running
+        if (envelope.ActorMailboxOverflow is { } overflow)
+        {
+            _tracker.ExecutionFinished(envelope, overflow);
+            return envelope.ActorMailboxOverflowDiscards ? new DiscardEnvelope(overflow) : new MoveToErrorQueue(overflow);
+        }
+
         envelope.Attempts++;
         envelope.HandlerFailureLogLevel = _failureLogLevel;
 
@@ -265,7 +283,18 @@ internal class Executor : IExecutor
             ? CancellationTokenSource.CreateLinkedTokenSource(CancellationShards.For(cancellation))
             : new CancellationTokenSource();
         // GH-6452. Infinite for an actor's long-running step, which the default execution timeout does not bound
-        if (_timeout != Timeout.InfiniteTimeSpan) cts.CancelAfter(_timeout);
+        var limit = _timeout;
+
+        // GH-6939. An ask through an actor's mailbox is told to stop at its caller's deadline
+        if (envelope.ActorActivation != null && envelope.DeliverBy is { } deadline && envelope.HasHeaders &&
+            envelope.Headers.ContainsKey(EnvelopeConstants.ActorAskKey))
+        {
+            var left = deadline - (envelope.Clock ?? TimeProvider.System).GetUtcNow();
+            if (left < TimeSpan.Zero) left = TimeSpan.Zero;
+            if (limit == Timeout.InfiniteTimeSpan || left < limit) limit = left;
+        }
+
+        if (limit != Timeout.InfiniteTimeSpan) cts.CancelAfter(limit);
 
         try
         {
@@ -404,7 +433,13 @@ internal class Executor : IExecutor
 
         try
         {
-            await InvokeAsync(context, cancellation).ConfigureAwait(false);
+            // GH-7052. Nothing has gone to the caller yet, so a retry rule that matches a failure before the handler
+            // returned its stream runs the handler again, as InvokeInlineAsync() does. An exception left after the
+            // retries is thrown from InvokeAsync() and reaches the caller below
+            while (await InvokeAsync(context, cancellation).ConfigureAwait(false) == InvokeResult.TryAgain)
+            {
+                envelope.Attempts++;
+            }
 
             await context.FlushOutgoingMessagesFromPipelineAsync().ConfigureAwait(false);
             stream = envelope.Response as IAsyncEnumerable<T>;

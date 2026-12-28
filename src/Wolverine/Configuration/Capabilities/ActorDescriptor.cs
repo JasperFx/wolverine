@@ -50,6 +50,18 @@ public class ActorDescriptor
     /// </summary>
     public TimeSpan? ExpectProgressWithin { get; set; }
 
+    /// <summary>GH-6942. The most messages an actor's mailbox holds, or null for no limit</summary>
+    public int? MailboxLimit { get; set; }
+
+    /// <summary>GH-6942. What happens to a message that arrives at a full mailbox: DeadLetter, Discard or Park</summary>
+    public string? MailboxOverflow { get; set; }
+
+    /// <summary>GH-6943. How many final failures park an actor, or null when the type has no failure budget</summary>
+    public int? ParkAfterFailures { get; set; }
+
+    /// <summary>GH-6943. Within how long those failures park an actor</summary>
+    public TimeSpan? ParkWithin { get; set; }
+
     /// <summary>The global partitioned topology the actors of this type are placed on</summary>
     public ActorTopologyDescriptor Topology { get; set; } = new();
 

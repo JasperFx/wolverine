@@ -53,6 +53,7 @@ internal sealed class ActorRuntime : IActorsRuntime
         {
             slot.Metrics = Metrics;
             slot.Clock = Clock;
+            slot.Actors = this;
         }
     }
 
@@ -81,6 +82,68 @@ internal sealed class ActorRuntime : IActorsRuntime
     public ActorType? TypeForAlias(string alias) => _byAlias.TryGetValue(alias, out var type) ? type : null;
 
     public bool HandlesMessage(Type messageType) => TypesHandling(messageType).Length != 0;
+
+    /// <summary>
+    ///     GH-6943. The actor is already parked in memory: record it on its registry row (Paused, the reason, and the
+    ///     parked flag), count it and log it, without holding up the mailbox
+    /// </summary>
+    /// <summary>GH-6942. The deepest mailboxes of the actors in the slots this node owns, deepest first</summary>
+    internal IReadOnlyList<ActorMailboxDepth> DeepestMailboxesLocally(int count)
+    {
+        var node = Runtime.Options.Durability.AssignedNodeNumber;
+        return AllSlots().Where(x => x.IsOwned)
+            .SelectMany(slot => slot.Activations.Select(a => new ActorMailboxDepth(a.ActorUri, a.QueueCount, slot.Index, node)))
+            .Where(x => x.Depth > 0)
+            .OrderByDescending(x => x.Depth)
+            .Take(count)
+            .ToArray();
+    }
+
+    internal void ParkInBackground(ActorActivation activation, string cause, Exception? lastFailure)
+    {
+        var reason = activation.PausedReason ?? "Parked";
+        Metrics.Parked(activation.Alias, cause);
+        Runtime.Logger.LogWarning(lastFailure,
+            "Actor {Actor} is parked and holds its messages until it is resumed with IActorRegistry.ResumeAsync(): {Reason}",
+            activation.ActorUri, reason);
+
+        if (!Store.Enabled) return;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Store.ParkAsync(activation.ActorUri, reason, Clock.GetUtcNow(), Runtime.Cancellation)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                Runtime.Logger.LogError(e, "Could not record that actor {Actor} is parked", activation.ActorUri);
+            }
+        });
+    }
+
+    public DeliveryOptions? AddressReply(Envelope incoming, Type messageType, DeliveryOptions? options)
+    {
+        if (!incoming.Headers.TryGetValue(EnvelopeConstants.ActorRequestIdKey, out var requestId) || requestId.IsEmpty())
+        {
+            return options;
+        }
+
+        // A message that already says which request it belongs to, such as a request of the handler's own, is left alone
+        if (options != null && options.Headers.ContainsKey(EnvelopeConstants.ActorRequestIdKey)) return options;
+
+        // Only the request carries the asking actor as its call chain; a reply carries none
+        var origin = ActorCallChain.OriginOf(incoming);
+        if (origin == null || !TryResolve(origin, out var type, out var id, out var tenantId)) return options;
+        if (Array.IndexOf(TypesHandling(messageType), type) < 0) return options;
+
+        options ??= new DeliveryOptions();
+        options.SagaId ??= id;
+        if (tenantId != null) options.TenantId ??= tenantId;
+        options.Headers[EnvelopeConstants.ActorRequestIdKey] = requestId;
+        return options;
+    }
 
     public ActorType[] TypesHandling(Type messageType) =>
         _byMessageType.TryFind(messageType, out var types) ? types : [];
@@ -124,8 +187,21 @@ internal sealed class ActorRuntime : IActorsRuntime
 
                     // GH-5632. Explicit, or as long as the actor type keeps its completed saga state, which includes
                     // the retention a status endpoint implies (GH-6483)
-                    KeepCompletedFor = typeOptions.KeepCompletedFor ?? SagaRetention.For(chain.SagaType, options)
+                    KeepCompletedFor = typeOptions.KeepCompletedFor ?? SagaRetention.For(chain.SagaType, options),
+
+                    // GH-6942 / GH-6943
+                    MailboxLimit = typeOptions.MailboxLimitValue,
+                    MailboxOverflow = typeOptions.Overflow,
+                    FailureBudget = typeOptions.FailureBudget
                 };
+
+                // GH-6943. Parking is a pause, so a type that cannot be paused cannot be parked
+                if (!type.Pausable && (type.FailureBudget != null ||
+                                       type.MailboxLimit != null && type.MailboxOverflow == ActorMailboxOverflow.Park))
+                {
+                    throw new InvalidActorException(
+                        $"Actor type {chain.SagaType.FullNameInCode()} is declared with [Actor(Pausable = false)], so it cannot be parked: remove its failure budget (ParkAfter()) or its mailbox limit's Park policy");
+                }
                 types[chain.SagaType] = type;
 
                 type.Persistence = assertStorageCanHoldActors(options, container, chain);
@@ -147,8 +223,11 @@ internal sealed class ActorRuntime : IActorsRuntime
 
             // GH-6255 / C2. A stale copy fails the version check. The copy is evicted with the failure, so one immediate
             // retry loads the actor from storage and normally succeeds; anything after that is the application's own
-            // error handling
-            chain.OnException<ConcurrencyException>().RetryOnce();
+            // error handling (GH-7023)
+            chain.Failures.Add(ConflictRetry.Build());
+
+            // GH-6939. A failed ask is answered with its failure, ahead of every other rule: the caller handles it
+            chain.Failures.InsertFirst(ActorAskExtensions.FailureRule());
         }
 
         // GH-6947. Once every actor type is known, since an actor type may be placed with another
@@ -232,6 +311,10 @@ internal sealed class ActorRuntime : IActorsRuntime
             IdleTimeout = type.IdleTimeout,
             KeepCompletedFor = type.KeepCompletedFor,
             ExpectProgressWithin = type.ExpectProgressWithin,
+            MailboxLimit = type.MailboxLimit,
+            MailboxOverflow = type.MailboxLimit == null ? null : type.MailboxOverflow.ToString(),
+            ParkAfterFailures = type.FailureBudget?.Failures,
+            ParkWithin = type.FailureBudget?.Within,
             Topology = new ActorTopologyDescriptor
             {
                 Name = topology.Name,

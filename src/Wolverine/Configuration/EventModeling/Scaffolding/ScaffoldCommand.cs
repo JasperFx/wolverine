@@ -53,7 +53,7 @@ public class ScaffoldInput : NetCoreInput
     [FlagAlias("specs-namespace", true)]
     public string? SpecsNamespaceFlag { get; set; }
 
-    [Description("The shape of the aggregates and views the scaffold declares itself: 'mutable' (the default) for classes with void Apply methods, or 'immutable' for records built by a static Create and folded by Apply methods that return a new instance with a with expression. Overrides [assembly: ScaffoldDocuments(...)]")]
+    [Description("The shape of the aggregates and views the scaffold declares itself: 'mutable' (the default) for classes with void Apply methods, or 'immutable' for records built by a static Create and folded by Apply methods that return a new instance with a with expression. Overrides the application's ScaffoldDocuments assembly attribute")]
     [FlagAlias("documents", true)]
     public string? DocumentsFlag { get; set; }
 }

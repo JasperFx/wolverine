@@ -51,4 +51,15 @@ public class actors_on_azure_service_bus_slots(AzureServiceBusSlotsSpecHost app)
 
         await ThenDeviceIsOffline(theDevice);
     }
+
+    // Actors wave 2: the call chain header shared by the ask (GH-6939) and request-then-continue (GH-6940)
+    [BobcatSpec(Rule = "On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged")]
+    public async Task the_call_chain_survives_azure_service_bus_slots()
+    {
+        var theSwitchboard = Guid.NewGuid();
+
+        await WhenCallSentThroughTheSlotQueue(theSwitchboard, "actor://order/41 actor://customer/7");
+
+        await ThenTheSwitchboardSawTheCallChains(theSwitchboard, $"actor://order/41 actor://customer/7 | {Switchboard.NoChain}");
+    }
 }

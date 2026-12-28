@@ -429,6 +429,29 @@ public abstract partial class HttpHandler
     {
         if (target is IHttpAware a) a.Apply(context);
     }
+
+    /// <summary>
+    ///     GH-7035. A <see cref="CreationResponse" /> or <see cref="AcceptResponse" /> set the status and the
+    ///     <c>Location</c> before the commit, and the commit failed: nothing was created or accepted, so whatever answers
+    ///     for the failed commit does so without that <c>Location</c>. Public only for generated code.
+    /// </summary>
+    public static void ResetHttpAwareAfterFailedCommit(object target, HttpContext context)
+    {
+        var response = context.Response;
+        if (response.HasStarted) return;
+
+        var (url, status) = target switch
+        {
+            CreationResponse created => (created.Url, StatusCodes.Status201Created),
+            AcceptResponse accepted => (accepted.Url, StatusCodes.Status202Accepted),
+            _ => (null, 0)
+        };
+
+        if (url == null) return;
+
+        if (response.Headers.Location == url) response.Headers.Remove(HeaderNames.Location);
+        if (response.StatusCode == status) response.StatusCode = StatusCodes.Status200OK;
+    }
     
     private const int FingerprintBufferSize = 16 * 1024;
 

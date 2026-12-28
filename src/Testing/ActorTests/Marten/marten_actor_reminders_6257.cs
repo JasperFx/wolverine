@@ -34,7 +34,8 @@ public abstract class marten_actor_reminders_6257<TBackend> : IAsyncLifetime whe
             .UseWolverine(opts =>
             {
                 opts.Durability.Mode = DurabilityMode.Solo;
-                opts.Discovery.DisableConventionalDiscovery().IncludeType<BeaconActor>();
+                opts.Discovery.DisableConventionalDiscovery().IncludeType<BeaconActor>()
+                    .IncludeType<LighthouseActor>();
 
                 opts.Services.AddMarten(m =>
                 {
@@ -93,6 +94,28 @@ public abstract class marten_actor_reminders_6257<TBackend> : IAsyncLifetime whe
             .Single();
         after.NextDue.ShouldBeGreaterThan(before.NextDue);
     }
+
+    // GH-7017: the changes used to go out as one command, and PostgreSQL refuses to prepare one that holds two statements
+    [Fact]
+    public async Task one_message_can_change_several_reminders()
+    {
+        var id = Guid.NewGuid();
+
+        await _host.TrackActivity().IncludeExternalTransports().Timeout(30.Seconds())
+            .SendMessageAndWaitAsync(new OpenLighthouse(id));
+        (await reminderNamesAsync(id)).ShouldBe(["bulb", "lens"]);
+
+        await _host.TrackActivity().IncludeExternalTransports().Timeout(30.Seconds())
+            .SendMessageAndWaitAsync(new RefitLighthouse(id));
+        (await reminderNamesAsync(id)).ShouldBe(["lens", "paint"]);
+    }
+
+    private async Task<string[]> reminderNamesAsync(Guid id)
+    {
+        var reminders = await _host.Services.GetRequiredService<IActorRegistry>()
+            .RemindersAsync(new Uri($"actor://lighthouse/{id}"), TestContext.Current.CancellationToken);
+        return reminders.Select(x => x.Name).Order().ToArray();
+    }
 }
 
 // Ignored by conventional discovery so the other hosts in this assembly, which do not use actors, start
@@ -120,6 +143,37 @@ public class BeaconActor : Actor, IRevisioned
 public record StartBeacon(Guid Id);
 
 public class Pulse;
+
+[WolverineIgnore]
+[Actor("lighthouse")]
+public class LighthouseActor : Actor, IRevisioned
+{
+    public Guid Id { get; set; }
+
+    public static LighthouseActor Start(OpenLighthouse command)
+    {
+        var lighthouse = new LighthouseActor { Id = command.Id };
+        lighthouse.ScheduleReminder("bulb", new Inspect(), 1.Hours());
+        lighthouse.ScheduleReminder("lens", new Inspect(), 1.Hours());
+        return lighthouse;
+    }
+
+    public void Handle(RefitLighthouse command)
+    {
+        CancelReminder("bulb");
+        ScheduleReminder("paint", new Inspect(), 1.Hours());
+    }
+
+    public void Handle(Inspect inspect)
+    {
+    }
+}
+
+public record OpenLighthouse(Guid Id);
+
+public record RefitLighthouse(Guid Id);
+
+public class Inspect;
 
 // The backends this specification runs on
 public class marten_actor_reminders_6257_on_postgresql : marten_actor_reminders_6257<PostgresqlActors>;

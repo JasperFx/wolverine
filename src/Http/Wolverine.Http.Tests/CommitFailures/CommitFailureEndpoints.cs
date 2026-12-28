@@ -320,6 +320,35 @@ public static class BookHallLikeAHotelEndpoint
     }
 }
 
+// GH-7035. The hotel shape again, answering 202 with an AcceptResponse, so a failed commit's answer can be checked for
+// the Location the AcceptResponse set before the commit
+
+public record HoldHallLikeAHotel(HallId Hall, string Guest);
+
+[WolverineIgnore]
+public static class HoldHallLikeAHotelEndpoint
+{
+    public static EventTagQuery Load(HoldHallLikeAHotel command) => HallBooking.Boundary(command.Hall);
+
+    public static Task<HoldReply> BeforeAsync(HoldHallLikeAHotel command, FakeGateway gateway)
+        => gateway.AuthorizeAsync(command.Guest);
+
+    [WolverinePost("/commit-failures/halls/hold-like-a-hotel")]
+    public static AcceptResponse Post(HoldHallLikeAHotel command,
+        [DcbModel] IEventBoundary<HallAvailability> boundary, HoldReply hold)
+    {
+        boundary.AppendOne(new HallSeatBooked(command.Hall, command.Guest));
+        return new AcceptResponse($"/halls/{command.Hall.Value}/holds/{hold.AuthorizationId}");
+    }
+
+    public static async Task<ProblemDetails> OnCommitFailedAsync(DcbConcurrencyException e, HoldReply hold,
+        FakeGateway gateway)
+    {
+        await gateway.VoidAsync(hold.AuthorizationId);
+        return new ProblemDetails { Status = 409, Title = "room-unavailable" };
+    }
+}
+
 // A handler with no OnCommitFailed of its own: the global message middleware compensates, with a side effect
 
 public record ReserveHallSeatByMessageGlobally(HallId Hall, string Guest);

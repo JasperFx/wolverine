@@ -9,6 +9,7 @@ using JasperFx.Core.Reflection;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Metadata;
+using Wolverine.Configuration;
 using Wolverine.Http.Resources;
 using Wolverine.Runtime;
 
@@ -56,6 +57,9 @@ internal class ApplyHttpAware : SyncFrame
         uses.Add(target);
     }
 
+    /// <summary>The response the endpoint returned</summary>
+    public Variable Target => _target;
+
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
         _httpContext = chain.FindVariable(typeof(HttpContext));
@@ -76,6 +80,38 @@ internal class ApplyHttpAware : SyncFrame
         writer.WriteComment("This response type customizes the HTTP response");
         writer.Write($"this.{nameof(HttpHandler.ApplyHttpAware)}({_target.FSharpUsage}, {_httpContext!.FSharpUsage})");
         Next?.GenerateFSharpCode(method, writer);
+    }
+}
+
+/// <summary>
+///     GH-7035. The first thing a catch clause of an endpoint's <c>OnCommitFailed</c> methods does: the response type set
+///     the status and the <c>Location</c> of what it created before the commit, and nothing was created
+/// </summary>
+[FSharpEmit(Skip = true,
+    Reason = "Only generated inside the C# catch clauses of CommitFailureFrame, which F# chains do not support yet.")]
+internal class ResetHttpAwareAfterFailedCommit : SyncFrame
+{
+    private readonly Variable _target;
+    private Variable? _httpContext;
+
+    public ResetHttpAwareAfterFailedCommit(Variable target)
+    {
+        _target = target;
+        uses.Add(target);
+    }
+
+    public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
+    {
+        _httpContext = chain.FindVariable(typeof(HttpContext));
+        yield return _httpContext;
+    }
+
+    public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment("GH-7035. Nothing was created, so the response loses what its response type set");
+        writer.Write(
+            $"{typeof(HttpHandler).FullNameInCode()}.{nameof(HttpHandler.ResetHttpAwareAfterFailedCommit)}({_target.Usage}, {_httpContext!.Usage});");
+        Next?.GenerateCode(method, writer);
     }
 }
 

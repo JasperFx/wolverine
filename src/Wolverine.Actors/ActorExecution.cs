@@ -273,6 +273,10 @@ public static class ActorExecution
         if (saga is not IActorReminderSource source) return ValueTask.CompletedTask;
 
         var requests = source.TakeReminderRequests();
+
+        // GH-6940. Taken either way, so a request never outlives the message that made it. A handler that completes its
+        // actor sends none: there would be no actor for the reply to go to
+        var outgoing = (saga as IActorRequestSource)?.TakeOutgoingRequests();
         if (saga.IsCompleted()) return ValueTask.CompletedTask;
 
         if (context.Runtime is not WolverineRuntime { Actors: ActorRuntime actors }) return ValueTask.CompletedTask;
@@ -280,7 +284,7 @@ public static class ActorExecution
         var id = type?.IdOf(saga);
         if (type == null || id == null) return ValueTask.CompletedTask;
 
-        return flushAsync(context, type, id, requests, isNew, cancellation);
+        return flushAsync(context, type, id, requests, outgoing, isNew, cancellation);
     }
 
     /// <summary>
@@ -294,13 +298,14 @@ public static class ActorExecution
         checkStepBeforeCommit(context);
 
         var requests = (actor as IActorReminderSource)?.TakeReminderRequests();
+        var outgoing = (actor as IActorRequestSource)?.TakeOutgoingRequests();
         if (isCompleted(stream, actor)) return ValueTask.CompletedTask;
 
         if (context.Runtime is not WolverineRuntime { Actors: ActorRuntime actors }) return ValueTask.CompletedTask;
         var type = actors.TypeFor(typeof(TActor));
         if (type == null) return ValueTask.CompletedTask;
 
-        return flushAsync(context, type, ActorIdentity.IdToString(actorId), requests, isNew, cancellation);
+        return flushAsync(context, type, ActorIdentity.IdToString(actorId), requests, outgoing, isNew, cancellation);
     }
 
     // GH-6454. A long-running step interrupted by the application stopping or by a handover throws here, before the
@@ -313,7 +318,8 @@ public static class ActorExecution
     }
 
     private static async ValueTask flushAsync(MessageContext context, ActorType type, string id,
-        List<ActorReminderRequest>? requests, bool isNew, CancellationToken cancellation)
+        List<ActorReminderRequest>? requests, List<ActorOutgoingRequest>? outgoing, bool isNew,
+        CancellationToken cancellation)
     {
         var identity = type.IdentityFor(id, context.TenantId);
 
@@ -352,6 +358,31 @@ public static class ActorExecution
                 changes[request.Name] = request.IsCancel
                     ? ActorReminderChange.Delete(identity, request.Name)
                     : ActorReminderChange.Replace(request.ToReminder(type, identity, context.TenantId, now));
+            }
+        }
+
+        // GH-6940. A reply to one of this actor's requests cancels that request's timeout in the same transaction as the
+        // reply's change to the actor, so exactly one of the reply or the timeout is handled, for a reply in time
+        if (context.Envelope is { } incoming && incoming.ActorId == identity && ActorRequests.IsReply(incoming))
+        {
+            var name = ActorRequests.ReminderNameFor(ActorRequests.RequestIdOf(incoming)!.Value);
+            changes.TryAdd(name, ActorReminderChange.Delete(identity, name));
+        }
+
+        if (outgoing != null)
+        {
+            foreach (var request in outgoing)
+            {
+                // The timeout is a durable one-time reminder named for the request
+                var name = ActorRequests.ReminderNameFor(request.Id);
+                var timeout = new ActorReminderRequest(name, request.TimedOut, now.Add(request.Timeout), null, null);
+                changes[name] = ActorReminderChange.Replace(timeout.ToReminder(type, identity, context.TenantId, now));
+
+                // Through the message's outbox, so it is sent only once the actor's transaction commits
+                var options = new DeliveryOptions();
+                ActorCallChain.Write(options.Headers, [identity]);
+                options.Headers[EnvelopeConstants.ActorRequestIdKey] = request.Id.ToString();
+                await context.SendAsync(request.Message, options).ConfigureAwait(false);
             }
         }
 

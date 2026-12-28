@@ -348,7 +348,7 @@ public partial class GrpcServiceChain : Chain<GrpcServiceChain, ModifyGrpcServic
                     generatedMethod.Frames.Add(frame);
 
                 // Inline before-hooks declared directly on the stub class.
-                foreach (var before in befores)
+                foreach (var before in beforesFor(rpc, befores))
                 {
                     var call = new MethodCall(StubType, before);
 
@@ -415,6 +415,59 @@ public partial class GrpcServiceChain : Chain<GrpcServiceChain, ModifyGrpcServic
         }
     }
 
+    // GH-7028. A hook that takes the request of another RPC doesn't apply to this one: a Validate(Hello) must not run for
+    // a Goodbye, on a Hello that nobody sent. Nor does a hook that needs what such a hook returns. Every other parameter
+    // is a service or a value that the generated code can find, so it doesn't rule a hook out
+    private IReadOnlyList<MethodInfo> beforesFor(GrpcRpcMethod rpc, IReadOnlyList<MethodInfo> befores)
+    {
+        var requestType = requestTypeOf(rpc);
+        var otherRequestTypes = SupportedMethods.Select(requestTypeOf)
+            .Where(x => !x.IsAssignableFrom(requestType)).ToHashSet();
+
+        var applicable = befores.Where(x => !parameterTypesOf(x).Any(otherRequestTypes.Contains)).ToList();
+
+        // What the call has without any of these hooks
+        var given = Middleware.SelectMany(x => x.Creates).Select(x => x.VariableType)
+            .Concat(rpc.Method.GetParameters().Select(x => x.ParameterType)).ToArray();
+
+        // Leaving out one hook can rule out another, whatever the order they are listed in
+        int removed;
+        do
+        {
+            var missing = befores.Except(applicable).SelectMany(createdBy).Except(given).ToHashSet();
+
+            // Another hook can still make up for one of these, but only if it doesn't need a missing one itself: a hook that
+            // takes and returns the same type is no source of it
+            var resolved = new HashSet<MethodInfo>();
+            while (applicable.FirstOrDefault(x => !resolved.Contains(x) && !parameterTypesOf(x).Any(missing.Contains)) is { } hook)
+            {
+                resolved.Add(hook);
+                missing.ExceptWith(createdBy(hook));
+            }
+
+            removed = applicable.RemoveAll(x => !resolved.Contains(x));
+        } while (removed > 0);
+
+        return applicable;
+    }
+
+    private static IEnumerable<Type> parameterTypesOf(MethodInfo hook)
+    {
+        return hook.GetParameters().Where(x => !x.HasAttribute<WolverineParameterAttribute>()).Select(x => x.ParameterType);
+    }
+
+    private IEnumerable<Type> createdBy(MethodInfo hook)
+    {
+        return new MethodCall(StubType, hook).Creates.Select(x => x.VariableType);
+    }
+
+    // The message type itself, also when the client streams it
+    private static Type requestTypeOf(GrpcRpcMethod rpc)
+    {
+        var type = rpc.Method.GetParameters()[0].ParameterType;
+        return type.IsGenericType ? type.GetGenericArguments()[0] : type;
+    }
+
     Task<bool> ICodeFile.AttachTypes(GenerationRules rules, Assembly assembly, IServiceProvider? services,
         string containingNamespace)
     {
@@ -452,6 +505,22 @@ public partial class GrpcServiceChain : Chain<GrpcServiceChain, ModifyGrpcServic
         return name.EndsWith("Base", StringComparison.Ordinal)
             ? name[..^"Base".Length]
             : name;
+    }
+
+    /// <summary>
+    ///     GH-7029. RPC methods written on the stub, or on a class between it and the proto base, that never run: the
+    ///     generated class overrides them again. An abstract override has no code to lose. It is a way to put attributes,
+    ///     such as <c>[Authorize]</c>, on one RPC.
+    /// </summary>
+    internal IReadOnlyList<MethodInfo> FindOverridesThatNeverRun()
+    {
+        return SupportedMethods
+            .Select(rpc => StubType.GetMethod(rpc.Method.Name,
+                rpc.Method.GetParameters().Select(x => x.ParameterType).ToArray()))
+            .OfType<MethodInfo>()
+            .Where(x => !x.IsAbstract && x.DeclaringType != ProtoServiceBase &&
+                        x.GetBaseDefinition().DeclaringType == ProtoServiceBase)
+            .ToArray();
     }
 
     public static Type? FindProtoServiceBase(Type stubType)

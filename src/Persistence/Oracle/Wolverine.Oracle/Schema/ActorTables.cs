@@ -37,6 +37,9 @@ internal class ActorsTable : Table
         AddColumn<DateTimeOffset>(DatabaseConstants.KeepUntil).AllowNulls();
         AddColumn(DatabaseConstants.PausedReason, "VARCHAR2(500)").AllowNulls();
 
+        // GH-6943. Set while the actor is parked by its failure budget: Paused, with a reason Wolverine wrote
+        AddColumn(DatabaseConstants.IsParked, "NUMBER(1)").AllowNulls();
+
         Indexes.Add(new IndexDefinition("idx_wolv_actors_alias_status")
         {
             Columns = [DatabaseConstants.ActorAlias, DatabaseConstants.ActorStatus]

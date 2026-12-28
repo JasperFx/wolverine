@@ -28,8 +28,12 @@ internal class ApplyActorReminderChanges : global::Marten.Internal.Operations.IS
 
     public void ConfigureCommand(Weasel.Postgresql.ICommandBuilder builder, IStorageSession session)
     {
-        foreach (var change in _changes)
+        for (var i = 0; i < _changes.Count; i++)
         {
+            // GH-7017: PostgreSQL refuses to prepare a command that holds two statements, so each change is its own command
+            if (i > 0) builder.StartNewCommand();
+
+            var change = _changes[i];
             if (change.Upsert is not { } reminder)
             {
                 builder.Append($"delete from {_table} where {DatabaseConstants.ActorUri} = ");

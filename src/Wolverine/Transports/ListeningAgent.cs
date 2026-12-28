@@ -875,6 +875,9 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
             {
                 await paused.ResumeAfterBackPressureAsync();
 
+                // GH-7020. What was sent while this listener was too busy went through the slot's queue
+                await beginGlobalPartitionCatchUpAsync();
+
                 Status = ListeningStatus.Accepting;
                 _runtime.Tracker.Publish(new ListenerState(Uri, Endpoint.EndpointName, Status));
                 _logger.LogInformation("Resumed message listening at {Uri}", Uri);
@@ -1054,6 +1057,9 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
 
         assertLeaseRenewalContract(Listener);
 
+        // GH-7020. Before the status says Accepting, which is what lets GlobalPartitionedRoute take the local shortcut
+        await beginGlobalPartitionCatchUpAsync();
+
         Status = ListeningStatus.Accepting;
         _runtime.Tracker.Publish(new ListenerState(Uri, Endpoint.EndpointName, Status));
 
@@ -1127,16 +1133,82 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
     /// </summary>
     private void startInboxRecoveryIfNecessary()
     {
-        if (!_runtime.Options.Durability.DurabilityAgentEnabled) return;
-        if (_runtime.Storage is NullMessageStore) return;
-
-        if (Endpoint is { Mode: EndpointMode.Durable, IsSingleNodeListener: true })
+        if (recoversOwnInbox())
         {
             _inboxRecovery?.SafeDispose();
-            _inboxRecovery = new ListenerInboxRecoveryLoop(_runtime, this, _logger, holdsFence);
+            _inboxRecovery = new ListenerInboxRecoveryLoop(_runtime, this, _logger, holdsFence,
+                () => Endpoint.GlobalPartitionCatchUp?.RecoveryFoundNothing(false));
         }
 
         startCompanionQueueInboxRecoveryIfNecessary();
+    }
+
+    private bool recoversInboxAtAll() =>
+        _runtime.Options.Durability.DurabilityAgentEnabled && _runtime.Storage is not NullMessageStore;
+
+    private bool recoversOwnInbox() =>
+        recoversInboxAtAll() && Endpoint is { Mode: EndpointMode.Durable, IsSingleNodeListener: true };
+
+    // The durable companion queue whose inbox recovery this listener owns, if it owns one. See below
+    private IListenerCircuit? companionQueueToRecover()
+    {
+        if (!recoversInboxAtAll()) return null;
+
+        // Null on a native-ack topology, which has no companion queue at all, and on every endpoint outside a
+        // global partitioned topology.
+        if (Endpoint.GlobalPartitionLocalQueueUri == null) return null;
+
+        // GH-6501. A listen-only slot runs on the same node as the publish target's slot with its index, and that slot's
+        // listener owns the companion queue's recovery. A second loop over the same companion queue would race it
+        if (Endpoint.IsListenOnlyGlobalPartitionSlot) return null;
+
+        // A buffered companion queue writes no inbox rows, so there is nothing for a sweep to find.
+        return _runtime.Endpoints.AgentForLocalQueue(Endpoint.GlobalPartitionLocalQueueUri) is IListenerCircuit
+            { Endpoint.Mode: EndpointMode.Durable } companion
+            ? companion
+            : null;
+    }
+
+    /// <summary>
+    /// GH-7020. On a slot whose listener reports its reads of the slot's queue (the PostgreSQL and SQL Server database
+    /// queues), this node keeps sending the slot's messages through the queue until it has read everything that was
+    /// waiting there and recovered whatever the old owner handed back. See <see cref="GlobalPartitionCatchUp" />.
+    /// Begun on every start, the resume after back pressure included: whatever was sent while this listener was not
+    /// accepting went through the queue too
+    /// </summary>
+    private async Task beginGlobalPartitionCatchUpAsync()
+    {
+        if (Endpoint.GlobalPartitionLocalQueueUri == null || Endpoint.IsListenOnlyGlobalPartitionSlot) return;
+        if (Listener is not IReportGlobalPartitionReads reader) return;
+
+        var catchUp = Endpoint.GlobalPartitionCatchUp ??= new GlobalPartitionCatchUp(Endpoint, _runtime);
+        var companion = companionQueueToRecover();
+        var recoversSlot = recoversOwnInbox();
+        catchUp.Begin(recoversSlot, companion != null);
+        reader.CatchUp = catchUp;
+
+        // The usual case, a slot with nothing waiting for it: caught up at once, so the node takes the shortcut from its
+        // first message. One read of the queue and one of the inbox per address, the reads the catch-up waits for
+        try
+        {
+            var started = catchUp.StartRead(1);
+            if (await reader.QueueIsEmptyAsync(_runtime.Cancellation)) catchUp.FinishRead(started, 0);
+
+            if (recoversSlot && await ListenerInboxRecovery.NothingToRecoverAsync(_runtime, Endpoint.Uri))
+            {
+                catchUp.RecoveryFoundNothing(false);
+            }
+
+            if (companion != null && await ListenerInboxRecovery.NothingToRecoverAsync(_runtime, companion.Endpoint.Uri))
+            {
+                catchUp.RecoveryFoundNothing(true);
+            }
+        }
+        catch (Exception e)
+        {
+            // The listener's own reads and the recovery loops catch it up instead
+            _logger.LogDebug(e, "Could not tell whether anything is waiting for global partition slot {Uri}", Uri);
+        }
     }
 
     /// <summary>
@@ -1155,20 +1227,11 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
     /// </summary>
     private void startCompanionQueueInboxRecoveryIfNecessary()
     {
-        // Null on a native-ack topology, which has no companion queue at all, and on every endpoint outside a
-        // global partitioned topology.
-        if (Endpoint.GlobalPartitionLocalQueueUri == null) return;
-
-        // GH-6501. A listen-only slot runs on the same node as the publish target's slot with its index, and that slot's
-        // listener owns the companion queue's recovery. A second loop over the same companion queue would race it
-        if (Endpoint.IsListenOnlyGlobalPartitionSlot) return;
-
-        // A buffered companion queue writes no inbox rows, so there is nothing for a sweep to find.
-        if (_runtime.Endpoints.AgentForLocalQueue(Endpoint.GlobalPartitionLocalQueueUri) is not IListenerCircuit
-            { Endpoint.Mode: EndpointMode.Durable } companion) return;
+        if (companionQueueToRecover() is not { } companion) return;
 
         _companionInboxRecovery?.SafeDispose();
-        _companionInboxRecovery = new ListenerInboxRecoveryLoop(_runtime, companion, _logger, holdsFence);
+        _companionInboxRecovery = new ListenerInboxRecoveryLoop(_runtime, companion, _logger, holdsFence,
+            () => Endpoint.GlobalPartitionCatchUp?.RecoveryFoundNothing(true));
     }
 
     /// <summary>

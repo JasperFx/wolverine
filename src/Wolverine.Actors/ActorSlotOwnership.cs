@@ -102,7 +102,10 @@ internal sealed class ActorSlotOwnership
 
             foreach (var row in rows)
             {
-                var activation = _slot.Pause(row.Uri, row.PausedReason);
+                // GH-6943. A parked actor stays parked on the slot's next owner
+                var activation = row.IsParked
+                    ? _slot.Park(row.Uri, row.PausedReason ?? "Parked")
+                    : _slot.Pause(row.Uri, row.PausedReason);
                 activation.IsRegistered = true;
             }
         }

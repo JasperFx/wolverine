@@ -5,6 +5,7 @@ using Bobcat.Xunit;
 using Wolverine;
 using Wolverine.Actors;
 using Wolverine.Bobcat;
+using Wolverine.Transports;
 
 namespace ActorTests.Specs;
 
@@ -51,6 +52,17 @@ public class actors_on_kafka_slots(KafkaSlotsSpecHost app) : ActorSpec(app), ICl
 
         await ThenDeviceIsOffline(theDevice);
     }
+
+    // Actors wave 2: the call chain header shared by the ask (GH-6939) and request-then-continue (GH-6940)
+    [BobcatSpec(Rule = "On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged")]
+    public async Task the_call_chain_survives_kafka_slots()
+    {
+        var theSwitchboard = Guid.NewGuid();
+
+        await WhenCallSentThroughTheSlotQueue(theSwitchboard, "actor://order/41 actor://customer/7");
+
+        await ThenTheSwitchboardSawTheCallChains(theSwitchboard, $"actor://order/41 actor://customer/7 | {Switchboard.NoChain}");
+    }
 }
 
 /// <summary>The application of <see cref="ActorSpecHost" />, with its slots on Amazon SQS queues</summary>
@@ -91,6 +103,17 @@ public class actors_on_sqs_slots(AmazonSqsSlotsSpecHost app) : ActorSpec(app), I
 
         await ThenDeviceIsOffline(theDevice);
     }
+
+    // Actors wave 2: the call chain header shared by the ask (GH-6939) and request-then-continue (GH-6940)
+    [BobcatSpec(Rule = "On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged")]
+    public async Task the_call_chain_survives_sqs_slots()
+    {
+        var theSwitchboard = Guid.NewGuid();
+
+        await WhenCallSentThroughTheSlotQueue(theSwitchboard, "actor://order/41 actor://customer/7");
+
+        await ThenTheSwitchboardSawTheCallChains(theSwitchboard, $"actor://order/41 actor://customer/7 | {Switchboard.NoChain}");
+    }
 }
 
 /// <summary>The application of <see cref="ActorSpecHost" />, with its slots on NATS subjects</summary>
@@ -130,6 +153,17 @@ public class actors_on_nats_slots(NatsSlotsSpecHost app) : ActorSpec(app), IClas
         await WhenElapsed("15 minutes");
 
         await ThenDeviceIsOffline(theDevice);
+    }
+
+    // Actors wave 2: the call chain header shared by the ask (GH-6939) and request-then-continue (GH-6940)
+    [BobcatSpec(Rule = "On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged")]
+    public async Task the_call_chain_survives_nats_slots()
+    {
+        var theSwitchboard = Guid.NewGuid();
+
+        await WhenCallSentThroughTheSlotQueue(theSwitchboard, "actor://order/41 actor://customer/7");
+
+        await ThenTheSwitchboardSawTheCallChains(theSwitchboard, $"actor://order/41 actor://customer/7 | {Switchboard.NoChain}");
     }
 }
 
@@ -185,6 +219,17 @@ public class actors_on_redis_slots(RedisSlotsSpecHost app) : ActorSpec(app), ICl
         await WhenElapsed("15 minutes");
 
         await ThenDeviceIsOffline(theDevice);
+    }
+
+    // Actors wave 2: the call chain header shared by the ask (GH-6939) and request-then-continue (GH-6940)
+    [BobcatSpec(Rule = "On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged")]
+    public async Task the_call_chain_survives_redis_slots()
+    {
+        var theSwitchboard = Guid.NewGuid();
+
+        await WhenCallSentThroughTheSlotQueue(theSwitchboard, "actor://order/41 actor://customer/7");
+
+        await ThenTheSwitchboardSawTheCallChains(theSwitchboard, $"actor://order/41 actor://customer/7 | {Switchboard.NoChain}");
     }
 
     // GH-6986. Stopping a Redis stream listener waited out its scheduled-message poll (5 seconds by default), and a node
@@ -254,6 +299,17 @@ public class actors_on_pulsar_slots(PulsarSlotsSpecHost app) : ActorSpec(app), I
 
         await ThenDeviceIsOffline(theDevice);
     }
+
+    // Actors wave 2: the call chain header shared by the ask (GH-6939) and request-then-continue (GH-6940)
+    [BobcatSpec(Rule = "On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged")]
+    public async Task the_call_chain_survives_pulsar_slots()
+    {
+        var theSwitchboard = Guid.NewGuid();
+
+        await WhenCallSentThroughTheSlotQueue(theSwitchboard, "actor://order/41 actor://customer/7");
+
+        await ThenTheSwitchboardSawTheCallChains(theSwitchboard, $"actor://order/41 actor://customer/7 | {Switchboard.NoChain}");
+    }
 }
 
 /// <summary>The application of <see cref="ActorSpecHost" />, with its slots on GCP Pub/Sub topics</summary>
@@ -294,4 +350,80 @@ public class actors_on_pubsub_slots(PubsubSlotsSpecHost app) : ActorSpec(app), I
 
         await ThenDeviceIsOffline(theDevice);
     }
+
+    // Actors wave 2: the call chain header shared by the ask (GH-6939) and request-then-continue (GH-6940)
+    [BobcatSpec(Rule = "On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged")]
+    public async Task the_call_chain_survives_pubsub_slots()
+    {
+        var theSwitchboard = Guid.NewGuid();
+
+        await WhenCallSentThroughTheSlotQueue(theSwitchboard, "actor://order/41 actor://customer/7");
+
+        await ThenTheSwitchboardSawTheCallChains(theSwitchboard, $"actor://order/41 actor://customer/7 | {Switchboard.NoChain}");
+    }
 }
+
+/// <summary>
+///     GH-7046. The application of <see cref="ActorSpecHost" /> with its message store in MySQL and its slots on MySQL
+///     queues, each slot's listener holding its queue's lock (GET_LOCK) while it reads it
+/// </summary>
+public class MySqlQueueSlotsSpecHost : ActorSpecHost
+{
+    protected override string Schema => RunScope.MySqlDatabase("actor_specs_slots_myq");
+
+    protected override IActorBackend Backend { get; } = new MySqlQueueActors();
+
+    protected override void Configure(WolverineOptions opts) =>
+        opts.Durability.FenceExclusiveDatabaseQueueListeners = true;
+}
+
+[Trait(ActorBackends.Trait, ActorBackends.MySql)]
+[BobcatFeature("Actors on MySQL queues")]
+public class actors_on_mysql_queue_slots(MySqlQueueSlotsSpecHost app) : ActorSpec(app), IClassFixture<MySqlQueueSlotsSpecHost>
+{
+    private readonly Guid theDevice = Guid.NewGuid();
+
+    [BobcatSpec(Rule = "On every slot transport, an actor handles its own messages one at a time, in order, on the node that owns its slot")]
+    public async Task readings_are_handled_in_order_on_mysql_queue_slots()
+    {
+        await GivenReceived(new RegisterDevice(theDevice));
+
+        await WhenReceived(new DeviceReading(theDevice, 20.5));
+        await WhenReceived(new DeviceReading(theDevice, 21.0));
+        await WhenReceived(new DeviceReading(theDevice, 21.5));
+
+        await ThenDeviceReadings(theDevice, "20.5, 21.0, 21.5");
+        ThenInMemory(typeof(Device), theDevice);
+    }
+
+    [BobcatSpec(Rule = "On every slot transport, a reminder fires in the actor's own mailbox on the node that owns the actor")]
+    public async Task a_reminder_fires_on_mysql_queue_slots()
+    {
+        GivenTheClockReads("09:00");
+        await GivenReceived(new RegisterDevice(theDevice));
+        await GivenReceived(new DeviceReading(theDevice, 20.5));
+
+        await WhenElapsed("15 minutes");
+
+        await ThenDeviceIsOffline(theDevice);
+    }
+
+    // Actors wave 2: the call chain header shared by the ask (GH-6939) and request-then-continue (GH-6940)
+    [BobcatSpec(Rule = "On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged")]
+    public async Task the_call_chain_survives_mysql_queue_slots()
+    {
+        var theSwitchboard = Guid.NewGuid();
+
+        await WhenCallSentThroughTheSlotQueue(theSwitchboard, "actor://order/41 actor://customer/7");
+
+        await ThenTheSwitchboardSawTheCallChains(theSwitchboard, $"actor://order/41 actor://customer/7 | {Switchboard.NoChain}");
+    }
+
+    // GH-6340. The fence a database queue slot has on PostgreSQL and SQL Server (GH-6331)
+    [BobcatSpec(Rule = "With FenceExclusiveDatabaseQueueListeners on, the owner of a MySQL queue slot holds the slot's database lock")]
+    public async Task with_the_fence_on_a_mysql_queue_slots_owner_holds_its_lock()
+    {
+        await ThenSlotsOwnedWithFence(2, ListenerFenceStatus.Held);
+    }
+}
+
