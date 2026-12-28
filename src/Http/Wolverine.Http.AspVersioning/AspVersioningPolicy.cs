@@ -17,7 +17,7 @@ internal sealed class AspVersioningPolicy : IHttpPolicy
     // MapToApiVersion. Mirrors the native ApiVersioningPolicy._processedChains guard.
     private readonly HashSet<HttpChain> _processedChains = [];
 
-    // Chains whose ignored native versioning state is already checked, so a second Apply(...) doesn't check twice
+    // Chains whose ignored versioning declarations are already checked, so a second Apply(...) doesn't check twice
     private readonly HashSet<HttpChain> _checkedChains = [];
 
     private ILogger? _logger;
@@ -26,7 +26,7 @@ internal sealed class AspVersioningPolicy : IHttpPolicy
 
     public AspVersioningPolicy() { }
 
-    // For tests that capture the warning
+    // For tests that capture the warnings
     internal AspVersioningPolicy(ILogger logger) => _logger = logger;
 
     public void Apply(
@@ -41,11 +41,18 @@ internal sealed class AspVersioningPolicy : IHttpPolicy
                                  ?? NullLogger<AspVersioningPolicy>.Instance;
 
         // Checked as each endpoint is built, not here: ConfigureEndpoints() is itself a policy, and one
-        // registered after UseAspVersioning() has not run yet.
+        // registered after UseAspVersioning() has not run yet. Added before any version set, because
+        // Asp.Versioning's own Finally() removes the metadata that warnAboutUnservedVersions() reads.
         foreach (var chain in chains)
         {
-            if (_checkedChains.Add(chain))
-                chain.Finally(_ => warnAboutNativeVersioningState(chain, logger));
+            if (!_checkedChains.Add(chain))
+                continue;
+
+            chain.Finally(builder =>
+            {
+                warnAboutNativeVersioningState(chain, logger);
+                warnAboutUnservedVersions(chain, builder.Metadata, logger);
+            });
         }
 
         var versionedChainGroups = chains
@@ -269,6 +276,44 @@ internal sealed class AspVersioningPolicy : IHttpPolicy
                 + "Declare versions with attributes such as [ApiVersion] and [ApiVersionNeutral], and sunset or "
                 + "deprecation policies with `AddApiVersioning(options => options.Policies...)`.",
             chain.DisplayName, property);
+    }
+
+    // Asp.Versioning's HasApiVersion() and HasDeprecatedApiVersion() add the version to what the route reports, but
+    // an endpoint that is mapped to versions, as this policy maps one with version attributes, serves only those
+    private static void warnAboutUnservedVersions(HttpChain chain, IList<object> metadata, ILogger logger)
+    {
+        var providers = metadata.OfType<IApiVersionProvider>().ToList();
+        var served = providers
+            .Where(p => p.Options == ApiVersionProviderOptions.Mapped)
+            .SelectMany(p => p.Versions)
+            .ToHashSet();
+
+        if (served.Count == 0)
+            return;
+
+        // An attribute can declare a version that its method is not mapped to, which is not a mistake
+        foreach (var provider in providers.Where(p => p is not Attribute))
+        {
+            var (method, role) = provider.Options switch
+            {
+                ApiVersionProviderOptions.None => ("HasApiVersion", "supported"),
+                ApiVersionProviderOptions.Deprecated => ("HasDeprecatedApiVersion", "deprecated"),
+                _ => (null, null)
+            };
+
+            if (method is null)
+                continue;
+
+            foreach (var version in provider.Versions.Where(v => !served.Contains(v)))
+            {
+                logger.LogWarning(
+                    "Endpoint '{Endpoint}' declares version {Version} with Asp.Versioning's `{Method}()`, but the "
+                        + "Asp.Versioning integration (`UseAspVersioning()`) reads versions from attributes only. The "
+                        + "version is reported as {Role}, but the endpoint does not answer requests for it. Declare it "
+                        + "with [ApiVersion] instead.",
+                    chain.DisplayName, version, method, role);
+            }
+        }
     }
 
     // Route grouping key: OrdinalIgnoreCase after trimming leading/trailing slashes. A null, empty,

@@ -711,7 +711,8 @@ differences:
   reports can depend on the order the endpoints are registered in.
 - **Fluent version declarations are not supported.** Do not call Asp.Versioning's endpoint conventions, such
   as `HasApiVersion(2.0)`, on a chain in `ConfigureEndpoints()`. On an endpoint that also has version
-  attributes, the version is reported as supported but requests for it are rejected.
+  attributes, the version is reported as supported but requests for it are rejected. Wolverine logs a warning at
+  startup naming the endpoint and the version. <Badge type="tip" text="7.5" />
 
 Wolverine's own `HttpChain.ApiVersion`, `IsApiVersionNeutral`, `SunsetPolicy` and `DeprecationPolicy`
 properties belong to native versioning. Setting one of them, directly or through `HasApiVersion()` or

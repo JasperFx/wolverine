@@ -11,7 +11,8 @@ public static class WolverineHttpOptionsExtensions
     /// An exception will be thrown during startup if Asp.Versioning is not configured, or if Wolverine's
     /// native API versioning (<c>UseApiVersioning()</c>) is also enabled. An endpoint that sets one of the
     /// <see cref="HttpChain"/> versioning properties that only native versioning reads gets a warning in
-    /// the log at startup, since the bridge ignores them.
+    /// the log at startup, since the bridge ignores them. So does one that declares a version it does not serve
+    /// with Asp.Versioning's <c>HasApiVersion()</c> or <c>HasDeprecatedApiVersion()</c>.
     /// </remarks>
     public static void UseAspVersioning(this WolverineHttpOptions httpOptions) =>
         httpOptions.UseAspVersioning(_ => { });
