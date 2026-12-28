@@ -651,6 +651,12 @@ transports, so [`IHost.ClearAllWolverineStorageAsync()`](/guide/testing.html#res
 purges them alongside envelope storage. If you need the streams left alone, reset envelope storage
 directly with `IMessageStoreAdmin.RebuildAsync()` instead.
 
+A purge, whether from `AutoPurgeOnStartup()`, `ResetResourceState()` or `ClearAllWolverineStorageAsync()`, trims
+every entry off the stream and deletes its scheduled messages, but it keeps the stream's consumer groups. <Badge type="tip" text="7.5" />
+A listener that is already running keeps reading from where it was, so a message sent right after the purge is
+handled. Before 7.5 the purge deleted the stream key and its consumer groups with it, and a message sent before the
+listener's next poll could be skipped.
+
 ## Global Partitioning
 
 Redis streams can be used as the external transport for [global partitioned messaging](/guide/messaging/partitioning#global-partitioning). This creates a set of sharded Redis streams with companion local queues for sequential processing across a multi-node cluster.

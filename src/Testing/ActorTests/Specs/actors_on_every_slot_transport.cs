@@ -226,15 +226,9 @@ public class actors_on_redis_slots(RedisSlotsSpecHost app) : ActorSpec(app), ICl
     {
         var theSwitchboard = Guid.NewGuid();
 
-        // Run first on a host that had just started, a message sent straight to a Redis slot's stream was read and
-        // acknowledged but never handled (seen 12/27 in a targeted run; it passes once the slot has handled a message).
-        // Under investigation, so this specification puts one call through the usual way first
-        await GivenReceived(new PutCallThrough(theSwitchboard));
-
         await WhenCallSentThroughTheSlotQueue(theSwitchboard, "actor://order/41 actor://customer/7");
 
-        await ThenTheSwitchboardSawTheCallChains(theSwitchboard,
-            $"{Switchboard.NoChain} | {Switchboard.NoChain} | actor://order/41 actor://customer/7 | {Switchboard.NoChain}");
+        await ThenTheSwitchboardSawTheCallChains(theSwitchboard, $"actor://order/41 actor://customer/7 | {Switchboard.NoChain}");
     }
 
     // GH-6986. Stopping a Redis stream listener waited out its scheduled-message poll (5 seconds by default), and a node

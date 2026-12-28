@@ -235,9 +235,8 @@ nodes and the rest of your queues in mind.
 
 *the call chain survives redis slots*
 
-- **Given** `PutCallThrough(SwitchboardId: #theSwitchboard)` has already been received
 - **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41 actor://customer/7`
-- **Then** the switchboard `#theSwitchboard` saw the call chains `(none) | (none) | actor://order/41 actor://customer/7 | (none)`
+- **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 actor://customer/7 | (none)`
 
 **Rule: On Redis slots, a node that stops lets go of a slot at once, without waiting for the next scheduled-message poll**
 
