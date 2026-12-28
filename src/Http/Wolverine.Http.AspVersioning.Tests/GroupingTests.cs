@@ -74,6 +74,20 @@ internal class SharedRoutePostHandler
     public string Post() => "post-v2";
 }
 
+// Nothing serves 2.0: the only endpoint that would inherit it from the class is version-neutral
+[ApiVersion("1.0")]
+[ApiVersion("2.0")]
+internal class NeutralMethodHandler
+{
+    [ApiVersionNeutral]
+    [WolverinePost("/neutral-method")]
+    public string Post() => "neutral";
+
+    [MapToApiVersion("1.0")]
+    [WolverineGet("/neutral-method")]
+    public string Get() => "v1";
+}
+
 [ApiVersionNeutral]
 internal class NeutralSiblingHandler
 {
@@ -223,6 +237,18 @@ public class GroupingTests : HostlessAspVersioningContext
     {
         var neutral = VersioningHarness.ChainFor<NeutralSiblingHandler>(x => x.Get());
         var versioned = VersioningHarness.ChainFor<VersionedSiblingHandler>(x => x.Get());
+
+        VersioningHarness.Apply(neutral, versioned);
+
+        versioned.GroupModel().SupportedApiVersions.ShouldBe(new[] { new ApiVersion(1, 0) });
+        neutral.VersionMetadata()!.IsApiVersionNeutral.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void neutral_method_does_not_add_its_class_versions_to_its_route()
+    {
+        var neutral = VersioningHarness.ChainFor<NeutralMethodHandler>(x => x.Post());
+        var versioned = VersioningHarness.ChainFor<NeutralMethodHandler>(x => x.Get());
 
         VersioningHarness.Apply(neutral, versioned);
 

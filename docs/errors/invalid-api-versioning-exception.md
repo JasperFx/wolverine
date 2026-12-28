@@ -17,6 +17,7 @@ It derives from `InvalidOperationException`, which Wolverine.HTTP threw for the 
 - **A `UrlSegmentPrefix` without `{version}`.** Every versioned endpoint would map to the same prefix. Include `{version}`, as in `v{version}`, or set it to null.
 - **Asp.Versioning is not configured.** Call `AddApiVersioning()` on the services.
 - **Both versioning systems on.** Choose `UseApiVersioning()` or `UseAspVersioning()`.
+- **Endpoints on one route with different API names under `UseAspVersioning()`** <Badge type="tip" text="7.5" />, or only some of them named. Give them the same name, with `[ApiName]` or `ApiName(name, forEndpointsInNamespace)`, or name none of them.
 
 ## Related
 

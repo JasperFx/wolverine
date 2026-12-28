@@ -10,7 +10,7 @@ namespace Wolverine.Http.AspVersioning.Tests;
 
 /// <summary>
 /// The bridge's fail-fast configuration guards (<c>AspVersioningPolicy.validateConfiguration</c>) and the
-/// idempotence of the public <see cref="WolverineHttpOptionsExtensions.UseAspVersioning"/> entry point.
+/// idempotence of the public <c>UseAspVersioning()</c> entry point.
 /// </summary>
 public class ValidationTests
 {
@@ -61,15 +61,18 @@ public class ValidationTests
         ex.Message.ShouldContain("cannot be enabled simultaneously");
     }
 
-    // UseAspVersioning() registers the policy on the first call and is a no-op afterward.
+    // UseAspVersioning() registers the policy on the first call; later calls only add configuration to it.
     [Fact]
-    public void use_asp_versioning_is_idempotent()
+    public void use_asp_versioning_is_idempotent_and_accumulates_configuration()
     {
         var httpOptions = new WolverineHttpOptions();
+        var configured = new List<WolverineAspVersioningOptions>();
 
         httpOptions.UseAspVersioning();
-        httpOptions.UseAspVersioning();
+        httpOptions.UseAspVersioning(configured.Add);
+        httpOptions.UseAspVersioning(configured.Add);
 
-        httpOptions.Policies.Count(p => p is AspVersioningPolicy).ShouldBe(1);
+        var policy = httpOptions.Policies.OfType<AspVersioningPolicy>().ShouldHaveSingleItem();
+        configured.ShouldBe([policy.Options, policy.Options]);
     }
 }

@@ -19,6 +19,13 @@ internal sealed class VersionedChain
         IsVersionNeutral = isVersionNeutral;
         HasVersioningInfo = isVersionNeutral || versions.Count > 0 || advertised.Count > 0;
 
+        // A neutral method on a versioned class still resolves the class's versions, but it serves none of them
+        if (isVersionNeutral)
+        {
+            versions = [];
+            advertised = [];
+        }
+
         Supported = [.. versions.Where(r => !r.IsDeprecated)];
         Deprecated = [.. versions.Where(r => r.IsDeprecated)];
         Advertised = [.. advertised.Where(r => !r.IsDeprecated)];

@@ -32,6 +32,14 @@ public class HostlessAspVersioningFixture : IAsyncLifetime
     public void Apply(params HttpChain[] chains) =>
         new AspVersioningPolicy().Apply(chains, new GenerationRules(), Parent.Container);
 
+    /// <summary>Run the policy under test over <paramref name="chains"/> with the given options.</summary>
+    public void Apply(Action<WolverineAspVersioningOptions> configure, params HttpChain[] chains)
+    {
+        var policy = new AspVersioningPolicy();
+        configure(policy.Options);
+        policy.Apply(chains, new GenerationRules(), Parent.Container);
+    }
+
     /// <summary>
     /// Run a single <see cref="AspVersioningPolicy"/> instance over <paramref name="chains"/>
     /// <paramref name="times"/> times. Used to assert the policy is idempotent — a re-run must not
