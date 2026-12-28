@@ -62,6 +62,7 @@ Version 52 is what production runs, and 53 is the new one. A release is written 
 | `ROLLOUT_DATABASES`, `ROLLOUT_TENANTS` | 4, 5 | Databases, and tenants in each of them |
 | `ROLLOUT_HISTORY` | 3000 | Events per tenant before the run starts |
 | `ROLLOUT_EVENTS_PER_SECOND` | 100 | While it runs, over all tenants |
+| `ROLLOUT_HAND_OVER` | 0 | 1 turns on `HandOverAgentsOnShutdown` and `LeaderSuccession.NewestFirst` |
 | `ROLLOUT_KILLS` | 0 | 1 kills a random node every few seconds |
 | `ROLLOUT_GRACE_SECONDS` | 5 | How old an event has to be before a read without it counts as incomplete |
 | `ROLLOUT_PHASE_SECONDS` | 10 | How long the quiet phases take |
