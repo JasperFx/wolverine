@@ -396,6 +396,11 @@ codegen error rather than a load that quietly ignores half of what you asked for
 `[FromMarten]` and `[FromEfCore]` ship first, and the family is being extended to the other persistence
 providers on exactly the same shape -- same inherited `[Entity]` behavior, same two failure diagnostics.
 
+<!-- Jeremy to review -->
+For an [actor](/guide/durability/actors), `[ActorState]` <Badge type="tip" text="7.5" /> is the `[Entity]` that reads
+the actor's last saved state without going through its mailbox. See
+[Reading an Actor's State](/guide/durability/actors#over-http).
+
 ## Reading the First of a Type <Badge type="tip" text="6.28" />
 
 `[Entity]` needs an identity to load by, which means it cannot express the *singleton document* -- a type

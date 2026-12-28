@@ -4,23 +4,12 @@ using Bobcat.Xunit;
 namespace ActorTests.Specs.Planned;
 
 // GH-6941. Tier 1, reading the last saved state with IActorRegistry.StateAsync(), is built: see reading_an_actors_state.
-// Tier 2, read-only handlers served by the node that owns the actor, waits for demand (Jeremy, 4.1), so its
-// specifications stay marked IF DECIDED. Reading over HTTP is not built yet either.
+// Its HTTP form, [ActorState] on an endpoint parameter, is built too: see reading_an_actors_state_over_http.
+// Tier 2, read-only handlers served by the node that owns the actor, moved to GH-7058 (long-term), so its
+// specifications stay marked IF DECIDED.
 [BobcatFeature("Planned: reading an actor's state through the node that owns it (GH-6941)")]
 public class reading_actor_state_6941
 {
-    [BobcatSpec(Pending = true, Rule = "Over HTTP, a GET can answer with an actor's saved state")]
-    public void an_http_get_reads_an_actors_saved_state()
-    {
-        // Given a device with the readings 20.5 and 21.0
-        // And an HTTP endpoint that loads a device by its id from storage and returns it
-
-        // When the endpoint is called with a GET for that device
-
-        // Then the response is 200, with the readings 20.5 and 21.0
-        // And the request did not go through the device's mailbox
-    }
-
     [BobcatSpec(Pending = true, Rule = "IF DECIDED: read-only handlers are built, and a read is served between two messages, ahead of the backlog")]
     public void a_read_only_handler_is_answered_while_100_messages_wait()
     {

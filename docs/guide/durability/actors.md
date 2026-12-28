@@ -2067,8 +2067,66 @@ var other = await registry.StateAsync<Device>(deviceId, tenantId: "red");
 * `StateAsync()` has a default implementation on the interface, so an `IActorRegistry` you write yourself, a test fake
   for instance, still compiles without it. Calling it on such a registry throws `NotSupportedException` <!-- Jeremy to review -->
 
+#### Over HTTP <Badge type="tip" text="7.5" />
+
+<!-- Jeremy to review -->
+In a [Wolverine.Http](/guide/http/) endpoint, put `[ActorState]` on a parameter of the actor's type, and Wolverine
+loads it through `StateAsync()` before the endpoint runs. The endpoint itself stays synchronous:
+
+<!-- snippet: sample_reading_an_actors_state_over_http -->
+<a id='snippet-sample_reading_an_actors_state_over_http'></a>
+```cs
+// [ActorState] loads the actor's last saved state through IActorRegistry.StateAsync(): a copy of its own, read from
+// storage on whichever node takes the request, without going through the actor's mailbox. No thermometer, no 404
+[WolverineIgnore]
+public static class ThermometerEndpoints
+{
+    [WolverineGet("/thermometers/{id}")]
+    public static Thermometer Get([ActorState] Thermometer thermometer) => thermometer;
+
+    // The identity under a name of its own
+    [WolverineGet("/sites/{site}/thermometers/{thermometerId}/latest")]
+    public static double Latest(string site, [ActorState("thermometerId")] Thermometer thermometer) =>
+        thermometer.Temperatures.LastOrDefault();
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Tests/Actors/reading_an_actors_state_over_http_6941.cs#L38-L54' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_reading_an_actors_state_over_http' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+`[ActorState]` works like [`[Entity]`](/guide/handlers/persistence#automatically-loading-entities-to-method-parameters), and takes the same settings:
+
+* The identity comes from the argument name you give it, then `{ActorType}Id`, then `Id`, found in a route value, the
+  query string or the request body
+* When there's no such actor, a parameter that isn't nullable answers `404`, and a nullable one gets `null`.
+  `Required`, `OnMissing` and `MissingMessage` change that just as they do for `[Entity]`, and the OpenAPI
+  description lists the `404` with the actor type as the `200`
+* An actor that belongs to a tenant is read from the storage of the request's tenant
+* Everything above about `StateAsync()` holds: the endpoint gets a copy of its own, from any node, without waiting
+  behind the actor's mailbox, and the read doesn't load the actor into memory or register it
+* An event-sourced actor, or a type that isn't an actor, is refused when Wolverine generates the endpoint's code
+
+`[ActorState]` comes from `WolverineFx.Actors`, and also works on the parameter of a message handler that isn't the
+actor's own.
+
 ::: details The specifications
 <!-- spec: Reading an actor's state -->
+**Rule: Over HTTP, a GET with an [ActorState] parameter answers with the actor's saved state, or 404**
+
+*an http get reads an actors saved state*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 21)` has already been received
+- **When** GET /devices/`#theDevice` is called
+- **Then** the response status is `200`
+- **And** the response body is the device, with the readings `20.5, 21`
+
+*an http get for an actor that does not exist answers 404*
+
+- **When** GET /devices/`#theDevice` is called
+- **Then** the response status is `404`
+- **And** the `Device` `#theDevice` is not in the registry
+
 **Rule: An actor's last saved state can be read without going through its mailbox**
 
 *the saved state is read on the node that owns the actor*
@@ -2155,7 +2213,7 @@ var other = await registry.StateAsync<Device>(deviceId, tenantId: "red");
 - **Then** the answer has the readings 20.5 and 21.0
 - **And** the device is not held in memory on the first node
 
-<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/reading_an_actors_state.cs' title='Specification source'>reading_an_actors_state.cs</a></sup>
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/reading_an_actors_state_over_http.cs' title='Specification source'>reading_an_actors_state_over_http.cs</a>, <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/reading_an_actors_state.cs' title='Specification source'>reading_an_actors_state.cs</a></sup>
 <!-- endSpec -->
 :::
 

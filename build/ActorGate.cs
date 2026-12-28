@@ -33,7 +33,9 @@ partial class Build
         ("Wolverine.Bobcat.Tests",
             includeNamespaces("Wolverine.Bobcat.Tests.ActorReminders6900", "Wolverine.Bobcat.Tests.ActorReminders6901")),
         // The actors tutorial's code (docs/tutorials)
-        ("TutorialSamples", includeNamespaces("TutorialSamples.Actors"))
+        ("TutorialSamples", includeNamespaces("TutorialSamples.Actors")),
+        // [ActorState], an actor's saved state over HTTP (GH-6941)
+        ("Wolverine.Http.Tests", includeNamespaces("Wolverine.Http.Tests.Actors"))
     ];
 
     static AbsolutePath actorGateDurationsPath()
@@ -46,7 +48,7 @@ partial class Build
 
     Target ActorGate => _ => _
         .Description("Every test that exercises actors (ActorTests, and the actor classes of PolecatTests, FisherTests, " +
-                     "Wolverine.Bobcat.Tests and TutorialSamples) as one Bobcat gate, through LocalGate's machinery")
+                     "Wolverine.Bobcat.Tests, TutorialSamples and Wolverine.Http.Tests) as one Bobcat gate, through LocalGate's machinery")
         .Executes(async () =>
         {
             var selected = ActorGateSuites
