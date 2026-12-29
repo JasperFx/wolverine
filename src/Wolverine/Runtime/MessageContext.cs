@@ -1569,10 +1569,18 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
     {
         Scheduled.Clear();
         _scheduledChangesAfterCommit = null;
+        Envelope[]? unconfirmed = null;
         // System.Threading.Lock's scope is a ref struct, which C# 12 refuses in an async method
         _outstandingLock.Enter();
         try
         {
+            // GH-7091. Still here, so not flushed, and written by an external transaction whose commit may have applied
+            // even though it failed on the client
+            if (IsInExternalTransaction && _outstanding.Count > 0)
+            {
+                unconfirmed = _outstanding.ToArray();
+            }
+
             _outstanding.Clear();
         }
         finally
@@ -1590,6 +1598,11 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
             {
                 // Swallowing these exceptions as they can do nothing but harm
             }
+        }
+
+        if (unconfirmed != null)
+        {
+            (Runtime as WolverineRuntime)?.UnconfirmedOutgoing.Track(unconfirmed, Storage);
         }
 
         undoEagerIdempotencyStamp();
