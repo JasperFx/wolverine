@@ -153,9 +153,8 @@
     <!-- The JasperFx 3.44 and Marten 10.8 pins are ALPHAS, for the Wolverine 7.5 cycle only: the stable versions replace
          them before 7.5 is released (jasperfx#1569). They bring rebuilding a projection by identity (jasperfx#1321,
          marten#6518) and the RebuildIncomplete and DefinitionChanged reasons for a shard that is not started.
-         Marten 10.8.0-alpha.1 was built on JasperFx 3.44.0-alpha.1 and runs on alpha.2.
-         Polecat, Fisher and Weasel stay on their stable pins: neither store has the new rebuild yet, and Marten 10.8
-         needs no newer Weasel. -->
+         Marten 10.8 also tracks projection definitions (marten#6006). Polecat, Fisher and Weasel stay on their stable
+         pins: neither store has the new rebuild yet, and Marten 10.8 needs no newer Weasel. -->
     <PackageVersion Include="JasperFx" Version="3.44.0-alpha.2" />
     <PackageVersion Include="JasperFx.Events" Version="3.44.0-alpha.2" />
     <PackageVersion Include="JasperFx.Events.SourceGenerator" Version="3.44.0-alpha.2" />
@@ -176,7 +175,7 @@
          aggregate type starts a missing stream, so Storage.AppendEvents<T>(id, events) starts the stream with T as its
          type instead of throwing NonExistentStreamException (GH-6668). Marten 10.3.0 brought soft-delete, DCB skipped
          event and tenant-partitioned inline projection fixes, and needs Weasel 10.2.0 (see the Weasel pins). -->
-    <PackageVersion Include="Marten" Version="10.8.0-alpha.1" />
+    <PackageVersion Include="Marten" Version="10.8.0-alpha.2" />
     <PackageVersion Include="Microsoft.Data.SqlClient" Version="7.1.2" />
     <!-- Polecat 6.3.0 (polecat#1239): DateOnly document identities, so an [Entity] keyed by a {day} route value loads a
          document stored under a DateOnly id (GH-6747).
@@ -191,13 +190,13 @@
          and Polecat do, so Wolverine.Fisher no longer catches UnknownNaturalKeyException (GH-5948). -->
     <PackageVersion Include="Fisher" Version="2.4.0" />
     <PackageVersion Include="Microsoft.Azure.Cosmos" Version="3.63.2" />
-    <PackageVersion Include="Marten.AspNetCore" Version="10.8.0-alpha.1" />
+    <PackageVersion Include="Marten.AspNetCore" Version="10.8.0-alpha.2" />
     <!-- GH-6581: the Polecat and Fisher JSON streaming results (StreamOne<T>, StreamMany<T>, StreamAggregate<T>) as
          Wolverine.HTTP return values. Referenced by PolecatTests and FisherTests only: unlike Wolverine.Http.Marten,
          neither WolverineFx.Http.Polecat nor WolverineFx.Http.Fisher needs anything from them. -->
     <PackageVersion Include="Polecat.AspNetCore" Version="6.5.0" />
     <PackageVersion Include="Fisher.AspNetCore" Version="2.4.0" />
-    <PackageVersion Include="Marten.Newtonsoft" Version="10.8.0-alpha.1" />
+    <PackageVersion Include="Marten.Newtonsoft" Version="10.8.0-alpha.2" />
     <PackageVersion Include="MemoryPack" Version="1.21.3" />
     <PackageVersion Include="MessagePack" Version="3.1.12" />
     <PackageVersion Include="Meziantou.Extensions.Logging.Xunit" Version="1.0.15" />
