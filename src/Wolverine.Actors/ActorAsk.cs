@@ -3,6 +3,7 @@ using JasperFx;
 using JasperFx.Core;
 using JasperFx.Core.Reflection;
 using Microsoft.Extensions.Logging;
+using Wolverine.Configuration;
 using Wolverine.ErrorHandling;
 using Wolverine.ErrorHandling.Matches;
 using Wolverine.Runtime;
@@ -23,7 +24,10 @@ public static class ActorAskExtensions
     ///     once the actor's state was saved. The message names its actor the way a sent message does. Unlike
     ///     <c>InvokeAsync()</c>, which runs an actor's message inline outside its mailbox
     /// </summary>
-    /// <param name="timeout">How long to wait. <see cref="ActorOptions.DefaultAskTimeout" /> when null</param>
+    /// <param name="timeout">
+    ///     How long to wait. When null, <see cref="ActorOptions.DefaultAskTimeout" />, and 10 seconds more when another node
+    ///     owns the actor and the nodes talk to each other through the database control queue
+    /// </param>
     /// <exception cref="ActorAskTimeoutException">No answer in time</exception>
     /// <exception cref="ActorAskRefusedException">Refused without being run</exception>
     /// <exception cref="ActorAskFailedException">The actor's handler failed</exception>
@@ -39,8 +43,10 @@ public static class ActorAskExtensions
                       throw new InvalidOperationException("Asking an actor needs a running Wolverine application");
         var actors = runtime.Actors as ActorRuntime ?? throw new InvalidOperationException("Actors are not turned on");
 
-        var wait = timeout ?? actors.Options.DefaultAskTimeout;
-        if (wait <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(timeout), "An ask needs a positive timeout");
+        if ((timeout ?? actors.Options.DefaultAskTimeout) <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(timeout), "An ask needs a positive timeout");
+        }
 
         var route = runtime.RoutingFor(message.GetType()).Routes.OfType<ActorMessageRoute>().FirstOrDefault()
                     ?? throw new ActorAskRefusedException(null, ActorAskRefusal.UnknownActorType,
@@ -78,11 +84,12 @@ public static class ActorAskExtensions
         ActorCallChain.Write(envelope.Headers, chain);
         envelope.Headers[EnvelopeConstants.ActorAskKey] = "true";
         envelope.ReplyRequested = typeof(T).ToMessageTypeName();
+        envelope.ReplyUri = replyUriFor(envelope, target, runtime);
+        var wait = WaitFor(timeout, actors.Options.DefaultAskTimeout, envelope.ReplyUri,
+            runtime.Options.Transports.NodeControlEndpoint);
         envelope.DeliverWithin = wait;
         messageBus.TrackEnvelopeCorrelation(envelope, Activity.Current);
         envelope.ConversationId = envelope.Id;
-
-        envelope.ReplyUri = replyUriFor(envelope, target, runtime);
 
         runtime.RegisterMessageType(typeof(T));
         var listener = listenFor<T>(envelope, target, runtime, wait, null, cancellation);
@@ -102,6 +109,18 @@ public static class ActorAskExtensions
         {
             if (mailbox != null) await mailbox.TakePermitAsync().ConfigureAwait(false);
         }
+    }
+
+    // GH-7088. A quiet node reads its database control queue every 5 seconds, as long as the default wait, so an ask of an
+    // actor on another node could time out with its answer already written. The default leaves room for a wait like that at
+    // each end. A timeout the caller gave is the caller's
+    internal static TimeSpan WaitFor(TimeSpan? timeout, TimeSpan defaultTimeout, Uri? replyUri, Endpoint? controlEndpoint)
+    {
+        if (timeout != null) return timeout.Value;
+
+        return replyUri != TransportConstants.RepliesUri && controlEndpoint is IPolledControlEndpoint polled
+            ? defaultTimeout + polled.MaximumPollDelay + polled.MaximumPollDelay
+            : defaultTimeout;
     }
 
     // Owned here: the answer comes back through the local replies queue. Owned elsewhere: through this node's control

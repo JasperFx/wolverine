@@ -276,6 +276,28 @@ public abstract class TwoNodeActorSpec(TwoNodeSpecHost app) : ActorVocabulary(ap
     public async Task WhenAskedFrom(string node, object question) =>
         _askAnswer = (await App.Node(node).MessageBus().AskActorAsync<BeaconAnswer>(question, CrossesTheCluster)).Text;
 
+    private Exception? _askFailure;
+
+    [When("a caller on node {node} asks {question} with no timeout of its own")]
+    public async Task WhenAskedWithNoTimeoutFrom(string node, object question)
+    {
+        try
+        {
+            await App.Node(node).MessageBus().AskActorAsync<BeaconAnswer>(question);
+        }
+        catch (Exception e)
+        {
+            _askFailure = e;
+        }
+    }
+
+    [Then("the caller is told the ask timed out after {timeout}")]
+    public void ThenTheAskTimedOut(string timeout)
+    {
+        SpecAssert.Check("outcome", _askFailure?.GetType().Name ?? "answered", nameof(ActorAskTimeoutException));
+        if (_askFailure is ActorAskTimeoutException timedOut) SpecAssert.Check("timeout", timedOut.Timeout, Elapsed.Parse(timeout));
+    }
+
     [Then("the caller is answered with {answer}")]
     public void ThenTheAnswerIs(string answer) => SpecAssert.Check("answer", _askAnswer ?? "(no answer)", answer);
 

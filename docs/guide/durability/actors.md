@@ -78,13 +78,19 @@ using var host = await Host.CreateDefaultBuilder()
         });
     }).StartAsync();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L21-L55' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_actors' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L22-L56' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_actors' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 The actor topology is an ordinary global partitioned topology, so you configure it the same way: PostgreSQL or
 SQL Server queues as in the sample above, or Rabbit MQ, Amazon SQS, Azure Service Bus, Kafka and the rest through their
 own `UseSharded...()` methods. Wolverine adds every message type your actors handle to it for you. Fisher
 applications use SQLite queues, see [Actors on Polecat and Fisher](#actors-on-polecat-and-fisher).
+
+::: warning
+If you run more than one node and your broker is Rabbit MQ, Azure Service Bus or Amazon SQS, call
+`EnableWolverineControlQueues()` as well. Otherwise the answers to `AskActorAsync()` go through a table in your database.
+See [Use Your Broker's Control Queues](#use-your-brokers-control-queues).
+:::
 
 Wolverine's own actor tests run on these slot transports <Badge type="tip" text="7.0" />:
 
@@ -886,7 +892,7 @@ public class DeviceWentQuiet;
 
 public class CheckDeviceHealth;
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L259-L305' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_device_actor' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L286-L332' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_device_actor' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Everything else is the [saga](/guide/durability/sagas) you already know: the actor's identity comes from the message
@@ -929,7 +935,7 @@ public class VisitorActor : Actor
 
 public record Visit(Guid Id);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L215-L233' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_activated_by_its_first_message' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L242-L260' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_activated_by_its_first_message' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Use `Start` instead when an actor should only be created by one particular message, and `StartOrHandle` when any
@@ -1688,7 +1694,7 @@ public record OpenKiosk(Guid KioskId);
 
 public record SellItem(Guid KioskId, string Item);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L403-L441' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_on_activated' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L430-L468' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_on_activated' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 The two methods follow the conventions you know from handlers:
@@ -2767,7 +2773,7 @@ var page = await registry.QueryAsync(new ActorQuery { Alias = "device", Status =
 var stopped = await registry.StopAsync(device);
 var passivated = await registry.PassivateAsync(device);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L60-L75' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_registry_usage' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L87-L102' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_registry_usage' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 The controls answer with an `ActorControlResult` that says what actually happened: `Accepted`, `NotFound`,
@@ -2820,7 +2826,7 @@ foreach (var snapshot in stale.Actors)
 // Find one actor without knowing its whole id
 var found = await registry.QueryAsync(new ActorQuery { Alias = "device", IdPrefix = "sensor-42" });
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L82-L101' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_registry_paging' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L109-L128' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_registry_paging' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 To count actors without paging through them, there are three grouped queries over the registry. Each one counts for one
@@ -2838,7 +2844,7 @@ IReadOnlyList<ActorSlotCount> bySlot = await registry.CountBySlotAsync();
 // The same, added up by owning node: which node is carrying the most actors
 IReadOnlyList<ActorNodeCount> byNode = await registry.CountByNodeAsync(tenantId: "tenant1");
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L103-L114' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_registry_counts' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L130-L141' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_registry_counts' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 A combination with no actors isn't listed. As with a snapshot's `OwningNodeNumber`, the owning node is null for a slot
@@ -3033,7 +3039,7 @@ await registry.PauseAsync(import, "The billing API is down, INC-4211");
 // ...later
 await registry.ResumeAsync(import);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L121-L128' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_pausing_and_resuming_an_actor' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L148-L155' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_pausing_and_resuming_an_actor' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 While an actor is paused:
@@ -3872,7 +3878,7 @@ await registry.RescheduleReminderAsync(device, "went-quiet", DateTimeOffset.UtcN
 // Fire it now, to test a fix or catch up after an incident
 await registry.FireReminderNowAsync(device, "health-check");
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L135-L146' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_controlling_an_actors_reminders' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L162-L173' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_controlling_an_actors_reminders' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Each one answers with an `ActorControlResult`, `NotFound` for an actor or a reminder that isn't there, and goes
@@ -3926,7 +3932,7 @@ public class WatchedDeviceActor : Actor
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L184-L206' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_reminder_on_the_application_clock' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L211-L233' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_reminder_on_the_application_clock' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 A slot still looks for due reminders every `ReminderPollingTime` of real time, so when a test moves a `FakeTimeProvider`
@@ -4836,7 +4842,7 @@ public record PauseImport(Guid Id);
 
 public record ResumeImport(Guid Id);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L308-L362' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_stepped_import_actor' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L335-L389' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_stepped_import_actor' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 **A long-running step.** Sometimes one handler call has to run for a long time with checkpoints of its own, like the
@@ -4874,7 +4880,7 @@ public record StartBackfill(string Id);
 
 public record RunBackfill(string Id, int Pages);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L365-L395' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_long_running_step' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L392-L422' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_long_running_step' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 `IActorRegistry.CancelStepAsync(actor)` cancels the running step right away, because a "please stop" message would just
@@ -5002,7 +5008,7 @@ public class WatchedBackfillActor : Actor
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L151-L177' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_step_expects_progress' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L178-L204' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_step_expects_progress' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 That's carried on every `ActorProgress` as `ExpectedProgressWithin`, which is null when nothing was declared. You can
@@ -5367,7 +5373,7 @@ Everything else on `UseActors()` has a default you rarely need to change:
 | `ReminderRetryDelay`         | 30 seconds | How long after a failed reminder message the reminder is delivered again                         |
 | `MaxRemindersPerPoll` <Badge type="tip" text="7.5" /> | none | How many due reminders one slot delivers at each poll, the earliest first. See [reminder policies](#reminder-policies) |
 | `ExpectProgressWithin`       | none       | The default for how long a [long-running step](#long-running-work) may go without reporting progress |
-| `DefaultAskTimeout` | 5 seconds | How long `AskActorAsync()` waits for an answer when the caller names no timeout |
+| `DefaultAskTimeout` | 5 seconds | How long `AskActorAsync()` waits for an answer when the caller names no timeout. 10 seconds more for an actor on another node over the database control queue |
 | `MaxAskChainLength` | 8 | The most actors one chain of asks may span, the actor asked included |
 | `DeepMailboxWarning` | none | Log a warning, and count it, when an actor's mailbox reaches this many waiting messages |
 | `ControlLane` | `false` | Whether Wolverine's own controls wait only for the message that is running |
@@ -5737,6 +5743,10 @@ A caller can tell the four outcomes apart:
 | Timed out | `ActorAskTimeoutException`, a `TimeoutException`. The message may still have been handled, or may be handled later unless it expired first |
 
 * There's no ask without a timeout. With none of its own, an ask waits `ActorOptions.DefaultAskTimeout`, 5 seconds
+* An ask of an actor on another node waits 10 seconds more than that, 15 by default, when your nodes talk to each other
+  through [the database control queue](#use-your-brokers-control-queues). A quiet node only reads that queue every 5
+  seconds, so the shorter wait could run out with the answer already on its way. A timeout you pass yourself is never
+  changed
 * An ask that has expired by the time it reaches the front of the mailbox is thrown away, not run. One that is running
   when the caller's time is up has its `CancellationToken` cancelled
 * An ask to a paused actor is refused at once, by the node that owns it, so the caller doesn't wait out its timeout. It
@@ -5745,6 +5755,66 @@ A caller can tell the four outcomes apart:
 * When the actor's slot is on another node, the answer comes back through this node's control endpoint, so asking an
   actor on another node needs `DurabilityMode.Balanced`
 * `InvokeAsync()` on an actor's message is unchanged: it still runs inline, outside the mailbox
+
+#### Use Your Broker's Control Queues {#use-your-brokers-control-queues}
+
+<!-- Jeremy to review -->
+When another node owns the actor, its answer comes back through your node's *control queue*, the same queue Wolverine's
+nodes use to coordinate with each other. **We strongly recommend that you let your message broker carry it:**
+
+<!-- snippet: sample_actors_with_broker_control_queues -->
+<a id='snippet-sample_actors_with_broker_control_queues'></a>
+```cs
+using var host = await Host.CreateDefaultBuilder()
+    .UseWolverine(opts =>
+    {
+        opts.PersistMessagesWithPostgresql(connectionString, "myapp");
+
+        // The nodes talk to each other through Rabbit MQ too. Without this call they use a
+        // table in the database, even though the actors' slots are on Rabbit MQ
+        opts.UseRabbitMq()
+            .AutoProvision()
+            .EnableWolverineControlQueues();
+
+        opts.UseActors(actors =>
+        {
+            actors.GlobalPartitioned(t => t.UseShardedRabbitQueues("actors", 8));
+        });
+    }).StartAsync();
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L63-L82' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actors_with_broker_control_queues' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+Rabbit MQ, Azure Service Bus and Amazon SQS all have `EnableWolverineControlQueues()`. You need the call even when your
+actors' slots are already on that broker, because the slots only carry the messages *to* your actors.
+
+Without it, the nodes talk to each other through a table in your database. That works out of the box, but it's only meant
+for a low number of messages, like the ones Wolverine's nodes send each other. Each answer is a row written to, read from
+and deleted from your main database. A node reads its rows once a second at best, so every answer waits for the next
+read. On PostgreSQL, SQL Server and MySQL a node that's been quiet only reads them every 5 seconds.
+
+If you can't use one of those three brokers, keep asks between nodes rare:
+
+* Prefer [`Request()`](#request-then-continue) between actors, or send a message and handle its reply as another message.
+  Neither one waits for an answer through the control queue
+* [Read an actor's saved state](#reading-an-actor-s-state) when you don't need the actor's own answer
+* `UseTcpForControlEndpoint()` isn't a way around this in production. It only listens on `localhost`, so it's for several
+  nodes on one machine
+
+Here is how long an ask waits over the database control queue:
+
+<!-- spec: Actors on a cluster of two nodes/an ask of another node leaves time for the database control queue -->
+**Rule: Over the database control queue, an ask of an actor on another node waits 15 seconds unless the caller says otherwise**
+
+*an ask of another node leaves time for the database control queue*
+
+- **Given** node `one` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `one`
+- **When** a caller on node `two` asks `WatchTheHorizon(BeaconId: #theBeacon)` with no timeout of its own
+- **Then** the caller is told the ask timed out after `15 seconds`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/TwoNodes/actors_on_two_nodes.cs' title='Specification source'>actors_on_two_nodes.cs</a></sup>
+<!-- endSpec -->
 
 #### Actors Asking Actors
 

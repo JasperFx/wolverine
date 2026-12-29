@@ -193,7 +193,9 @@ public sealed class ActorOptions
 
     /// <summary>
     ///     GH-6939. How long <c>AskActorAsync()</c> waits for an answer when the caller names no timeout. Default 5
-    ///     seconds, like <c>DefaultRemoteInvocationTimeout</c>. There is no ask without a timeout
+    ///     seconds, like <c>DefaultRemoteInvocationTimeout</c>. An ask of an actor on another node waits 10 seconds more when
+    ///     the nodes talk to each other through the database control queue, which a quiet node only reads every 5 seconds.
+    ///     There is no ask without a timeout
     /// </summary>
     public TimeSpan DefaultAskTimeout { get; set; } = 5.Seconds();
 

@@ -7,6 +7,7 @@ using Wolverine.Attributes;
 using Wolverine.Persistence.Durability;
 using Wolverine.Persistence.Durability.ScheduledMessageManagement;
 using Wolverine.Postgresql;
+using Wolverine.RabbitMQ;
 
 namespace DocumentationSamples;
 
@@ -49,6 +50,32 @@ public static class ActorSamples
                         x.MaxConcurrentActorsPerSlot = 1;
                         x.KeepCompletedFor = 30.Days();
                     });
+                });
+            }).StartAsync();
+
+        #endregion
+    }
+
+    public static async Task actors_with_broker_control_queues()
+    {
+        var connectionString = "Host=localhost;Port=5433;Database=postgres;Username=postgres;password=postgres";
+
+        #region sample_actors_with_broker_control_queues
+
+        using var host = await Host.CreateDefaultBuilder()
+            .UseWolverine(opts =>
+            {
+                opts.PersistMessagesWithPostgresql(connectionString, "myapp");
+
+                // The nodes talk to each other through Rabbit MQ too. Without this call they use a
+                // table in the database, even though the actors' slots are on Rabbit MQ
+                opts.UseRabbitMq()
+                    .AutoProvision()
+                    .EnableWolverineControlQueues();
+
+                opts.UseActors(actors =>
+                {
+                    actors.GlobalPartitioned(t => t.UseShardedRabbitQueues("actors", 8));
                 });
             }).StartAsync();
 

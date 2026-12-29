@@ -46,6 +46,13 @@ public class Beacon : Actor
 
     public BeaconAnswer Handle(WhereWereYouLit question, SpecNode node) => new($"lit on {HandledOn[0]}, asked on {node.Name}");
 
+    // Never answers: it only stops when its caller's time is up
+    public async Task<BeaconAnswer> Handle(WatchTheHorizon question, CancellationToken cancellation)
+    {
+        await Task.Delay(Timeout.Infinite, cancellation);
+        return new BeaconAnswer("a ship");
+    }
+
     // GH-7088. A request answered from outside, by the keeper
     public void Handle(AskTheKeeper command, SpecNode node)
     {
@@ -64,6 +71,9 @@ public class Beacon : Actor
 
 /// <summary>GH-6939. A question for the beacon, asked through its mailbox</summary>
 public record WhereWereYouLit([property: SagaIdentity] Guid BeaconId);
+
+/// <summary>GH-7088. A question the beacon never gets around to answering</summary>
+public record WatchTheHorizon([property: SagaIdentity] Guid BeaconId);
 
 public record BeaconAnswer(string Text);
 
