@@ -316,9 +316,9 @@ The sample's purpose is to prove two things that none of the other samples can s
    The upstream handler injects `IInventoryService` (registered via
    `AddWolverineGrpcClient<IInventoryService>()`) and calls it like any other collaborator -- no
    `Metadata` assembly, no `CallOptions`, no custom interceptor. The downstream handler sees
-   `IMessageContext.CorrelationId`, `IMessageContext.TenantId`, and `Envelope.ParentId` populated
-   with the upstream values, echoes them back on the reply, and the client prints the
-   round-tripped correlation-id so the preservation is visually verifiable.
+   the upstream `IMessageContext.CorrelationId`, and the upstream `TenantId` because `InventoryServer`
+   sets `TrustTenantIdHeader = true`. It echoes both back on the reply, and the client prints them so
+   the preservation is visually verifiable.
 2. **Typed-exception round-trip across the hop.** The downstream handler throws
    `KeyNotFoundException` when the SKU is `UNKNOWN`. The server-side exception interceptor maps
    it to `StatusCode.NotFound`; the upstream's *client-side* exception interceptor translates
