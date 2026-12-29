@@ -380,6 +380,49 @@ waits long enough for both of those polls. The TCP control endpoint (`opts.UseTc
 affected ([GH-7011](https://github.com/JasperFx/wolverine/issues/7011), from
 [marten#6056](https://github.com/JasperFx/marten/issues/6056)).
 
+### A shard that the store refuses to start <Badge type="tip" text="7.5" /> {#a-shard-that-the-store-refuses-to-start}
+
+<!-- Jeremy to review -->
+Marten 10.8 can [rebuild a projection by identity](https://martendb.io/events/projections/rebuilding-by-identity). When
+such a rebuild is interrupted or abandoned, Marten refuses to start the projection's shard, because some documents
+already hold events that the shard would apply a second time. Every node gets the same refusal, so moving the shard
+doesn't help.
+
+Wolverine leaves the agent where it is and waits:
+
+* The agent stays assigned to its node, with the status `Paused`. It isn't released to another node, and if its node
+  goes away, it waits on the next one.
+* `IWolverineObserver.AgentStartFailed` fires once with the reason `RebuildIncomplete`, and the same reason goes into a
+  `NodeRecordType.AgentStartFailed` record and one warning in the log. They only repeat when the state of the rebuild
+  changes, for example when you abandon it, or when the agent moves to another node.
+* The agent's health check is *degraded* and says what it is waiting for. `IEventSubscriptionAgent.StartRefusal` has the
+  same information for a monitoring tool.
+* The node asks Marten again every `opts.Durability.CheckAssignmentPeriod` (30 seconds by default). It doesn't log
+  anything while the answer stays the same.
+
+To end the wait, finish the rebuild or start over. Get the daemon on the node the agent is assigned to, because
+`IProjectionCoordinator` only answers for the databases of its own node:
+
+```csharp
+var daemon = await coordinator.DaemonForDatabase(databaseName);
+
+// Do the rest of the interrupted rebuild
+await daemon.ResumeRebuildAsync("Trip", tenantId: null, token);
+
+// Or start over, which is the only way on after AbandonRebuildAsync()
+await daemon.RebuildProjectionAsync("Trip", token);
+```
+
+The shard starts by itself within one `CheckAssignmentPeriod` after that, and `IWolverineObserver.AgentStarted` tells you
+that it did.
+
+An event store can refuse a shard for one more reason, `DefinitionChanged`: the definition of the projection changed
+without a new version, so its documents would become a mix of two definitions. Wolverine waits in the same way. The shard
+starts once you rebuild the projection or accept the changed definition. If you give the projection a new version
+instead, the shard of the new version takes its place when you deploy it. See
+[Projection Definitions](https://shared-libs.jasperfx.net/events/projection-definitions#a-refused-shard) in the JasperFx
+documentation.
+
 ### Rebuilding, rewinding or rebuilding one document from a tool <Badge type="tip" text="7.0" />
 
 Under Wolverine-managed distribution, every projection or subscription shard runs as an agent on exactly one node, <!-- Jeremy to review -->
