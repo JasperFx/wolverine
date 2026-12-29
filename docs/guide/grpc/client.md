@@ -250,8 +250,14 @@ builder.Services
 
 The Wolverine exception interceptor is registered *outermost* in the pipeline on purpose: when you
 add `AddStandardResilienceHandler` (or other Polly-based handlers), retries run *inside* the
-exception catch, so the final exception surfaced to your code still reflects the final outcome
-after retries -- not the first transient failure translated into `TimeoutException`.
+exception catch, so the exception your code sees is the outcome of the last try.
+
+::: warning
+`AddStandardResilienceHandler` sees HTTP responses, not gRPC statuses. It retries a refused connection or an
+HTTP 503, but not a call that fails with a status such as `Unavailable`, because gRPC sends that status in an
+HTTP 200. To retry by status, set a [gRPC retry policy](https://learn.microsoft.com/aspnet/core/grpc/retries)
+on `ServiceConfig` in `ConfigureChannel`, which works for both kinds of client.
+:::
 
 ## Ordering and composition
 

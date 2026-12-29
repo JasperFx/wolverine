@@ -39,11 +39,11 @@ public sealed class WolverineGrpcOptions
     ///     session-opening frames and applied to the scoped <see cref="IMessageBus"/> before the
     ///     RPC forwards to any Wolverine handler.
     ///     <para>
-    ///         Zero-config default: when nothing is configured here and
+    ///         When nothing is configured here, no tenant is detected, unless
+    ///         <see cref="TrustTenantIdHeader"/> is on. Then, while
     ///         <see cref="PropagateEnvelopeHeaders"/> is <c>true</c> (the default), Wolverine
     ///         detects the <c>tenant-id</c> metadata header that
-    ///         <c>WolverineGrpcClientPropagationInterceptor</c> stamps on outgoing calls — so a
-    ///         Wolverine-to-Wolverine hop round-trips the tenant id with no server configuration.
+    ///         <c>WolverineGrpcClientPropagationInterceptor</c> stamps on outgoing calls.
     ///     </para>
     /// </summary>
     public IGrpcTenantDetectionPolicies TenantId => TenantIdDetection;
