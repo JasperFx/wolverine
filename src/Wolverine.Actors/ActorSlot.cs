@@ -648,7 +648,12 @@ internal sealed class ActorActivation : IActorActivation
     public ActorEnqueued Enqueue(Envelope envelope, out ActorAskRefusalNotice? refusal, out int depth)
     {
         var type = actorType;
-        var lane = Slot.Actors?.Options.ControlLane == true ? ActorControlLanes.Classify(envelope) : ActorControlLane.None;
+
+        // GH-6942. One of Wolverine's own controls is told apart whether or not the control lane is on. The lane only
+        // decides where a control waits: with it off, a control waits its turn in the mailbox, in arrival order
+        var control = ActorControlLanes.Classify(envelope);
+        var isControl = control != ActorControlLane.None;
+        var lane = Slot.Actors?.Options.ControlLane == true ? control : ActorControlLane.None;
 
         lock (_locker)
         {
@@ -667,14 +672,17 @@ internal sealed class ActorActivation : IActorActivation
                     return ActorEnqueued.Refused;
                 }
 
-                // GH-6942. The bound counts only what waits in the mailbox; Wolverine's own controls are never turned away
-                if (type?.MailboxLimit is { } limit && _mailbox.Count >= limit)
+                // GH-6942. The bound counts only the application's messages that wait in the mailbox. Wolverine's own
+                // controls are never turned away and never counted, with the control lane on or off: a control that
+                // waits here, because the lane is off, takes no room from the messages
+                if (!isControl && type?.MailboxLimit is { } limit && _mailbox.Count - _controlsInMailbox >= limit)
                 {
                     if (type.MailboxOverflow != ActorMailboxOverflow.Park) return ActorEnqueued.Overflowed;
                     parkNow = !_paused;
                 }
 
                 _mailbox.Enqueue((envelope, System.Diagnostics.Stopwatch.GetTimestamp()));
+                if (isControl) _controlsInMailbox++;
             }
             else
             {
@@ -697,6 +705,10 @@ internal sealed class ActorActivation : IActorActivation
             return ActorEnqueued.Start;
         }
     }
+
+    // GH-6942. How many of Wolverine's own controls wait in _mailbox, which is where they wait with the control lane
+    // off. They are left out of the count the mailbox limit is checked against. Under _locker
+    private int _controlsInMailbox;
 
     // GH-6942 / GH-6943. The actor type, for its mailbox limit and failure budget
     private ActorType? _actorType;
@@ -751,6 +763,12 @@ internal sealed class ActorActivation : IActorActivation
             {
                 envelope = queued.Envelope;
                 enqueuedAt = queued.EnqueuedAt;
+
+                // GH-6942. A control that waited here, the control lane being off, has left the mailbox
+                if (_controlsInMailbox > 0 && ActorControlLanes.Classify(envelope) != ActorControlLane.None)
+                {
+                    _controlsInMailbox--;
+                }
             }
 
             // GH-6412. A message taken after a tenant purge is a new message for the actor, not one the purge caught
@@ -966,6 +984,7 @@ internal sealed class ActorActivation : IActorActivation
 
             var count = _mailbox.Count + _control.Count;
             _mailbox.Clear();
+            _controlsInMailbox = 0;
             _control.Clear();
             return count;
         }

@@ -116,6 +116,43 @@ public abstract partial class ActorSpec
         SpecAssert.Check("outcome", result.Outcome, ActorControlOutcome.Accepted);
     }
 
+    // GH-6942 (12/29). The controls at a full mailbox. None of these waits for the control to be handled: the pump is in
+    // the middle of a reading, and the control waits its turn behind the readings already there
+    [Given("an operator has asked for the pump {id} to be dropped from memory")]
+    public Task GivenPumpPassivationAsked(Guid id) => WhenPumpPassivationAsked(id);
+
+    [When("an operator stops the pump {id}")]
+    public async Task WhenPumpStopAsked(Guid id)
+    {
+        var result = await theRegistry.StopAsync(UriOf(typeof(Pump), id));
+        SpecAssert.Check("outcome", result.Outcome, ActorControlOutcome.Accepted);
+    }
+
+    [When("an operator cancels the {name} reminder of the pump {id}")]
+    public async Task WhenPumpReminderCancelAsked(string name, Guid id)
+    {
+        var result = await theRegistry.CancelReminderAsync(UriOf(typeof(Pump), id), name);
+        SpecAssert.Check("outcome", result.Outcome, ActorControlOutcome.Accepted);
+    }
+
+    [Then("the pump {id} no longer has a {name} reminder")]
+    public Task ThenPumpReminderGone(Guid id, string name) =>
+        SpecAssert.EventuallyAsync($"{name} reminder",
+            async () => (await theRegistry.RemindersAsync(UriOf(typeof(Pump), id))).Any(x => x.Name == name), false,
+            timeout: Timeout);
+
+    [Then("the {actorType} {id} is no longer held in memory")]
+    public Task ThenNoLongerInMemory(Type actorType, Guid id) =>
+        SpecAssert.EventuallyAsync("held in memory", () => isInMemory(actorType, id), false, timeout: Timeout);
+
+    [Then("none of Wolverine's own controls is in the dead letter queue")]
+    public async Task ThenNoControlDeadLettered()
+    {
+        var count = (await deadLettersOf<StopActor>()).TotalCount + (await deadLettersOf<PassivateActor>()).TotalCount +
+                    (await deadLettersOf<ControlActorReminder>()).TotalCount;
+        SpecAssert.Check("dead-lettered controls", count, 0);
+    }
+
     [When("a caller asks the pump {id} to take the reading {value}")]
     public async Task WhenPumpAsked(Guid id, double value) =>
         await captureAsync(async () => await App.Host.MessageBus().AskActorAsync<PumpReadings>(new AskPumpReading(id, value), 5.Seconds()));
