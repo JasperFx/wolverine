@@ -9,7 +9,7 @@ such as this example using Rabbit MQ from the Wolverine tests:
 theSender = await Host.CreateDefaultBuilder()
     .UseWolverine(opts =>
     {
-        opts.UseRabbitMq("host=localhost;port=5672").AutoProvision();
+        opts.UseRabbitMq($"host=localhost;port={RabbitTesting.LanePort}").AutoProvision();
         opts.PublishAllMessages().ToRabbitTopics("wolverine.topics", exchange =>
         {
             exchange.BindTopic("color.green").ToQueue("green");

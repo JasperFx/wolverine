@@ -89,7 +89,7 @@ to in your application. Lot of words, here's some code from the Wolverine test s
 theSender = await Host.CreateDefaultBuilder()
     .UseWolverine(opts =>
     {
-        opts.UseRabbitMq("host=localhost;port=5672").AutoProvision();
+        opts.UseRabbitMq($"host=localhost;port={RabbitTesting.LanePort}").AutoProvision();
         opts.PublishAllMessages().ToRabbitTopics("wolverine.topics", exchange =>
         {
             exchange.BindTopic("color.green").ToQueue("green");
