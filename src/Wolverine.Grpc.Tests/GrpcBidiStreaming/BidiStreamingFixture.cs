@@ -1,3 +1,4 @@
+using Grpc.Core;
 using Grpc.Net.Client;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
@@ -30,7 +31,7 @@ public class BidiStreamingFixture : IAsyncLifetime
         });
 
         builder.Services.AddGrpc();
-        builder.Services.AddWolverineGrpc();
+        builder.Services.AddWolverineGrpc(grpc => grpc.MapException<BidiEchoException>(StatusCode.ResourceExhausted));
 
         _app = builder.Build();
         _app.UseRouting();
