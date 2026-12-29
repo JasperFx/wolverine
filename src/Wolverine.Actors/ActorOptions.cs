@@ -63,7 +63,8 @@ public sealed class ActorOptions
 
     /// <summary>
     ///     GH-6949. A testing switch: keep no actor in memory between messages, so every message runs against the actor
-    ///     freshly loaded from storage, document and event-sourced actors alike. A member that is not saved with the
+    ///     freshly loaded from storage, document and event-sourced actors alike. GH-7097: an event-sourced actor is rebuilt
+    ///     from its stream's events alone, never read from the store's inline snapshot. A member that is not saved with the
     ///     actor's state is then lost by the very next message, in a test, instead of on the day a slot moves in
     ///     production. Slower, since every message loads its actor; Wolverine logs a warning when it is on outside the
     ///     Development environment. Off by default

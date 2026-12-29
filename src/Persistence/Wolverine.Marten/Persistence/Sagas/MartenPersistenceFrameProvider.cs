@@ -463,6 +463,23 @@ internal partial class MartenPersistenceFrameProvider : IPersistenceFrameProvide
         return await ((Task<object?>)method.Invoke(null, [session, streamId, version, token])!).ConfigureAwait(false);
     }
 
+    // GH-7097. Marten's FetchForWriting reads the stored snapshot of an inline aggregate
+    public async Task<long?> FindSnapshottedStreamVersionAsync(IWolverineRuntime runtime, object streamId,
+        string? tenantId, CancellationToken token)
+    {
+        if (runtime.Services.GetService(typeof(IDocumentStore)) is not IDocumentStore store) return null;
+
+        await using var session = tenantId == null ? store.QuerySession() : store.QuerySession(tenantId);
+        var state = streamId switch
+        {
+            Guid id => await session.Events.FetchStreamStateAsync(id, token).ConfigureAwait(false),
+            string key => await session.Events.FetchStreamStateAsync(key, token).ConfigureAwait(false),
+            _ => null
+        };
+
+        return state?.Version;
+    }
+
     private static async Task<object?> aggregateStreamAsync<TAggregate>(IQuerySession session, object streamId,
         long version, CancellationToken token) where TAggregate : class
     {

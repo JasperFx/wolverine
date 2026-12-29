@@ -20,6 +20,9 @@ public record CloseBoarding([property: SagaIdentity] Guid FlightId);
 /// <summary>GH-7060. Announce the flight's gate</summary>
 public record AnnounceGate([property: SagaIdentity] Guid FlightId, string Gate);
 
+/// <summary>GH-7097. Print a boarding pass, which shows the gate the flight knows of</summary>
+public record PrintBoardingPass([property: SagaIdentity] Guid FlightId, string Name);
+
 /// <summary>GH-7072. Delay the flight</summary>
 public record DelayFlight([property: SagaIdentity] Guid FlightId, int Minutes);
 
@@ -43,6 +46,9 @@ public record FlightBoardingClosed;
 
 /// <summary>GH-7060. The flight's gate was announced. The flight's Apply method for it does nothing, on purpose</summary>
 public record GateAnnounced(string Gate);
+
+/// <summary>GH-7097. A boarding pass was printed. Gate is the gate the flight knew of, or "no gate"</summary>
+public record BoardingPassPrinted(string Name, string Gate);
 
 /// <summary>
 ///     One flight, kept as its own event stream. Every passenger is numbered from the passengers already on board,
@@ -87,6 +93,9 @@ public class Flight : EventSourcedActor
         return new GateAnnounced(command.Gate);
     }
 
+    // GH-7097. Reads the member that no event records
+    public BoardingPassPrinted Handle(PrintBoardingPass command) => new(command.Name, Gate ?? "no gate");
+
     public FlightDelayed Handle(DelayFlight command) => new(command.Minutes);
 
     public FlightLanded Handle(LandFlight command)
@@ -109,6 +118,10 @@ public class Flight : EventSourcedActor
 
     // GH-7060. The mistake: the handler set the gate, and this does not
     public void Apply(GateAnnounced e)
+    {
+    }
+
+    public void Apply(BoardingPassPrinted e)
     {
     }
 

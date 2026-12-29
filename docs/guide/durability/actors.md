@@ -2094,7 +2094,6 @@ calls `OnActivated` for you: call it first.
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/lifecycle_methods_refused_at_startup.cs' title='Specification source'>lifecycle_methods_refused_at_startup.cs</a></sup>
 <!-- endSpec -->
 
-<!-- Jeremy to review -->
 ### Testing Actors <Badge type="tip" text="7.5" /> {#testing-actors}
 
 `WolverineFx.Actors` has three things to help catch that mistake in a test, and to unit test a handler.
@@ -2102,8 +2101,9 @@ calls `OnActivated` for you: call it first.
 **Reload for every message.** Turn on `ReloadOnEveryMessage` in a test host, and no actor is kept in memory between
 messages: every message runs against the actor freshly loaded from storage, or rebuilt from its stream for an
 event-sourced actor. A member that isn't saved is then lost by the very next message, as it would be with a plain
-saga. Every message pays for a load, so it's meant for tests, and Wolverine logs a warning at startup when it's on
-outside the `Development` environment:
+saga. An event-sourced actor is rebuilt from its events alone, never read from the inline snapshot, so a member a
+handler set directly, instead of in the `Apply` method of an event, is lost too. Every message pays for a load, so
+it's meant for tests, and Wolverine logs a warning at startup when it's on outside the `Development` environment:
 
 ```cs
 opts.UseActors(actors =>
@@ -2145,6 +2145,13 @@ opts.UseActors(actors =>
 - **Then** `PassengerBoarded(Number: 2, Name: "Cy")` are emitted
 - **And** the flight `#theFlight` is bound for `Oslo` with `Ann, Cy` on board
 - **And** the `Flight` `#theFlight` is not held in memory
+
+*a member changed without an event is lost by the very next message*
+
+- **Given** `ScheduleFlight(FlightId: #theFlight, Destination: "Oslo")` has already been received
+- **And** `AnnounceGate(FlightId: #theFlight, Gate: "B12")` has already been received
+- **When** `PrintBoardingPass(FlightId: #theFlight, Name: "Ann")` is received
+- **Then** `BoardingPassPrinted(Name: "Ann", Gate: "no gate")` are emitted
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/testing_actors.cs' title='Specification source'>testing_actors.cs</a></sup>
 <!-- endSpec -->
@@ -4618,6 +4625,40 @@ After a successful commit the store hands the copy back, brought forward past th
 The first message after the actor's slot starts on a node loads it from the store, and so does the next message after
 any failure, because a copy is only handed back after a commit. The version check on every append is still there,
 so an event appended to the actor's stream from outside the actor is never missed: the next message sees it.
+
+<!-- Jeremy to review -->
+The message right after the one that created the actor loads it from the store as well. A `Start` or `StartOrHandle`
+method that creates an actor runs before there's any state, and what it returns is only applied by the event store as
+it saves. There's no copy with those events in it to keep yet, so the actor comes into memory with its second message:
+
+<!-- spec: The event that creates an event-sourced actor -->
+**Rule: An event-sourced actor's state counts every event of its stream, the one that created it included**
+
+*the second message sees the event that created the actor*
+
+- **Given** `SignPetition(PetitionId: #thePetition, Name: "Ann")` has already been received
+- **When** `SignPetition(PetitionId: #thePetition, Name: "Cy")` is received
+- **Then** `PetitionSigned(Number: 2, Name: "Cy")` are emitted
+- **And** the stored petition `#thePetition` is `untitled`, signed by `Ann, Cy`
+
+*every later message still sees it*
+
+- **Given** `SignPetition(PetitionId: #thePetition, Name: "Ann")` has already been received
+- **And** `SignPetition(PetitionId: #thePetition, Name: "Bob")` has already been received
+- **When** `SignPetition(PetitionId: #thePetition, Name: "Cy")` is received
+- **Then** `PetitionSigned(Number: 3, Name: "Cy")` are emitted
+- **And** the stored petition `#thePetition` is `untitled`, signed by `Ann, Bob, Cy`
+- **And** the `Petition` `#thePetition` is held in memory
+
+*what a starting message recorded is kept too*
+
+- **Given** `OpenPetition(PetitionId: #thePetition, Title: "Longer lunch breaks")` has already been received
+- **When** `SignPetition(PetitionId: #thePetition, Name: "Ann")` is received
+- **Then** `PetitionSigned(Number: 1, Name: "Ann")` are emitted
+- **And** the stored petition `#thePetition` is `Longer lunch breaks`, signed by `Ann`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/the_event_that_creates_an_actor.cs' title='Specification source'>the_event_that_creates_an_actor.cs</a></sup>
+<!-- endSpec -->
 
 <!-- Jeremy to review -->
 The same rules as specifications:

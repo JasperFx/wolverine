@@ -89,6 +89,19 @@ public class reloading_an_event_sourced_actor_for_every_message(FlightReloadSpec
         await ThenFlightIs(theFlight, "Oslo", "Ann, Cy");
         ThenNotInMemory(typeof(Flight), theFlight);
     }
+
+    // GH-7097. AnnounceGate's handler sets the gate itself, and the Apply method of its event does nothing. The inline
+    // snapshot was written with the gate in it, so only a rebuild from the events alone loses it
+    [BobcatSpec]
+    public async Task a_member_changed_without_an_event_is_lost_by_the_very_next_message()
+    {
+        await GivenReceived(new ScheduleFlight(theFlight, "Oslo"));
+        await GivenReceived(new AnnounceGate(theFlight, "B12"));
+
+        await WhenReceived(new PrintBoardingPass(theFlight, "Ann"));
+
+        ThenEvents(new BoardingPassPrinted("Ann", "no gate"));
+    }
 }
 
 // GH-7060. The round-trip check of an event-sourced actor: the copy held in memory against the actor rebuilt from its
