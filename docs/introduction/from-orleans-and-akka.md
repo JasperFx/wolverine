@@ -272,21 +272,18 @@ We'd rather be upfront about where Wolverine isn't the right tool:
   message bus and a database on every heartbeat is a waste, actors or not.
 * **Multiplayer games and lobbies.** Games want millisecond request/reply against a small, hot object in memory, which
   is where Orleans has been proven at scale, all the way back to Halo.
-* **Request/reply to an entity held in memory.** Wolverine can do request/reply, but it goes through a handler and the
-  database, not straight to an object already sitting in memory, and `InvokeAsync()` on an actor's message runs
-  outside that actor's mailbox. <!-- Jeremy to review --> Since 7.5 you can
+* **Request/reply to an entity held in memory.** Wolverine can do request/reply, but a plain `InvokeAsync()` on an
+  actor's message runs outside that actor's mailbox, against a copy loaded from the database. Since 7.5 you can
   [ask an actor through its mailbox](/guide/durability/actors#asking-an-actor-through-its-mailbox) and wait for the
   answer, and actors can talk to each other with
   [request, then continue](/guide/durability/actors#request-then-continue) without waiting at all. Both still go through
   the database. Reading an actor's saved state without a
   message, `IActorRegistry.StateAsync()`, is [already there](/guide/durability/actors#reading-an-actor-s-state).
 
-<!-- Jeremy to review -->
 For the first two, the open questions are tracked, and none of them is promised yet: committing many messages for one
 hot actor in a single transaction ([#6956](https://github.com/JasperFx/wolverine/issues/6956)) and saving an actor's
 state behind its messages instead of with each one ([#6959](https://github.com/JasperFx/wolverine/issues/6959)).
 
-<!-- Jeremy to review -->
 And two things you'll go looking for next that Wolverine actors don't have, with what to use instead:
 
 * **Streams.** There's no counterpart to Orleans Streams or Akka Streams, which several of the well-known samples are
