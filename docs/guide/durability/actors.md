@@ -2302,6 +2302,17 @@ reader to keep off a slot. The fence doesn't cover SQLite queues, and a node on 
 - **Then** this node owns both slots, and the database fence of each slot's listener is `NotFenced`
 - **And** no warning naming `FenceExclusiveDatabaseQueueListeners` is logged
 
+**Rule: On SQLite slots, the first message to a new actor is handled at once**
+
+*the first message to a new actor on sqlite slots is handled at once*
+
+- **When** a single node starts with actor slots on SQLite queues
+- **Then** this node owns both slots, and the database fence of each slot's listener is `NotFenced`
+- **When** a message registers a new device
+- **Then** the message was handled within `5` seconds
+- **And** the actor registry has the device
+- **And** no warning naming `database is locked` is logged
+
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_sqlite_slots_need_no_fence.cs' title='Specification source'>actors_on_sqlite_slots_need_no_fence.cs</a></sup>
 <!-- endSpec -->
 
@@ -3258,6 +3269,7 @@ The same rules as specifications:
 - **When** the readings `20.5, 21, 21.5` are sent to the device `#theDevice` one after another
 - **Then** the `Device` `#theDevice` is holding `3` message(s) in its mailbox
 - **And** the device `#theDevice` has handled no readings
+- **And** for `1 second`: no `DeviceReading` is published
 
 **Rule: A resumed actor handles the messages it held, in the order they came**
 
@@ -4078,6 +4090,23 @@ The same rules as specifications:
 - **When** `BoardPassenger(FlightId: #theFlight, Name: "Ann")` is received
 - **Then** the `Flight` `#theFlight` is held in memory
 - **And** `PassengerBoarded(Number: 1, Name: "Ann")` are emitted
+
+*the actor stays in memory after an event it has no apply method for*
+
+- **Given** `ScheduleFlight(FlightId: #theFlight, Destination: "Oslo")` has already been received
+- **When** `DelayFlight(FlightId: #theFlight, Minutes: 30)` is received
+- **Then** `FlightDelayed(Minutes: 30)` are emitted
+- **And** the `Flight` `#theFlight` is held in memory
+
+*the next message after an event with no apply method sees the right state*
+
+- **Given** `ScheduleFlight(FlightId: #theFlight, Destination: "Oslo")` has already been received
+- **And** `BoardPassenger(FlightId: #theFlight, Name: "Ann")` has already been received
+- **And** `DelayFlight(FlightId: #theFlight, Minutes: 30)` has already been received
+- **When** `BoardPassenger(FlightId: #theFlight, Name: "Cy")` is received
+- **Then** `PassengerBoarded(Number: 2, Name: "Cy")` are emitted
+- **And** the flight `#theFlight` is bound for `Oslo` with `Ann, Cy` on board
+- **And** the `Flight` `#theFlight` is held in memory
 
 **Rule: An event-sourced actor that is not in memory is loaded from its event stream by its next message**
 

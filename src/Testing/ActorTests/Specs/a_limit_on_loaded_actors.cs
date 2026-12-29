@@ -48,7 +48,7 @@ public class a_limit_on_loaded_actors(LoadedLimitSpecHost app)
         await App.Host.ResetResourceState();
 
         // A slot that starts again forgets what it held, and loads nothing from the emptied registry
-        await WhenTheSlotListenerStopsAndStarts(deviceA);
+        await restartTheSlotListenerAsync(deviceA);
         await theSlot.Loaded;
     }
 

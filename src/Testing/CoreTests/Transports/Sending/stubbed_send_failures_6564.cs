@@ -1,3 +1,4 @@
+using Bobcat;
 using System.Diagnostics;
 using JasperFx.Core;
 using Microsoft.Extensions.Hosting;
@@ -133,8 +134,7 @@ public class stubbed_send_failures_6564
         var envelope = new Envelope(new StubbedSendMessage()) { Destination = Destination };
         var send = senderTo(host, Destination).SendToBrokerAsync([envelope]);
 
-        await Task.Delay(100.Milliseconds(), TestContext.Current.CancellationToken);
-        send.IsCompleted.ShouldBeFalse();
+        (await SpecAssert.ContinuallyAsync(() => !send.IsCompleted, 100.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("send.IsCompleted stays false for 100.Milliseconds()");
 
         host.RestoreSends(Destination);
 

@@ -83,6 +83,32 @@ public class event_sourced_actors(FlightSpecHost app) : FlightSpec(app), IClassF
         ThenEvents(new PassengerBoarded(1, "Ann"));
     }
 
+    // GH-7072. On Marten the actor used to leave memory after an event it has no Apply method for
+    [BobcatSpec(Rule = "An event-sourced actor stays in memory between messages")]
+    public async Task the_actor_stays_in_memory_after_an_event_it_has_no_apply_method_for()
+    {
+        await GivenReceived(new ScheduleFlight(theFlight, "Oslo"));
+
+        await WhenReceived(new DelayFlight(theFlight, 30));
+
+        ThenEvents(new FlightDelayed(30));
+        ThenInMemory(typeof(Flight), theFlight);
+    }
+
+    [BobcatSpec(Rule = "An event-sourced actor stays in memory between messages")]
+    public async Task the_next_message_after_an_event_with_no_apply_method_sees_the_right_state()
+    {
+        await GivenReceived(new ScheduleFlight(theFlight, "Oslo"));
+        await GivenReceived(new BoardPassenger(theFlight, "Ann"));
+        await GivenReceived(new DelayFlight(theFlight, 30));
+
+        await WhenReceived(new BoardPassenger(theFlight, "Cy"));
+
+        ThenEvents(new PassengerBoarded(2, "Cy"));
+        await ThenFlightIs(theFlight, "Oslo", "Ann, Cy");
+        ThenInMemory(typeof(Flight), theFlight);
+    }
+
     [BobcatSpec(Rule = "An event-sourced actor that is not in memory is loaded from its event stream by its next message")]
     public async Task an_actor_that_is_not_in_memory_is_loaded_from_its_stream()
     {

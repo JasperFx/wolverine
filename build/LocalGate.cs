@@ -524,7 +524,6 @@ partial class Build
     /// </summary>
     static readonly Dictionary<string, string> NotGated = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["Wolverine.ComplianceTests"] = "a helper library of compliance suites, not a test host (IsTestingPlatformApplication=false)",
         ["SlowTests"] = "wall-clock bound by design; slow-tests.yml runs it by hand (CISlowTests), not on a push",
         ["ChaosTesting"] = "a soak, in no workflow",
         ["PostgresqlTests.LeaderElection"] = "in no workflow",
@@ -1085,33 +1084,41 @@ partial class Build
             .AssertZeroExitCode();
     }
 
+    // GH-7069. Bobcat 1.6's UngatedProjects check (bobcat#989, bobcat#992 item 3) over the whole table: every test
+    // project in wolverine.slnx is a suite of the gate or is left out of it with a reason. Bobcat reads which projects
+    // are test projects from the project files alone (a direct xunit.v3 reference, among others), and a project that
+    // sets IsTestingPlatformApplication false, as Wolverine.ComplianceTests does, is not one
+    static GateDeclaration fullGateDeclaration()
+    {
+        var gate = new GateDeclaration
+        {
+            Solution = RootDirectory / "wolverine.slnx",
+            TestProjectsIn = RootDirectory / "wolverine.slnx",
+            UngatedProjects = GateCheck.Fail
+        };
+
+        foreach (var suite in GateSuites.Where(s => File.Exists(RootDirectory / s.Path)))
+            gate.Project(RootDirectory / suite.Path, suite.Workers);
+
+        foreach (var (project, reason) in NotGated) gate.NotGated(project, reason);
+
+        return gate;
+    }
+
     void verifyLocalGateCoverage()
     {
-        var solution = File.ReadAllText(RootDirectory / "wolverine.slnx");
-        var projects = System.Text.RegularExpressions.Regex.Matches(solution, @"Path=""([^""]+\.csproj)""")
-            .Select(m => m.Groups[1].Value.Replace('\\', '/'))
-            .Where(p => File.Exists(RootDirectory / p) && File.ReadAllText(RootDirectory / p)
-                .Contains("xunit.v3", StringComparison.OrdinalIgnoreCase))
-            .ToArray();
-
-        if (projects.Length == 0)
-            throw new InvalidOperationException("Found no xUnit v3 project in wolverine.slnx. That is a broken guard, not a clean one.");
-
-        var gated = GateSuites.Select(s => s.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var missing = projects
-            .Select(p => Path.GetFileNameWithoutExtension(p))
-            .Where(name => !gated.Contains(name) && !NotGated.ContainsKey(name))
-            .OrderBy(x => x)
-            .ToArray();
+        var coverage = GateCoverage.Check(fullGateDeclaration(), RootDirectory / "wolverine.slnx");
+        if (coverage.TestProjects.Count == 0)
+            throw new InvalidOperationException("Found no test project in wolverine.slnx. That is a broken guard, not a clean one.");
 
         var stale = GateSuites.Where(s => !File.Exists(RootDirectory / s.Path)).Select(s => s.Path).ToArray();
 
-        if (missing.Length > 0 || stale.Length > 0)
+        if (coverage.Failure is { } failure || stale.Length > 0)
         {
             throw new InvalidOperationException(
-                (missing.Length > 0
-                    ? $"Test project(s) neither in LocalGate's GateSuites nor in NotGated (build/LocalGate.cs): {string.Join(", ", missing)}. " +
-                      "Add each to GateSuites with the services its CI target starts, or to NotGated with the reason it runs in no workflow. "
+                (coverage.Failure is not null
+                    ? $"{coverage.Failure} Add each to LocalGate's GateSuites (build/LocalGate.cs) with the services its CI " +
+                      "target starts, or to NotGated with the reason it runs in no workflow. "
                     : "") +
                 (stale.Length > 0 ? $"GateSuites names project file(s) that do not exist: {string.Join(", ", stale)}." : ""));
         }
@@ -1123,8 +1130,7 @@ partial class Build
         }
 
         Log.Information("LocalGate covers {Gated} of {Total} test project(s) in wolverine.slnx; {NotGated} are in no workflow",
-            projects.Length - projects.Count(p => NotGated.ContainsKey(Path.GetFileNameWithoutExtension(p))),
-            projects.Length, NotGated.Count);
+            coverage.Gated.Count, coverage.TestProjects.Count, coverage.NotGated.Count);
     }
 
     static string gateManifestJson()

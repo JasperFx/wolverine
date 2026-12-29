@@ -402,6 +402,12 @@ What the session's own work sends is tracked as ever, and so is a scheduled mess
 persisted envelopes between tests (`host.ClearAllPersistedWolverineDataAsync()`, or Bobcat's `ResetAsync()`) is still
 the cure; this keeps a leftover from making the next test wait on it.
 
+"Before" is read on the application's clock, the registered `TimeProvider`, which stamps every envelope's `SentAt`.
+<Badge type="tip" text="7.5" /> That includes a send through `EndpointFor(...).SendAsync()` or `SendRawMessageAsync()`,
+an `InvokeAsync()` under the session, and the replay of `PlayScheduledMessagesAsync()`, so a session on a clock set
+ahead of the real time records its own messages. Before 7.5 those sends were stamped from the wall clock, and such a
+session ignored them.
+
 ### Ignoring traffic in every session on a host <Badge type="tip" text="6.50" />
 
 Some hosts always have an envelope in flight. An embedded CritterWatch console (`opts.AddCritterWatchEmbedded()`)

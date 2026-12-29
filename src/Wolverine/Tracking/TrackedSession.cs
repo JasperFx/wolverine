@@ -164,6 +164,23 @@ internal partial class TrackedSession : ITrackedSession
         _ignoreFromBeforeTheSession = true;
     }
 
+    /// <summary>
+    /// GH-7068. When the session started, on the application's clock, or <see cref="DateTimeOffset.MinValue" /> before
+    /// it has
+    /// </summary>
+    internal DateTimeOffset StartedAt => _startedAt;
+
+    /// <summary>
+    /// GH-7068. As <see cref="IgnoreEnvelopesFromBeforeTheSession" />, but from an earlier time than this session's
+    /// start: WolverineFx.Bobcat's <c>ThenNeverCaused</c> watches what the act's cascades do after the act, so it
+    /// ignores only what was sent before the act started
+    /// </summary>
+    internal void IgnoreEnvelopesSentBefore(DateTimeOffset startedAt)
+    {
+        _ignoreFromBeforeTheSession = true;
+        _startedAt = startedAt;
+    }
+
     private bool isFromBeforeTheSession(Envelope envelope)
     {
         if (!_ignoreFromBeforeTheSession) return false;

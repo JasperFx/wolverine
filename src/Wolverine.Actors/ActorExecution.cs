@@ -87,8 +87,29 @@ public static class ActorExecution
         var type = actors.TypeFor(typeof(TActor));
         if (type == null) return ValueTask.CompletedTask;
 
-        return afterSuccessAsync(context, actors, type, ActorIdentity.IdToString(actorId), actor,
-            isCompleted(stream, actor), cancellation);
+        var completed = isCompleted(stream, actor);
+        var id = ActorIdentity.IdToString(actorId);
+        if (!completed) keepWhatTheStoreDidNotWriteBack(context, type, id, stream, actor);
+
+        return afterSuccessAsync(context, actors, type, id, actor, completed, cancellation);
+    }
+
+    /// <summary>
+    ///     GH-7072. The event store hands the actor back to its activation after the commit (ActorAggregateWriteCache).
+    ///     Marten hands back only the instance its inline projection stored, and a message whose events have no Apply
+    ///     method on the actor stores nothing, so Marten wrote nothing back and the actor left memory. Polecat and Fisher
+    ///     write back the instance they fetched either way. Such events change nothing the actor keeps, so the instance
+    ///     the message ran against is the actor at the committed version, and it is kept as Polecat and Fisher keep it.
+    ///     A failed commit never reaches this, and an activation that already holds the actor keeps what the store gave it
+    /// </summary>
+    private static void keepWhatTheStoreDidNotWriteBack<TActor>(MessageContext context, ActorType type, string id,
+        IEventStream<TActor> stream, TActor? actor) where TActor : EventSourcedSaga
+    {
+        if (actor == null || stream.Events.Count == 0 || stream.CurrentVersion is not { } committed || committed <= 0) return;
+        if (context.Envelope?.ActorActivation is not ActorActivation activation || activation.IsLoaded) return;
+        if (type.IdentityFor(id, context.TenantId) != activation.ActorUri) return;
+
+        activation.RetainEventSourced(actor, committed);
     }
 
     private static bool isCompleted<TActor>(IEventStream<TActor> stream, TActor? actor) where TActor : EventSourcedSaga

@@ -130,6 +130,8 @@ internal class TracingExecutor : IExecutor
     {
         var envelope = new Envelope(message)
         {
+            // GH-7064. Stamped from the application's clock
+            SentAt = bus.Runtime.DurabilitySettings.Clock.GetUtcNow(),
             ReplyUri = TransportConstants.RepliesUri,
             ReplyRequested = typeof(T).ToMessageTypeName(),
             ResponseType = typeof(T),
@@ -156,6 +158,8 @@ internal class TracingExecutor : IExecutor
     {
         var envelope = new Envelope(message)
         {
+            // GH-7064. Stamped from the application's clock
+            SentAt = bus.Runtime.DurabilitySettings.Clock.GetUtcNow(),
             TenantId = options?.TenantId ?? bus.TenantId
         };
 
@@ -290,6 +294,8 @@ internal class TracingExecutor : IExecutor
     {
         var envelope = new Envelope(message)
         {
+            // GH-7064. Stamped from the application's clock
+            SentAt = bus.Runtime.DurabilitySettings.Clock.GetUtcNow(),
             ResponseType = typeof(IAsyncEnumerable<T>),
             TenantId = options?.TenantId ?? bus.TenantId,
             DoNotCascadeResponse = true

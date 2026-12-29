@@ -363,7 +363,10 @@ public class MessageRoute : IMessageRoute, IMessageInvoker
             TenantId = options?.TenantId ?? bus.TenantId,
             TopicName = topicName,
             WireTap = _endpoint.WireTap,
-            Clock = clock
+            Clock = clock,
+
+            // GH-7064. Stamped from the application's clock, as CreateForSending stamps a send (GH-6821)
+            SentAt = clock.GetUtcNow()
         };
         
         options?.Override(envelope, clock.GetUtcNow());

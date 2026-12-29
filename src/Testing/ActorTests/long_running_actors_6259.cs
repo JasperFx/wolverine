@@ -1,3 +1,4 @@
+using Bobcat;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using IntegrationTests;
@@ -105,8 +106,7 @@ public abstract class long_running_actors_6259<TBackend> : IAsyncLifetime where 
         await Poll.UntilAsync(() => ImportActor.Parked.ContainsKey(id), 30.Seconds());
 
         var paused = ImportActor.Applied.Count(x => x.Id == id);
-        await Task.Delay(500, TestContext.Current.CancellationToken);
-        ImportActor.Applied.Count(x => x.Id == id).ShouldBe(paused);
+        (await SpecAssert.ContinuallyAsync("ImportActor.Applied.Count(x => x.Id == id)", () => ImportActor.Applied.Count(x => x.Id == id), paused, 500.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("ImportActor.Applied.Count(x => x.Id == id) stays paused for 500.Milliseconds()");
 
         await _host.MessageBus().SendAsync(new ResumeImport(id));
         await Poll.UntilAsync(() => ImportActor.Finished.ContainsKey(id), 60.Seconds());

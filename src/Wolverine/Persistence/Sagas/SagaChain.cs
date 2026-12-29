@@ -366,7 +366,18 @@ public partial class SagaChain : HandlerChain
         // GH-6255. Last of all, so it only runs once everything before it, the commit included, has succeeded
         if (IsActor && _actorVariable != null)
         {
-            frames.Add(actorsFeature.RetainFrame(_actorVariable));
+            var retain = actorsFeature.RetainFrame(_actorVariable);
+
+            // GH-7071. The lightweight saga storage commits after every frame it wraps, so the actor is retained after
+            // that commit rather than as the last frame inside it
+            if (Middleware.OfType<EnrollAndFetchSagaStorageFrame>().FirstOrDefault() is { } storage)
+            {
+                storage.AfterCommit(retain);
+            }
+            else
+            {
+                frames.Add(retain);
+            }
         }
 
         return frames;

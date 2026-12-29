@@ -56,6 +56,50 @@ public class actors_on_sqlite_slots_need_no_fence : IAsyncDisposable
         ThenNoWarningNaming("FenceExclusiveDatabaseQueueListeners");
     }
 
+    // GH-7071. The first message to a new actor used to wait about 30 seconds on "database is locked" while the actor
+    // registry wrote the actor's row
+    [BobcatSpec(Rule = "On SQLite slots, the first message to a new actor is handled at once")]
+    public async Task the_first_message_to_a_new_actor_on_sqlite_slots_is_handled_at_once()
+    {
+        await WhenASingleNodeStartsWithActorSlotsOnSqliteQueues();
+        await ThenEverySlotIsOwnedWithItsFence(ListenerFenceStatus.NotFenced);
+
+        await WhenANewDeviceIsRegistered();
+
+        ThenTheMessageWasHandledWithinSeconds(5);
+        await ThenTheActorRegistryHasTheDevice();
+        ThenNoWarningNaming("database is locked");
+    }
+
+    private readonly Guid _device = Guid.NewGuid();
+    private TimeSpan _handledIn;
+
+    // A device declares a reminder, which the message that starts it writes in the actor's own transaction
+    [When("a message registers a new device")]
+    public async Task WhenANewDeviceIsRegistered()
+    {
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        await _host!.TrackActivity().Timeout(90.Seconds()).IncludeExternalTransports()
+            .ExecuteAndWaitAsync(c => c.SendAsync(new RegisterDevice(_device)));
+        _handledIn = stopwatch.Elapsed;
+    }
+
+    [Then("the message was handled within {seconds} seconds")]
+    public void ThenTheMessageWasHandledWithinSeconds(int seconds) =>
+        SpecAssert.Fact(_handledIn < seconds.Seconds(),
+            $"handled within {seconds} seconds (took {_handledIn.TotalSeconds:F1} seconds)");
+
+    [Then("the actor registry has the device")]
+    public async Task ThenTheActorRegistryHasTheDevice()
+    {
+        var runtime = _host!.GetRuntime();
+        var identity = runtime.ActorRuntime()!.TypeFor(typeof(Device))!.IdentityFor(ActorIdentity.IdToString(_device), null);
+
+        await SpecAssert.EventuallyAsync("the device's registry row",
+            async () => await runtime.Storage.Actors.FindAsync(identity, CancellationToken.None) != null, true,
+            timeout: 5.Seconds());
+    }
+
     [When("a single node starts with actor slots on SQLite queues")]
     public async Task WhenASingleNodeStartsWithActorSlotsOnSqliteQueues()
     {
@@ -68,9 +112,10 @@ public class actors_on_sqlite_slots_need_no_fence : IAsyncDisposable
                 // A SQLite file has one writer
                 opts.Durability.Mode = DurabilityMode.Solo;
 
-                opts.Discovery.DisableConventionalDiscovery().IncludeType(typeof(Gauge));
+                opts.Discovery.DisableConventionalDiscovery().IncludeType(typeof(Gauge)).IncludeType(typeof(Device));
                 opts.UseSqlitePersistenceAndTransport($"Data Source={_file}");
                 opts.AddSagaType(typeof(Gauge));
+                opts.AddSagaType(typeof(Device));
                 opts.UseActors(actors =>
                 {
                     actors.GlobalPartitioned(t => t.UseShardedSqliteQueues("sqlite_slots", 2));

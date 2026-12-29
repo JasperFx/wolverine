@@ -1432,6 +1432,80 @@ public class CritterStackScenario
     [StepText("{T} is caused")]
     public void ThenCaused<T>() => verifyCaused([anyOf(typeof(T))]);
 
+    /// <summary>
+    /// GH-7068. The counterpart of <see cref="ThenCaused{T}" />: for <paramref name="within" /> after the act, no
+    /// <typeparamref name="T" /> happens. The step fails on the first one, naming when it happened and the event or
+    /// envelope. Here, on a store-only scenario, that is a <typeparamref name="T" /> appended to an observed store, by
+    /// the act or within the window. WolverineFx.Bobcat's scenario also fails on a <typeparamref name="T" /> message
+    /// sent, published or handled. Reads "for 3 seconds: no OrderShipped is published".
+    /// </summary>
+    /// <remarks>
+    /// The window is real time, which the step waits out: it counts in the step's duration like any other wait. Keep it
+    /// as short as the work it watches allows. It starts when the step does, so what happens between the act and the
+    /// step is seen only when the act itself recorded it: put the step straight after the When.
+    /// </remarks>
+    /// <param name="within">How long to watch after the act. Required, and more than zero.</param>
+    [EventModelRole(SliceRole.Document, nameof(T))]
+    [StepText("for {within}: no {T} is published")]
+    public Task ThenNeverCaused<T>(TimeSpan within)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(within, TimeSpan.Zero);
+
+        var text = $"for {DescribeWindow(within)}: no {nameOf(typeof(T))} is published";
+        return inStep(ScenarioRecorder.Step("Then", text), () => judgeNeverCausedAsync(typeof(T), within));
+    }
+
+    /// <summary>
+    /// GH-7068. Judges <see cref="ThenNeverCaused{T}" />. A store-only scenario reads what every observed store gained
+    /// over the window, after looking at what the act appended
+    /// </summary>
+    protected virtual async Task judgeNeverCausedAsync(Type type, TimeSpan within)
+    {
+        if (!actCompleted()) return;
+
+        if (LastAct.AllNewEvents.FirstOrDefault(x => type.IsInstanceOfType(x.Data)) is { } byTheAct)
+        {
+            fail($"Expected no {nameOf(type)} for {DescribeWindow(within)} after the act, but the act appended one: {DescribeNeverCausedEvent(byTheAct)}");
+            return;
+        }
+
+        if (storesToObserve().Count == 0)
+        {
+            fail($"ThenNeverCaused watches the event store for a {nameOf(type)}, but the application has none.");
+            return;
+        }
+
+        var marks = await highWaterMarksAsync();
+
+        // GH-6821. Real time: the window is a wait on real work, which a frozen application clock would never end
+        await Task.Delay(within);
+
+        var gained = await readBackSinceAsync(marks, null);
+        if (gained.AllNewEvents.FirstOrDefault(x => type.IsInstanceOfType(x.Data)) is { } inTheWindow)
+        {
+            fail($"Expected no {nameOf(type)} for {DescribeWindow(within)} after the act, but one was appended: {DescribeNeverCausedEvent(inTheWindow)}");
+        }
+    }
+
+    /// <summary>GH-7068. A window as <see cref="ThenNeverCaused{T}" /> reads it: "3 seconds", "500 milliseconds"</summary>
+    protected internal static string DescribeWindow(TimeSpan window)
+    {
+        static string plural(double value, string unit) =>
+            $"{value.ToString("0.###", CultureInfo.InvariantCulture)} {unit}{(value == 1 ? "" : "s")}";
+
+        if (window.TotalSeconds < 1) return plural(window.TotalMilliseconds, "millisecond");
+        if (window.TotalMinutes < 1) return plural(window.TotalSeconds, "second");
+        return window.TotalHours < 1 ? plural(window.TotalMinutes, "minute") : plural(window.TotalHours, "hour");
+    }
+
+    /// <summary>GH-7068. An event a <see cref="ThenNeverCaused{T}" /> found, with when and where it was appended</summary>
+    protected static string DescribeNeverCausedEvent(IEvent e)
+    {
+        var stream = e.StreamKey ?? e.StreamId.ToString();
+        var when = e.Timestamp == default ? "" : $" at {e.Timestamp.ToString("O", CultureInfo.InvariantCulture)}";
+        return $"{ScenarioValues.DescribeAll([e.Data])} (event {e.Id}, version {e.Version} of stream {stream}){when}";
+    }
+
     private void verifyCaused(object[] expected)
     {
         using var step = ScenarioRecorder.Step("Then",

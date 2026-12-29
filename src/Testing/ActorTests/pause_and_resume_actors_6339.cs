@@ -1,3 +1,4 @@
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using JasperFx.Resources;
@@ -103,8 +104,7 @@ public abstract class pause_and_resume_actors_6339<TBackend> : IAsyncLifetime wh
         await sendIncrementsAsync(id, 1, 2, 3);
 
         // Held, and not passivated however long it sits idle
-        await Task.Delay(1.Seconds(), TestContext.Current.CancellationToken);
-        CounterActor.Counts[id].ShouldBe(0);
+        (await SpecAssert.ContinuallyAsync("CounterActor.Counts[id]", () => CounterActor.Counts[id], 0, 1.Seconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("CounterActor.Counts[id] stays 0 for 1.Seconds()");
         slotOf(actor.ToString()).TryFind(actor.ToString(), out var activation).ShouldBeTrue();
         activation.IsPaused.ShouldBeTrue();
         activation.QueueCount.ShouldBe(3);
@@ -145,8 +145,7 @@ public abstract class pause_and_resume_actors_6339<TBackend> : IAsyncLifetime wh
         activation.IsPaused.ShouldBeTrue();
         activation.PausedReason.ShouldBe("suspended");
 
-        await Task.Delay(1.Seconds(), TestContext.Current.CancellationToken);
-        CounterActor.Counts[id].ShouldBe(0);
+        (await SpecAssert.ContinuallyAsync("CounterActor.Counts[id]", () => CounterActor.Counts[id], 0, 1.Seconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("CounterActor.Counts[id] stays 0 for 1.Seconds()");
 
         (await theRegistry.ResumeAsync(actor, TestContext.Current.CancellationToken)).Outcome
             .ShouldBe(ActorControlOutcome.Accepted);
@@ -172,8 +171,7 @@ public abstract class pause_and_resume_actors_6339<TBackend> : IAsyncLifetime wh
         var ticks = PurgeableActor.Ticks[id];
 
         // Due every 250ms
-        await Task.Delay(1500, TestContext.Current.CancellationToken);
-        PurgeableActor.Ticks[id].ShouldBe(ticks);
+        (await SpecAssert.ContinuallyAsync("PurgeableActor.Ticks[id]", () => PurgeableActor.Ticks[id], ticks, 1500.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("PurgeableActor.Ticks[id] stays ticks for 1500.Milliseconds()");
 
         (await theRegistry.ResumeAsync(actor, TestContext.Current.CancellationToken)).Outcome
             .ShouldBe(ActorControlOutcome.Accepted);

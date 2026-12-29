@@ -357,6 +357,11 @@ public abstract class CritterStackSpec
     [StepText("{T} is caused")]
     public void ThenCaused<T>() => Scenario.ThenCaused<T>();
 
+    /// <inheritdoc cref="CritterStackScenario.ThenNeverCaused{T}" />
+    [EventModelRole(SliceRole.Document, nameof(T))]
+    [StepText("for {within}: no {T} is published")]
+    public Task ThenNeverCaused<T>(TimeSpan within) => Scenario.ThenNeverCaused<T>(within);
+
     /// <inheritdoc cref="CritterStackScenario.ThenNoEvents" />
     [EventModelOutcome(OutcomeKind.NothingEmitted)]
     [StepText("no events are emitted")]

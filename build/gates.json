@@ -880,7 +880,6 @@
     "SqlServerTests.LeaderElection": "in no workflow",
     "TeleHealth.Tests": "a sample\u0027s tests, in no workflow",
     "TodoWebServiceTests": "a sample\u0027s tests; only the Full target runs it, and no workflow runs Full",
-    "Wolverine.ComplianceTests": "a helper library of compliance suites, not a test host (IsTestingPlatformApplication=false)",
     "Wolverine.HealthChecks.Tests": "in no workflow",
     "Wolverine.SignalR.Tests": "in no workflow"
   }

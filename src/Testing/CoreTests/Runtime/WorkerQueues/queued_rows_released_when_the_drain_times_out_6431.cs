@@ -1,3 +1,4 @@
+using Bobcat;
 using System.Collections.Concurrent;
 using JasperFx.Core;
 using Microsoft.Extensions.Time.Testing;
@@ -244,8 +245,7 @@ public class queued_rows_released_when_the_drain_times_out_6431 : IAsyncLifetime
         // Longer than the bounded attempts used to last before giving up for good
         await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
         theClock.Advance(1.Minutes());
-        await Task.Delay(200.Milliseconds(), TestContext.Current.CancellationToken);
-        wasReleased(queued).ShouldBeFalse();
+        (await SpecAssert.ContinuallyAsync(() => !wasReleased(queued), 200.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("wasReleased(queued) stays false for 200.Milliseconds()");
 
         Volatile.Write(ref databaseDown, false);
         await advanceUntilAsync(() => wasReleased(queued), "The release was given up on while the database was down");
@@ -275,8 +275,7 @@ public class queued_rows_released_when_the_drain_times_out_6431 : IAsyncLifetime
         _finishRunning.TrySetResult();
         await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
         theClock.Advance(1.Minutes());
-        await Task.Delay(200.Milliseconds(), TestContext.Current.CancellationToken);
-        wasReleased(skipped).ShouldBeFalse();
+        (await SpecAssert.ContinuallyAsync(() => !wasReleased(skipped), 200.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("wasReleased(skipped) stays false for 200.Milliseconds()");
 
         Volatile.Write(ref databaseDown, false);
         await advanceUntilAsync(() => wasReleased(skipped),
@@ -343,8 +342,7 @@ public class queued_rows_released_when_the_drain_times_out_6431 : IAsyncLifetime
 
         await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
         theClock.Advance(1.Minutes());
-        await Task.Delay(200.Milliseconds(), TestContext.Current.CancellationToken);
-        Volatile.Read(ref landed).ShouldBe(0);
+        (await SpecAssert.ContinuallyAsync("Volatile.Read(ref landed)", () => Volatile.Read(ref landed), 0, 200.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("Volatile.Read(ref landed) stays 0 for 200.Milliseconds()");
 
         Volatile.Write(ref databaseDown, false);
         await advanceUntilAsync(() => clear.IsCompleted && Volatile.Read(ref landed) > 0,

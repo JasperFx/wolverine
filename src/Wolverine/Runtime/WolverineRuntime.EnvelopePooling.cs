@@ -42,7 +42,10 @@ public sealed partial class WolverineRuntime
         }
 
         fromPool = false;
-        return new Envelope();
+
+        // GH-7064. Under a tracked session the envelope is not pooled, and it is stamped from the application's clock
+        // all the same: a session on a later clock ignores an envelope sent "before" it started
+        return new Envelope { SentAt = DurabilitySettings.Clock.GetUtcNow() };
     }
 
     /// <summary>
@@ -76,7 +79,8 @@ public sealed partial class WolverineRuntime
             return pooled;
         }
 
-        return new Envelope();
+        // GH-7064. As above
+        return new Envelope { SentAt = DurabilitySettings.Clock.GetUtcNow() };
     }
 
     // The senders whose lifetime ends at "successful send / mark-success" —

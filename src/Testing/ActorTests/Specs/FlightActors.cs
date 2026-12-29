@@ -20,6 +20,9 @@ public record CloseBoarding([property: SagaIdentity] Guid FlightId);
 /// <summary>GH-7060. Announce the flight's gate</summary>
 public record AnnounceGate([property: SagaIdentity] Guid FlightId, string Gate);
 
+/// <summary>GH-7072. Delay the flight</summary>
+public record DelayFlight([property: SagaIdentity] Guid FlightId, int Minutes);
+
 // A reminder's message is always for the actor whose reminder it is, so it needs no id of its own
 public class CheckFlightStatus;
 
@@ -32,6 +35,9 @@ public record PassengerBoarded(int Number, string Name);
 public record FlightStatusChecked(int Number);
 
 public record FlightLanded;
+
+/// <summary>GH-7072. The flight was delayed. The flight has no Apply method for it: nothing it keeps changes</summary>
+public record FlightDelayed(int Minutes);
 
 public record FlightBoardingClosed;
 
@@ -80,6 +86,8 @@ public class Flight : EventSourcedActor
         Gate = command.Gate;
         return new GateAnnounced(command.Gate);
     }
+
+    public FlightDelayed Handle(DelayFlight command) => new(command.Minutes);
 
     public FlightLanded Handle(LandFlight command)
     {

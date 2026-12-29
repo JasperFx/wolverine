@@ -123,3 +123,27 @@ public static class CheckInWindowClosedHandler
     public static Events Handle(CheckInWindowClosed message, [WriteModel] Appointment appointment)
         => [new PatientNoShow(message.AppointmentId)];
 }
+
+// GH-7068: a reminder sent now or a little later, whose handler logs it on the appointment's stream, for ThenNeverCaused
+public record RemindPatient(Guid AppointmentId, int DelayMilliseconds);
+
+public record PatientReminded(Guid AppointmentId);
+
+public record ReminderLogged(Guid AppointmentId);
+
+public static class RemindPatientHandler
+{
+    public static OutgoingMessages Handle(RemindPatient command)
+    {
+        var reminder = new PatientReminded(command.AppointmentId);
+        return command.DelayMilliseconds == 0
+            ? new OutgoingMessages { reminder }
+            : new OutgoingMessages { reminder.DelayedFor(TimeSpan.FromMilliseconds(command.DelayMilliseconds)) };
+    }
+}
+
+public static class PatientRemindedHandler
+{
+    public static Events Handle(PatientReminded message, [WriteModel] Appointment appointment)
+        => [new ReminderLogged(message.AppointmentId)];
+}

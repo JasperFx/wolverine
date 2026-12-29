@@ -536,6 +536,9 @@ Either way, a node with a fenced Oracle queue listener checks the grant when the
 **fails at startup** without it, with an error that names the database user, the `GRANT` to run, and the opt-out,
 `opts.Durability.FenceExclusiveDatabaseQueueListeners = false`. Before 7.5 such a node started and its fenced listener
 never read its queue. <!-- Jeremy to review -->
+The check fails at once, not after `BrokerInitializationTimeout`: no retry can give the user a grant, so it throws a
+[`PermanentBrokerStartupException`](/guide/messaging/transports/#a-failure-no-retry-can-fix), which the broker
+startup retries rethrow immediately.
 
 ### Migrating While Other Nodes Write <Badge type="tip" text="7.4" />
 
