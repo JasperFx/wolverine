@@ -402,8 +402,8 @@ internal sealed class ActorSlot : IActorSlot
 
     /// <summary>
     ///     GH-6957. This node is giving the slot up in an orderly way, and its mailboxes have drained: run
-    ///     <c>OnPassivating</c> on every copy still in memory that was activated, a few at a time, before the slot is let
-    ///     go. Bounded by <c>DurabilitySettings.DrainTimeout</c> for the slot as a whole
+    ///     <c>OnPassivating</c> on every copy still in memory that was activated, as many at a time as the slot runs
+    ///     actors, before the slot is let go. Bounded by <c>DurabilitySettings.DrainTimeout</c> for the slot as a whole
     /// </summary>
     private async Task passivateForHandoverAsync(IWolverineRuntime runtime)
     {

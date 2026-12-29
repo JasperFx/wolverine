@@ -1607,7 +1607,8 @@ The copy in memory is thrown away after any failed message, when the actor is pa
 another node. Anything you keep on an actor that isn't saved with its state -- a field your serializer skips, a cached
 lookup -- is gone at that point, without any error. A plain saga shows you that mistake on the very next message,
 because it's loaded from storage every time. An actor can run for days before it does. Keep everything the actor
-needs in the state that gets saved.
+needs in the state that gets saved, or rebuild it in [`OnActivated`](#onactivated-and-onpassivating) each time the
+actor comes into memory.
 :::
 
 <!-- spec: Members that are not saved with an actor's state -->
@@ -1652,6 +1653,445 @@ needs in the state that gets saved.
 - **Then** the gauge `#theGauge` wrote down `nothing` as the pressure it last saw
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/members_that_are_not_saved.cs' title='Specification source'>members_that_are_not_saved.cs</a></sup>
+<!-- endSpec -->
+
+### `OnActivated` and `OnPassivating` <Badge type="tip" text="7.5" /> {#onactivated-and-onpassivating}
+
+Sometimes an actor needs something in memory that isn't its state: a price list it looks things up in, a parsed model,
+a connection to a device. You don't want to save any of that with the actor, and you don't want to build it again for
+every message either. For that, give the actor an `OnActivated` method. Wolverine finds it by name, the way it finds
+`Start` and `Handle`, and calls it each time a copy of the actor comes into memory, before the next message that copy
+handles. `OnPassivating` is its counterpart for when the actor leaves memory:
+
+<!-- snippet: sample_actor_on_activated -->
+<a id='snippet-sample_actor_on_activated'></a>
+```cs
+[Actor("kiosk")]
+public class KioskActor : Actor
+{
+    public Guid Id { get; set; }
+    public decimal Takings { get; set; }
+
+    // Not part of the kiosk's state. A private field is never saved, whatever the storage
+    private IReadOnlyDictionary<string, decimal>? _prices;
+
+    public static KioskActor Start(OpenKiosk command) => new() { Id = command.KioskId };
+
+    // Runs each time a copy of this kiosk comes into memory, before the next message that copy handles.
+    // Its parameters are services, as a handler's are
+    public async Task OnActivatedAsync(IKioskPriceList prices, CancellationToken cancellation)
+    {
+        _prices = await prices.ReadAsync(cancellation);
+    }
+
+    public void Handle(SellItem command)
+    {
+        // OnActivated has run on this copy by now, so the prices are there
+        Takings += _prices![command.Item];
+    }
+
+    // Runs when the kiosk leaves memory in an orderly way. It's best effort: it never runs after a crash
+    // or a failed message, so nothing here may be needed for the kiosk to be right
+    public void OnPassivating()
+    {
+        _prices = null;
+    }
+}
+
+public record OpenKiosk(Guid KioskId);
+
+public record SellItem(Guid KioskId, string Item);
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L403-L441' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_on_activated' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+The two methods follow the conventions you know from handlers:
+
+* They're public instance methods named `OnActivated` or `OnActivatedAsync`, and `OnPassivating` or
+  `OnPassivatingAsync`. An actor type has at most one of each
+* They return `void`, `Task` or `ValueTask`
+* Their parameters are services from your application's container, plus a `CancellationToken` if you want one. An
+  `ILogger` is the actor type's own logger. Wolverine generates the code that calls them, as it does for a handler,
+  and `codegen preview` shows it beside your handlers
+* Neither one gets the message. `OnActivated` doesn't know which message brought the actor into memory, and it would
+  be a mistake to care
+
+#### When `OnActivated` Runs
+
+It runs once for every copy of the actor that comes into memory, in the actor's own turn, right before the first
+message that copy handles. So it never runs beside one of the actor's messages, and a copy that stays in memory is
+never activated a second time. An actor's copy comes into memory, and is activated before its next message, when:
+
+* A message loads the actor from storage, because it was passivated or was never in memory on this node
+* Its slot starts on a node and loads its registered actors. The load itself doesn't call `OnActivated`. The first
+  message for each actor does, so a slot with ten thousand actors doesn't read ten thousand price lists as it starts
+* A message failed. The copy in memory was thrown away, and the retry, or the next message, loads the actor again
+* The actor's slot moved to another node
+* A message is [invoked inline](#what-actors-don-t-do-yet) with `InvokeAsync()`, which runs against a copy of its
+  own from storage
+
+<!-- Jeremy to review -->
+`Start` is the one exception. `Start` creates the actor, so it runs without `OnActivated`, and so does a
+`StartOrHandle` method on the message that creates the actor. `OnActivated` runs before the new actor's next message.
+If `Start` needs what `OnActivated` builds, build it there too.
+
+With [`ReloadOnEveryMessage`](#testing-actors) on, no copy is kept, so `OnActivated` runs before every message. That
+makes it a good way to find a member that `OnActivated` forgot to rebuild.
+
+#### What `OnActivated` Can't Do
+
+`OnActivated` prepares things in memory, and that's all. A load has no side effects, and it's repeated after every
+eviction and every handover, so:
+
+* **It can't send messages.** An `OnActivated` (or `OnPassivating`) method that returns something to cascade, or
+  takes an `IMessageBus`, an `IMessageContext` or an `Envelope`, is refused at startup with an
+  [InvalidActorException](/errors/invalid-actor-exception). Send messages from a handler
+* **It shouldn't change the actor's saved state.** `OnActivated` saves nothing. But the message that follows saves
+  the whole actor, so a change `OnActivated` made rides along with it if that message succeeds, and is gone if it
+  fails. Leave saved state to the handlers
+* **It doesn't share the message's transaction.** `OnActivated` gets a service scope of its own, so a `DbContext` or
+  a Marten session it takes is not the one the handler gets. Use it to read
+
+If `OnActivated` throws, that's the failure of the message that was about to be handled. The handler isn't called
+against a half-prepared actor, the copy isn't kept in memory, and the message goes through its own
+[error handling](/guide/handlers/error-handling) like any other failure. A retry loads the actor and runs
+`OnActivated` again.
+
+#### When `OnPassivating` Runs, and When It Doesn't
+
+`OnPassivating` runs when the actor leaves memory in an orderly way:
+
+* It sat idle past its type's `IdleTimeout`
+* Its slot went over its [limit on loaded actors](#a-limit-on-the-actors-a-slot-keeps-in-memory)
+* An operator dropped it from memory with `IActorRegistry.PassivateAsync()`
+* The node gives its slot up, or the application stops. That's after the slot's mailboxes have drained and before the
+  slot can start anywhere else
+
+A passivation is the actor's own turn too. A message that arrives while `OnPassivating` runs waits for it, and then
+loads the actor again.
+
+::: warning
+`OnPassivating` is best effort. Don't put anything in it that the actor needs to be right. It does **not** run when:
+
+* The process crashes or is killed
+* A failed message throws the copy in memory away, a failed version check included
+* The node hangs and its slot [loses its fence](#a-node-that-hangs)
+* The actor completes. Completing isn't passivation, so clean up in the handler that calls `MarkCompleted()`
+* The copy was never activated: one its slot loaded that never got a message, or a new actor before its second message
+* The node gives the slot up and `DurabilitySettings.DrainTimeout` runs out before every actor in the slot had its turn
+:::
+
+`OnPassivating` gets `OnPassivatingTimeout`, 5 seconds unless you change it. After that its `CancellationToken` is
+cancelled and Wolverine stops waiting. A timeout or an exception is logged as a warning, and the actor leaves memory
+all the same:
+
+```cs
+opts.UseActors(actors =>
+{
+    actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues("actors", 4));
+    actors.OnPassivatingTimeout = 2.Seconds();
+});
+```
+
+So anything `OnActivated` holds has to be safe to simply drop. `OnPassivating` is for being polite about it, like
+closing a connection now rather than whenever the garbage collector gets to it.
+
+#### Members That Aren't Saved
+
+What keeps a member out of the actor's saved state depends on where the actor is stored:
+
+| Storage | What isn't saved |
+|---------|------------------|
+| The lightweight saga tables | The actor is saved with System.Text.Json: a field, a property that isn't public, and a property with `[JsonIgnore]` |
+| A Marten document, and the snapshot of an [event-sourced actor](#event-sourced-actors) | Whatever Marten's serializer leaves out. That's System.Text.Json unless you changed it, so the same three |
+| [EF Core](#actors-in-ef-core) | Whatever isn't mapped: a field, a property with `[NotMapped]`, or one you `Ignore()` in the model |
+
+A private field is the simplest choice. It needs no attribute, and none of these storages saves it. That's how the
+kiosk above keeps its prices.
+
+An event-sourced actor has one more thing going for it: only its events are its state, so a member that no `Apply`
+method sets is never rebuilt from the stream. `OnActivated` is where it gets its value.
+
+::: tip
+[`CheckActorRoundTripAsync()`](#testing-actors) compares the public members of the copy in memory with what's in
+storage, so a public `[JsonIgnore]` property that `OnActivated` fills shows up as a difference. Name it in `ignoring`.
+A private field isn't compared. And in a unit test that calls a handler method on an actor you built yourself, nothing
+calls `OnActivated` for you: call it first.
+:::
+
+<!-- spec: An actor's OnActivated method -->
+**Rule: OnActivated runs each time a copy of the actor comes into memory, before the next message that copy handles**
+
+*on activated runs before the message that loads the actor*
+
+- **Given** the kiosk `#theKiosk` is open
+- **And** the kiosk `#theKiosk` has sold a `coffee`
+- **And** an operator has dropped the `Kiosk` `#theKiosk` from memory
+- **When** `SellItem(KioskId: #theKiosk, Item: "tea")` is received
+- **Then** the kiosk `#theKiosk`'s lifecycle methods and handlers ran in this order: `"OnActivated", "sold coffee", "OnPassivating", "OnActivated", "sold tea"`
+- **And** the kiosk `#theKiosk` has stored the sales `coffee, tea`, and takings of `6.25`
+
+*on activated runs for an actor its slot loaded when the slot started*
+
+- **Given** the kiosk `#theKiosk` is open
+- **And** the kiosk `#theKiosk` has sold a `coffee`
+- **And** this node has given up the slot of the `Kiosk` `#theKiosk`
+- **And** the slot of the `Kiosk` `#theKiosk` has its next owner
+- **Then** the `Kiosk` `#theKiosk` is held in memory
+- **When** `SellItem(KioskId: #theKiosk, Item: "tea")` is received
+- **Then** the kiosk `#theKiosk`'s lifecycle methods and handlers ran in this order: `"OnActivated", "sold coffee", "OnPassivating", "OnActivated", "sold tea"`
+- **And** the kiosk `#theKiosk` has stored the sales `coffee, tea`, and takings of `6.25`
+
+*on activated runs again after a failed message threw the copy away*
+
+- **Given** the kiosk `#theKiosk` is open
+- **And** the kiosk `#theKiosk` has sold a `coffee`
+- **When** `SellItem(KioskId: #theKiosk, Item: "anchovy")` is received
+- **Then** `SellItem` is dead-lettered
+- **When** `SellItem(KioskId: #theKiosk, Item: "tea")` is received
+- **Then** the kiosk `#theKiosk`'s lifecycle methods and handlers ran in this order: `"OnActivated", "sold coffee", "OnActivated", "sold tea"`
+- **And** the kiosk `#theKiosk` has stored the sales `coffee, tea`, and takings of `6.25`
+
+*on activated runs on the copy an invoked message loads for itself*
+
+- **Given** the kiosk `#theKiosk` is open
+- **And** the kiosk `#theKiosk` has sold a `coffee`
+- **When** `SellItem(KioskId: #theKiosk, Item: "tea")` is invoked
+- **Then** the invoke succeeds
+- **And** the kiosk `#theKiosk`'s lifecycle methods and handlers ran in this order: `"OnActivated", "sold coffee", "OnActivated", "sold tea"`
+- **And** the kiosk `#theKiosk` has stored the sales `coffee, tea`, and takings of `6.25`
+
+**Rule: OnActivated runs once for a copy: an actor that stays in memory is not activated again**
+
+*on activated does not run again while the actor stays in memory*
+
+- **Given** the kiosk `#theKiosk` is open
+- **And** the kiosk `#theKiosk` has sold a `coffee`
+- **When** `SellItem(KioskId: #theKiosk, Item: "tea")` is received
+- **Then** the kiosk `#theKiosk`'s lifecycle methods and handlers ran in this order: `"OnActivated", "sold coffee", "sold tea"`
+
+**Rule: Start creates an actor and runs without OnActivated, which runs before the new actor's next message**
+
+*a new actor is activated before the first message after the one that created it*
+
+- **When** `OpenKiosk(KioskId: #theKiosk)` is received
+- **Then** nothing has run on the kiosk `#theKiosk` since it was opened: Start created it, and OnActivated waits for its next message
+- **When** `SellItem(KioskId: #theKiosk, Item: "coffee")` is received
+- **Then** the kiosk `#theKiosk`'s lifecycle methods and handlers ran in this order: `"OnActivated", "sold coffee"`
+
+**Rule: OnActivated runs in the actor's own turn, so it never runs beside one of the actor's messages**
+
+*no message is handled while on activated is running*
+
+- **Given** the kiosk `#theKiosk` is open
+- **And** the kiosk `#theKiosk`'s OnActivated takes `300` ms to read the price list
+- **When** `SellItem(KioskId: #theKiosk, Item: "coffee")` and `SellItem(KioskId: #theKiosk, Item: "tea")` are sent to the kiosk, one after the other
+- **Then** the kiosk `#theKiosk`'s lifecycle methods and handlers ran in this order: `"OnActivated", "sold coffee", "sold tea"`
+
+**Rule: A failure in OnActivated is the failure of the message that follows: its handler is not called, and the copy is not kept**
+
+*a message whose actor cannot be activated is not handled*
+
+- **Given** the kiosk `#theKiosk` is open
+- **And** the kiosk `#theKiosk` has sold a `coffee`
+- **And** an operator has dropped the `Kiosk` `#theKiosk` from memory
+- **And** the price list cannot be read the next `2` time(s) the kiosk `#theKiosk` is activated
+- **When** `SellItem(KioskId: #theKiosk, Item: "tea")` is received
+- **Then** `SellItem` is dead-lettered
+- **And** the kiosk `#theKiosk`'s lifecycle methods and handlers ran in this order: `"OnActivated", "sold coffee", "OnPassivating", "OnActivated failed", "OnActivated failed"`
+- **And** the kiosk `#theKiosk` has stored the sales `coffee`, and takings of `3.50`
+- **And** the `Kiosk` `#theKiosk` is not held in memory
+
+**Rule: A failure in OnActivated follows the message's own error handling: a retry loads the actor and runs OnActivated again**
+
+*a retry after a failed on activated activates the actor again*
+
+- **Given** the kiosk `#theKiosk` is open
+- **And** the kiosk `#theKiosk` has sold a `coffee`
+- **And** an operator has dropped the `Kiosk` `#theKiosk` from memory
+- **And** the price list cannot be read the next `1` time(s) the kiosk `#theKiosk` is activated
+- **When** `SellItem(KioskId: #theKiosk, Item: "tea")` is received
+- **Then** the act is retried and succeeds
+- **And** the kiosk `#theKiosk`'s lifecycle methods and handlers ran in this order: `"OnActivated", "sold coffee", "OnPassivating", "OnActivated failed", "OnActivated", "sold tea"`
+- **And** the kiosk `#theKiosk` has stored the sales `coffee, tea`, and takings of `6.25`
+
+**Rule: OnActivated saves nothing: a change it makes to the actor's saved state is gone when the message that follows fails**
+
+*a state change made in on activated is not stored by the activation*
+
+- **Given** the kiosk `#theKiosk` is open
+- **And** the kiosk `#theKiosk` has sold a `coffee`
+- **And** an operator has dropped the `Kiosk` `#theKiosk` from memory
+- **And** the kiosk `#theKiosk`'s OnActivated also counts a restock, in a member that is saved
+- **When** `SellItem(KioskId: #theKiosk, Item: "anchovy")` is received
+- **Then** `SellItem` is dead-lettered
+- **And** the kiosk `#theKiosk` has stored `0` restock(s)
+
+**Rule: A change OnActivated makes to the actor's saved state is saved with the actor when the message that follows succeeds, so OnActivated should leave saved state alone**
+
+*a state change made in on activated is stored by the message that follows*
+
+- **Given** the kiosk `#theKiosk` is open
+- **And** the kiosk `#theKiosk` has sold a `coffee`
+- **And** an operator has dropped the `Kiosk` `#theKiosk` from memory
+- **And** the kiosk `#theKiosk`'s OnActivated also counts a restock, in a member that is saved
+- **When** `SellItem(KioskId: #theKiosk, Item: "tea")` is received
+- **Then** the kiosk `#theKiosk` has stored `1` restock(s)
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/an_actors_on_activated_method.cs' title='Specification source'>an_actors_on_activated_method.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: An actor's OnPassivating method -->
+**Rule: OnPassivating runs when the actor leaves memory in an orderly way: idle passivation, an operator's passivation, the limit on loaded actors, and a graceful handover**
+
+*on passivating runs on idle passivation*
+
+- **Given** the kiosk `#theKiosk` is open
+- **And** the kiosk `#theKiosk` has sold a `coffee`
+- **When** the `Kiosk` `#theKiosk` sits idle for `10` minutes, and its slot looks for idle actors
+- **Then** the kiosk `#theKiosk`'s lifecycle methods and handlers ran in this order: `"OnActivated", "sold coffee", "OnPassivating"`
+- **And** the `Kiosk` `#theKiosk` is not held in memory
+- **And** the `Kiosk` `#theKiosk` is registered as `Passivated`
+
+*on passivating runs when an operator drops the actor from memory*
+
+- **Given** the kiosk `#theKiosk` is open
+- **And** the kiosk `#theKiosk` has sold a `coffee`
+- **When** an operator drops the `Kiosk` `#theKiosk` from memory
+- **Then** the kiosk `#theKiosk`'s lifecycle methods and handlers ran in this order: `"OnActivated", "sold coffee", "OnPassivating"`
+- **And** the `Kiosk` `#theKiosk` is registered as `Passivated`
+
+*on passivating runs on a graceful handover before the slot is let go*
+
+- **Given** the kiosk `#theKiosk` is open
+- **And** the kiosk `#theKiosk` has sold a `coffee`
+- **When** this node gives up the slot of the `Kiosk` `#theKiosk`
+- **Then** the kiosk `#theKiosk`'s lifecycle methods and handlers have already run in this order: `"OnActivated", "sold coffee", "OnPassivating"`
+- **And** the `Kiosk` `#theKiosk` is not held in memory
+
+**Rule: OnPassivating is best effort: it does not run when a failed message throws the actor's copy away, nor when the actor's slot loses its fence**
+
+*on passivating does not run when a failed message throws the copy away*
+
+- **Given** the kiosk `#theKiosk` is open
+- **And** the kiosk `#theKiosk` has sold a `coffee`
+- **When** `SellItem(KioskId: #theKiosk, Item: "anchovy")` is received
+- **Then** `SellItem` is dead-lettered
+- **And** the `Kiosk` `#theKiosk` is not held in memory
+- **And** the kiosk `#theKiosk`'s lifecycle methods and handlers ran in this order: `"OnActivated", "sold coffee"`
+
+*on passivating does not run when the slot loses its fence*
+
+- **Given** the kiosk `#theKiosk` is open
+- **And** the kiosk `#theKiosk` has sold a `coffee`
+- **When** the kiosk `#theKiosk`'s slot loses the database lock that fences its owner
+- **Then** the `Kiosk` `#theKiosk` is not held in memory
+- **And** the kiosk `#theKiosk`'s lifecycle methods and handlers ran in this order: `"OnActivated", "sold coffee"`
+
+**Rule: Completing an actor is not passivation: OnPassivating does not run for it**
+
+*on passivating does not run when the actor completes*
+
+- **Given** the kiosk `#theKiosk` is open
+- **And** the kiosk `#theKiosk` has sold a `coffee`
+- **When** `CloseKiosk(KioskId: #theKiosk)` is received
+- **Then** the `Kiosk` `#theKiosk` is not held in memory
+- **And** the kiosk `#theKiosk`'s lifecycle methods and handlers ran in this order: `"OnActivated", "sold coffee"`
+
+**Rule: OnPassivating runs only for a copy that OnActivated ran for**
+
+*on passivating does not run for a copy that never handled a message*
+
+- **Given** the kiosk `#theKiosk` is open
+- **And** the kiosk `#theKiosk` has sold a `coffee`
+- **And** this node has given up the slot of the `Kiosk` `#theKiosk`
+- **And** the slot of the `Kiosk` `#theKiosk` has its next owner
+- **Then** the `Kiosk` `#theKiosk` is held in memory
+- **When** an operator drops the `Kiosk` `#theKiosk` from memory
+- **Then** the kiosk `#theKiosk`'s lifecycle methods and handlers ran in this order: `"OnActivated", "sold coffee", "OnPassivating"`
+
+**Rule: OnPassivating is the actor's own turn: a message that arrives while it runs waits, and then loads the actor again**
+
+*a message that arrives during on passivating waits and loads the actor again*
+
+- **Given** the kiosk `#theKiosk` is open
+- **And** the kiosk `#theKiosk` has sold a `coffee`
+- **And** the kiosk `#theKiosk` has sat idle for `10` minutes, and its slot's look for idle actors is in the middle of the kiosk's OnPassivating
+- **And** `SellItem(KioskId: #theKiosk, Item: "tea")` has arrived meanwhile, and waits in its kiosk's mailbox
+- **When** the kiosk `#theKiosk`'s OnPassivating is over
+- **Then** the kiosk `#theKiosk`'s lifecycle methods and handlers ran in this order: `"OnActivated", "sold coffee", "OnPassivating", "OnActivated", "sold tea"`
+- **And** the kiosk `#theKiosk` has stored the sales `coffee, tea`, and takings of `6.25`
+- **And** the `Kiosk` `#theKiosk` is held in memory
+- **And** the `Kiosk` `#theKiosk` is registered as `Active`
+
+**Rule: An OnPassivating that fails, or does not finish in time, does not keep the actor in memory**
+
+*an actor whose on passivating throws still leaves memory*
+
+- **Given** the kiosk `#theKiosk` is open
+- **And** the kiosk `#theKiosk` has sold a `coffee`
+- **And** the kiosk `#theKiosk`'s OnPassivating throws
+- **When** an operator drops the `Kiosk` `#theKiosk` from memory
+- **Then** the kiosk `#theKiosk`'s lifecycle methods and handlers ran in this order: `"OnActivated", "sold coffee", "OnPassivating failed"`
+- **And** the `Kiosk` `#theKiosk` is not held in memory
+- **And** the `Kiosk` `#theKiosk` is registered as `Passivated`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/an_actors_on_passivating_method.cs' title='Specification source'>an_actors_on_passivating_method.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: An actor's OnPassivating method, at the limit on loaded actors and past its timeout -->
+**Rule: OnPassivating runs when the actor leaves memory in an orderly way: idle passivation, an operator's passivation, the limit on loaded actors, and a graceful handover**
+
+*on passivating runs for an actor dropped at the limit on loaded actors*
+
+- **Given** the kiosks `#kioskA, #kioskB` have each sold a coffee, a minute apart
+- **When** `OpenKiosk(KioskId: #kioskC)` is received
+- **Then** the `Kiosk` `#kioskA` is no longer held in memory
+- **And** the kiosk `#kioskA`'s lifecycle methods and handlers ran in this order: `"OnActivated", "sold coffee", "OnPassivating"`
+- **And** the kiosk `#kioskB`'s lifecycle methods and handlers ran in this order: `"OnActivated", "sold coffee"`
+- **And** the `Kiosk` `#kioskA` is registered as `Passivated`
+
+**Rule: An OnPassivating that fails, or does not finish in time, does not keep the actor in memory**
+
+*an actor whose on passivating does not finish in time still leaves memory*
+
+- **Given** the kiosk `#kioskA` is open
+- **And** the kiosk `#kioskA` has sold a `coffee`
+- **And** the kiosk `#kioskA`'s OnPassivating never returns
+- **When** an operator drops the `Kiosk` `#kioskA` from memory
+- **Then** the `Kiosk` `#kioskA` is not held in memory
+- **And** the `Kiosk` `#kioskA` is registered as `Passivated`
+- **And** the kiosk `#kioskA`'s lifecycle methods and handlers ran in this order: `"OnActivated", "sold coffee"`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/an_actors_on_passivating_method.cs' title='Specification source'>an_actors_on_passivating_method.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Lifecycle methods refused at startup -->
+**Rule: OnActivated and OnPassivating cannot send messages: one that returns something, or takes something to send with, is refused at startup**
+
+*an on activated that returns a message is refused*
+
+- **When** a service starts `with AnnouncingBooth, an actor whose OnActivated returns a BoothCameUp message`
+- **Then** the service refuses to start: `OnActivated cannot send or cascade messages`
+
+*an on activated that takes the message bus is refused*
+
+- **When** a service starts `with PublishingBooth, an actor whose OnActivatedAsync takes an IMessageBus`
+- **Then** the service refuses to start: `OnActivated cannot send messages`
+
+*an on passivating that takes the message context is refused*
+
+- **When** a service starts `with FarewellBooth, an actor whose OnPassivatingAsync takes an IMessageContext`
+- **Then** the service refuses to start: `OnPassivating cannot send messages`
+
+**Rule: An actor type has one OnActivated method and one OnPassivating method**
+
+*two on activated methods are refused*
+
+- **When** a service starts `with TwiceActivatedBooth, an actor with an OnActivated and an OnActivatedAsync method`
+- **Then** the service refuses to start: `An actor type has one: OnActivated() or OnActivatedAsync()`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/lifecycle_methods_refused_at_startup.cs' title='Specification source'>lifecycle_methods_refused_at_startup.cs</a></sup>
 <!-- endSpec -->
 
 <!-- Jeremy to review -->
@@ -3030,6 +3470,72 @@ opts.UseActors(actors =>
 - **And** an operator resumes the `Pump` `#thePump`
 - **Then** the pump `#thePump` has the saved readings `20, 20.5, 21, 21.5, 22`
 - **And** the `Pump` `#thePump` is registered as `Active`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/mailbox_limits_and_the_control_lane.cs' title='Specification source'>mailbox_limits_and_the_control_lane.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Mailbox limits: Wolverine's own controls -->
+**Rule: Wolverine's own controls always get past a full mailbox, with the control lane on or off: they are never turned away, and they take no room from the actor's messages**
+
+*a stop is taken in at a full mailbox and handled in its turn*
+
+- **Given** the pump `#thePump` is installed
+- **And** the pump `#thePump` is in the middle of a slow reading of `20`
+- **And** the readings `20.5, 21, 21.5` are waiting in the pump `#thePump`'s mailbox
+- **When** an operator stops the pump `#thePump`
+- **Then** `4` message(s) wait in the pump `#thePump`'s mailbox
+- **And** none of Wolverine's own controls is in the dead letter queue
+- **When** the pump `#thePump` is let through
+- **Then** the pump `#thePump` has completed
+- **And** nothing is in the dead letter queue for the pump's readings
+
+*a passivation is taken in at a full mailbox and handled in its turn*
+
+- **Given** the pump `#thePump` is installed
+- **And** the pump `#thePump` is in the middle of a slow reading of `20`
+- **And** the readings `20.5, 21, 21.5` are waiting in the pump `#thePump`'s mailbox
+- **When** an operator asks for the pump `#thePump` to be dropped from memory
+- **Then** `4` message(s) wait in the pump `#thePump`'s mailbox
+- **And** none of Wolverine's own controls is in the dead letter queue
+- **When** the pump `#thePump` is let through
+- **Then** the pump `#thePump` has the saved readings `20, 20.5, 21, 21.5`
+- **And** the `Pump` `#thePump` is no longer held in memory
+- **And** the `Pump` `#thePump` is registered as `Passivated`
+
+*a reminder control is taken in at a full mailbox and handled in its turn*
+
+- **Given** the pump `#thePump` is installed
+- **And** the pump `#thePump` is in the middle of a slow reading of `20`
+- **And** the readings `20.5, 21, 21.5` are waiting in the pump `#thePump`'s mailbox
+- **When** an operator cancels the `self-test` reminder of the pump `#thePump`
+- **Then** `4` message(s) wait in the pump `#thePump`'s mailbox
+- **And** none of Wolverine's own controls is in the dead letter queue
+- **When** the pump `#thePump` is let through
+- **Then** the pump `#thePump` has the saved readings `20, 20.5, 21, 21.5`
+- **And** the pump `#thePump` no longer has a `self-test` reminder
+
+*a control that waits in the mailbox takes no room from the messages*
+
+- **Given** the pump `#thePump` is installed
+- **And** the pump `#thePump` is in the middle of a slow reading of `20`
+- **And** the readings `20.5, 21` are waiting in the pump `#thePump`'s mailbox
+- **And** an operator has asked for the pump `#thePump` to be dropped from memory
+- **When** the reading `21.5` arrives for the pump `#thePump`
+- **Then** `4` message(s) wait in the pump `#thePump`'s mailbox
+- **And** nothing is in the dead letter queue for the pump's readings
+- **When** the pump `#thePump` is let through
+- **Then** the pump `#thePump` has the saved readings `20, 20.5, 21, 21.5`
+
+*a message that arrives behind the control is still turned away*
+
+- **Given** the pump `#thePump` is installed
+- **And** the pump `#thePump` is in the middle of a slow reading of `20`
+- **And** the readings `20.5, 21, 21.5` are waiting in the pump `#thePump`'s mailbox
+- **And** an operator has asked for the pump `#thePump` to be dropped from memory
+- **When** the reading `22` arrives for the pump `#thePump`
+- **And** the pump `#thePump` is let through
+- **Then** the reading `22` is in the dead letter queue because the pump's mailbox was full
+- **And** the pump `#thePump` has the saved readings `20, 20.5, 21, 21.5`
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/mailbox_limits_and_the_control_lane.cs' title='Specification source'>mailbox_limits_and_the_control_lane.cs</a></sup>
 <!-- endSpec -->
@@ -4784,6 +5290,7 @@ Everything else on `UseActors()` has a default you rarely need to change:
 | `MaxConcurrentActorsPerSlot` | 50         | How many different actors one slot runs at the same time. `ForActor<T>()` can override it for an actor type with slots of its own |
 | `MaxConcurrentActorMessagesPerNode` <Badge type="tip" text="7.5" /> | sized from the connection pool | How many actor messages one node runs at the same time across all its slots. See [concurrency and the connection pool](#concurrency-and-the-connection-pool) |
 | `PassivationPollingTime`     | 30 seconds | How often a slot looks for actors that have sat idle longer than their type's `IdleTimeout`      |
+| `OnPassivatingTimeout` <Badge type="tip" text="7.5" /> | 5 seconds | How long an actor's `OnPassivating` method gets before Wolverine stops waiting for it. See [`OnActivated` and `OnPassivating`](#onactivated-and-onpassivating) |
 | `LoadBatchSize`              | 100        | How many registered actors a slot loads into memory at a time when it starts                    |
 | `MaxLoadedActorsPerSlot` <Badge type="tip" text="7.5" /> | none | How many actors one slot keeps in memory. See [the limit](#a-limit-on-the-actors-a-slot-keeps-in-memory) |
 | `EagerLoad` <Badge type="tip" text="7.5" /> | `true` | Whether a slot loads its registered actors into memory as it starts |

@@ -218,6 +218,14 @@ sample in [CritterStackSamples](https://github.com/JasperFx/CritterStackSamples/
 the same way as a plain saga on global partitioning, which is still a perfectly good choice when you don't need the
 state held in memory.
 
+If your grain builds something in `OnActivateAsync()`, or your Akka.NET actor in `PreStart()`, that isn't its state --
+a cache, a parsed model, a connection -- a Wolverine actor does that in
+[`OnActivated`](/guide/durability/actors#onactivated-and-onpassivating) <Badge type="tip" text="7.5" />. It runs each
+time the actor comes into memory, before the next message it handles, and its parameters are services, like a
+handler's. `OnPassivating` is where `OnDeactivateAsync()` or `PostStop()` code goes. Two things are different from
+what you're used to. `OnActivated` can't send messages or change what's saved, because Wolverine repeats a load after
+any failed message. And `OnPassivating` is best effort, as it really is everywhere: nothing runs when a process dies.
+
 ::: warning
 Even an actor saves its state on every message. That's perfectly fine at the volumes most business systems see, and
 it means you never lose state when a node dies. If you need many thousands of messages a second for a single key, or
@@ -296,8 +304,8 @@ And two things you'll go looking for next that Wolverine actors don't have, with
   than a parent deciding what to do with a crashed child, each message type says what to do when it fails, and an actor
   that needs to react to another message failing handles `Fault<T>` like any saga. <!-- Jeremy to review --> For an
   actor that fails over and over, a [failure budget](/guide/durability/actors#parking-a-broken-actor) parks it, as a
-  circuit breaker for one actor rather than a supervisor <Badge type="tip" text="7.5" />. Activation
-  hooks and timers that live only in memory are discussed in [#6957](https://github.com/JasperFx/wolverine/issues/6957).
+  circuit breaker for one actor rather than a supervisor <Badge type="tip" text="7.5" />. Timers that live only in
+  memory, next to the durable reminders, are discussed in [#6957](https://github.com/JasperFx/wolverine/issues/6957).
 
 If those are your main use cases, use Orleans or Akka.NET for that part of the system. Wolverine and Marten work well
 next to an actor framework for everything around it: the durable workflows, the event store, and the messaging to and

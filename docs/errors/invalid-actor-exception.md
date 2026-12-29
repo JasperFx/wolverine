@@ -28,6 +28,10 @@ The usual causes, at startup:
   `[ActorReminder]` names a message the actor doesn't handle, has no interval or cron schedule, or has no public
   parameterless constructor, or a `[Schedules(..., Reminder = "...")]` on a method names more than one message type, or
   one the actor doesn't handle. <!-- Jeremy to review -->
+- **An `OnActivated` or `OnPassivating` method Wolverine can't use** <Badge type="tip" text="7.5" />: it returns
+  something other than `void`, `Task` or `ValueTask`, it takes an `IMessageBus`, an `IMessageContext` or an
+  `Envelope` (neither method can send messages), it's static or generic, or the actor type has more than one of them.
+  See [`OnActivated` and `OnPassivating`](/guide/durability/actors#onactivated-and-onpassivating).
 
 And at run time:
 
