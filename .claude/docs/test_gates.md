@@ -141,7 +141,7 @@ How Wolverine.RabbitMQ.Tests follows its lane, without the transport reading any
   such a test passes in CI and then quietly shares the compose broker across lanes.
 
 Measured in GH-7065 (net11.0, this box, the whole project): 883 s on one lane, 312 s on three, 816 tests green with
-no retries. A virtual host per lane on one broker broke 43 tests; a queue-name prefix per lane would have touched
+no retries. In the gate itself (GH-7076): 6m12s on three lanes, and 4m48s once GH-7077 took out the fixed waits. A virtual host per lane on one broker broke 43 tests; a queue-name prefix per lane would have touched
 114 literal URIs. Lanes past four buy nothing: the floor is `leader_election` (~159 s).
 
 The rest stay on one lane. Pulsar's fixture would take a broker per lane through
