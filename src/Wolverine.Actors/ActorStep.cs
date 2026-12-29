@@ -3,7 +3,6 @@ using JasperFx.CodeGeneration.Frames;
 using JasperFx.CodeGeneration.Model;
 using JasperFx.Core.Reflection;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 using Wolverine.Persistence.Sagas;
 using Wolverine.Runtime;
 using Wolverine.Runtime.Handlers;
@@ -12,10 +11,18 @@ namespace Wolverine.Actors;
 
 /// <summary>
 ///     GH-6259. Register any number of these in the container to be told about actors' long-running steps. Progress is
-///     throttled; the start and the end of a step are always reported
+///     throttled; the start and the end of a step are always reported. GH-7094: an observer is told the reports of one
+///     step one after another, in the order the step made them, and neither the step nor another observer waits for it.
+///     An observer that falls behind hears the latest progress in place of what it missed. Nothing orders the reports of
+///     different steps, which includes the runs of one message: <see cref="ActorProgress.Attempt" />,
+///     <see cref="ActorProgress.StartedAt" /> and <see cref="ActorProgress.NodeNumber" /> tell those apart
 /// </summary>
 public interface IActorProgressObserver
 {
+    /// <summary>
+    ///     Called again for the same step only once the task it returned has completed. One that throws is logged, and the
+    ///     later reports still arrive
+    /// </summary>
     ValueTask OnProgressAsync(ActorProgress progress);
 }
 
@@ -30,9 +37,10 @@ public interface IActorProgressObserver
 public sealed class ActorStep
 {
     private readonly ActorActivation? _activation;
-    private readonly IReadOnlyList<IActorProgressObserver> _observers;
-    private readonly ILogger _logger;
-    private readonly ActorMetrics? _metrics;
+
+    // GH-7094. The reports on their way to the application's observers, in order. Null when it has none
+    private readonly ActorProgressQueue? _reports;
+    private readonly ActorRuntime? _actors;
     private readonly CancellationTokenSource _cancellation;
     private readonly CancellationToken _runtimeCancellation;
     private readonly Dictionary<string, long> _counters = new();
@@ -50,10 +58,11 @@ public sealed class ActorStep
         CancellationToken runtimeCancellation, CancellationToken executionCancellation = default)
     {
         _activation = activation;
-        _observers = runtime.Services.GetServices<IActorProgressObserver>().ToArray();
-        _logger = runtime.Logger;
         _clock = runtime.DurabilitySettings.Clock;
-        _metrics = (runtime as WolverineRuntime)?.Actors is ActorRuntime actors ? actors.Metrics : null;
+        _actors = (runtime as WolverineRuntime)?.Actors as ActorRuntime;
+
+        var observers = runtime.Services.GetServices<IActorProgressObserver>().ToArray();
+        if (observers.Length != 0) _reports = new ActorProgressQueue(actorUri, observers, runtime.Logger);
 
         // GH-6452. The step is not bound by the message's execution timeout. Its token is cancelled by Cancel()
         // (IActorRegistry.CancelStepAsync), by Interrupt() (this node giving the actor's slot up), by the application
@@ -101,14 +110,11 @@ public sealed class ActorStep
             throw new ArgumentOutOfRangeException(nameof(window), "The window must be positive");
         }
 
-        ActorProgress progress;
         lock (_locker)
         {
             _progress = _progress with { ExpectedProgressWithin = window };
-            progress = _progress;
+            if (_activation != null) _activation.Progress = _progress;
         }
-
-        if (_activation != null) _activation.Progress = progress;
     }
 
     /// <summary>
@@ -162,7 +168,8 @@ public sealed class ActorStep
 
     private void update(Func<ActorProgress, ActorProgress> change)
     {
-        ActorProgress progress;
+        // GH-7094. Published under the lock the report was made under, so reports made on different threads are published
+        // in the order they were made. Publishing only queues: no observer runs in here
         lock (_locker)
         {
             _progress = change(_progress) with
@@ -170,11 +177,10 @@ public sealed class ActorStep
                 LastProgressAt = _clock.GetUtcNow(),
                 Transition = ActorProgressTransition.Progressed
             };
-            progress = _progress;
-        }
 
-        if (_activation != null) _activation.Progress = progress;
-        publish(progress, false);
+            if (_activation != null) _activation.Progress = _progress;
+            publish(_progress, false);
+        }
     }
 
     // GH-6334. Set only by Cancel(), so End() can tell an operator's cancellation from a shutdown or a handover
@@ -318,13 +324,16 @@ public sealed class ActorStep
             _ended = true;
             _pending = null;
             _flush?.Change(Timeout.Infinite, Timeout.Infinite);
+
+            if (_activation != null) _activation.Progress = progress;
+            publish(progress, true);
         }
 
-        if (_activation != null) _activation.Progress = progress;
-        publish(progress, true);
+        // GH-7094. The step is over and its message goes on. What its observers have yet to hear follows on its own
+        if (_reports != null) _actors?.ProgressDeliveries.StepEnded(_reports);
 
         // GH-6343
-        if (ActorIdentity.AliasOf(progress.ActorUri) is { } alias) _metrics?.StepEnded(alias, progress.Transition);
+        if (ActorIdentity.AliasOf(progress.ActorUri) is { } alias) _actors?.Metrics.StepEnded(alias, progress.Transition);
         _cancellation.Dispose();
 
         lock (_locker)
@@ -342,7 +351,7 @@ public sealed class ActorStep
 
     private void publish(ActorProgress progress, bool always)
     {
-        if (_observers.Count == 0) return;
+        if (_reports == null) return;
 
         var now = TimeProvider.System.GetTimestamp();
         lock (_locker)
@@ -375,51 +384,22 @@ public sealed class ActorStep
                 _pending = null;
                 _flush?.Change(Timeout.Infinite, Timeout.Infinite);
             }
-        }
 
-        notify(progress);
+            // GH-7094. Queued in here, so a report and the flush of an earlier one cannot trade places
+            _reports.Enqueue(progress);
+        }
     }
 
     private void flushPending()
     {
-        ActorProgress? progress;
         lock (_locker)
         {
-            progress = _pending;
+            var progress = _pending;
             _pending = null;
             if (progress == null || _ended) return;
 
             _lastPublished = TimeProvider.System.GetTimestamp();
-        }
-
-        notify(progress);
-    }
-
-    private void notify(ActorProgress progress)
-    {
-        foreach (var observer in _observers)
-        {
-            try
-            {
-                var task = observer.OnProgressAsync(progress);
-                if (!task.IsCompleted) _ = observeAsync(task);
-            }
-            catch (Exception e)
-            {
-                _logger.LogError(e, "Actor progress observer {Observer} failed", observer.GetType().FullNameInCode());
-            }
-        }
-    }
-
-    private async Task observeAsync(ValueTask task)
-    {
-        try
-        {
-            await task.ConfigureAwait(false);
-        }
-        catch (Exception e)
-        {
-            _logger.LogError(e, "An actor progress observer failed");
+            _reports?.Enqueue(progress);
         }
     }
 

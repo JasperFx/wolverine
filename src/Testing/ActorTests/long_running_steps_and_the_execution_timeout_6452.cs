@@ -251,7 +251,7 @@ public class actor_step_end_after_the_execution_timeout_6452
         step.IsCancellationRequested.ShouldBeTrue();
         step.End(false, new OperationCanceledException());
 
-        var ended = observer.Seen.Last();
+        var ended = await observer.EndOf("actor://backfill/timed-out");
         ended.Transition.ShouldBe(ActorProgressTransition.Failed);
         ended.ExceptionType.ShouldBe(typeof(TimeoutException).FullName);
         await host.StopAsync(TestContext.Current.CancellationToken);
@@ -271,7 +271,7 @@ public class actor_step_end_after_the_execution_timeout_6452
         step.IsCancellationRequested.ShouldBeTrue();
         step.End(true, null);
 
-        observer.Seen.Last().Transition.ShouldBe(ActorProgressTransition.Interrupted);
+        (await observer.EndOf("actor://backfill/handed-over")).Transition.ShouldBe(ActorProgressTransition.Interrupted);
         await host.StopAsync(TestContext.Current.CancellationToken);
     }
 
@@ -290,7 +290,7 @@ public class actor_step_end_after_the_execution_timeout_6452
         await application.CancelAsync();
         step.End(false, new OperationCanceledException());
 
-        observer.Seen.Last().Transition.ShouldBe(ActorProgressTransition.Interrupted);
+        (await observer.EndOf("actor://backfill/stopped")).Transition.ShouldBe(ActorProgressTransition.Interrupted);
         await host.StopAsync(TestContext.Current.CancellationToken);
     }
 }

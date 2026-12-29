@@ -31,6 +31,14 @@ public static class HeldWork
         if (Holds.TryRemove(id, out var hold)) hold.Released.TrySetResult();
     }
 
+    /// <summary>Let the work go on from where it is held, and hold it again at this later chunk or page</summary>
+    public static void GoOnTo(Guid id, int at)
+    {
+        Holds.TryGetValue(id, out var held);
+        HoldAt(id, at);
+        held?.Released.TrySetResult();
+    }
+
     /// <summary>Called by the actor: waits here while a specification holds this chunk or page</summary>
     public static async Task PassAsync(Guid id, int at, CancellationToken cancellation = default)
     {
@@ -185,5 +193,31 @@ public class StepReports : IActorProgressObserver
     {
         Told.Enqueue(progress);
         return ValueTask.CompletedTask;
+    }
+}
+
+/// <summary>
+///     The application's second <see cref="IActorProgressObserver" />, which a specification can hold up in the middle of a
+///     report (GH-7094). What it keeps is what it finished with, as a client it forwards to would see it
+/// </summary>
+public class SlowStepReports : IActorProgressObserver
+{
+    private static readonly ConcurrentQueue<ActorProgress> FinishedWith = new();
+    private static readonly ConcurrentDictionary<string, TaskCompletionSource> Holds = new();
+
+    public static ActorProgress[] For(Uri actor) => FinishedWith.Where(x => x.ActorUri == actor.ToString()).ToArray();
+
+    public static void HoldUp(Uri actor) =>
+        Holds[actor.ToString()] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public static void LetGo(Uri actor)
+    {
+        if (Holds.TryRemove(actor.ToString(), out var hold)) hold.TrySetResult();
+    }
+
+    public async ValueTask OnProgressAsync(ActorProgress progress)
+    {
+        if (Holds.TryGetValue(progress.ActorUri, out var hold)) await hold.Task;
+        FinishedWith.Enqueue(progress);
     }
 }
