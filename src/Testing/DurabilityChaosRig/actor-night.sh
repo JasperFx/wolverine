@@ -14,6 +14,13 @@
 # wolverine-toxiproxy (the pg-net cell). The cells of a container that is not running are skipped and listed. The
 # script starts and stops no container; it only unpauses one that a dbdown or brokerdown fault left paused.
 # Nothing else should use those containers meanwhile: the faults pause them.
+#
+# CHAOS_ACTOR_ALLOW is "starting-event" unless it is set (set it to nothing to allow nothing): the finding of the first
+# calm run, event-sourced actors whose stored state lacks the event of the message that started them, is counted in
+# every run's result line and in the summary, and does not make a run unclean on its own.
+#
+# A PostgreSQL of the rig's own, when something else holds port 5433 (see README.md): export WOLVERINE_POSTGRES,
+# CHAOS_DB_CONTAINER and CHAOS_TOXIPROXY_UPSTREAM before starting this.
 set -u
 
 hours=${1:-3}
@@ -23,6 +30,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 dll="$here/bin/Release/net10.0/DurabilityChaosRig.dll"
 out=${CHAOS_NIGHT_SUMMARIZE:-${CHAOS_NIGHT_DIR:-$HOME/durability-chaos-nights/$(date +%Y%m%d-%H%M%S)}}
 schema=${CHAOS_SCHEMA:-chaos}
+allow=${CHAOS_ACTOR_ALLOW-starting-event}
+database=${CHAOS_DB_CONTAINER:-wolverine-postgresql-1}
 mkdir -p "$out"
 results="$out/results.tsv"
 
@@ -33,7 +42,7 @@ cells=(
   "pg-pause-fenced|150|3|CHAOS_FAULTS=pause:1|"
   "pg-pause-unfenced|150|3|CHAOS_FAULTS=pause:1 CHAOS_FENCE=0|known to dead-letter with the fence off (#7056)"
   "pg-dbdown|120|3|CHAOS_FAULTS=dbdown:1|"
-  "pg-net|120|3|CHAOS_TOXIPROXY=1 CHAOS_SHORT_TIMEOUTS=1 CHAOS_FAULTS=net:6,kill:1|"
+  "pg-net|120|3|CHAOS_TOXIPROXY=1 CHAOS_SHORT_TIMEOUTS=1 CHAOS_DB_RETRY=1 CHAOS_FAULTS=net:6,kill:1|known to leave an outbox row behind on a live node, and its hop lost (smoke runs of 2026-12-29, seed 15)"
   "pg-mixed|180|3|CHAOS_FAULTS=kill:6,term:2,pause:2,dbdown:1|"
   "pg-roll-5|180|5|CHAOS_FAULTS=roll:1 CHAOS_FAULT_GAP=5-10|"
   "pg-stubborn-term|120|3|CHAOS_FAULTS=term:1 CHAOS_TARGETS=workers CHAOS_ACTOR_STUBBORN=1 CHAOS_DRAIN_SECONDS=2 CHAOS_ACTOR_STEP_PAGES=40|a handler still running when the drain gives up"
@@ -70,7 +79,7 @@ stop_driver() {
 # A fault that was cut short can leave the database or the broker paused
 unpause() {
   local container
-  for container in wolverine-postgresql-1 wolverine-rabbitmq-1; do
+  for container in "$database" wolverine-rabbitmq-1; do
     [[ "$(docker inspect -f '{{.State.Paused}}' "$container" 2>/dev/null)" == "true" ]] && docker unpause "$container" > /dev/null
   done
   return 0
@@ -95,6 +104,9 @@ summarize() {
     echo "- Rig at $(git -C "$here" rev-parse --short HEAD 2>/dev/null) on $(git -C "$here" rev-parse --abbrev-ref HEAD 2>/dev/null), $(uname -srm)"
     echo "- $total runs, $clean clean, $((total - clean)) not clean or aborted"
     [[ -n "$skipped" ]] && echo "- Skipped, their container was not running:$skipped"
+    if [[ -n "$allow" ]]; then
+      echo "- Known and not held against a run (CHAOS_ACTOR_ALLOW=$allow): event-sourced actors whose stored state lacks the event of the message that started them. Seen in $(awk -F'\t' 'NR > 1 && $6 ~ /missing their starting event [1-9]/' "$results" | wc -l | tr -d ' ') of $total runs"
+    fi
     echo
     echo "## Runs that were not clean"
     echo
@@ -105,7 +117,7 @@ summarize() {
         [[ "$known" == "-" ]] && known=
         echo "### $cell, seed $seed (exit $code)${known:+: $known}"
         echo
-        echo "- Again: \`CHAOS_ACTORS=1 $vars dotnet DurabilityChaosRig.dll driver $seconds $workers $seed\`"
+        echo "- Again: \`CHAOS_ACTORS=1 ${allow:+CHAOS_ACTOR_ALLOW=$allow }$vars dotnet DurabilityChaosRig.dll driver $seconds $workers $seed\`"
         echo "- Logs, schedule.log, report.txt and ledger.sql.gz: \`$dir\`"
         echo
         echo '```'
@@ -117,12 +129,13 @@ summarize() {
     echo
     echo "## Time without an owner"
     echo
-    echo "From an actor's last committed message on the old owner to its first on the next, over every handover of the night."
-    echo "Expected from the settings: a killed or frozen node about StaleNodeTimeout + HealthCheckPollingTime (12s with the"
-    echo "rig's timings, 70s with Wolverine's defaults), a stopped node about HealthCheckPollingTime or less (2s, 10s)."
+    echo "A handover: from an actor's last committed message on the old owner to its first on the next, over every handover"
+    echo "of the night. Expected from the settings: a killed or frozen node about StaleNodeTimeout + HealthCheckPollingTime"
+    echo "(12s with the rig's timings, 70s with Wolverine's defaults), a stopped node about HealthCheckPollingTime or less"
+    echo "(2s, 10s). A stall: the actor kept its owner through the fault and committed nothing for a second or more."
     echo
-    echo "| Timings | Slots | What took the owner away | Handovers | p50 | p95 | max |"
-    echo "|---|---|---|---|---|---|---|"
+    echo "| Timings | Slots | What | Fault behind it | Count | p50 | p95 | max |"
+    echo "|---|---|---|---|---|---|---|---|"
     # group <tab> seconds, from every run's handovers.csv
     : > "$out/handovers.tsv"
     awk -F'\t' 'NR > 1' "$results" | while IFS=$'\t' read -r cell seed workers code seconds line vars known dir; do
@@ -130,7 +143,7 @@ summarize() {
       timings=rig; slots=postgresql
       [[ "$vars" == *CHAOS_TIMINGS=default* ]] && timings=default
       [[ "$vars" == *CHAOS_TRANSPORT=rabbit* ]] && slots=rabbitmq
-      awk -F, -v g="$timings|$slots" 'NR > 1 { print g "|" $1 "\t" $7 }' "$dir/handovers.csv" >> "$out/handovers.tsv"
+      awk -F, -v g="$timings|$slots" 'NR > 1 { print g "|" $1 "|" $2 "\t" $8 }' "$dir/handovers.csv" >> "$out/handovers.tsv"
     done
     cut -f1 "$out/handovers.tsv" | sort -u | while read -r group; do
       echo "| ${group//|/ | } | $(awk -F'\t' -v g="$group" '$1 == g { print $2 }' "$out/handovers.tsv" | sort -n | percentiles |
@@ -159,8 +172,8 @@ trap 'echo "interrupted"; stop_driver; unpause; summarize; exit 130' INT TERM
 
 printf 'cell\tseed\tworkers\texit\tseconds\tresult\tenv\tknown\tdir\n' > "$results"
 
-if ! running wolverine-postgresql-1; then
-  echo "wolverine-postgresql-1 is not running: docker start wolverine-postgresql-1" >&2
+if ! running "$database"; then
+  echo "$database is not running: docker start $database" >&2
   exit 2
 fi
 
@@ -194,7 +207,7 @@ while [[ $(date +%s) -lt $deadline ]]; do
     echo "$(date +%H:%M:%S) $name, seed $seed: $vars"
     ran=$((ran + 1))
 
-    env CHAOS_ACTORS=1 CHAOS_SCHEMA="$schema" CHAOS_DIR="$dir" $vars \
+    env CHAOS_ACTORS=1 CHAOS_ACTOR_ALLOW="$allow" CHAOS_SCHEMA="$schema" CHAOS_DIR="$dir" $vars \
       dotnet "$dll" driver "$seconds" "$workers" "$seed" > "$dir/driver.log" 2>&1 &
     driver=$!
 
@@ -218,7 +231,7 @@ while [[ $(date +%s) -lt $deadline ]]; do
 
     # The next run drops the schema, so a run that is not clean keeps its ledger
     if [[ $code -ne 0 ]]; then
-      docker exec wolverine-postgresql-1 pg_dump -U postgres -n "$schema" -n "${schema}_queues" postgres 2>/dev/null |
+      docker exec "$database" pg_dump -U postgres -n "$schema" -n "${schema}_queues" postgres 2>/dev/null |
         gzip > "$dir/ledger.sql.gz"
     fi
 

@@ -482,6 +482,18 @@ public static class Node
 
                 opts.OnException<FlakyException>().ScheduleRetry(RetryCooldown);
 
+                // GH-6937. CHAOS_DB_RETRY=1: the rule an application would add for a database it cannot reach. Without
+                // it a message whose commit fails on a dropped connection is dead-lettered, which is what the first
+                // net smoke run of the actor workload showed
+                if (Environment.GetEnvironmentVariable("CHAOS_DB_RETRY") == "1")
+                {
+                    opts.OnException<Npgsql.NpgsqlException>()
+                        .Or<Marten.Exceptions.MartenCommandException>()
+                        .Or<TimeoutException>()
+                        .Or<IOException>()
+                        .RetryWithCooldown(1.Seconds(), 2.Seconds(), 5.Seconds(), 10.Seconds(), 10.Seconds());
+                }
+
                 switch (Transport)
                 {
                     case "rabbit":

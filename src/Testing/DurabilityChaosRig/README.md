@@ -117,6 +117,7 @@ dead-lettered) and every one of these is zero. They are in `ActorLedger.cs`, and
 |---|---|
 | `lost hops` | Every message an actor was told to send another actor is in the ledger. A hop in the ledger twice is a `duplicate`, like any other. |
 | `actors disagreeing with the ledger` | Each population actor keeps a count and an order-free hash of the messages it applied, and another pair for the hops it received. Both must equal what the ledger has for that actor. An event-sourced actor's stream must hold exactly one event per applied message as well. |
+| `event-sourced actors missing their starting event` | The one disagreement the rig knows by name, counted apart: an event-sourced actor whose stored state has every event of its stream but the first, the event of the message that started it. See [the first smoke runs](#the-first-smoke-runs-and-what-they-found). `CHAOS_ACTOR_ALLOW=starting-event` keeps counting it and stops holding it against the run. |
 | `step problems` | Per stepper, the steps in the ledger in the order they were written are 1, 2, 3, ... with none missing, repeated or ahead of the one before it, and the stepper's cursor is where the ledger ends. |
 | `reminder problems` | The ticks are numbered by the actor without a gap or a repeat. Tick n is never earlier than n intervals after the actor was created (occurrences are at least an interval apart, so an earlier one fired twice). Every armed one-time reminder fired exactly once. Nothing fired after the actor completed, and no row of a completed actor is left in `wolverine_actor_reminders`. |
 | `long step problems` | Every finished run of a long step is in the ledger exactly once and has all its checkpoints. No page was worked again after its checkpoint was written, unless the node that wrote the checkpoint was still running then (see below). |
@@ -140,8 +141,15 @@ The final report adds an `actors:` block. None of it makes a run unclean:
   next to what the settings predict: `StaleNodeTimeout + HealthCheckPollingTime` for a killed or frozen node, and
   `HealthCheckPollingTime` or less for a stopped one. With the rig's timings that is 12 s and 2 s; with
   `CHAOS_TIMINGS=default` it is Wolverine's 70 s and 10 s. Every move is also a line in `handovers.csv` in `CHAOS_DIR`.
+  Faults 2 to 7 seconds apart land on top of each other, and a second fault on the node that was taking a slot over
+  doubles the wait: for a clean figure per fault, space them out with `CHAOS_FAULT_GAP`.
   It counts from the old owner's last committed message, so it includes whatever the fault itself took: the length of
   a pause, or the drain of a stopping node.
+* **Stalls**: the other way a fault shows. The actor kept its owner through the fault and committed nothing for a
+  second or more: an outage of the database, the broker or the network, or a frozen owner that was back before anything
+  else could take its slot. With the fence on, a frozen owner still holds its slot's database lock, so its slots wait
+  for it; the first `pause` smoke run showed waits as long as the pauses and no handover at all. Stalls are lines of
+  `handovers.csv` too, marked `stall`.
 * **Reminders**: how many ticks and one-time reminders fired, and the time between ticks. A gap between ticks is as
   long as the reminder actor's slot was without an owner.
 * **Long steps**: how many finished, how many of those resumed from a checkpoint, how many were worked on more than one
@@ -174,6 +182,8 @@ and as a distribution over the run's handovers.
 | `CHAOS_TARGETS` | `workers` keeps `kill` and `term` off the producer, so the load never stops | workers and the producer |
 | `CHAOS_FAULT_GAP` | `min-max` seconds between faults | `2-7` |
 | `CHAOS_RESTART_DELAY` | `min-max` milliseconds a killed or stopped process stays down | `300-3000` |
+| `CHAOS_DB_RETRY` | `1` adds the rule an application would write for a database it cannot reach: `RetryWithCooldown` (1, 2, 5, 10 and 10 seconds) on `NpgsqlException`, `MartenCommandException`, `TimeoutException` and `IOException`. Without it a message whose commit fails on a dropped connection is dead-lettered. Works without `CHAOS_ACTORS` too | off |
+| `CHAOS_ACTOR_ALLOW` | `starting-event`: a run whose only disagreement is event-sourced actors missing their starting event is clean. The count is still printed | nothing allowed |
 | `CHAOS_FENCE` | `1` turns `FenceExclusiveDatabaseQueueListeners` on, `0` turns it off; unset leaves Wolverine's default, which since 7.5 (#7056) is on for actor slots on PostgreSQL queues in a Balanced cluster | unset |
 | `CHAOS_RABBIT_SAC` | `1` declares the RabbitMQ slot queues with `SingleActiveConsumer()`, `0` with `WithoutSingleActiveConsumer()`; unset leaves Wolverine's default, which since 7.5 (#7057) is a single active consumer for actor slot queues. The driver deletes the slot queues before every actor run on RabbitMQ, since the broker refuses to declare an existing queue again with other arguments | unset |
 
@@ -225,10 +235,26 @@ not stop it: the run's folder keeps the logs, `schedule.log`, `report.txt`, `han
 `pg_dump` of the run's two schemas taken before the next run drops them. A run still going 15 minutes past its chaos
 is killed, with every process under it, and recorded as hung.
 
+When something else holds port 5433, or uses `wolverine-postgresql-1` (a `dbdown` fault pauses it for everybody), give
+the rig a PostgreSQL of its own and tell the rig and the script about it:
+
+```bash
+docker run -d --name wolverine-chaos-pg --shm-size 512mb -p 5443:5432 -e POSTGRES_USER=postgres \
+  -e POSTGRES_PASSWORD=postgres postgres:17 -c max_connections=500
+
+export WOLVERINE_POSTGRES="Host=localhost;Port=5443;Database=postgres;Username=postgres;password=postgres"
+export CHAOS_DB_CONTAINER=wolverine-chaos-pg
+export CHAOS_TOXIPROXY_UPSTREAM=host.docker.internal:5443
+src/Testing/DurabilityChaosRig/actor-night.sh 3
+```
+
 Everything goes to `CHAOS_NIGHT_DIR` (`~/durability-chaos-nights/<date>-<time>` by default). `summary.md`, written at
 the end and also when the script is interrupted, lists the runs that were not clean with the command that repeats
 each, the time without an owner over every handover of the night by timings, slot transport and fault, and every run
-with its result line. `pg-pause-unfenced` is expected to dead-letter (#7056) and says so in the summary.
+with its result line. `pg-pause-unfenced` is expected to dead-letter (#7056) and `pg-net`, which runs with `CHAOS_DB_RETRY=1`, to leave an
+outbox row behind; both say so in the summary.
+The script sets `CHAOS_ACTOR_ALLOW=starting-event` unless the variable is already set (set it to nothing to allow
+nothing), and the summary says in how many runs that finding showed.
 `CHAOS_NIGHT_CELLS="pg-kill pg-term"` runs only the cells named, and `CHAOS_NIGHT_SUMMARIZE=<folder of a night>` only
 writes that night's `summary.md` again.
 
@@ -251,6 +277,50 @@ The [steps below](#investigating-a-run-that-is-not-clean) apply. On top of them:
    before anything else (#7056, #7057).
 
 ### Actor ledger
+
+#### The first smoke runs and what they found
+
+**2026-12-29**, branch `actor-chaos-rig-6937` on main at 2078a5529, one M-series laptop, a PostgreSQL container of the
+rig's own, 3 workers, the whole workload with its defaults, the rig's timings (stale after 10 s, health every 2 s),
+`CHAOS_ACTOR_ALLOW=starting-event` from the second calm run on. Short runs, one per kind of fault, to prove the rig and
+not to measure: the faults are 2 to 7 seconds apart, so the handover figures have faults landing on top of each other.
+
+| Run | Faults (seed), chaos | Result | Without an owner: n, p50 / p95 / max |
+|---|---|---|---|
+| calm | none (1), 25 s | CLEAN, 4,750 sent | 11 handovers as the nodes joined, 1.1 / 1.2 / 1.2 s |
+| kill | `kill:1`, workers only (11), 50 s | CLEAN, 10,140 sent; 3 long steps resumed from a checkpoint | `kill` 66 handovers over 9 kills, 12.8 / 25.2 / 25.4 s; expected about 12 s |
+| term | `term:1`, workers only (12), 40 s | CLEAN, 8,770 sent | `term` 75 handovers over 5 stops, 4.6 / 8.7 / 8.7 s; expected 2 s or less |
+| pause | `pause:1` (13), 50 s | CLEAN, 12,660 sent | no handover in 3 pauses of 15 to 21 s: the actors waited for the frozen owner. Longest gap between two ticks of a reminder 22.9 s |
+| dbdown | `dbdown:1` (14), 40 s | CLEAN, 3,650 sent | 178 stalls over 4 outages, 7.6 / 11.1 / 11.1 s |
+| net | `net:1` with `CHAOS_TOXIPROXY=1 CHAOS_SHORT_TIMEOUTS=1` (15), 45 s | **8 dead letters, 4 messages and 2 hops lost, 1 outbox row left, 3 steppers stopped** | 214 stalls over 5 faults, 5.0 / 9.6 / 10.6 s |
+| net, with `CHAOS_DB_RETRY=1` | the same (15) | **1 outbox row left, its hop lost**; no dead letters | 222 stalls, 4.6 / 10.1 / 10.2 s |
+| RabbitMQ slots, brokerdown | `brokerdown:1` (16), 40 s | CLEAN, 8,330 sent | 165 stalls over 5 outages, 5.1 / 7.3 / 7.9 s |
+
+Three things came out of them. None has an issue or a deterministic test yet.
+
+1. **An event-sourced actor started by `StartOrHandle` loses its starting event from its stored state.** Every run,
+   the calm one included: nothing lost, duplicated or stuck, and 19 or 20 of the 20 event-sourced actors disagreed with
+   the ledger by exactly one message. The stream had one `ActorWorkApplied` per ledger row and the snapshot's
+   `mt_version` equalled the stream's version, but the snapshot's count was one short and its hash was off by exactly
+   the hash of the stream's first event. `ChaosEventActor` is started by an instance `StartOrHandle` method; the event
+   that message returns is appended, and is missing from the state the actor is saved with from then on. In the
+   runs with 19, the twentieth was right; a slot that moved between its first and second message, so that it was
+   loaded from the store again, would explain that, and was not checked. Document actors, the hops, the steppers, the reminders and the long steps were in
+   order. This is what `event-sourced actors missing their starting event` counts.
+2. **A network cut dead-letters actor messages unless the application has a rule for it.** With no error rule for a
+   database that cannot be reached, a message whose commit failed on a dropped connection went to the dead letters
+   after that one failure: 8 of them in 45 seconds. A stepper whose step is dead-lettered never steps again, and a
+   dead-lettered numbered message is a lost one. With `CHAOS_DB_RETRY=1` the same seed had no dead letters and
+   nothing lost but the hop below.
+3. **A commit that succeeded behind a dropped connection leaves its outgoing messages in the outbox, owned by a node
+   that is still running.** In both net runs one `ActorHop` was still in `wolverine_outgoing_envelopes` three minutes
+   after the network was back, owned by `w1`, which never stopped, with `attempts` 0. The message that sent it was
+   applied and in the ledger. The worker log has, for that message's envelope, "was not moved to dead letter storage
+   because the inbox already shows it handled": the commit went through, the node saw a failure, and nothing sends the
+   outbox row the commit wrote. The hop is lost until that node restarts.
+
+The logs of these runs, and a `pg_dump` of the ledgers of the two net runs, are in
+`~/durability-chaos-nights/smoke-2026-12-29` on the machine that ran them.
 
 The first cut of the workload, 2026-12-28: document actors only, no hops, steppers, reminders or long steps.
 

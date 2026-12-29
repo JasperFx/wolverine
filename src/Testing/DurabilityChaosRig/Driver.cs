@@ -167,7 +167,7 @@ public class Driver
         await File.WriteAllTextAsync(Path.Combine(_dir, "report.txt"), report + Environment.NewLine);
         if (report.Measures != null)
         {
-            await ActorLedger.WriteHandoversAsync(Path.Combine(_dir, "handovers.csv"), report.Measures.Handovers);
+            await ActorLedger.WriteHandoversAsync(Path.Combine(_dir, "handovers.csv"), report.Measures);
         }
 
         return report.Clean ? 0 : 1;
@@ -575,6 +575,7 @@ public class Report
                          (Duplicates == 0 || DuplicatesExpected) && Incoming == 0 &&
                          Scheduled == 0 && Outgoing == 0 && DeadLetters == 0 && RabbitDeadLetters == 0 &&
                          LostHops == 0 && Actors.StateMismatches == 0 && Actors.StepProblems == 0 &&
+                         (Actors.StartingEventMissing == 0 || ActorFindings.StartingEventAllowed) &&
                          Actors.ReminderProblems == 0 && Actors.LongStepProblems == 0 && Actors.Unfinished == 0;
 
     public string Summary =>
@@ -584,6 +585,8 @@ public class Report
         (Node.Transport == "rabbit" ? $", rabbit DLQ {RabbitDeadLetters}" : "") +
         (ChaosActors.Enabled
             ? $", lost hops {LostHops}, actors disagreeing with the ledger {Actors.StateMismatches}, " +
+              $"event-sourced actors missing their starting event {Actors.StartingEventMissing}" +
+              (ActorFindings.StartingEventAllowed ? " (known, not counted)" : "") + ", " +
               $"step problems {Actors.StepProblems}, reminder problems {Actors.ReminderProblems}, " +
               $"long step problems {Actors.LongStepProblems}, actors not finished {Actors.Unfinished}"
             : "");

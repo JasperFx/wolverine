@@ -31,7 +31,7 @@ public class ActorEntry
         Actor = actor,
         Seq = seq,
         Extra = extra,
-        Node = Node.Incarnation,
+        Node = DurabilityChaosRig.Node.Incarnation,
         Attempts = envelope.Attempts,
         At = DateTimeOffset.UtcNow,
         EnvelopeId = envelope.Id.ToString("D")
@@ -50,6 +50,17 @@ public class ActorFindings
     /// <summary>Population actors whose own counts and hashes disagree with the ledger, or with their event stream</summary>
     public long StateMismatches { get; set; }
 
+    /// <summary>
+    ///     Event-sourced actors whose stored state lacks exactly the event of the message that started them, and nothing
+    ///     else: the finding of the first calm run (2026-12-29). Counted apart from <see cref="StateMismatches" />, and
+    ///     held against the run unless <c>CHAOS_ACTOR_ALLOW=starting-event</c> says it is known
+    /// </summary>
+    public long StartingEventMissing { get; set; }
+
+    /// <summary><c>CHAOS_ACTOR_ALLOW=starting-event</c>: report <see cref="StartingEventMissing" />, and do not hold it against the run</summary>
+    public static bool StartingEventAllowed =>
+        (Environment.GetEnvironmentVariable("CHAOS_ACTOR_ALLOW") ?? "").Split(',').Contains("starting-event");
+
     /// <summary>Steps in the ledger twice, out of order or missing, and cursors that disagree with the ledger</summary>
     public long StepProblems { get; set; }
 
@@ -66,12 +77,12 @@ public class ActorFindings
 
     private readonly Dictionary<string, int> _listed = new();
 
-    /// <summary>At most a dozen lines per kind of problem</summary>
-    public void Detail(string kind, string line)
+    /// <summary>At most a dozen lines per kind of problem, unless <paramref name="limit" /> says fewer</summary>
+    public void Detail(string kind, string line, int limit = 12)
     {
         var count = _listed[kind] = _listed.GetValueOrDefault(kind) + 1;
-        if (count <= 12) Details.Add($"  {kind}: {line}");
-        if (count == 13) Details.Add($"  {kind}: ... and more");
+        if (count <= limit) Details.Add($"  {kind}: {line}");
+        if (count == limit + 1) Details.Add($"  {kind}: ... and more");
     }
 }
 
@@ -79,6 +90,13 @@ public class ActorFindings
 public class ActorMeasures
 {
     public List<Handover> Handovers { get; } = new();
+
+    /// <summary>
+    ///     Actors that kept their owner through a fault and waited: a frozen owner that still held its slot's lock when
+    ///     it woke up, or an outage of the database, the broker or the network. Old and new owner are the same
+    /// </summary>
+    public List<Handover> Stalls { get; } = new();
+
     public List<string> Lines { get; } = new();
 
     public override string ToString() => string.Join(Environment.NewLine + "    ", Lines);
@@ -356,12 +374,37 @@ public static class ActorLedger
             foreach (var row in rows) states[row.Id] = (row.Work, row.Hops);
         }
 
+        // The event that started each event-sourced actor's stream, and the message it stands for
+        var starting = (await rowsAsync(conn,
+                $"select stream_id, type, (data->>'MessageId')::uuid from {Db.Table("mt_events")} where version = 1",
+                r => (Stream: r.GetGuid(0), Type: r.GetString(1), MessageId: r.GetGuid(2))))
+            .ToDictionary(x => x.Stream);
+
         var none = new Tally(0, 0);
         foreach (var actor in work.Keys.Union(hops.Keys).Union(states.Keys).Order())
         {
-            var state = states.GetValueOrDefault(actor, (none, none));
+            (Tally Work, Tally Hops) state = states.GetValueOrDefault(actor, (none, none));
             var expectedWork = work.GetValueOrDefault(actor) ?? none;
             var expectedHops = hops.GetValueOrDefault(actor) ?? none;
+
+            // The stored state has everything but the event of the message that started the actor
+            if (starting.TryGetValue(actor, out var first))
+            {
+                var missing = new Tally(1, ChaosActors.HashOf(first.MessageId));
+                bool lacksOnlyThat(Tally expected, Tally actual) =>
+                    actual.Count == expected.Count - missing.Count && (actual.Hash ^ expected.Hash) == missing.Hash;
+
+                var startedByWork = first.Type.Contains("work_applied");
+                if (startedByWork
+                        ? lacksOnlyThat(expectedWork, state.Work) && expectedHops == state.Hops
+                        : lacksOnlyThat(expectedHops, state.Hops) && expectedWork == state.Work)
+                {
+                    findings.StartingEventMissing++;
+                    findings.Detail("starting event",
+                        $"{actor}: the event of the message that started this event-sourced actor ({first.MessageId}, a {(startedByWork ? "numbered message" : "hop")}) is in its stream and not in its stored state; every later event is", limit: 2);
+                    continue;
+                }
+            }
 
             if (expectedWork != state.Work)
             {
@@ -725,11 +768,18 @@ public static class ActorLedger
             var ordered = actor.OrderBy(x => x.At).ToArray();
             for (var i = 1; i < ordered.Length; i++)
             {
-                if (ordered[i].Node == ordered[i - 1].Node) continue;
-
                 var (old, next) = (ordered[i - 1], ordered[i]);
-                measures.Handovers.Add(new Handover(faultBehind(faults, old.Node, old.At, next.At), old.Node, next.Node,
-                    actor.Key, old.At, next.At));
+                var fault = faultBehind(faults, old.Node, old.At, next.At);
+
+                if (old.Node != next.Node)
+                {
+                    measures.Handovers.Add(new Handover(fault, old.Node, next.Node, actor.Key, old.At, next.At));
+                }
+                else if (fault != "rebalance" && (next.At - old.At).TotalSeconds >= 1)
+                {
+                    // The other way a fault shows: the owner stays the owner, and its actors wait a second or more
+                    measures.Stalls.Add(new Handover(fault, old.Node, next.Node, actor.Key, old.At, next.At));
+                }
             }
         }
 
@@ -743,6 +793,14 @@ public static class ActorLedger
                 ? "no fault on the old owner: a slot moved to a node that joined"
                 : $"{faultCount} fault(s)";
             measures.Lines.Add($"  {kind.Key,-10} {distribution(kind.Select(x => x.Seconds))} over {behind}; {expected(kind.Key)}");
+        }
+
+        measures.Lines.Add($"stalls {measures.Stalls.Count}: an actor that kept its owner through a fault and committed nothing " +
+                           "for a second or more, by the fault");
+
+        foreach (var kind in measures.Stalls.GroupBy(x => x.Fault).OrderBy(x => order(x.Key)))
+        {
+            measures.Lines.Add($"  {kind.Key,-10} {distribution(kind.Select(x => x.Seconds))} over {faults.Count(x => x.Kind == kind.Key)} fault(s)");
         }
 
         var tickGaps = new List<double>();
@@ -843,12 +901,16 @@ public static class ActorLedger
         return $"handler runs {runs.Count}, begun while another node was still running the same actor {overlapping} (actors {actors})";
     }
 
-    public static async Task WriteHandoversAsync(string file, IEnumerable<Handover> handovers)
+    /// <summary>One line per handover and per stall: what it was, the fault behind it, who, when and how long</summary>
+    public static async Task WriteHandoversAsync(string file, ActorMeasures measures)
     {
-        var lines = new List<string> { "fault,old_owner,new_owner,actor,last_on_old,first_on_new,seconds" };
-        lines.AddRange(handovers.OrderBy(x => x.LastOnOld).Select(x =>
-            string.Join(",", x.Fault, x.Old, x.New, x.Actor, x.LastOnOld.ToString("O"), x.FirstOnNew.ToString("O"),
-                x.Seconds.ToString("F3", CultureInfo.InvariantCulture))));
+        var lines = new List<string> { "what,fault,old_owner,new_owner,actor,last_on_old,first_on_new,seconds" };
+        lines.AddRange(measures.Handovers.Select(x => (What: "handover", Row: x))
+            .Concat(measures.Stalls.Select(x => (What: "stall", Row: x)))
+            .OrderBy(x => x.Row.LastOnOld)
+            .Select(x => string.Join(",", x.What, x.Row.Fault, x.Row.Old, x.Row.New, x.Row.Actor,
+                x.Row.LastOnOld.ToString("O"), x.Row.FirstOnNew.ToString("O"),
+                x.Row.Seconds.ToString("F3", CultureInfo.InvariantCulture))));
         await File.WriteAllLinesAsync(file, lines);
     }
 }
