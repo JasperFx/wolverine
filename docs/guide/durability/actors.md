@@ -3813,7 +3813,12 @@ how many occurrences it missed can work that out from its own state and the cloc
 
 - **Given** the application's clock reads `12:00`
 - **And** `InstallSensor(SensorId: #theSensor)` has already been received
-- **And** `PollSensorEvery(SensorId: #theSensor, Minutes: 5, SkipMissed: false, Times: 0, JitterSeconds: 0, DeliverWithinMinutes: 0, Until: null)` has already been received
+- **And** `PollSensorEvery` has already been received
+
+  | message | values |
+  | --- | --- |
+  | PollSensorEvery | SensorId: #theSensor,<br>Minutes: 5,<br>SkipMissed: false,<br>Times: 0,<br>JitterSeconds: 0,<br>DeliverWithinMinutes: 0,<br>Until: null |
+
 - **When** the slot of the sensor `#theSensor` has no owner from `12:01` to `12:23`, then starts again and looks for due reminders
 - **Then** the sensor `#theSensor` has been polled `1` time(s)
 - **And** the sensor `#theSensor`'s poll reminder is next due at `12:28`
@@ -3822,7 +3827,12 @@ how many occurrences it missed can work that out from its own state and the cloc
 
 - **Given** the application's clock reads `12:00`
 - **And** `InstallSensor(SensorId: #theSensor)` has already been received
-- **And** `PollSensorEvery(SensorId: #theSensor, Minutes: 5, SkipMissed: false, Times: 0, JitterSeconds: 0, DeliverWithinMinutes: 0, Until: null)` has already been received
+- **And** `PollSensorEvery` has already been received
+
+  | message | values |
+  | --- | --- |
+  | PollSensorEvery | SensorId: #theSensor,<br>Minutes: 5,<br>SkipMissed: false,<br>Times: 0,<br>JitterSeconds: 0,<br>DeliverWithinMinutes: 0,<br>Until: null |
+
 - **And** the sensor `#theSensor` is paused from `12:01` to `12:23`
 - **When** the sensor `#theSensor` is resumed, and the slots look for due reminders
 - **Then** the sensor `#theSensor` has been polled `1` time(s)
@@ -3833,7 +3843,12 @@ how many occurrences it missed can work that out from its own state and the cloc
 
 - **Given** the application's clock reads `12:00`
 - **And** `InstallSensor(SensorId: #theSensor)` has already been received
-- **And** `PollSensorEvery(SensorId: #theSensor, Minutes: 5, SkipMissed: true, Times: 0, JitterSeconds: 0, DeliverWithinMinutes: 0, Until: null)` has already been received
+- **And** `PollSensorEvery` has already been received
+
+  | message | values |
+  | --- | --- |
+  | PollSensorEvery | SensorId: #theSensor,<br>Minutes: 5,<br>SkipMissed: true,<br>Times: 0,<br>JitterSeconds: 0,<br>DeliverWithinMinutes: 0,<br>Until: null |
+
 - **When** the slot of the sensor `#theSensor` has no owner from `12:01` to `12:23`, then starts again and looks for due reminders
 - **Then** the sensor `#theSensor` has been polled `0` time(s)
 - **And** the sensor `#theSensor`'s poll reminder is next due at `12:25`
@@ -3842,7 +3857,12 @@ how many occurrences it missed can work that out from its own state and the cloc
 
 - **Given** the application's clock reads `12:00`
 - **And** `InstallSensor(SensorId: #theSensor)` has already been received
-- **And** `PollSensorEvery(SensorId: #theSensor, Minutes: 5, SkipMissed: true, Times: 0, JitterSeconds: 0, DeliverWithinMinutes: 0, Until: null)` has already been received
+- **And** `PollSensorEvery` has already been received
+
+  | message | values |
+  | --- | --- |
+  | PollSensorEvery | SensorId: #theSensor,<br>Minutes: 5,<br>SkipMissed: true,<br>Times: 0,<br>JitterSeconds: 0,<br>DeliverWithinMinutes: 0,<br>Until: null |
+
 - **And** the sensor `#theSensor` is paused from `12:01` to `12:23`
 - **When** the sensor `#theSensor` is resumed, and the slots look for due reminders
 - **Then** the sensor `#theSensor` has been polled `0` time(s)
@@ -3852,7 +3872,12 @@ how many occurrences it missed can work that out from its own state and the cloc
 
 - **Given** the application's clock reads `12:00`
 - **And** `InstallSensor(SensorId: #theSensor)` has already been received
-- **And** `PollSensorEvery(SensorId: #theSensor, Minutes: 5, SkipMissed: true, Times: 0, JitterSeconds: 0, DeliverWithinMinutes: 0, Until: null)` has already been received
+- **And** `PollSensorEvery` has already been received
+
+  | message | values |
+  | --- | --- |
+  | PollSensorEvery | SensorId: #theSensor,<br>Minutes: 5,<br>SkipMissed: true,<br>Times: 0,<br>JitterSeconds: 0,<br>DeliverWithinMinutes: 0,<br>Until: null |
+
 - **When** `20 minutes` passes
 - **Then** the sensor `#theSensor` has been polled `4` time(s)
 
@@ -3862,7 +3887,12 @@ how many occurrences it missed can work that out from its own state and the cloc
 
 - **Given** the application's clock reads `12:00`
 - **And** `InstallSensor(SensorId: #theSensor)` has already been received
-- **And** `PollSensorEvery(SensorId: #theSensor, Minutes: 5, SkipMissed: false, Times: 0, JitterSeconds: 0, DeliverWithinMinutes: 0, Until: DateTimeOffset(Year: 2027, Month: 3, Day: 1, Hour: time.Hour, Minute: time.Minute, Second: 0, Offset: TimeSpan.Zero))` has already been received
+- **And** `PollSensorEvery` has already been received
+
+  | message | values |
+  | --- | --- |
+  | PollSensorEvery | SensorId: #theSensor,<br>Minutes: 5,<br>SkipMissed: false,<br>Times: 0,<br>JitterSeconds: 0,<br>DeliverWithinMinutes: 0,<br>Until: DateTimeOffset(Year: 2027, Month: 3, Day: 1, Hour: time.Hour, Minute: time.Minute, Second: 0, Offset: 0 seconds) |
+
 - **When** `1 hour` passes
 - **Then** the sensor `#theSensor` has been polled `6` time(s)
 - **And** the sensor `#theSensor` has no poll reminder
@@ -3871,7 +3901,12 @@ how many occurrences it missed can work that out from its own state and the cloc
 
 - **Given** the application's clock reads `11:50`
 - **And** `InstallSensor(SensorId: #theSensor)` has already been received
-- **And** `PollSensorEvery(SensorId: #theSensor, Minutes: 5, SkipMissed: false, Times: 0, JitterSeconds: 0, DeliverWithinMinutes: 0, Until: DateTimeOffset(Year: 2027, Month: 3, Day: 1, Hour: time.Hour, Minute: time.Minute, Second: 0, Offset: TimeSpan.Zero))` has already been received
+- **And** `PollSensorEvery` has already been received
+
+  | message | values |
+  | --- | --- |
+  | PollSensorEvery | SensorId: #theSensor,<br>Minutes: 5,<br>SkipMissed: false,<br>Times: 0,<br>JitterSeconds: 0,<br>DeliverWithinMinutes: 0,<br>Until: DateTimeOffset(Year: 2027, Month: 3, Day: 1, Hour: time.Hour, Minute: time.Minute, Second: 0, Offset: 0 seconds) |
+
 - **When** the slot of the sensor `#theSensor` has no owner from `11:58` to `12:30`, then starts again and looks for due reminders
 - **Then** the sensor `#theSensor` has been polled `0` time(s)
 - **And** the sensor `#theSensor` has no poll reminder
@@ -3882,7 +3917,12 @@ how many occurrences it missed can work that out from its own state and the cloc
 
 - **Given** the application's clock reads `12:00`
 - **And** `InstallSensor(SensorId: #theSensor)` has already been received
-- **And** `PollSensorEvery(SensorId: #theSensor, Minutes: 5, SkipMissed: false, Times: 3, JitterSeconds: 0, DeliverWithinMinutes: 0, Until: null)` has already been received
+- **And** `PollSensorEvery` has already been received
+
+  | message | values |
+  | --- | --- |
+  | PollSensorEvery | SensorId: #theSensor,<br>Minutes: 5,<br>SkipMissed: false,<br>Times: 3,<br>JitterSeconds: 0,<br>DeliverWithinMinutes: 0,<br>Until: null |
+
 - **When** `30 minutes` passes
 - **Then** the sensor `#theSensor` has been polled `3` time(s)
 - **And** the sensor `#theSensor` has no poll reminder
@@ -3893,10 +3933,20 @@ how many occurrences it missed can work that out from its own state and the cloc
 
 - **Given** the application's clock reads `11:00`
 - **And** `InstallSensor(SensorId: #theOtherSensor)` has already been received
-- **And** `PollSensorEvery(SensorId: #theOtherSensor, Minutes: 5, SkipMissed: true, Times: 0, JitterSeconds: 0, DeliverWithinMinutes: 0, Until: null)` has already been received
+- **And** `PollSensorEvery` has already been received
+
+  | message | values |
+  | --- | --- |
+  | PollSensorEvery | SensorId: #theOtherSensor,<br>Minutes: 5,<br>SkipMissed: true,<br>Times: 0,<br>JitterSeconds: 0,<br>DeliverWithinMinutes: 0,<br>Until: null |
+
 - **And** the application's clock reads `12:00`
 - **And** `InstallSensor(SensorId: #theSensor)` has already been received
-- **And** `PollSensorEvery(SensorId: #theSensor, Minutes: 5, SkipMissed: false, Times: 3, JitterSeconds: 0, DeliverWithinMinutes: 0, Until: null)` has already been received
+- **And** `PollSensorEvery` has already been received
+
+  | message | values |
+  | --- | --- |
+  | PollSensorEvery | SensorId: #theSensor,<br>Minutes: 5,<br>SkipMissed: false,<br>Times: 3,<br>JitterSeconds: 0,<br>DeliverWithinMinutes: 0,<br>Until: null |
+
 - **When** `30 minutes` passes
 - **Then** the sensor `#theSensor` has been polled `3` time(s)
 
@@ -3915,7 +3965,12 @@ how many occurrences it missed can work that out from its own state and the cloc
 
 - **Given** the application's clock reads `12:00`
 - **And** `InstallSensor(SensorId: #theSensor)` has already been received
-- **And** `PollSensorEvery(SensorId: #theSensor, Minutes: 5, SkipMissed: false, Times: 0, JitterSeconds: 30, DeliverWithinMinutes: 0, Until: null)` has already been received
+- **And** `PollSensorEvery` has already been received
+
+  | message | values |
+  | --- | --- |
+  | PollSensorEvery | SensorId: #theSensor,<br>Minutes: 5,<br>SkipMissed: false,<br>Times: 0,<br>JitterSeconds: 30,<br>DeliverWithinMinutes: 0,<br>Until: null |
+
 - **And** the next occurrence of the sensor `#theSensor`'s poll reminder was worked out
 - **When** the slot of the sensor `#theSensor` has no owner from `12:01` to `12:02`, then starts again and looks for due reminders
 - **Then** the next occurrence of the sensor `#theSensor`'s poll reminder is still the same
@@ -3926,7 +3981,12 @@ how many occurrences it missed can work that out from its own state and the cloc
 
 - **Given** the application's clock reads `11:40`
 - **And** `InstallSensor(SensorId: #theSensor)` has already been received
-- **And** `WarnOwnerAt(SensorId: #theSensor, At: DateTimeOffset(Year: 2027, Month: 3, Day: 1, Hour: time.Hour, Minute: time.Minute, Second: 0, Offset: TimeSpan.Zero), DeliverWithinMinutes: 15)` has already been received
+- **And** `WarnOwnerAt` has already been received
+
+  | message | values |
+  | --- | --- |
+  | WarnOwnerAt | SensorId: #theSensor,<br>At: DateTimeOffset(Year: 2027, Month: 3, Day: 1, Hour: time.Hour, Minute: time.Minute, Second: 0, Offset: 0 seconds),<br>DeliverWithinMinutes: 15 |
+
 - **When** the slot of the sensor `#theSensor` has no owner from `11:50` to `13:00`, then starts again and looks for due reminders
 - **Then** the owner of the sensor `#theSensor` has been warned `0` time(s)
 - **And** the `Sensor` `#theSensor` has no reminders
@@ -3935,7 +3995,12 @@ how many occurrences it missed can work that out from its own state and the cloc
 
 - **Given** the application's clock reads `11:40`
 - **And** `InstallSensor(SensorId: #theSensor)` has already been received
-- **And** `WarnOwnerAt(SensorId: #theSensor, At: DateTimeOffset(Year: 2027, Month: 3, Day: 1, Hour: time.Hour, Minute: time.Minute, Second: 0, Offset: TimeSpan.Zero), DeliverWithinMinutes: 15)` has already been received
+- **And** `WarnOwnerAt` has already been received
+
+  | message | values |
+  | --- | --- |
+  | WarnOwnerAt | SensorId: #theSensor,<br>At: DateTimeOffset(Year: 2027, Month: 3, Day: 1, Hour: time.Hour, Minute: time.Minute, Second: 0, Offset: 0 seconds),<br>DeliverWithinMinutes: 15 |
+
 - **When** the slot of the sensor `#theSensor` has no owner from `11:50` to `12:10`, then starts again and looks for due reminders
 - **Then** the owner of the sensor `#theSensor` has been warned `1` time(s)
 
@@ -3945,7 +4010,12 @@ how many occurrences it missed can work that out from its own state and the cloc
 
 - **Given** the application's clock reads `11:40`
 - **And** `InstallSensor(SensorId: #theSensor)` has already been received
-- **And** `WarnOwnerAt(SensorId: #theSensor, At: DateTimeOffset(Year: 2027, Month: 3, Day: 1, Hour: time.Hour, Minute: time.Minute, Second: 0, Offset: TimeSpan.Zero), DeliverWithinMinutes: 0)` has already been received
+- **And** `WarnOwnerAt` has already been received
+
+  | message | values |
+  | --- | --- |
+  | WarnOwnerAt | SensorId: #theSensor,<br>At: DateTimeOffset(Year: 2027, Month: 3, Day: 1, Hour: time.Hour, Minute: time.Minute, Second: 0, Offset: 0 seconds),<br>DeliverWithinMinutes: 0 |
+
 - **When** the slot of the sensor `#theSensor` has no owner from `11:50` to `23:50`, then starts again and looks for due reminders
 - **Then** the owner of the sensor `#theSensor` has been warned `1` time(s)
 
@@ -3955,7 +4025,12 @@ how many occurrences it missed can work that out from its own state and the cloc
 
 - **Given** the application's clock reads `11:00`
 - **And** `InstallSensor(SensorId: #theSensor)` has already been received
-- **And** `PollSensorEvery(SensorId: #theSensor, Minutes: 60, SkipMissed: false, Times: 0, JitterSeconds: 0, DeliverWithinMinutes: 15, Until: null)` has already been received
+- **And** `PollSensorEvery` has already been received
+
+  | message | values |
+  | --- | --- |
+  | PollSensorEvery | SensorId: #theSensor,<br>Minutes: 60,<br>SkipMissed: false,<br>Times: 0,<br>JitterSeconds: 0,<br>DeliverWithinMinutes: 15,<br>Until: null |
+
 - **When** the slot of the sensor `#theSensor` has no owner from `11:50` to `12:40`, then starts again and looks for due reminders
 - **Then** the sensor `#theSensor` has been polled `0` time(s)
 - **And** the sensor `#theSensor`'s poll reminder is next due at `13:00`
@@ -3995,7 +4070,12 @@ how many occurrences it missed can work that out from its own state and the cloc
 
 - **Given** the application's clock reads `12:00`
 - **And** `InstallSensor(SensorId: #theSensor)` has already been received
-- **When** `PollSensorEvery(SensorId: #theSensor, Minutes: 5, SkipMissed: true, Times: 100, JitterSeconds: 30, DeliverWithinMinutes: 0, Until: Elapsed.At("12:00").AddDays(30))` is received
+- **When** `PollSensorEvery` is received
+
+  | message | values |
+  | --- | --- |
+  | PollSensorEvery | SensorId: #theSensor,<br>Minutes: 5,<br>SkipMissed: true,<br>Times: 100,<br>JitterSeconds: 30,<br>DeliverWithinMinutes: 0,<br>Until: Elapsed.At("12:00").AddDays(30) |
+
 - **Then** the sensor `#theSensor`'s poll reminder is listed as: `skips missed occurrences, until 2027-03-31 12:00:00Z, at most 100 times, jitter of 00:00:30`
 
 *the description of an actor type shows the policies of its declared reminders*
