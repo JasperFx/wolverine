@@ -373,9 +373,13 @@ partial class Build
         {
             Services = ["rabbitmq"], SharesServices = ["rabbitmq"], Postgres = ServerUse.OwnDatabase
         },
+        // GH-7065: three lanes, each on a LocalStack of its own (fixed queue names, purged and deleted) and a database of
+        // its own for the durable classes. LocalStackLane.cs points every host and raw client at the lane's LocalStack.
+        // No compose LocalStack and no localstack track: 309 s on one lane, 105 s on three. CI keeps the compose one.
         new("src/Transports/AWS/Wolverine.AmazonSqs.Tests/Wolverine.AmazonSqs.Tests.csproj", "CIAWSSqs, CIAWSSqsCompliance")
         {
-            Services = ["localstack"], Postgres = ServerUse.OwnDatabase
+            Postgres = ServerUse.DatabasePerLane, Workers = 3,
+            LaneBrokers = new() { [LocalStackLaneServer] = ["WOLVERINE_LOCALSTACK_LANE"] }
         },
         new("src/Transports/AWS/Wolverine.AmazonSns.Tests/Wolverine.AmazonSns.Tests.csproj", "CIAWSSns")
         {
@@ -406,36 +410,45 @@ partial class Build
             // Starts its own Event Hubs emulator and Azurite with Testcontainers, on random ports
             Postgres = ServerUse.OwnDatabase
         },
+        // GH-7065: three lanes, each on a Kafka broker of its own (fixed topic names and consumer groups) and a database
+        // of its own, read through KafkaContainerFixture. No compose Kafka and no kafka track: 403 s on one lane, 147 s
+        // on three. CI keeps the compose broker.
         new("src/Transports/Kafka/Wolverine.Kafka.Tests/Wolverine.Kafka.Tests.csproj", "CIKafka")
         {
-            Services = ["kafka"], Postgres = ServerUse.OwnDatabase
+            Postgres = ServerUse.DatabasePerLane, Workers = 3,
+            LaneBrokers = new() { [KafkaLaneServer] = ["WOLVERINE_KAFKA_LANE"] }
         },
         new("src/Transports/MQTT/Wolverine.MQTT.Tests/Wolverine.MQTT.Tests.csproj", "CIMQTT")
         {
             Holds = ["mqtt-broker-ports"], Postgres = ServerUse.OwnDatabase, SqlServer = ServerUse.OwnDatabase
         },
-        // Uses the compose NATS on 4222 when it answers (it does: ClaimCheck.Nats needs it), so it
-        // shares that track; CINATS itself never starts nats and the suite falls back to Testcontainers.
+        // GH-7065: three lanes, each on a NATS server of its own (fixed subjects and streams), handed over as the
+        // NATS_URL the suite already reads, and a database of its own. NatsContainerFixture's classes still start a
+        // server of their own per process. No compose NATS and no nats track: 362 s on one lane, 124 s on three.
+        // CINATS never starts nats and the suite falls back to Testcontainers.
         new("src/Transports/NATS/Wolverine.Nats.Tests/Wolverine.Nats.Tests.csproj", "CINATS")
         {
-            Services = ["nats"], Postgres = ServerUse.OwnDatabase
+            Postgres = ServerUse.DatabasePerLane, Workers = 3,
+            LaneBrokers = new() { [NatsLaneServer] = ["NATS_URL"] }
         },
-        // GH-5958: two lanes, each on a Pub/Sub emulator of its own (the suite's topics have fixed names: "orders",
+        // GH-5958: lanes, each on a Pub/Sub emulator of its own (the suite's topics have fixed names: "orders",
         // "sr", "colors", ...) and a database of its own for the durable compliance classes. No compose emulator.
+        // GH-7065: four lanes, not two: 403 s on two, 248 s on four (~570 MB an emulator).
         new("src/Transports/GCP/Wolverine.Pubsub.Tests/Wolverine.Pubsub.Tests.csproj", "CIPubsub")
         {
-            Postgres = ServerUse.DatabasePerLane, Workers = 2,
+            Postgres = ServerUse.DatabasePerLane, Workers = 4,
             LaneBrokers = new() { [PubsubLaneServer] = ["WOLVERINE_PUBSUB_EMULATOR", "PUBSUB_EMULATOR_HOST"] }
         },
+        // GH-7065: three lanes, each on a standalone Pulsar of its own (fixed topic names), handed over as the
+        // WOLVERINE_PULSAR / WOLVERINE_PULSAR_HTTP that PulsarContainerFixture reads (GH-3799), so no worker starts a
+        // container of its own, and a database of its own. Heap-capped at ~1.1 GB a broker. No compose Pulsar and no
+        // pulsar track: 581 s on one lane, 202 s on three. CIPulsar keeps the compose broker.
         new("src/Transports/Pulsar/Wolverine.Pulsar.Tests/Wolverine.Pulsar.Tests.csproj", "CIPulsar")
         {
-            Services = ["pulsar"], Postgres = ServerUse.OwnDatabase,
-            // As CIPulsar sets them: the fixture then uses the compose broker instead of starting one
-            // container per worker process (GH-3799).
-            Environment = new()
+            Postgres = ServerUse.DatabasePerLane, Workers = 3,
+            LaneBrokers = new()
             {
-                ["WOLVERINE_PULSAR"] = "pulsar://localhost:6650",
-                ["WOLVERINE_PULSAR_HTTP"] = "http://localhost:8080"
+                [PulsarLaneServer] = ["WOLVERINE_PULSAR", $"WOLVERINE_PULSAR_HTTP:{ManagementAddressPart}"]
             }
         },
         // GH-5958: two lanes. Every worker process starts a Redis container of its own (RedisContainerFixture), so the

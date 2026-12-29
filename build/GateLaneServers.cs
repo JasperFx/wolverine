@@ -30,9 +30,15 @@ using Serilog;
 // and users through the management API. A virtual host per lane on one broker was measured and broke 43 tests
 // (GH-7065); a broker per lane changed none.
 //
+// GH-7065, the other transports over five minutes: Kafka, Pulsar, NATS and LocalStack (Amazon SQS) get a broker per
+// lane the same way, each about two thirds faster on three lanes (TRANSPORT-LANES-RESEARCH-2026-12-28.md). Kafka,
+// Pulsar and LocalStack hand clients back their own advertised address (Kafka's metadata, Pulsar's lookup,
+// LocalStack's queue URLs), so for those the gate picks the host port first and serves the broker on it inside the
+// container too; the rest are published on a port Docker picks.
+//
 // The containers are this run's alone: named after the compose project, the unit and the lane, published on a
-// port Docker picks (so two worktrees' gates never collide on a port), recreated empty at the start of the run
-// and removed at the end of it, red or green.
+// free port (so two worktrees' gates never collide on a port), recreated empty at the start of the run and removed
+// at the end of it, red or green.
 partial class Build
 {
     /// <summary>The image docker-compose.yml's postgresql service runs, so a lane server is the same Postgres.</summary>
@@ -44,14 +50,31 @@ partial class Build
     /// <summary>The image docker-compose.yml's rabbitmq service runs, management plugin included.</summary>
     const string LaneServerRabbitMqImage = "rabbitmq:4-management";
 
+    /// <summary>The image docker-compose.yml's kafka service runs: a single KRaft node.</summary>
+    const string LaneServerKafkaImage = "confluentinc/confluent-local:8.0.6";
+
+    /// <summary>The image docker-compose.yml's pulsar service and PulsarContainerFixture run.</summary>
+    const string LaneServerPulsarImage = "apachepulsar/pulsar:4.2.4";
+
+    /// <summary>The image docker-compose.yml's nats service and NatsContainerFixture run.</summary>
+    const string LaneServerNatsImage = "nats:2.14.7";
+
+    /// <summary>The image docker-compose.yml's localstack service runs.</summary>
+    const string LaneServerLocalStackImage = "localstack/localstack:4";
+
     /// <summary>The kinds of lane server the gate can start.</summary>
     const string PostgresLaneServer = "postgres";
     const string PubsubLaneServer = "pubsub";
     const string RabbitMqLaneServer = "rabbitmq";
+    const string KafkaLaneServer = "kafka";
+    const string PulsarLaneServer = "pulsar";
+    const string NatsLaneServer = "nats";
+    const string LocalStackLaneServer = "localstack";
 
     /// <summary>
-    /// The address part a <see cref="GateSuite.LaneBrokers"/> variable written <c>NAME:management</c> gets: a
-    /// RabbitMQ lane broker's management API, where a bare <c>NAME</c> gets its AMQP address.
+    /// The address part a <see cref="GateSuite.LaneBrokers"/> variable written <c>NAME:management</c> gets, where a
+    /// bare <c>NAME</c> gets the broker's own address: a RabbitMQ lane broker's management API, or a Pulsar lane
+    /// broker's web service (its admin API).
     /// </summary>
     const string ManagementAddressPart = "management";
 
@@ -60,7 +83,10 @@ partial class Build
     {
         public int Port { get; set; }
 
-        /// <summary>A RabbitMQ lane broker's management API port. Unused by the other kinds.</summary>
+        /// <summary>
+        /// A RabbitMQ lane broker's management API port, or a Pulsar lane broker's web service port. Unused by the
+        /// other kinds.
+        /// </summary>
         public int ManagementPort { get; set; }
 
         /// <summary>
@@ -71,6 +97,9 @@ partial class Build
         {
             null or "" => ConnectionString,
             ManagementAddressPart when Kind == RabbitMqLaneServer => $"localhost:{ManagementPort}",
+
+            // WOLVERINE_PULSAR_HTTP's form, as PulsarContainerFixture reads it
+            ManagementAddressPart when Kind == PulsarLaneServer => $"http://localhost:{ManagementPort}",
             _ => throw new ArgumentOutOfRangeException(nameof(part), part, $"A {Kind} lane server has no '{part}' address.")
         };
 
@@ -85,8 +114,59 @@ partial class Build
 
             // The AMQP listener, as Wolverine.RabbitMQ.Tests' RabbitTesting.LanePort reads it
             RabbitMqLaneServer => $"localhost:{Port}",
+
+            // The bootstrap address, as Wolverine.Kafka.Tests' KafkaContainerFixture reads it
+            KafkaLaneServer => $"localhost:{Port}",
+
+            // WOLVERINE_PULSAR's form, as PulsarContainerFixture reads it
+            PulsarLaneServer => $"pulsar://localhost:{Port}",
+
+            // NATS_URL's form, as Wolverine.Nats.Tests' NatsTestHelpers reads it
+            NatsLaneServer => $"nats://localhost:{Port}",
+
+            // The service URL, as Wolverine.AmazonSqs.Tests' LocalStackLane reads it
+            LocalStackLaneServer => $"http://localhost:{Port}",
             _ => throw new ArgumentOutOfRangeException(nameof(Kind), Kind, null)
         };
+    }
+
+    /// <summary>
+    /// Free host ports for the lane servers that advertise their own address and so must be served on the same port
+    /// inside the container as outside it. All are held open until every one is chosen, so no two lanes get the same
+    /// port; Docker then binds them a moment later.
+    /// </summary>
+    static void reserveAdvertisedPorts(IEnumerable<GateLaneServer> servers)
+    {
+        var listeners = new List<System.Net.Sockets.TcpListener>();
+        int next()
+        {
+            var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            listener.Start();
+            listeners.Add(listener);
+            return ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        }
+
+        try
+        {
+            foreach (var server in servers)
+            {
+                switch (server.Kind)
+                {
+                    case KafkaLaneServer or LocalStackLaneServer:
+                        server.Port = next();
+                        break;
+
+                    case PulsarLaneServer:
+                        server.Port = next();
+                        server.ManagementPort = next();
+                        break;
+                }
+            }
+        }
+        finally
+        {
+            foreach (var listener in listeners) listener.Stop();
+        }
     }
 
     /// <summary>The key a unit's lane servers of one kind are filed under.</summary>
@@ -113,6 +193,8 @@ partial class Build
 
         Log.Information("GH-5958: starting {Count} lane server(s): {Containers}", all.Length,
             string.Join(" ", all.Select(s => s.Container)));
+
+        reserveAdvertisedPorts(all);
 
         Parallel.ForEach(all, server =>
         {
@@ -143,6 +225,42 @@ partial class Build
                     docker($"run -d --name {server.Container} {label} -p 5672 -p 15672 {LaneServerRabbitMqImage}");
                     server.Port = laneServerPort(server.Container, 5672);
                     server.ManagementPort = laneServerPort(server.Container, 15672);
+                    break;
+
+                case KafkaLaneServer:
+                    // As the compose service runs it, but advertising the lane's host port to clients: a client
+                    // bootstraps on any address and then dials whatever the broker's metadata names. About 0.9 GB
+                    // and ready in ~2 s (GH-7065).
+                    docker($"run -d --name {server.Container} {label} -p {server.Port}:9092 " +
+                           $"-e KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://localhost:29092,PLAINTEXT_HOST://localhost:{server.Port} " +
+                           LaneServerKafkaImage);
+                    break;
+
+                case PulsarLaneServer:
+                    // A standalone broker on the lane's ports inside the container too, because a client's topic
+                    // lookup answers with the broker's own service URL. The heap is capped: uncapped, a standalone
+                    // Pulsar holds ~2.5 GB idle; capped, ~1.1 GB under the suite's load, every test green (GH-7065).
+                    // Fresh state, as the compose service's tmpfs gives it.
+                    docker($"run -d --name {server.Container} {label} -p {server.Port}:{server.Port} " +
+                           $"-p {server.ManagementPort}:{server.ManagementPort} --tmpfs /pulsar/data " +
+                           "-e \"PULSAR_MEM=-Xms256m -Xmx768m -XX:MaxDirectMemorySize=512m\" " +
+                           $"-e brokerServicePort={server.Port} -e webServicePort={server.ManagementPort} " +
+                           $"-e advertisedAddress=localhost {LaneServerPulsarImage} " +
+                           "bash -c \"bin/apply-config-from-env.py conf/standalone.conf && exec bin/pulsar standalone -nfw -nss\"");
+                    break;
+
+                case NatsLaneServer:
+                    // As the compose service runs it, JetStream on, less the monitoring port
+                    docker($"run -d --name {server.Container} {label} -p 4222 {LaneServerNatsImage} --jetstream");
+                    server.Port = laneServerPort(server.Container, 4222);
+                    break;
+
+                case LocalStackLaneServer:
+                    // On the lane's port inside the container too, because LocalStack writes its own host and port into
+                    // the queue URLs it hands back. Only the services the suite reaches: ~150 MB, ready in ~2 s.
+                    docker($"run -d --name {server.Container} {label} -p {server.Port}:{server.Port} " +
+                           $"-e GATEWAY_LISTEN=0.0.0.0:{server.Port} -e LOCALSTACK_HOST=localhost.localstack.cloud:{server.Port} " +
+                           $"-e SERVICES=sqs,sns,s3,sts,iam {LaneServerLocalStackImage}");
                     break;
 
                 default:
@@ -188,6 +306,52 @@ partial class Build
                             .GetAsync($"http://{server.AddressFor(ManagementAddressPart)}/api/health/checks/port-listener/5672")
                             .GetAwaiter().GetResult();
                         response.EnsureSuccessStatusCode();
+                        return;
+                    }
+
+                    if (server.Kind == KafkaLaneServer)
+                    {
+                        // Lists topics through the broker's internal listener: it answers once the KRaft node is up
+                        docker($"exec {server.Container} kafka-topics --bootstrap-server localhost:29092 --list");
+                        return;
+                    }
+
+                    if (server.Kind == PulsarLaneServer)
+                    {
+                        // The default namespace exists once the standalone broker has finished initializing its cluster
+                        using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+                        http.GetStringAsync($"{server.AddressFor(ManagementAddressPart)}/admin/v2/namespaces/public/default/topics")
+                            .GetAwaiter().GetResult();
+                        return;
+                    }
+
+                    if (server.Kind == NatsLaneServer)
+                    {
+                        // A NATS server greets every connection with its INFO line
+                        using var tcp = new System.Net.Sockets.TcpClient();
+                        tcp.Connect("localhost", server.Port);
+                        var stream = tcp.GetStream();
+                        stream.ReadTimeout = 2000;
+                        var greeting = new byte[4];
+                        if (stream.Read(greeting, 0, greeting.Length) < greeting.Length ||
+                            System.Text.Encoding.ASCII.GetString(greeting) != "INFO")
+                        {
+                            throw new InvalidOperationException("no INFO greeting yet");
+                        }
+
+                        return;
+                    }
+
+                    if (server.Kind == LocalStackLaneServer)
+                    {
+                        // The health endpoint lists SQS as "available" (or "running" once used) when it serves requests
+                        using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+                        var health = http.GetStringAsync($"{server.ConnectionString}/_localstack/health").GetAwaiter().GetResult();
+                        if (!health.Contains("\"sqs\": \"available\"") && !health.Contains("\"sqs\": \"running\""))
+                        {
+                            throw new InvalidOperationException("SQS is not available yet: " + health);
+                        }
+
                         return;
                     }
 

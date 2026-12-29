@@ -88,8 +88,11 @@ the .NET 10 SDK, so `dotnet test` runs in the platform's own mode:
 - **Broker lanes:** Wolverine.RabbitMQ.Tests runs on three LocalGate lanes, each on a RabbitMQ broker of its own
   (GH-7076). In that project, any test that talks to the broker without a Wolverine host takes its port from
   `RabbitTesting.LanePort` / `RabbitTesting.LaneManagementPort`, never a literal 5672 / 15672; the guard test
-  `lane_brokers_are_used_everywhere` fails otherwise. Hosts follow the lane by themselves. Details in
-  `.claude/docs/test_gates.md`, "Broker lanes".
+  `lane_brokers_are_used_everywhere` fails otherwise. Hosts follow the lane by themselves. Kafka, Pulsar, NATS and
+  Amazon SQS run on three lanes too, Pub/Sub on four (GH-7065). There, a test that connects takes its address from
+  `KafkaContainerFixture.ConnectionString`, `PulsarContainerFixture.ServiceUrl`, `NatsTestHelpers.ResolveUrl()` or
+  `LocalStackLane.Url`, never a literal compose address; each project's `*_lane*_are_used_everywhere` guard fails
+  otherwise. Details in `.claude/docs/test_gates.md`, "Broker lanes".
 - **Only what a change reaches:** `./build.sh LocalGate --affected` runs just the suites and extras that
   dotnet-affected (pinned in `.config/dotnet-tools.json`) says the change since the merge base with `origin/main`
   can reach, uncommitted work included; `--affected-from <ref>` picks another base, and `./build.sh LocalGatePlan

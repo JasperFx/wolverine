@@ -87,7 +87,7 @@ How the suites share the box (the tracks; a track is held by one unit at a time)
 | Resource | Rule |
 |---|---|
 | Postgres, SQL Server | A suite that only uses the database its connection string names gets its own, `wolverine_gate_<project>`, recreated per run and handed over as `ConnectionStrings__postgres` / `ConnectionStrings__sqlserver`; it holds no track (`ServerUse.OwnDatabase`). A suite that also creates sibling databases under fixed names on Postgres (MartenTests, PostgresqlTests, PersistenceTests, the EF suites) gets a **Postgres server of its own per lane** (`ServerUse.LaneServers`, GH-5958, below), so it holds no `postgresql` track and can run on several lanes. On SQL Server those suites and PolecatTests each get a database of their own (`OwnDatabase`): their siblings there are theirs alone (`db1`-`db3`, `polecat_*`) or named after the catalog, so no suite holds the `sqlserver` track any more. SqlServerTests keeps its four `wolverine_w*` lanes (`ServerUse.Lanes`). |
-| Each broker and emulator | One track per compose service: rabbitmq, kafka, localstack, asb-emulator, pulsar, nats, mysql, oracle, azurite, fake-gcs-server. Wolverine.Pubsub.Tests no longer uses the compose `gcp-pubsub`: each of its two lanes gets an emulator of its own (GH-5958, below). |
+| Each broker and emulator | One track per compose service: rabbitmq, kafka, localstack, asb-emulator, pulsar, nats, mysql, oracle, azurite, fake-gcs-server. The broker suites that run on lanes no longer use their compose service in the gate at all: each lane gets a broker of its own (Pub/Sub, RabbitMQ, Kafka, Pulsar, NATS and Amazon SQS's LocalStack; "Broker lanes", below), so they hold no track. |
 | Fixed ports, heavy emulators | `mqtt-broker-ports` (both MQTT suites host a broker on 1883/1884), `cosmos-emulator` (each Cosmos suite starts one through Testcontainers), `ravendb`. |
 | Nothing | CoreTests, SQLite, Fisher, gRPC, the extension and F# suites: the worker budget only. As fsharp.yml does, Wolverine.Core.FSharpTests gets redis-server, localstack and azurite (shared: its bucket, container and keys are its own), and the Marten, Marten aggregate and EF Core F# suites a Postgres database of their own (`OwnDatabase`). |
 
@@ -104,7 +104,7 @@ no longer uses the compose broker in the gate at all: each of its three lanes ge
 | `OwnDatabase` | one database, `wolverine_gate_<project>`, on the compose server, shared by the suite's lanes | none | most suites that touch Postgres or SQL Server |
 | `Shared` | the compose server's default database, as CI runs it | `postgresql` / `sqlserver` | none since GH-5958; kept for a suite that cannot run anywhere else |
 | `Lanes` | `wolverine_w<lane>` on the compose SQL Server; siblings named through `LaneDatabases` | none | SqlServerTests (4 lanes) |
-| `DatabasePerLane` | a database of its own per lane on the compose server, `wolverine_gate_<project>_w<lane>`, recreated as the unit starts | none | Wolverine.Redis.Tests (2 lanes), Wolverine.Pubsub.Tests (2), Wolverine.RabbitMQ.Tests (3, Postgres and SQL Server) |
+| `DatabasePerLane` | a database of its own per lane on the compose server, `wolverine_gate_<project>_w<lane>`, recreated as the unit starts | none | Wolverine.Redis.Tests (2 lanes), Wolverine.Pubsub.Tests (4), Wolverine.RabbitMQ.Tests (3, Postgres and SQL Server), Wolverine.Kafka.Tests, Wolverine.Pulsar.Tests, Wolverine.Nats.Tests, Wolverine.AmazonSqs.Tests (3 each) |
 | `LaneServers` | a Postgres **server** of its own per lane: a `postgres:17` container the gate starts before the build (`<compose project>-gate-<unit>-w<lane>`, a port Docker picks, `fsync=off`), waits on after it, and removes when the suites finish, red or green | none | MartenTests (4 lanes), PostgresqlTests (3), PersistenceTests, EfCoreTests, EfCoreTests.MultiTenancy |
 
 `LaneServers` exists because those suites create sibling databases under fixed, server-wide names
@@ -123,7 +123,11 @@ topic and queue names:
 | Suite | Lanes | Broker per lane |
 |---|---|---|
 | Wolverine.Redis.Tests | 2 | already: every worker process starts its own Redis through Testcontainers (`RedisContainerFixture`) |
-| Wolverine.Pubsub.Tests | 2 | an emulator container per lane (`GateSuite.LaneBrokers`, `build/GateLaneServers.cs`), its address handed to the lane's workers as `WOLVERINE_PUBSUB_EMULATOR` (read by `TestingExtensions.EmulatorHost`) and `PUBSUB_EMULATOR_HOST` |
+| Wolverine.Pubsub.Tests | 4 | an emulator container per lane (`GateSuite.LaneBrokers`, `build/GateLaneServers.cs`), its address handed to the lane's workers as `WOLVERINE_PUBSUB_EMULATOR` (read by `TestingExtensions.EmulatorHost`) and `PUBSUB_EMULATOR_HOST`. Four lanes, not two, since GH-7065 (403 s on two, 248 s on four) |
+| Wolverine.Kafka.Tests | 3 | a `confluentinc/confluent-local:8.0.6` container per lane (the compose image, one KRaft node), handed over as `WOLVERINE_KAFKA_LANE` (read by `KafkaContainerFixture.ConnectionString`). GH-7065 |
+| Wolverine.Pulsar.Tests | 3 | a standalone `apachepulsar/pulsar:4.2.4` per lane, its heap capped (~1.1 GB under load against ~2.7 GB uncapped), handed over as `WOLVERINE_PULSAR` and `WOLVERINE_PULSAR_HTTP` (`NAME:management`, its web service), which `PulsarContainerFixture` already read (GH-3799). GH-7065 |
+| Wolverine.Nats.Tests | 3 | a `nats:2.14.7 --jetstream` container per lane (~15 MB), handed over as the `NATS_URL` the suite already read (`NatsTestHelpers.ResolveUrl()`). The classes on `NatsContainerFixture` still start a server of their own per process. GH-7065 |
+| Wolverine.AmazonSqs.Tests | 3 | a `localstack/localstack:4` container per lane, limited to `sqs,sns,s3,sts,iam` (~150 MB), handed over as `WOLVERINE_LOCALSTACK_LANE` (read by `LocalStackLane`). GH-7065 |
 | Wolverine.RabbitMQ.Tests | 3 | a `rabbitmq:4-management` container per lane (the compose image, ports Docker picks, ready when its management API's port-listener check passes), its AMQP address handed over as `WOLVERINE_RABBITMQ_LANE` and its management API as `WOLVERINE_RABBITMQ_LANE_MANAGEMENT` (a `LaneBrokers` variable written `NAME:management`), plus a Postgres and SQL Server database per lane (`DatabasePerLane`). GH-7076 |
 
 How Wolverine.RabbitMQ.Tests follows its lane, without the transport reading anything (all of it is in
@@ -144,9 +148,47 @@ Measured in GH-7065 (net11.0, this box, the whole project): 883 s on one lane, 3
 no retries. In the gate itself (GH-7076): 6m12s on three lanes, and 4m48s once GH-7077 took out the fixed waits. A virtual host per lane on one broker broke 43 tests; a queue-name prefix per lane would have touched
 114 literal URIs. Lanes past four buy nothing: the floor is `leader_election` (~159 s).
 
-The rest stay on one lane. Pulsar's fixture would take a broker per lane through
-`WOLVERINE_PULSAR`, but a standalone Pulsar is about 2.7 GB, and at 9-10 minutes the suite is under what the
-worker budget makes the floor. Amazon SQS, Kafka and NATS are shorter still.
+Kafka, Pulsar, NATS and Amazon SQS follow their lane the same way, with no transport change (GH-7065):
+
+- Each test project reads its lane's address in one place and falls back to the compose broker, so CI (`CIKafka`,
+  `CIPulsar`, `CINATS`, `CIAWSSqs` / `CIAWSSqsCompliance`, all unchanged), an IDE and a one-lane run behave as
+  before: `KafkaContainerFixture.ConnectionString`, `PulsarContainerFixture.ServiceUrl` / `HttpServiceUrl`,
+  `NatsTestHelpers.ResolveUrl()` and `LocalStackLane.Url`.
+- Amazon SQS hosts need nothing: `[assembly: WolverineModule<LocalStackLaneExtension>]` registers, on a lane only, an
+  extension that moves every SQS transport on `http://localhost:4566` (what `UseAmazonSqsTransportLocally()` sets)
+  to the lane's LocalStack. That covers the ~80 bare calls; raw `AmazonSQSClient`s and tenants' own service URLs
+  use `LocalStackLane.Url`.
+- `NatsContainerFixture` puts the lane's `NATS_URL` back when its own container goes, where it used to clear it
+  and send the next classes to the compose server.
+- Kafka, Pulsar and LocalStack each hand a client back their own address: Kafka in its metadata, Pulsar in a topic
+  lookup, LocalStack in the queue URLs it returns. So the gate picks those lanes' host ports first and serves each
+  broker on the same port inside its container. NATS, Pub/Sub, RabbitMQ and Postgres take a port Docker picks.
+- Each project has a guard test (`kafka_lane_brokers_are_used_everywhere`, `pulsar_lane_brokers_are_used_everywhere`,
+  `nats_lane_brokers_are_used_everywhere`, `localstack_lanes_are_used_everywhere`). It fails when a source file names
+  the compose address (`"localhost:9092"`, `"pulsar://localhost:6650"` / `"http://localhost:8080"`,
+  `"nats://localhost:4222"`, `localhost:4566`). The only exceptions are a short allow list of files that build options
+  or stubbed hosts and never connect.
+- Fresh brokers expose one race the long-lived compose brokers hid: a Kafka listener with no committed offset
+  starts at the latest one and can skip a message sent before its partition was assigned. Kafka's CloudEvents
+  receivers now read from `Earliest`, as five other classes already did.
+
+Measured in GH-7065: one build per run, all five suites side by side, LPT-balanced on the worktree's own durations.
+The full numbers are in `TRANSPORT-LANES-RESEARCH-2026-12-28.md`. Every run was green apart from the Kafka race above:
+
+| Suite | 1 lane | 2 lanes | 3 lanes | 4 lanes |
+|---|---|---|---|---|
+| Wolverine.Pubsub.Tests | 636 s | 403 s | 333 s | 248 s |
+| Wolverine.Pulsar.Tests | 581 s | 298 s | 202 s | 163 s |
+| Wolverine.Kafka.Tests (net10.0) | 403 s | 212 s | 147 s | 174 s (a retry: the race above) |
+| Wolverine.Nats.Tests | 362 s | 185 s | 124 s | 104 s |
+| Wolverine.AmazonSqs.Tests | 309 s | 155 s | 105 s | 81 s |
+
+The lane containers are started before the build and are ready as it ends, in 0-3 s each. On the chosen lane counts
+they add ~9.5 GB to a full gate run; dropping the compose Kafka and Pulsar takes ~4.2 GB back.
+
+Wolverine.Redis.Tests needs no more lanes: it takes about 2 minutes on two. Lanes do not shorten the full gate by
+these amounts: it shares its worker budget across every unit, and EfCoreTests (~11 min) sets its floor. A
+`--gate-only` or `--affected` run of one of these suites gets the whole gain.
 
 ## What the run publishes
 

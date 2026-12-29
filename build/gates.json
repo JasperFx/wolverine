@@ -395,15 +395,12 @@
       "name": "Wolverine.AmazonSqs.Tests",
       "path": "src/Transports/AWS/Wolverine.AmazonSqs.Tests/Wolverine.AmazonSqs.Tests.csproj",
       "ciTargets": "CIAWSSqs, CIAWSSqsCompliance",
-      "workers": 1,
-      "postgres": "OwnDatabase",
+      "workers": 3,
+      "postgres": "DatabasePerLane",
       "services": [
-        "postgresql",
-        "localstack"
+        "postgresql"
       ],
-      "tracks": [
-        "localstack"
-      ]
+      "tracks": []
     },
     {
       "name": "Wolverine.AmazonSns.Tests",
@@ -454,15 +451,12 @@
       "name": "Wolverine.Kafka.Tests",
       "path": "src/Transports/Kafka/Wolverine.Kafka.Tests/Wolverine.Kafka.Tests.csproj",
       "ciTargets": "CIKafka",
-      "workers": 1,
-      "postgres": "OwnDatabase",
+      "workers": 3,
+      "postgres": "DatabasePerLane",
       "services": [
-        "postgresql",
-        "kafka"
+        "postgresql"
       ],
-      "tracks": [
-        "kafka"
-      ]
+      "tracks": []
     },
     {
       "name": "Wolverine.MQTT.Tests",
@@ -483,21 +477,18 @@
       "name": "Wolverine.Nats.Tests",
       "path": "src/Transports/NATS/Wolverine.Nats.Tests/Wolverine.Nats.Tests.csproj",
       "ciTargets": "CINATS",
-      "workers": 1,
-      "postgres": "OwnDatabase",
+      "workers": 3,
+      "postgres": "DatabasePerLane",
       "services": [
-        "postgresql",
-        "nats"
+        "postgresql"
       ],
-      "tracks": [
-        "nats"
-      ]
+      "tracks": []
     },
     {
       "name": "Wolverine.Pubsub.Tests",
       "path": "src/Transports/GCP/Wolverine.Pubsub.Tests/Wolverine.Pubsub.Tests.csproj",
       "ciTargets": "CIPubsub",
-      "workers": 2,
+      "workers": 4,
       "postgres": "DatabasePerLane",
       "services": [
         "postgresql"
@@ -508,15 +499,12 @@
       "name": "Wolverine.Pulsar.Tests",
       "path": "src/Transports/Pulsar/Wolverine.Pulsar.Tests/Wolverine.Pulsar.Tests.csproj",
       "ciTargets": "CIPulsar",
-      "workers": 1,
-      "postgres": "OwnDatabase",
+      "workers": 3,
+      "postgres": "DatabasePerLane",
       "services": [
-        "postgresql",
-        "pulsar"
+        "postgresql"
       ],
-      "tracks": [
-        "pulsar"
-      ]
+      "tracks": []
     },
     {
       "name": "Wolverine.Redis.Tests",
