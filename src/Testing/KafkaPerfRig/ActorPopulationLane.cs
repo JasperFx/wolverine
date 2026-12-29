@@ -22,7 +22,8 @@ public static class ActorPopulationLane
 {
     public static async Task RunAsync(RigConfig cfg)
     {
-        var count = cfg.Games;
+        // RIG_ACTORS, or the older RIG_GAMES
+        var count = cfg.Actors;
         var requested = count;
         var slotCount = int.TryParse(Environment.GetEnvironmentVariable("RIG_ACTOR_SLOT_COUNT"), out var s) ? s : 4;
         var schema = cfg.PostgresSchema;

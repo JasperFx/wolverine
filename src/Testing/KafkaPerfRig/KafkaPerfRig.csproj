@@ -38,6 +38,8 @@
         <ProjectReference Include="..\..\Wolverine.RuntimeCompilation\Wolverine.RuntimeCompilation.csproj" />
         <!-- GH-6936: the actor lanes -->
         <ProjectReference Include="..\..\Wolverine.Actors\Wolverine.Actors.csproj" />
+        <!-- GH-6936: actors kept as Marten documents (RIG_ACTOR_STORE=marten) -->
+        <ProjectReference Include="..\..\Persistence\Wolverine.Marten\Wolverine.Marten.csproj" />
     </ItemGroup>
 
     <ItemGroup>

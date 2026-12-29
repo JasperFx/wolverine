@@ -64,7 +64,8 @@ public static class StageRecorder
         }
 
         var summary = new Dictionary<string, object> { ["scenario"] = scenario, ["samples"] = samples.Length };
-        foreach (var kind in new[] { "small", "large" })
+        // "slow" is the slow actor of the actors' noisy-neighbour cell (GH-6936, cell 4); no other lane records it
+        foreach (var kind in new[] { "small", "large", "slow" })
         {
             var ofKind = samples.Where(s => s.Kind == kind).ToArray();
             if (ofKind.Length == 0)

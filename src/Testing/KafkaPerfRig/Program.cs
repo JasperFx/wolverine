@@ -117,6 +117,11 @@ switch (role)
         await ActorPopulationLane.RunAsync(cfg);
         break;
 
+    // GH-6936, cell 6: durable interval reminders (RIG_REMINDER_MODE = none | idle | firing | overdue)
+    case "actor-reminders":
+        await ActorReminderLane.RunAsync(cfg);
+        break;
+
     case "asb-consumer":
         await WolverineAsb.RunConsumerAsync(cfg);
         break;
