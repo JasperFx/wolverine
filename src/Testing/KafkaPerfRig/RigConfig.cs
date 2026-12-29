@@ -135,6 +135,41 @@ public class RigConfig
     // 0 = every await in the handler completes synchronously; n = every n-th call really suspends (Task.Yield)
     public int InProcYieldEvery { get; } = envInt("RIG_INPROC_YIELD_EVERY", 0);
 
+    // --- Actors (GH-6936) ---
+    // The number of actors. RIG_GAMES is the older name for the same knob and is still read when RIG_ACTORS is not set
+    public int Actors { get; } = envInt("RIG_ACTORS", envInt("RIG_GAMES", 20));
+
+    // Where an actor's state is kept: lightweight (PostgreSQL lightweight saga tables) | marten (a Marten document)
+    public string ActorStore { get; } = env("RIG_ACTOR_STORE", "lightweight");
+
+    // The slot transport: postgresql (polled queues) | postgresql-notify (the same with EnableQueueNotifications) | rabbitmq
+    public string ActorSlots { get; } = env("RIG_ACTOR_SLOTS", "postgresql");
+
+    public int ActorSlotCount { get; } = envInt("RIG_ACTOR_SLOT_COUNT", 4);
+
+    // MaxConcurrentActorsPerSlot. 0 leaves Wolverine's default (50). RIG_ACTOR_MAX_CONCURRENT is the older name
+    public int ActorCap { get; } = envInt("RIG_ACTOR_CAP", envInt("RIG_ACTOR_MAX_CONCURRENT", 0));
+
+    // The share of the publishers' messages that go to actor 0 (0 = uniform over every actor, 1 = all of them)
+    public double ActorHot { get; } = envDouble("RIG_ACTOR_HOT", 0);
+
+    // 1 = the "before" twin of cell 1: the same counter as a plain Saga on a global partitioned topology (no actors at all)
+    public bool ActorAsSaga { get; } = envInt("RIG_ACTOR_AS_SAGA", 0) == 1;
+
+    // 1 = ReloadOnEveryMessage: the actor is loaded from storage for every message, in the same build
+    public bool ActorReload { get; } = envInt("RIG_ACTOR_RELOAD", 0) == 1;
+
+    // 1 = each actor sends its next message to itself from its handler (the self-send / local shortcut sender) instead
+    // of an outside publisher; the publisher only sends each actor its first message
+    public bool ActorSelfSend { get; } = envInt("RIG_ACTOR_SELF_SEND", 0) == 1;
+
+    // 1 = record the per-message stage split from Wolverine's and Npgsql's spans (ActorStageTracer). It costs something,
+    // so throughput figures come from runs with it off
+    public bool ActorTrace { get; } = envInt("RIG_ACTOR_TRACE", 0) == 1;
+
+    // Cell 4: the handler of actor 1 takes this long (ms), on top of RIG_HANDLER_MS for everyone else
+    public int ActorSlowMs { get; } = envInt("RIG_ACTOR_SLOW_MS", 0);
+
     private static string env(string key, string fallback)
     {
         return Environment.GetEnvironmentVariable(key) is { Length: > 0 } value ? value : fallback;

@@ -15,7 +15,7 @@ monotonic stage clock (`Stopwatch.GetTimestamp`, valid across processes on one b
 | `pulsar-{publisher,consumer}` | Pulsar | per-run topics deleted via the admin API in `rig.sh` |
 | `redis-{publisher,consumer}` | Redis Streams | per-run stream keys, deleted by the consumer on shutdown |
 | `asb-{publisher,consumer}` | Azure Service Bus | emulator or real namespace via `RIG_ASB`; queues NOT torn down (see below) |
-| `actor-solo`, `actor-node` | Actors (GH-6936) | PostgreSQL or RabbitMQ slots; `cells-actors.sh`, see "Actors" below |
+| `actor-solo`, `actor-node`, `actor-population`, `actor-reminders` | Actors (GH-6936) | PostgreSQL or RabbitMQ slots, lightweight or Marten storage; `cells-actors.sh`, see "Actors" below |
 
 Stages recorded per message: `t0` publish call → `t2` consume return/envelope mapping →
 `t3` handler entry → `t4` handler exit. Results land as raw CSV + p50/p95/p99 JSON.
@@ -59,6 +59,59 @@ fraction; the leftovers poison every later run:
 - **A/B after the change is committed needs two worktrees built independently.** `git stash
   push` of already-committed paths exits 0 with nothing stashed — a stash-based A/B then
   silently measures fix-vs-fix.
+
+### Actors (GH-6936): lanes, knobs and cells
+
+Roles: `actor-solo` (one Solo node publishing to its own actors, so messages take the local shortcut), `actor-node`
+(a member of a `Balanced` cluster; `RIG_ACTOR_PUBLISH=1` also publishes), `actor-population` (cell 5) and
+`actor-reminders` (cell 6). The actor is `RigCounter` (`ActorLane.cs`), which only counts its messages, so with
+`RIG_HANDLER_MS=0` every number is Wolverine's own cost per message. Its "before" twin is `RigCounterSaga`, the same
+members and handlers as a plain `Saga` on a global partitioned topology over the same slots (`UseInferredMessageGrouping`,
+no `UseActors`), loaded from storage for every message and run in the slot companion queues' fixed lanes.
+
+| Knob | Default | What it does |
+|---|---|---|
+| `RIG_ACTORS` | `RIG_GAMES`, then 20 | Number of actors (1 = one hot actor) |
+| `RIG_ACTOR_STORE` | `lightweight` | `lightweight` (PostgreSQL lightweight saga tables) or `marten` (a Marten document, `IntegrateWithWolverine`) |
+| `RIG_ACTOR_SLOTS` | `postgresql` | `postgresql` (polled queues), `postgresql-notify` (`EnableQueueNotifications`) or `rabbitmq` |
+| `RIG_ACTOR_SLOT_COUNT` | 4 (1 for `actor-reminders`) | Slots in the topology |
+| `RIG_ACTOR_CAP` | 50 (Wolverine's default) | `MaxConcurrentActorsPerSlot`; `RIG_ACTOR_MAX_CONCURRENT` is the older name |
+| `RIG_ACTOR_HOT` | 0 | Share of the publishers' traffic sent to actor 0; the rest is spread over the others |
+| `RIG_ACTOR_AS_SAGA=1` | off | The saga twin instead of the actor (cell 1's "before") |
+| `RIG_ACTOR_RELOAD=1` | off | `ReloadOnEveryMessage`: the actor loaded from storage for every message, in the same build |
+| `RIG_ACTOR_SELF_SEND=1` | off | Each actor sends its next message to itself from its handler; the publisher sends only the first |
+| `RIG_ACTOR_SLOW_MS` | 0 | Actor 1's handler takes this long; its messages are recorded as kind `slow` (cell 4) |
+| `RIG_ACTOR_TRACE=1` | off | The per-message stage split (`ActorStageTracer.cs`), written to `<label>-stage-split.json` |
+| `RIG_REMINDER_MODE` | `idle` | `actor-reminders`: `none`, `idle`, `firing` or `overdue` (see `ActorReminderLane.cs`) |
+| `RIG_REMINDER_INTERVAL_S` | 100 | `firing`: the interval of every actor's reminder |
+| `RIG_REMINDER_MAX_PER_POLL` | unset | `MaxRemindersPerPoll` |
+
+**The stage split** (`RIG_ACTOR_TRACE=1`) needs no hook in Wolverine. The rig listens to Wolverine's
+`ActivitySource` and to Npgsql's, timestamps each span's start and stop, and joins Wolverine's executing span of a
+message (started after the mailbox hands the message over, stopped after the inbox row is marked handled) by its
+`messaging.message_id` tag to the handler's own entry and exit timestamps. Per message that gives `to_pipeline`
+(publish to the span: send, slot queue or shortcut, listener, mailbox wait), `before_handler` (deserialising, context,
+connection and transaction, loading the actor), `handler`, and `after_handler` (save, reminder flush, commit, keeping
+the actor in memory, outgoing flush, marking the inbox row handled: what group commit, #6956, would amortise), plus the
+Npgsql commands run under the span after the handler and what they were. Npgsql 11 traces commands but not `COMMIT`, so
+the commit itself is in `after_handler` minus `db_after_handler`. Listening costs something, so throughput figures come
+from the untraced runs.
+
+**Cell 6** (`actor-reminders`) seeds `RIG_ACTORS` actors through their starting messages, each with one interval
+reminder a day away, then rewrites the reminder rows for the mode before a fresh node starts: `none` (no reminders,
+the baseline), `idle` (held, never due: the node's CPU and allocations against `none`, and the poll's own work timed by
+calling Wolverine's internal `ActorSlotReminders.TakeDue` and `NextDue` by reflection over the same count), `firing`
+(due every `RIG_REMINDER_INTERVAL_S`, spread over the interval by a hash of the actor's identity) and `overdue` (all due
+a minute before the node starts). Each reminder's message carries the time its first occurrence was due, so the
+handler knows how late each firing reached it.
+
+`./cells-actors.sh` runs the priority cells (1 `saga-vs-actor`, 2 `hot-actor` and `hot-actor-split`, 3 `concurrency`,
+6 `reminders`), `ROUNDS` times each (default 3) with the arms in turns; `./cells-actors.sh all` then runs
+`transport-latency` (PostgreSQL polled against notifications, two nodes, a fixed rate), `noisy-neighbour` (cell 4),
+`transport` (PostgreSQL against RabbitMQ at saturation, skipped without RabbitMQ) and `population` (cell 5). A failed
+run is logged in `rig-results/actors-<time>-failures.log` and the script goes on; every process has a time limit
+(`RUN_LIMIT_S`, 900 s). Rows go to `rig-results/actors-<time>.tsv` and `actors-reminders-<time>.tsv`, and the median and
+min-max over the rounds to the matching `-aggregate.tsv`. Not built yet: cell 7 (graceful handover under load).
 
 ### Actors (GH-6936) — measured 2026-12-27
 
