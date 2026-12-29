@@ -416,12 +416,25 @@ await daemon.RebuildProjectionAsync("Trip", token);
 The shard starts by itself within one `CheckAssignmentPeriod` after that, and `IWolverineObserver.AgentStarted` tells you
 that it did.
 
-An event store can refuse a shard for one more reason, `DefinitionChanged`: the definition of the projection changed
-without a new version, so its documents would become a mix of two definitions. Wolverine waits in the same way. The shard
-starts once you rebuild the projection or accept the changed definition. If you give the projection a new version
-instead, the shard of the new version takes its place when you deploy it. See
-[Projection Definitions](https://shared-libs.jasperfx.net/events/projection-definitions#a-refused-shard) in the JasperFx
-documentation.
+Marten refuses a shard for one more reason, `DefinitionChanged`. With
+`opts.Projections.TrackDefinitions(ProjectionDefinitionTracking.Throw)`, it doesn't run a projection that changed without
+a new version, because its documents would become a mix of two
+[definitions](https://martendb.io/events/projections/definitions). Wolverine waits in the same way, and in a rolling
+deployment a node that still runs the previous definition doesn't take the shard over. The shard starts by itself once
+you rebuild the projection or accept the change:
+
+```csharp
+await store.Advanced.AcceptProjectionDefinitionAsync("Trip", token);
+```
+
+If you give the projection a new version instead, the shard of the new version takes its place when you deploy it.
+
+::: warning
+An *inline* projection has no shard to wait. With the same setting, `SaveChangesAsync()` throws a
+`ProjectionDefinitionChangedException` in your message handler and nothing is saved. Wolverine has no rule of its own for
+that exception, so it moves the message to the error queue at the first attempt, unless one of
+[your error policies](/guide/handlers/error-handling) matches it.
+:::
 
 ### Rebuilding, rewinding or rebuilding one document from a tool <Badge type="tip" text="7.0" />
 
