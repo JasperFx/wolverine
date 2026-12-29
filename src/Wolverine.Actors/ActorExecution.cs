@@ -5,6 +5,7 @@ using JasperFx.Core.Reflection;
 using JasperFx.Events;
 using Microsoft.Extensions.Logging;
 using Wolverine.Configuration;
+using Wolverine.Persistence.EventSourcing;
 using Wolverine.Runtime;
 
 namespace Wolverine.Actors;
@@ -87,8 +88,18 @@ public static class ActorExecution
     ///     through the actor's own mailbox, the event store's write cache serves this actor from the copy its slot keeps
     ///     in memory (<see cref="ActorAggregateWriteCache" />), and gets the fast-forwarded copy back after the commit
     /// </summary>
-    public static void EnterEventSourced(MessageContext context, Type actorType, object? actorId)
+    /// <param name="rebuilt">GH-7097. What <see cref="RebuildEventSourcedAsync" /> returned for this message</param>
+    public static void EnterEventSourced(MessageContext context, Type actorType, object? actorId,
+        RebuiltActor? rebuilt = null)
     {
+        // GH-7097. Under ReloadOnEveryMessage the fetch is served the rebuilt actor, in or out of the mailbox. The slot
+        // has no copy to give and keeps none
+        if (rebuilt != null)
+        {
+            ActorAggregateWriteCache.Enter(null, actorType, ActorIdentity.IdToString(actorId!), rebuilt);
+            return;
+        }
+
         var activation = context.Envelope?.ActorActivation as ActorActivation;
         if (activation == null || actorId == null || context.Runtime is not WolverineRuntime { Actors: ActorRuntime actors })
         {
@@ -107,6 +118,41 @@ public static class ActorExecution
         }
 
         ActorAggregateWriteCache.Enter(activation, actorType, id);
+    }
+
+    /// <summary>
+    ///     GH-7097. With <see cref="ActorOptions.ReloadOnEveryMessage" /> on, the actor rebuilt from its stream's events
+    ///     alone, for a store whose fetch would read the inline snapshot instead. The snapshot can hold a member a handler
+    ///     changed without an event, which is the mistake the switch is there to catch. Null with the switch off, for a
+    ///     store that folds the events itself, and for an actor that does not exist
+    /// </summary>
+    public static ValueTask<RebuiltActor?> RebuildEventSourcedAsync(MessageContext context, Type actorType,
+        object? actorId, CancellationToken cancellation)
+    {
+        if (actorId == null || context.Runtime is not WolverineRuntime { Actors: ActorRuntime actors } runtime ||
+            !actors.Options.ReloadOnEveryMessage ||
+            actors.TypeFor(actorType)?.Persistence is not IEventSourcingFrameProvider eventStore)
+        {
+            return ValueTask.FromResult<RebuiltActor?>(null);
+        }
+
+        return rebuildAsync(runtime, eventStore, actorType, actorId, context.TenantId, cancellation);
+    }
+
+    private static async ValueTask<RebuiltActor?> rebuildAsync(WolverineRuntime runtime,
+        IEventSourcingFrameProvider eventStore, Type actorType, object actorId, string? tenantId,
+        CancellationToken cancellation)
+    {
+        // The rebuild stops at this version, so the two reads agree whatever is appended between them. If the stream has
+        // moved on by the time of the fetch, the fetch does not take the rebuilt actor
+        var version = await eventStore.FindSnapshottedStreamVersionAsync(runtime, actorId, tenantId, cancellation)
+            .ConfigureAwait(false);
+        if (version is not > 0) return null;
+
+        var actor = await eventStore.AggregateStreamAsync(runtime, actorType, actorId, version.Value, tenantId, cancellation)
+            .ConfigureAwait(false) as Saga;
+
+        return actor == null ? null : new RebuiltActor(actor, version.Value);
     }
 
     /// <summary>
@@ -619,11 +665,12 @@ internal class EventSourcedActorFrame : AsyncFrame
 [FSharpEmit(Skip = true,
     Reason = "Only an event-sourced actor's chain uses it, and event-sourced saga chains refuse F# code generation in " +
              "7.0 (EventSourcedSagaGuardFrame), so F# never reaches it.")]
-internal class EnterEventSourcedActorFrame : SyncFrame
+internal class EnterEventSourcedActorFrame : AsyncFrame
 {
     private readonly Type _actorType;
     private readonly Variable _actorId;
     private Variable? _context;
+    private Variable? _cancellation;
 
     public EnterEventSourcedActorFrame(Type actorType, Variable actorId)
     {
@@ -636,13 +683,19 @@ internal class EnterEventSourcedActorFrame : SyncFrame
     {
         _context = chain.FindVariable(typeof(MessageContext));
         yield return _context;
+
+        _cancellation = chain.FindVariable(typeof(CancellationToken));
+        yield return _cancellation;
     }
 
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
     {
         writer.WriteComment("Let the event store's write cache serve this actor from the copy its slot keeps in memory");
+        var execution = typeof(ActorExecution).FullNameInCode();
+        var arguments = $"{_context!.Usage}, typeof({_actorType.FullNameInCode()}), {_actorId.Usage}";
+        // Entered by the handler itself, not inside the awaited call: only then does the store's fetch see the scope
         writer.Write(
-            $"{typeof(ActorExecution).FullNameInCode()}.{nameof(ActorExecution.EnterEventSourced)}({_context!.Usage}, typeof({_actorType.FullNameInCode()}), {_actorId.Usage});");
+            $"{execution}.{nameof(ActorExecution.EnterEventSourced)}({arguments}, await {execution}.{nameof(ActorExecution.RebuildEventSourcedAsync)}({arguments}, {_cancellation!.Usage}).ConfigureAwait(false));");
         Next?.GenerateCode(method, writer);
     }
 }

@@ -245,6 +245,19 @@ public interface IEventSourcingFrameProvider
             $"The {StoreName} integration cannot rebuild an aggregate from its stream outside of a message. " +
             $"The round-trip check of an event-sourced actor requires " +
             $"{nameof(IEventSourcingFrameProvider)}.{nameof(AggregateStreamAsync)}.");
+
+    /// <summary>
+    /// GH-7097. The version of a stream, for a store whose <c>FetchForWriting</c> reads a stored snapshot of an inline
+    /// aggregate instead of folding the stream's events. Null for a stream that does not exist, and for a store whose
+    /// <c>FetchForWriting</c> always folds the events.
+    /// </summary>
+    /// <remarks>
+    /// Used by the actors' testing switch <c>ActorOptions.ReloadOnEveryMessage</c>: with a version here, the actor is
+    /// rebuilt with <see cref="AggregateStreamAsync"/> up to that version and handed to the fetch in place of the
+    /// snapshot. Defaults to null, so a provider written before this member keeps compiling.
+    /// </remarks>
+    Task<long?> FindSnapshottedStreamVersionAsync(Wolverine.Runtime.IWolverineRuntime runtime, object streamId,
+        string? tenantId, CancellationToken token) => Task.FromResult<long?>(null);
 }
 
 internal static class EventSourcingFrameProviderExtensions

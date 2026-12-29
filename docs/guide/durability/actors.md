@@ -2094,7 +2094,6 @@ calls `OnActivated` for you: call it first.
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/lifecycle_methods_refused_at_startup.cs' title='Specification source'>lifecycle_methods_refused_at_startup.cs</a></sup>
 <!-- endSpec -->
 
-<!-- Jeremy to review -->
 ### Testing Actors <Badge type="tip" text="7.5" /> {#testing-actors}
 
 `WolverineFx.Actors` has three things to help catch that mistake in a test, and to unit test a handler.
@@ -2102,8 +2101,9 @@ calls `OnActivated` for you: call it first.
 **Reload for every message.** Turn on `ReloadOnEveryMessage` in a test host, and no actor is kept in memory between
 messages: every message runs against the actor freshly loaded from storage, or rebuilt from its stream for an
 event-sourced actor. A member that isn't saved is then lost by the very next message, as it would be with a plain
-saga. Every message pays for a load, so it's meant for tests, and Wolverine logs a warning at startup when it's on
-outside the `Development` environment:
+saga. An event-sourced actor is rebuilt from its events alone, never read from the inline snapshot, so a member a
+handler set directly, instead of in the `Apply` method of an event, is lost too. Every message pays for a load, so
+it's meant for tests, and Wolverine logs a warning at startup when it's on outside the `Development` environment:
 
 ```cs
 opts.UseActors(actors =>
@@ -2145,6 +2145,13 @@ opts.UseActors(actors =>
 - **Then** `PassengerBoarded(Number: 2, Name: "Cy")` are emitted
 - **And** the flight `#theFlight` is bound for `Oslo` with `Ann, Cy` on board
 - **And** the `Flight` `#theFlight` is not held in memory
+
+*a member changed without an event is lost by the very next message*
+
+- **Given** `ScheduleFlight(FlightId: #theFlight, Destination: "Oslo")` has already been received
+- **And** `AnnounceGate(FlightId: #theFlight, Gate: "B12")` has already been received
+- **When** `PrintBoardingPass(FlightId: #theFlight, Name: "Ann")` is received
+- **Then** `BoardingPassPrinted(Name: "Ann", Gate: "no gate")` are emitted
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/testing_actors.cs' title='Specification source'>testing_actors.cs</a></sup>
 <!-- endSpec -->
