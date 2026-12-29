@@ -298,7 +298,7 @@ And two things you'll go looking for next that Wolverine actors don't have, with
   [Following an actor from a browser](/guide/durability/actor-recipes#following-an-actor-from-a-browser) shows an actor
   pushing its changes, and the progress of a long-running step, to the clients that follow it, and
   [callback tokens](/guide/durability/actor-recipes#callback-tokens) are how something outside Wolverine answers an
-  actor later <Badge type="tip" text="7.5" />. Both are recipes built from existing pieces. <!-- Jeremy to review -->
+  actor later <Badge type="tip" text="7.5" />. Both are written up as recipes. <!-- Jeremy to review -->
 * **Supervision.** There are no supervision trees, restart strategies or parent actors to escalate to. An actor that
   throws is handled by Wolverine's [error handling policies](/guide/handlers/error-handling) for that message: retry,
   retry with a cool-down, requeue, schedule a retry, or move it to the dead letter queue, and the actor's copy in memory

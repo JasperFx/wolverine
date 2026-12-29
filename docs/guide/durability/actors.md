@@ -6234,18 +6234,104 @@ public void Handle(CreditDecision decision, Envelope envelope)
 <!-- endSpec -->
 :::
 
+#### Answering a Request from Outside Wolverine <Badge type="tip" text="7.5" /> {#answering-a-request-from-outside-wolverine}
+
+<!-- Jeremy to review -->
+A Wolverine handler that answers a request returns a message, and Wolverine knows which request it belongs to from the
+headers. A person who clicks a link, or another company's system that calls your webhook, has no headers. For those,
+give the request a **reply token**. Name the reply type as well as the request type, and build the request from the
+token you're handed:
+
+<!-- snippet: sample_actor_request_with_reply_token -->
+<a id='snippet-sample_actor_request_with_reply_token'></a>
+```cs
+public void StartOrHandle(SendContract command)
+{
+    Id = command.ContractId;
+
+    // Sent when this message succeeds. The token is good for one ContractSigned, until the time to sign is up
+    var requestId = Request<AskForSignature, ContractSigned>(
+        token => new AskForSignature(command.ContractId, command.Signer, token), TimeToSign);
+
+    // The reply carries this id, as any reply to a request does
+    Signers[requestId] = command.Signer;
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/ContractActors.cs#L41-L55' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_request_with_reply_token' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+`AskForSignature` goes to a message handler of yours, which puts the token in an email, a page or a webhook
+registration. When the answer comes in, wherever it comes in, give it to `IActorRegistry` with the token:
+
+```cs
+ActorReplyResult result = await registry.ReplyToRequestAsync(token, new ContractSigned("Ann Smith"));
+```
+
+The reply goes through the mailbox of the actor that made the request, on whichever node owns it, to the same handler
+method a Wolverine handler's reply would reach. Handling it cancels the timeout in the same transaction as the change to
+the actor. `ReplyToRequestAsync()` waits for that, so `Accepted` means the reply was handled and saved.
+
+| `ActorReplyOutcome` | What it means | A good HTTP answer |
+|---|---|---|
+| `Accepted` | The actor handled the reply | `204` |
+| `UnknownToken` | It isn't a token, nobody handed it out, or the actor that made the request has completed | `404` |
+| `AlreadyAnswered` | The request was answered before, with the token or by a Wolverine handler | `409` |
+| `TimedOut` | The request's timeout is up, whether or not the actor has handled its `RequestTimedOut` yet | `410` |
+| `WrongReplyType` | The request takes another type of reply. It's still pending | `404` or `400` |
+
+A refused reply never reaches the actor's handler. For a complete endpoint, see the
+[callback token recipe](/guide/durability/actor-recipes#callback-tokens).
+
+What to know about it:
+
+* **A token is a secret.** It holds 256 random bits and the actor's identity, in characters that are safe in a URL.
+  Whoever has it can answer the request, so treat it as you would a password reset link. It isn't encrypted: somebody
+  who decodes it can read the actor's identity, with the tenant id for a tenant's actor
+* **Only a hash of it is stored.** The request's timeout is the record of the pending request, a
+  [reminder](#reminders) that is named for the hash and written in the actor's own transaction, for every storage an
+  actor can have. The token is taken out of the request in `RequestTimedOut<TRequest>` too, so `timedOut.Request` has an
+  empty string in its place
+* **The function you pass runs once, just before the actor is saved**, and not at all if the message fails. Only build
+  the request in it
+* **It takes one type of reply**, which the actor has to handle. A request for a reply the actor has no handler for fails
+  the message that made it. If an answer can be one of several things, make that a property of the reply
+* **A reply is asked, not sent.** Like [an ask](#asking-an-actor-through-its-mailbox), it throws an
+  `ActorAskRefusedException` when the actor is paused or parked and an `ActorAskFailedException` when the handler fails,
+  and the handler's failure isn't retried by your error handling policies or dead-lettered. The token is still good after
+  either one, so the caller can try again. It waits `DefaultAskTimeout` unless you pass a `timeout`, a few seconds longer when another
+  node owns the actor and the answer comes back through a database, and an
+  `ActorAskTimeoutException` means nobody knows: give the reply again, and `AlreadyAnswered` tells you it had arrived
+* **It isn't part of your transaction.** The reply is on its way as soon as you call `ReplyToRequestAsync()`, even in an
+  endpoint with a Marten session or a `DbContext` that has yet to be saved
+* **Call it from outside an actor.** An actor that answers its own request this way waits for itself until the timeout
+* A Wolverine handler can still answer a request that has a token, by returning the reply as usual, and that uses up the
+  token. The other way round, a handler's reply that comes after the token was used is delivered like any late reply, so
+  the actor has to allow for it
+* Without a token, a request works as it always has
+
+::: details The specifications
+<!-- spec: Answering a request from outside -->
+<!-- endSpec -->
+
+<!-- spec: Answering a request from another node -->
+<!-- endSpec -->
+
+<!-- spec: Answering a request after its actor's node stopped -->
+<!-- endSpec -->
+:::
+
 #### Pushing Changes to Browsers, and Answers from Outside <Badge type="tip" text="7.5" /> {#recipes}
 
 <!-- Jeremy to review -->
-Two more things are built from what's on this page, with no feature of their own. Both are written up, with samples
-that run, in [Actor Recipes](/guide/durability/actor-recipes):
+Two more things are built from what's on this page. Both are written up, with samples that run, in [Actor Recipes](/guide/durability/actor-recipes):
 
 * [Following an actor from a browser](/guide/durability/actor-recipes#following-an-actor-from-a-browser) or a mobile
   app without polling. The actor publishes its change as a cascaded message to a SignalR group named for the actor, and
   the [progress of a long-running step](/guide/durability/actor-recipes#the-progress-of-a-long-running-step) reaches the
   client that started it the same way
-* [Callback tokens](/guide/durability/actor-recipes#callback-tokens), for when the one who answers an actor isn't a
-  Wolverine handler: a person approving something, or a payment provider's webhook
+* [Callback tokens](/guide/durability/actor-recipes#callback-tokens): an HTTP endpoint around a
+  [reply token](#answering-a-request-from-outside-wolverine), for a person approving something or a payment provider's
+  webhook
 
 ## What Actors Don't Do (Yet)
 

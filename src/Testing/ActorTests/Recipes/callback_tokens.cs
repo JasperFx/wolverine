@@ -31,9 +31,9 @@ public class RecordingNotifier : IApproverNotifier
     /// <summary>The token in the link an approver was sent for an expense, or null when nobody was sent one</summary>
     public string? TokenFor(Guid expense)
     {
-        var marker = $"/expenses/approvals/{expense:N}.";
-        var message = _messages.LastOrDefault(x => x.Contains(marker));
-        return message?[(message.IndexOf(marker, StringComparison.Ordinal) + "/expenses/approvals/".Length)..];
+        const string marker = "/expenses/approvals/";
+        var message = _messages.LastOrDefault(x => x.StartsWith($"Expense {expense} ", StringComparison.Ordinal));
+        return message?[(message.IndexOf(marker, StringComparison.Ordinal) + marker.Length)..];
     }
 }
 
@@ -99,23 +99,19 @@ public class CallbackSpecHost : IAsyncLifetime
     }
 }
 
-// GH-6958, part 2, decided 12/29: callback tokens are a recipe on request-then-continue (GH-6940), with no API of their
-// own. These specifications run the recipe's sample (CallbackTokens.cs).
+// GH-6958, part 2, decided 12/29: callback tokens are a recipe on request-then-continue (GH-6940). These specifications
+// run the recipe's sample (CallbackTokens.cs), which since GH-7088 takes its token, the token's one use and its timeout
+// from Request() and IActorRegistry.ReplyToRequestAsync(). Those are specified in Specs/answering_a_request_from_outside.cs,
+// and here as the caller of the endpoint sees them.
 //
 // From the Pending specifications (Planned/client_push_and_callbacks_6958.cs, now gone):
-// - "a callback created by a failed message does not exist" is not here. The token is in the actor's state and its
-//   request is a cascaded message, so both are saved and sent together or not at all, which is Wolverine's own behaviour
-//   and specified where it belongs (request_then_continue.cs: "a failed message sends no request and sets no timeout").
-//   What the recipe adds is stated the other way round: the token leaves with the saved expense
-// - "an answer given on another node reaches the actor" and "a pending callback survives a handover" are not here. The
-//   completion is an ordinary ask through the actor's mailbox, and the pending token is the actor's saved state and one
-//   reminder, so nothing of a callback is held in memory. Asks across nodes and reminders across a handover belong to
-//   the specifications of those features (ask_through_the_mailbox.cs, a_slot_changes_owner.cs)
+// - "a callback created by a failed message does not exist" is not here. A request and its token are saved and sent
+//   together or not at all, as for any request (request_then_continue.cs: "a failed message sends no request and sets no
+//   timeout"). What the recipe states is the other way round: the token leaves with the saved expense
+// - "an answer given on another node reaches the actor" and "a pending callback survives a handover" are in
+//   Specs/TwoNodes/answering_a_request_from_another_node.cs
 // - "a caller the application does not authorize is refused" is not here: the endpoint is the application's own
 //   Wolverine.Http endpoint, and what authorizes its callers is ASP.NET Core's, not the recipe's
-// - CHANGED: the pending token is kept in the actor's state, as a hash, and the token carries the actor's id, so the
-//   endpoint needs no table of its own. The token is not signed. A refusal is the endpoint's answer (404, 409, 410)
-//   because the endpoint asks the actor instead of sending to it
 [BobcatFeature("Callback tokens")]
 public class callback_tokens(CallbackSpecHost app) : ActorVocabulary(app.Host), IClassFixture<CallbackSpecHost>
 {
@@ -130,9 +126,8 @@ public class callback_tokens(CallbackSpecHost app) : ActorVocabulary(app.Host), 
         await WhenReceived(new SubmitExpense(theExpense, 120m, "the approver"));
 
         ThenTheApproverWasSentAToken(theExpense);
-        await ThenTheExpenseKeepsOnlyTheHash(theExpense);
         await ThenTheExpenseIs(theExpense, "waiting for approval");
-        await ThenReminderDueIn(typeof(Expense), theExpense, "approval-timeout", "3 days");
+        await ThenTheTimeoutIsDueIn(theExpense, "3 days");
     }
 
     [BobcatSpec(Rule = "Completing a token over HTTP hands the answer to the actor through its own mailbox")]
@@ -266,7 +261,8 @@ public class callback_tokens(CallbackSpecHost app) : ActorVocabulary(app.Host), 
 
     [When("{decision} is posted with a token for the expense {expense} that was never handed out")]
     public async Task WhenPostedWithATokenNeverHandedOut(string decision, Guid expense) =>
-        _response = await postAsync(CallbackToken.New(expense), decision);
+        _response = await postAsync(ActorReplyToken.New(typeof(ApprovalDecision))
+            .TextFor(UriOf(typeof(Expense), expense).ToString(), Clock.GetUtcNow().Add(Expense.TimeToAnswer)), decision);
 
     [When("{decision} is posted to /expenses/approvals/{token}")]
     public async Task WhenPostedWith(string decision, string token) => _response = await postAsync(token, decision);
@@ -280,13 +276,12 @@ public class callback_tokens(CallbackSpecHost app) : ActorVocabulary(app.Host), 
     public void ThenTheApproverWasSentAToken(Guid expense) =>
         SpecAssert.Fact(app.Notifier.TokenFor(expense) != null, "the approver was sent a token");
 
-    [Then("the expense {expense} has saved the token's hash, and not the token")]
-    public async Task ThenTheExpenseKeepsOnlyTheHash(Guid expense)
+    [Then("the timeout of the expense {expense}'s request is due in {time}, and does not hold the token")]
+    public async Task ThenTheTimeoutIsDueIn(Guid expense, string time)
     {
-        var token = tokenOf(expense);
-        var saved = await theRegistry.StateAsync<Expense>(expense);
-        SpecAssert.Check("token hash", saved?.TokenHash, CallbackToken.HashOf(token));
-        SpecAssert.Fact(saved?.TokenHash != token, "the saved state does not hold the token itself");
+        var timeout = (await theRegistry.RemindersAsync(UriOf(typeof(Expense), expense))).Single();
+        SpecAssert.Check("due", timeout.NextDue, Clock.GetUtcNow().Add(Elapsed.Parse(time)));
+        SpecAssert.Fact(!timeout.Body.Contains(tokenOf(expense)), "the stored timeout does not hold the token");
     }
 
     [Then("the response status is {status}")]

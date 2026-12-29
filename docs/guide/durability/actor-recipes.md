@@ -1,16 +1,16 @@
 # Actor Recipes <Badge type="tip" text="7.5" />
 
 <!-- Jeremy to review -->
-Two things people ask of [actors](/guide/durability/actors) need no feature of their own, because Wolverine already has
-the pieces:
+Two things people ask of [actors](/guide/durability/actors) are a matter of putting the pieces Wolverine already has
+together:
 
 * [Following an actor from a browser](#following-an-actor-from-a-browser) or a mobile app without polling, including
   the progress of a long-running step
 * [Callback tokens](#callback-tokens), for when an actor hands work to something outside Wolverine, such as a person
   who has to approve something or a payment provider's webhook, and needs the answer later
 
-Both are recipes. Everything on this page is ordinary application code built from things you can already use, there's
-no new API behind any of it, and you can change any part to suit your application. The samples are real code that runs:
+Both are recipes. The code on this page is ordinary application code built on documented features, and you can change
+any part to suit your application. The samples are real code that runs:
 the specifications at the end of each section are run against them.
 
 ## Following an Actor from a Browser {#following-an-actor-from-a-browser}
@@ -164,6 +164,9 @@ What to know about it:
   between a user and somebody else's order. The sample compares the order's customer to the connection's user. Refuse
   an actor that doesn't exist in the same words as one the user may not see, or the answer tells a caller which ids
   are real
+* **The check can be in an ordinary handler.** The sample uses a hub method because it answers its caller directly. A
+  message handler can find out who sent it a message over SignalR by taking a
+  [`SignalRCaller?`](/guide/messaging/transports/signalr#reading-the-caller) parameter
 * **Join first, then read.** The hub method adds the connection to the group and only then reads the state it answers
   with. The other way round, a change saved between the read and the join is never seen. Doing it in this order means
   the client can be pushed a change it already has, so make what you push safe to apply twice: send the new state, not
@@ -377,74 +380,35 @@ A few more things:
 ## Callback Tokens {#callback-tokens}
 
 <!-- Jeremy to review -->
-[Request, then continue](/guide/durability/actors#request-then-continue) covers an actor that asks a Wolverine handler
-for something and carries on when the reply comes. Sometimes the other side isn't a Wolverine handler at all. A manager
-has to approve an expense by clicking a link in an email. A payment provider calls your webhook when the money has
-moved. The shape is the same, the actor sends something out and continues when the answer comes back or when it has
-waited long enough, but the answer arrives over HTTP from somebody you can't trust to say which actor it's for.
+A manager has to approve an expense by clicking a link in an email. A payment provider calls your webhook when the money
+has moved. In both cases an actor sends something out and continues when the answer comes back, or when it has waited
+long enough, and the answer arrives over HTTP from somebody you can't trust to say which actor it's for. A callback
+token is what you hand out instead of an id.
 
-A callback token is what you hand out instead of an id. It has to be impossible to guess, it has to be remembered by
-the actor in the same transaction that sends it out, and it has to work exactly once and only for so long. Here's a
-token that names its actor, so the endpoint can find the actor without a table of its own, with 256 random bits behind
-it:
+The token itself is built in. [Request, then continue](/guide/durability/actors#request-then-continue) can give a
+request a [reply token](/guide/durability/actors#answering-a-request-from-outside-wolverine): Wolverine makes a token
+nobody can guess, keeps only its hash, saves it in the transaction that sends the request, accepts it once, and tells
+the actor when nobody used it in time. What's left for your application, and what this recipe shows, is the message that
+carries the token out, the endpoint the answer comes in through, and what that endpoint tells its caller.
 
-<!-- snippet: sample_actor_callback_token -->
-<a id='snippet-sample_actor_callback_token'></a>
-```cs
-public static class CallbackToken
-{
-    // The actor's id, so the endpoint finds the actor without a lookup table, and 256 random bits nobody can guess
-    public static string New(Guid actorId) =>
-        $"{actorId:N}.{Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32))}";
-
-    public static bool TryReadActorId(string token, out Guid actorId)
-    {
-        actorId = Guid.Empty;
-        var dot = token.IndexOf('.');
-        return dot > 0 && Guid.TryParseExact(token[..dot], "N", out actorId);
-    }
-
-    // What the actor keeps: enough to recognise the token, not enough to use it
-    public static string HashOf(string token) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
-}
-```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Recipes/CallbackTokens.cs#L18-L37' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_callback_token' title='Start of snippet'>anchor</a></sup>
-<!-- endSnippet -->
-
-The messages. `AskForApproval` is the one that leaves, and `CompleteApproval` is what the endpoint asks the actor when
-the answer comes in:
+The messages. `AskForApproval` is the one that leaves, and `ApprovalDecision` is the answer:
 
 <!-- snippet: sample_actor_callback_messages -->
 <a id='snippet-sample_actor_callback_messages'></a>
 ```cs
 public record SubmitExpense(Guid ExpenseId, decimal Amount, string Approver);
 
-// Handed to whatever reaches the approver: an email with a link, a chat message, another company's system
+// The request. Handed to whatever reaches the approver: an email with a link, a chat message, another company's system
 public record AskForApproval(Guid ExpenseId, decimal Amount, string Approver, string Token);
 
-// Asked of the expense by the callback endpoint
-public record CompleteApproval(Guid ExpenseId, string Token, bool Approved);
-
-// The timeout's reminder. A reminder goes to the actor that scheduled it, so it carries no id
-public record ApprovalTimedOut;
-
-public enum CallbackOutcome
-{
-    Accepted,
-    Unknown,
-    AlreadyUsed,
-    Expired
-}
-
-public record CallbackAnswer(CallbackOutcome Outcome);
+// The reply, and the body of the callback. It doesn't say which expense it's for, because the token does
+public record ApprovalDecision(bool Approved);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Recipes/CallbackTokens.cs#L39-L62' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_callback_messages' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Recipes/CallbackTokens.cs#L14-L24' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_callback_messages' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-The actor creates the token, keeps its hash, sets a [one-time reminder](/guide/durability/actors#reminders) as the
-timeout, and cascades the request. All of that is saved and sent together, or not at all if the message fails. Note
-that the actor doesn't call `Request()`. `Request()` is for a Wolverine handler on the other side, and its timeout is
-only cancelled by a reply from that handler, so here the actor schedules and cancels the reminder itself:
+The actor makes the request, and handles either the decision or the news that none came. It has no token, hash or
+deadline of its own to look after:
 
 <!-- snippet: sample_actor_callback_actor -->
 <a id='snippet-sample_actor_callback_actor'></a>
@@ -456,57 +420,30 @@ public class Expense : Actor
 
     public Guid Id { get; set; }
     public string Status { get; set; } = "waiting for approval";
-    public string TokenHash { get; set; } = "";
-    public DateTimeOffset AnswerBy { get; set; }
 
-    public static (Expense, AskForApproval) Start(SubmitExpense command, TimeProvider time)
+    public static Expense Start(SubmitExpense command)
     {
-        var token = CallbackToken.New(command.ExpenseId);
-        var expense = new Expense
-        {
-            Id = command.ExpenseId,
-            TokenHash = CallbackToken.HashOf(token),
-            AnswerBy = time.GetUtcNow().Add(TimeToAnswer)
-        };
+        var expense = new Expense { Id = command.ExpenseId };
 
-        // The timeout: a one-time reminder, written in the same transaction as the expense and its token
-        expense.ScheduleReminder("approval-timeout", new ApprovalTimedOut(), expense.AnswerBy);
+        // AskForApproval goes out with a token that is good for one ApprovalDecision, in the next three days
+        expense.Request<AskForApproval, ApprovalDecision>(
+            token => new AskForApproval(command.ExpenseId, command.Amount, command.Approver, token), TimeToAnswer);
 
-        // Cascaded, so the token only leaves if the expense that remembers it was saved
-        return (expense, new AskForApproval(command.ExpenseId, command.Amount, command.Approver, token));
+        return expense;
     }
 
-    // Asked through this expense's mailbox, one message at a time, so two answers can never both be accepted
-    public CallbackAnswer Handle(CompleteApproval command, TimeProvider time)
-    {
-        if (TokenHash != CallbackToken.HashOf(command.Token)) return new(CallbackOutcome.Unknown);
-        if (Status is "approved" or "rejected") return new(CallbackOutcome.AlreadyUsed);
+    // In time, and the only answer
+    public void Handle(ApprovalDecision decision) => Status = decision.Approved ? "approved" : "rejected";
 
-        // Past its time, whether or not the timeout's reminder has been handled yet
-        if (Status == "timed out" || time.GetUtcNow() >= AnswerBy) return new(CallbackOutcome.Expired);
-
-        Status = command.Approved ? "approved" : "rejected";
-
-        // Saved with the new status, so the expense handles either the answer or the timeout, never both
-        CancelReminder("approval-timeout");
-        return new(CallbackOutcome.Accepted);
-    }
-
-    public void Handle(ApprovalTimedOut timeout)
-    {
-        if (Status == "waiting for approval") Status = "timed out";
-    }
-
-    // A token that names an expense nobody submitted
-    public static CallbackAnswer NotFound(CompleteApproval command) => new(CallbackOutcome.Unknown);
+    // Nobody answered in three days
+    public void Handle(RequestTimedOut<AskForApproval> timedOut) => Status = "timed out";
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Recipes/CallbackTokens.cs#L64-L118' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_callback_actor' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Recipes/CallbackTokens.cs#L26-L54' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_callback_actor' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-And the way out and the way back in. The handler of `AskForApproval` does whatever reaches the approver, and the
-[Wolverine.Http](/guide/http/) endpoint completes the token by
-[asking the actor through its mailbox](/guide/durability/actors#asking-an-actor-through-its-mailbox):
+An ordinary message handler sends the token to the approver, and a [Wolverine.Http](/guide/http/) endpoint takes the
+answer and gives it to the actor with `IActorRegistry.ReplyToRequestAsync()`:
 
 <!-- snippet: sample_actor_callback_endpoint -->
 <a id='snippet-sample_actor_callback_endpoint'></a>
@@ -516,68 +453,48 @@ public static class AskForApprovalHandler
     // The work that leaves Wolverine. Whoever gets the link answers by posting to it
     public static Task Handle(AskForApproval ask, IApproverNotifier notifier) =>
         notifier.NotifyAsync(ask.Approver,
-            $"Expense of {ask.Amount} to approve: POST /expenses/approvals/{ask.Token}");
+            $"Expense {ask.ExpenseId} of {ask.Amount} to approve: POST /expenses/approvals/{ask.Token}");
 }
-
-// The body of the callback
-public record ApprovalDecision(bool Approved);
 
 public static class ApprovalCallbackEndpoint
 {
     [WolverinePost("/expenses/approvals/{token}")]
-    public static async Task<IResult> Post(string token, ApprovalDecision decision, IMessageBus bus)
+    public static async Task<IResult> Post(string token, ApprovalDecision decision, IActorRegistry registry)
     {
-        // Garbage is turned away before anything is read
-        if (!CallbackToken.TryReadActorId(token, out var expenseId)) return Results.NotFound();
+        // The expense handles the decision in its own mailbox, and this request learns what came of it
+        var reply = await registry.ReplyToRequestAsync(token, decision);
 
-        // An ask, so the expense itself decides, in its mailbox, and this request learns what it decided
-        var answer = await bus.AskActorAsync<CallbackAnswer>(new CompleteApproval(expenseId, token, decision.Approved));
-
-        return answer.Outcome switch
+        return reply.Outcome switch
         {
-            CallbackOutcome.Accepted => Results.NoContent(),
-            CallbackOutcome.AlreadyUsed => Results.Problem("This approval was already answered", statusCode: 409),
-            CallbackOutcome.Expired => Results.Problem("The time to answer this approval is up", statusCode: 410),
+            ActorReplyOutcome.Accepted => Results.NoContent(),
+            ActorReplyOutcome.AlreadyAnswered => Results.Problem("This approval was already answered", statusCode: 409),
+            ActorReplyOutcome.TimedOut => Results.Problem("The time to answer this approval is up", statusCode: 410),
             _ => Results.NotFound()
         };
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Recipes/CallbackTokens.cs#L126-L160' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_callback_endpoint' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Recipes/CallbackTokens.cs#L62-L90' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_callback_endpoint' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 What to know about it:
 
-* **The actor decides, not the endpoint.** The endpoint asks instead of sending, so the answer is handled in the actor's
-  mailbox, one message at a time, and the request is told what the actor decided. Two answers that arrive at the same
-  moment can't both be accepted: the second one gets a `409`
-* **A caller that retries sees `409`.** A webhook that didn't hear your `204` will try again and be told the token was
-  already used. If the provider needs a success for a repeat of the same answer, keep the decision with the token and
-  answer `204` when the repeat matches it
-* **The timeout is a reminder, and completing the token cancels it.** `CancelReminder()` is saved with the actor's new
-  status, so the actor handles the answer or the timeout, never both. The handler checks the clock as well, because an
-  answer can arrive after the time is up and before the reminder has been delivered
-* **Keep the hash.** Anything that can read the actor's state, a `[ActorState]` endpoint for instance, would otherwise
-  hand out a working token
-* **The token is not signed.** Something that isn't a token is turned away before anything is read, and a token that
-  parses costs one ask to refuse. If you expect a flood of made-up tokens, add an HMAC over the token and check it in
-  the endpoint first
-* **Authorize the endpoint the way its caller can prove itself.** The token says which approval is being answered. It
-  doesn't say who is answering, so put the provider's signature check or your own `[Authorize]` on the endpoint as well
-  where you can
-* An ask can still be refused or time out, when the actor is paused or the node that owns it is busy. Those are the
-  ask's own exceptions, and the sample lets them become a `500` that the caller retries. See
-  [the outcomes of an ask](/guide/durability/actors#asking-an-actor-through-its-mailbox)
-* More than one callback for an actor at a time works the same way: keep a hash, a deadline and a reminder name for
-  each one, in a list or a dictionary in the actor's state
-* An [event-sourced actor](/guide/durability/actors#event-sourced-actors) keeps the token's hash in an event, like the
-  rest of its state
-
-::: tip
-When the other side *is* a Wolverine handler, you don't need any of this. `Request()` sends the request, addresses the
-reply to the actor that asked, and sets and cancels the timeout for you. See
-[Request, Then Continue](/guide/durability/actors#request-then-continue).
-:::
+* **The caller learns what the actor did.** `ReplyToRequestAsync()` answers once the actor handled the decision and its
+  state was saved, so a `204` means it's done. Two answers that arrive at the same moment can't both be accepted: the
+  second one gets a `409`
+* **A caller that retries sees `409`.** A webhook that didn't hear your `204` will try again and be told the approval was
+  already answered. If the provider needs a success for a repeat, answer `AlreadyAnswered` with a `204` too, or keep the
+  decision in the actor's state and compare
+* **The token is in the message that carries it out.** Wolverine stores only a hash with the actor, but `AskForApproval`
+  has to hold the token itself, so it's in the message store until that message is handled, and in whatever your handler
+  writes it to. Keep it out of your logs
+* **The token isn't proof of who is answering.** It says which approval is being answered. Put the provider's signature
+  check or your own `[Authorize]` on the endpoint as well where you can
+* **An approval that isn't accepted can be tried again.** When the expense is paused, its handler fails, or the node that
+  owns it is busy, `ReplyToRequestAsync()` throws, and the sample lets that become a `500` that the caller retries with
+  the same token. See [the outcomes](/guide/durability/actors#answering-a-request-from-outside-wolverine)
+* **A link in an email is a `GET`.** Mail scanners follow links, so send the approver to a page with a button that posts,
+  and don't complete the token when the page is opened
 
 ::: details The specifications
 <!-- spec: Callback tokens -->
