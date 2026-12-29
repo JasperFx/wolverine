@@ -131,7 +131,7 @@ public class native_ack_global_partitioning_failover : IAsyncLifetime
             opts.Durability.CheckAssignmentPeriod = 1.Seconds();
             opts.Durability.StaleNodeTimeout = 3.Seconds();
 
-            opts.UseRabbitMq($"host=localhost;port={RabbitTesting.LanePort}").EnableWolverineControlQueues().AutoProvision();
+            opts.UseRabbitMq("host=localhost;port=5672").EnableWolverineControlQueues().AutoProvision();
 
             // Node/agent coordination only -- see the class remarks. The slots never touch it.
             opts.PersistMessagesWithPostgresql(Servers.PostgresConnectionString, SchemaName);

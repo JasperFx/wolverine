@@ -27,6 +27,11 @@ public class lane_brokers_are_used_everywhere
             "RabbitTesting.LanePort")
     ];
 
+    // A Wolverine host's own broker configuration may name localhost:5672: RabbitLaneExtension moves it to the lane
+    // (the tests below prove it), and several of these lines are published as documentation samples
+    private static readonly Regex HostConfiguration =
+        new(@"\b(UseRabbitMq|AddNamedRabbitMqBroker|AddTenant|AddClusterNode)\(");
+
     // A raw client connection never goes through a Wolverine host, so nothing moves it to the lane
     private static readonly Regex RawFactory =
         new(@"new\s+ConnectionFactory\s*(\(\s*\))?\s*\{(?<body>[^}]*)\}", RegexOptions.Singleline);
@@ -46,7 +51,9 @@ public class lane_brokers_are_used_everywhere
             {
                 foreach (var (pattern, use) in Rules)
                 {
-                    if (pattern.IsMatch(lines[i]))
+                    // Management ports are never host configuration, so only the AMQP rule exempts it
+                    var exempt = use == "RabbitTesting.LanePort" && HostConfiguration.IsMatch(lines[i]);
+                    if (!exempt && pattern.IsMatch(lines[i]))
                     {
                         offences.Add($"{relative}:{i + 1}: {lines[i].Trim()}  -> use {use}");
                     }
@@ -106,6 +113,17 @@ public class lane_brokers_are_used_everywhere
 
         var named = host.Services.GetRequiredService<WolverineOptions>().Transports.GetOrCreate<RabbitMqTransport>(other);
         effectivePort(named.ConnectionFactory).ShouldBe(RabbitTesting.LanePort);
+    }
+
+    [Fact]
+    public void a_connection_string_on_the_compose_port_follows_the_lane()
+    {
+        // As the documentation samples write it
+        using var host = Host.CreateDefaultBuilder()
+            .UseWolverine(opts => opts.UseRabbitMq("host=localhost;port=5672"))
+            .Build();
+
+        transportOf(host).ConnectionFactory!.Port.ShouldBe(RabbitTesting.LanePort);
     }
 
     [Fact]
