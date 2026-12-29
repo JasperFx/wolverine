@@ -23,7 +23,7 @@ public class reply_subject_survives_a_second_connect_6890
         {
             opts.ServiceName = "Identity6890";
             opts.Durability.Mode = DurabilityMode.Balanced;
-            opts.UseNats("nats://localhost:4222");
+            opts.UseNats(NatsTestHelpers.ResolveUrl());
         });
 
         return builder.Build();

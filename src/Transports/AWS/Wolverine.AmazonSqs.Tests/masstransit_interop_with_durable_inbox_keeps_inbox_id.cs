@@ -43,7 +43,7 @@ public class masstransit_interop_with_durable_inbox_keeps_inbox_id
             }).StartAsync(TestContext.Current.CancellationToken);
 
         var client = new AmazonSQSClient(new BasicAWSCredentials("ignore", "ignore"),
-            new AmazonSQSConfig { ServiceURL = "http://localhost:4566" });
+            new AmazonSQSConfig { ServiceURL = LocalStackLane.Url });
         var queueUrl = (await client.GetQueueUrlAsync(queue, TestContext.Current.CancellationToken)).QueueUrl;
 
         // What a MassTransit producer puts on the wire: its metadata, and the real message under "message"

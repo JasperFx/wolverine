@@ -85,7 +85,7 @@ public class raw_json_listener_type_without_its_own_handler_6914
     private static async Task sendRawJsonAsync(string queueName, string json)
     {
         using var sqs = new AmazonSQSClient(new BasicAWSCredentials("ignore", "ignore"),
-            new AmazonSQSConfig { ServiceURL = "http://localhost:4566" });
+            new AmazonSQSConfig { ServiceURL = LocalStackLane.Url });
 
         var queueUrl = (await sqs.GetQueueUrlAsync(queueName)).QueueUrl;
         await sqs.SendMessageAsync(queueUrl, json);

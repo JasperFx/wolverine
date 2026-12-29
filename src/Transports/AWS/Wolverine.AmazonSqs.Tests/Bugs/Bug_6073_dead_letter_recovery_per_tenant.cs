@@ -175,7 +175,7 @@ public class Bug_6073_dead_letter_recovery_per_tenant
 /// </summary>
 public class Bug_6073_dead_letter_recovery_per_tenant_end_to_end : IAsyncLifetime
 {
-    private const string ServiceUrl = "http://localhost:4566";
+    private static readonly string ServiceUrl = LocalStackLane.Url;
 
     private readonly string _queue = $"tenants-6073-{Guid.NewGuid():N}";
     private readonly string _deadLetterQueue = $"tenants-6073-dlq-{Guid.NewGuid():N}";

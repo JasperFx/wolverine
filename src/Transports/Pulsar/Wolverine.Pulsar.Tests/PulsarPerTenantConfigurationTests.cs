@@ -85,7 +85,7 @@ public class PulsarPerTenantConfigurationTests
         using var host = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
-                opts.UsePulsar(b => b.ServiceUrl(new Uri("pulsar://localhost:6650")))
+                opts.UsePulsar(b => b.ServiceUrl(PulsarContainerFixture.ServiceUrl))
                     .TenantIdBehavior(TenantedIdBehavior.FallbackToDefault)
                     .AddTenant("tenantB", new Uri("pulsar://localhost:6660"));
 

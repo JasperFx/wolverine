@@ -173,7 +173,7 @@ public class named_connection_5126
 
         using var host = await Host.CreateDefaultBuilder()
             .ConfigureAppConfiguration(c => c.AddInMemoryCollection(
-                [new KeyValuePair<string, string?>("ConnectionStrings:aws", "http://localhost:4566")]))
+                [new KeyValuePair<string, string?>("ConnectionStrings:aws", LocalStackLane.Url)]))
             .UseWolverine(opts =>
             {
                 opts.UseAmazonSqsTransportUsingNamedConnection("aws").AutoProvision();
@@ -201,7 +201,7 @@ public class named_connection_5126
 
         // Stands in for services.AddAWSService<IAmazonSQS>() from AWSSDK.Extensions.NETCore.Setup
         var client = new AmazonSQSClient(new BasicAWSCredentials("ignore", "ignore"),
-            new AmazonSQSConfig { ServiceURL = "http://localhost:4566" });
+            new AmazonSQSConfig { ServiceURL = LocalStackLane.Url });
 
         using (var host = await Host.CreateDefaultBuilder()
                    .ConfigureServices(services => services.AddSingleton<IAmazonSQS>(client))

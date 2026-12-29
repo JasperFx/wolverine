@@ -23,7 +23,7 @@ public class InlineNatsTransportFixture : TransportComplianceFixture, IAsyncLife
 
         OutboundAddress = new Uri($"nats://subject/{receiverSubject}");
 
-        var natsUrl = Environment.GetEnvironmentVariable("NATS_URL") ?? "nats://localhost:4222";
+        var natsUrl = NatsTestHelpers.ResolveUrl();
 
         await SenderIs(opts =>
         {
@@ -60,7 +60,7 @@ public class BufferedNatsTransportFixture : TransportComplianceFixture, IAsyncLi
 
         OutboundAddress = new Uri($"nats://subject/{receiverSubject}");
 
-        var natsUrl = Environment.GetEnvironmentVariable("NATS_URL") ?? "nats://localhost:4222";
+        var natsUrl = NatsTestHelpers.ResolveUrl();
 
         await SenderIs(opts =>
         {
@@ -98,7 +98,7 @@ public class JetStreamNatsTransportFixture : TransportComplianceFixture, IAsyncL
 
         OutboundAddress = new Uri($"nats://subject/{receiverSubject}");
 
-        var natsUrl = Environment.GetEnvironmentVariable("NATS_URL") ?? "nats://localhost:4222";
+        var natsUrl = NatsTestHelpers.ResolveUrl();
 
         await SenderIs(opts =>
         {

@@ -91,7 +91,7 @@ public class receive_raw_json_as_inline : IAsyncLifetime
         var credentials = new BasicAWSCredentials("ignore", "ignore");
         var cfg = new AmazonSQSConfig
         {
-            ServiceURL = "http://localhost:4566",
+            ServiceURL = LocalStackLane.Url,
         };
 
         // create local sqs client

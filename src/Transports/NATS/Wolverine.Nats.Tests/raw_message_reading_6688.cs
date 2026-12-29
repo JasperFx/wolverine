@@ -28,7 +28,7 @@ public class raw_message_reading_6688 : IAsyncLifetime
         _host = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
-                opts.UseNats("nats://localhost:4222");
+                opts.UseNats(NatsTestHelpers.ResolveUrl());
                 opts.ListenToNatsSubject("raw-inventories").ReceiveRawJson<NatsRawInventoryChanged>();
 
                 opts.Discovery.DisableConventionalDiscovery().IncludeType(typeof(NatsRawContractHandler));

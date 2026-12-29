@@ -27,7 +27,7 @@ public class ScheduledMessageDeliveryTests : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
-        var natsUrl = Environment.GetEnvironmentVariable("NATS_URL") ?? "nats://localhost:4222";
+        var natsUrl = NatsTestHelpers.ResolveUrl();
 
         // Unique per run (GUID, not an in-process counter) so repeated runs against a persistent NATS
         // instance never collide on stream name / subjects. The stream is torn down in DisposeAsync.

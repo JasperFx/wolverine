@@ -114,7 +114,7 @@ public class KafkaPerTenantConfigurationTests
         using var host = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
-                opts.UseKafka("localhost:9092")
+                opts.UseKafka(KafkaContainerFixture.ConnectionString)
                     .TenantIdBehavior(TenantedIdBehavior.FallbackToDefault)
                     .AddTenant("tenantB", "localhost:9192");
 

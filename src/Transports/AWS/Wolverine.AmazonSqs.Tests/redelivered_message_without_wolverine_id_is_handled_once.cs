@@ -174,7 +174,7 @@ public class redelivered_message_without_wolverine_id_is_handled_once
         public async Task<string> SendAsync(string orderNumber, string snsMessageId)
         {
             using var sqs = new AmazonSQSClient(new BasicAWSCredentials("ignore", "ignore"),
-                new AmazonSQSConfig { ServiceURL = "http://localhost:4566" });
+                new AmazonSQSConfig { ServiceURL = LocalStackLane.Url });
 
             var queueUrl = (await sqs.GetQueueUrlAsync(QueueName)).QueueUrl;
 
@@ -210,7 +210,7 @@ public class redelivered_message_without_wolverine_id_is_handled_once
         private int _deletesToLose = 1;
 
         public DeleteLosingSqsClient(string queueName)
-            : base(new BasicAWSCredentials("ignore", "ignore"), new AmazonSQSConfig { ServiceURL = "http://localhost:4566" })
+            : base(new BasicAWSCredentials("ignore", "ignore"), new AmazonSQSConfig { ServiceURL = LocalStackLane.Url })
         {
             _queueName = queueName;
         }
