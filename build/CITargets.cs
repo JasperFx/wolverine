@@ -1478,10 +1478,12 @@ partial class Build
         {
             var tests = RootDirectory / "src" / "Transports" / "GCP" / "Wolverine.Pubsub.Tests" / "Wolverine.Pubsub.Tests.csproj";
 
-            BuildTestProjects(tests);
             // Durable compliance fixtures persist through Marten/Postgres; the rest use the
-            // Pub/Sub emulator started via docker compose. See #3191.
-            StartDockerServices("gcp-pubsub", "postgresql");
+            // Pub/Sub emulator started via docker compose. See #3191. GH-7078: the containers boot
+            // while the project builds.
+            LaunchDockerServices("gcp-pubsub", "postgresql");
+            BuildTestProjects(tests);
+            AwaitDockerServices("gcp-pubsub", "postgresql");
 
             RunTestProject(tests);
         });
@@ -1621,8 +1623,10 @@ partial class Build
     {
         var rabbitTests = RootDirectory / "src" / "Transports" / "RabbitMQ" / "Wolverine.RabbitMQ.Tests" / "Wolverine.RabbitMQ.Tests.csproj";
 
+        // GH-7078: the containers boot while the project builds, as CITutorialSamples does: ~30 s per shard
+        LaunchDockerServices("rabbitmq", "postgresql", "sqlserver");
         BuildTestProjects(rabbitTests);
-        StartDockerServices("rabbitmq", "postgresql", "sqlserver");
+        AwaitDockerServices("rabbitmq", "postgresql", "sqlserver");
 
         RunTestProject(rabbitTests, testFilter: testFilter);
     }

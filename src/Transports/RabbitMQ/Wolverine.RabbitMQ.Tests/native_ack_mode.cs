@@ -103,6 +103,10 @@ public class native_ack_mode : IAsyncLifetime
             {
                 opts.ServiceName = nodeName;
 
+                // GH-7077: two tests dispose a host whose handlers are parked on a gate, and StopAsync then waits out
+                // the drain timeout, 30 s by default, for work that can never finish
+                opts.Durability.DrainTimeout = 2.Seconds();
+
                 // GH-4095. Named per node so the broker can be asked to drop exactly this host's
                 // connections -- that is what makes the hard kill test an actual kill
                 opts.UseRabbitMq(factory =>

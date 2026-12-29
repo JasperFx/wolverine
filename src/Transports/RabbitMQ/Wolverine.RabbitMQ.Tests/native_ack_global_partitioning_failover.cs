@@ -237,7 +237,11 @@ public class native_ack_global_partitioning_failover : IAsyncLifetime
                 }
 
                 sequence++;
-                await Task.Delay(100.Milliseconds(), CancellationToken.None);
+
+                // GH-7077: every 400 ms, not 100. 16 groups into 4 slots with a 250 ms handler still gives each slot
+                // more than it can handle, so a handler is in flight at every handoff; at 100 ms each test ended by
+                // draining a backlog of ~1,250 letters for 34-55 s
+                await Task.Delay(400.Milliseconds(), CancellationToken.None);
             }
         }, CancellationToken.None);
 

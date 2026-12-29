@@ -21,7 +21,9 @@ public class Bug_1716_weird_serialization_issue
         var name = "what-" + Guid.NewGuid();
 
         var bus = host1.MessageBus();
-        await bus.ScheduleAsync(new Bug1716(name), DateTimeOffset.UtcNow.AddSeconds(15));
+        // GH-7077: 3 s out, not 15. Still due only after host1 has stopped, so host2 has to recover it; the other 12 s
+        // were waiting and nothing else
+        await bus.ScheduleAsync(new Bug1716(name), DateTimeOffset.UtcNow.AddSeconds(3));
         await host1.StopAsync(TestContext.Current.CancellationToken);
 
         // GH-1716 was a scheduled envelope whose time-to-send could not be read back. The second node has to recover it

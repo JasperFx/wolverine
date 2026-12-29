@@ -37,6 +37,12 @@ public class leader_pinned_listener : IAsyncDisposable
                 // This is where I'm adding in the custom ILoggerProvider
                 opts.Services.AddSingleton<ILoggerProvider>(new OutputLoggerProvider(_output));
                 
+                // GH-7077: the timings the other cluster classes use, rather than the production defaults
+                opts.Durability.HealthCheckPollingTime = 1.Seconds();
+                opts.Durability.NodeReassignmentPollingTime = 1.Seconds();
+                opts.Durability.CheckAssignmentPeriod = 1.Seconds();
+                opts.Durability.StaleNodeTimeout = 3.Seconds();
+
                 opts.UseRabbitMq().DisableDeadLetterQueueing().EnableWolverineControlQueues().AutoProvision();
                 opts.PersistMessagesWithPostgresql(Servers.PostgresConnectionString, LeaderPinnedListeners);
 
