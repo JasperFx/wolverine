@@ -1,4 +1,6 @@
 using IntegrationTests;
+using JasperFx;
+using JasperFx.Events.Projections;
 using JasperFx.Resources;
 using Marten;
 using Microsoft.Extensions.Hosting;
@@ -32,7 +34,7 @@ public class eager_idempotency_rides_the_marten_transaction : IAsyncLifetime
             .UseWolverine(opts =>
             {
                 opts.Discovery.DisableConventionalDiscovery().IncludeType(typeof(FailsTheFirstTimeHandler))
-                    .IncludeType(typeof(SavesNothingHandler));
+                    .IncludeType(typeof(SavesNothingHandler)).IncludeType(typeof(EagerWriteHandler));
                 opts.Durability.Mode = DurabilityMode.Solo;
                 opts.Policies.AutoApplyTransactions(IdempotencyStyle.Eager);
 
@@ -45,6 +47,8 @@ public class eager_idempotency_rides_the_marten_transaction : IAsyncLifetime
                     m.DisableNpgsqlLogging = true;
                     m.Connection(Servers.PostgresConnectionString);
                     m.DatabaseSchemaName = "idempotent_rides_tx";
+                    m.Schema.For<EagerAccount>().UseOptimisticConcurrency(true);
+                    m.Projections.Snapshot<EagerTally>(SnapshotLifecycle.Inline);
                 }).IntegrateWithWolverine();
             }).StartAsync(TestContext.Current.CancellationToken);
 
@@ -95,6 +99,40 @@ public class eager_idempotency_rides_the_marten_transaction : IAsyncLifetime
         duplicate.Discarded.SingleEnvelope<SavesNothing>().ShouldNotBeNull();
     }
 
+    // The check queues a statement of its own so that a handler with nothing to save still commits. That statement
+    // returned a row Marten was told it would not, so every answer after it was read one place off: a stale write was
+    // dropped with no error, and the message marked handled. Marten 10.8 refuses the whole batch instead (marten#6502)
+    [Fact]
+    public async Task a_stale_write_still_fails_the_message()
+    {
+        var id = Guid.NewGuid();
+        await using (var session = _host.DocumentStore().LightweightSession())
+        {
+            session.Store(new EagerAccount { Id = id, Name = "the first" });
+            await session.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        var tracked = await _host.TrackActivity()
+            .DoNotAssertOnExceptionsDetected()
+            .SendMessageAndWaitAsync(new RenameStaleAccount(id, "the handler's"));
+
+        await using var query = _host.DocumentStore().QuerySession();
+        (await query.LoadAsync<EagerAccount>(id, TestContext.Current.CancellationToken))!.Name
+            .ShouldBe("the other session's");
+
+        tracked.AllExceptions().ShouldHaveSingleItem().ShouldBeOfType<ConcurrencyException>();
+    }
+
+    [Fact]
+    public async Task events_with_an_inline_snapshot_are_saved()
+    {
+        var id = Guid.NewGuid();
+        await _host.SendMessageAndWaitAsync(new CountTwice(id));
+
+        await using var query = _host.DocumentStore().QuerySession();
+        (await query.LoadAsync<EagerTally>(id, TestContext.Current.CancellationToken))!.Count.ShouldBe(2);
+    }
+
     private Task<ITrackedSession> redeliverAsync(IListenerCircuit circuit, Envelope envelope)
     {
         return _host.TrackActivity()
@@ -119,6 +157,49 @@ public static class SavesNothingHandler
     public static void Handle(SavesNothing message, IDocumentSession session)
     {
     }
+}
+
+public record RenameStaleAccount(Guid Id, string Name);
+
+public record CountTwice(Guid Id);
+
+public record EagerCounted;
+
+public class EagerAccount
+{
+    public Guid Id { get; set; }
+    public string Name { get; set; } = "";
+}
+
+public class EagerTally
+{
+    public Guid Id { get; set; }
+    public int Count { get; set; }
+
+    public void Apply(EagerCounted _) => Count++;
+}
+
+public static class EagerWriteHandler
+{
+    public static async Task Handle(RenameStaleAccount message, IDocumentSession session, IDocumentStore store,
+        CancellationToken token)
+    {
+        var account = await session.LoadAsync<EagerAccount>(message.Id, token);
+
+        await using (var other = store.LightweightSession())
+        {
+            var theirs = await other.LoadAsync<EagerAccount>(message.Id, token);
+            theirs!.Name = "the other session's";
+            other.Store(theirs);
+            await other.SaveChangesAsync(token);
+        }
+
+        account!.Name = message.Name;
+        session.Store(account);
+    }
+
+    public static void Handle(CountTwice message, IDocumentSession session)
+        => session.Events.StartStream<EagerTally>(message.Id, new EagerCounted(), new EagerCounted());
 }
 
 public class FirstAttemptFailure : Exception;
