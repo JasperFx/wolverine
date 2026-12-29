@@ -13,3 +13,6 @@ public class actor_reminders_6257_on_oracle_queues : actor_reminders_6257<Oracle
 
 [Trait(ActorBackends.Trait, ActorBackends.Oracle)]
 public class actor_slot_failover_balanced_6260_on_oracle_queues : actor_slot_failover_balanced_6260<OracleQueueActors>;
+
+[Trait(ActorBackends.Trait, ActorBackends.Oracle)]
+public class reply_tokens_7088_on_oracle_queues : reply_tokens_7088<OracleQueueActors>;

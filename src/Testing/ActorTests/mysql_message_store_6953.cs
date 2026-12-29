@@ -28,3 +28,6 @@ public class long_running_actors_6259_on_mysql : long_running_actors_6259<MySqlA
 
 [Trait(ActorBackends.Trait, ActorBackends.MySql)]
 public class pause_and_resume_actors_6339_on_mysql : pause_and_resume_actors_6339<MySqlActors>;
+
+[Trait(ActorBackends.Trait, ActorBackends.MySql)]
+public class reply_tokens_7088_on_mysql : reply_tokens_7088<MySqlActors>;

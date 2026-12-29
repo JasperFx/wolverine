@@ -74,7 +74,7 @@ public class TwoNodeSpecHost : IAsyncLifetime
                 opts.Durability.CheckAssignmentPeriod = 1.Seconds();
                 opts.Durability.StaleNodeTimeout = 3.Seconds();
 
-                opts.Discovery.DisableConventionalDiscovery().IncludeType<Beacon>();
+                opts.Discovery.DisableConventionalDiscovery().IncludeType<Beacon>().IncludeType(typeof(KeepersTelephone));
                 opts.Services.AddSingleton(new SpecNode(name));
 
                 // The specifications move the application's clock themselves
@@ -234,6 +234,19 @@ public abstract class TwoNodeActorSpec(TwoNodeSpecHost app) : ActorVocabulary(ap
     [Given("{message} has been sent from node {node}")]
     public Task GivenSentFrom(object message, string node) => sendFromAsync(node, message);
 
+    [Given("node {node} has stopped, and node {survivor} has started its slot")]
+    public Task GivenNodeStopped(string node, string survivor) => WhenNodeStops(node, survivor);
+
+    // GH-7088
+    [Given("the keeper of the beacon {id} has answered on node {node} that they see {what}")]
+    public async Task GivenTheKeeperAnsweredOn(string node, Guid id, string what)
+    {
+        await WhenTheKeeperAnswersOn(node, id, what);
+        SpecAssert.Check("outcome", _reply?.Outcome, ActorReplyOutcome.Accepted);
+    }
+
+    private ActorReplyResult? _reply;
+
     // ---- act -------------------------------------------------------------------------------
 
     [When("{message} is sent from node {node}")]
@@ -257,6 +270,20 @@ public abstract class TwoNodeActorSpec(TwoNodeSpecHost app) : ActorVocabulary(ap
         await App.WaitForSlotsAsync(survivor, 2);
     }
 
+    private string? _askAnswer;
+
+    [When("a caller on node {node} asks {question}")]
+    public async Task WhenAskedFrom(string node, object question) =>
+        _askAnswer = (await App.Node(node).MessageBus().AskActorAsync<BeaconAnswer>(question, CrossesTheCluster)).Text;
+
+    [Then("the caller is answered with {answer}")]
+    public void ThenTheAnswerIs(string answer) => SpecAssert.Check("answer", _askAnswer ?? "(no answer)", answer);
+
+    [When("the keeper of the beacon {id} answers on node {node}, with the request's token, that they see {what}")]
+    public async Task WhenTheKeeperAnswersOn(string node, Guid id, string what) =>
+        _reply = await registryOn(node).ReplyToRequestAsync(KeepersTelephone.Tokens[id], new KeeperAnswered(what),
+            CrossesTheCluster);
+
     [When("{time} later, the slots of node {node} look for due reminders")]
     public async Task WhenTimePassesOn(string time, string node)
     {
@@ -278,6 +305,14 @@ public abstract class TwoNodeActorSpec(TwoNodeSpecHost app) : ActorVocabulary(ap
     [Then("the registry answers {outcome}")]
     public void ThenAnswered(ActorControlOutcome outcome) =>
         SpecAssert.Check("outcome", _answer?.Outcome.ToString() ?? "(no control was given)", outcome.ToString());
+
+    [Then("the keeper is told {outcome}")]
+    public void ThenTheKeeperIsTold(string outcome) =>
+        SpecAssert.Check("outcome", _reply?.Outcome.ToString() ?? "(no reply was given)", outcome);
+
+    [Then("the beacon {id} has written down that its keeper saw {what}")]
+    public async Task ThenTheKeeperSaw(Guid id, string what) =>
+        SpecAssert.Check("saw", (await storedBeaconAsync(id))?.KeeperSaw ?? "(no beacon)", what);
 
     [Then("the messages of the beacon {id} were handled on nodes {nodes}, in that order")]
     public Task ThenHandledOn(Guid id, string nodes) =>

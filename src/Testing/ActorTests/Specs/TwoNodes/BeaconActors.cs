@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Wolverine;
 using Wolverine.Actors;
 using Wolverine.Attributes;
@@ -42,4 +43,42 @@ public class Beacon : Actor
     }
 
     public void Handle(DimBeacon dim, SpecNode node) => DimmedOn = node.Name;
+
+    public BeaconAnswer Handle(WhereWereYouLit question, SpecNode node) => new($"lit on {HandledOn[0]}, asked on {node.Name}");
+
+    // GH-7088. A request answered from outside, by the keeper
+    public void Handle(AskTheKeeper command, SpecNode node)
+    {
+        HandledOn.Add(node.Name);
+        Request<CallTheKeeper, KeeperAnswered>(token => new CallTheKeeper(Id, token), TimeSpan.FromHours(1));
+    }
+
+    public string KeeperSaw { get; set; } = "";
+
+    public void Handle(KeeperAnswered answer, SpecNode node)
+    {
+        HandledOn.Add(node.Name);
+        KeeperSaw = answer.Saw;
+    }
+}
+
+/// <summary>GH-6939. A question for the beacon, asked through its mailbox</summary>
+public record WhereWereYouLit([property: SagaIdentity] Guid BeaconId);
+
+public record BeaconAnswer(string Text);
+
+/// <summary>GH-7088. Has the beacon ask its keeper, who is no Wolverine handler, what they see</summary>
+public record AskTheKeeper([property: SagaIdentity] Guid BeaconId);
+
+public record CallTheKeeper(Guid Beacon, string Token);
+
+public record KeeperAnswered(string Saw);
+
+/// <summary>GH-7088. The telephone: keeps the token each beacon's keeper was given</summary>
+[WolverineIgnore]
+public static class KeepersTelephone
+{
+    public static readonly ConcurrentDictionary<Guid, string> Tokens = new();
+
+    public static void Handle(CallTheKeeper call) => Tokens[call.Beacon] = call.Token;
 }
