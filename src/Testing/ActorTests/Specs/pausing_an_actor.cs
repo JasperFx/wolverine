@@ -159,13 +159,14 @@ public class ImpatientActorSpecHost : ActorSpecHost
 }
 
 [BobcatFeature("A paused actor stays in memory")]
+[BobcatRule("A paused actor isn't passivated, however long it sits idle")]
 public class a_paused_actor_stays_in_memory(ImpatientActorSpecHost app)
     : ActorSpec(app), IClassFixture<ImpatientActorSpecHost>
 {
     private readonly Guid theDevice = Guid.NewGuid();
     private readonly Guid theOtherDevice = Guid.NewGuid();
 
-    [BobcatSpec(Rule = "A paused actor isn't passivated, however long it sits idle")]
+    [BobcatSpec]
     public async Task a_paused_actor_is_not_dropped_from_memory_for_sitting_idle()
     {
         // Given devices are dropped from memory once they have sat idle for 200 milliseconds

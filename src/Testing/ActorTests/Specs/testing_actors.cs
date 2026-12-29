@@ -41,11 +41,12 @@ public class FlightReloadSpecHost : FlightSpecHost
 // GH-6949, part 1. A testing switch: no actor is kept in memory between messages, so a member that is not saved with
 // the actor's state is lost by the very next message, in a test, instead of the day a slot moves in production
 [BobcatFeature("Reloading an actor for every message")]
+[BobcatRule("With the reload switch on, every message runs against the actor freshly loaded from storage")]
 public class reloading_an_actor_for_every_message(ReloadSpecHost app) : ActorSpec(app), IClassFixture<ReloadSpecHost>
 {
     private readonly Guid theGauge = Guid.NewGuid();
 
-    [BobcatSpec(Rule = "With the reload switch on, every message runs against the actor freshly loaded from storage")]
+    [BobcatSpec]
     public async Task no_copy_is_kept_in_memory_between_messages()
     {
         await GivenReceived(new InstallGauge(theGauge));
@@ -57,7 +58,7 @@ public class reloading_an_actor_for_every_message(ReloadSpecHost app) : ActorSpe
         ThenNotInMemory(typeof(Gauge), theGauge);
     }
 
-    [BobcatSpec(Rule = "With the reload switch on, every message runs against the actor freshly loaded from storage")]
+    [BobcatSpec]
     public async Task a_member_that_is_not_saved_is_lost_by_the_very_next_message()
     {
         await GivenReceived(new InstallGauge(theGauge));
@@ -70,12 +71,13 @@ public class reloading_an_actor_for_every_message(ReloadSpecHost app) : ActorSpe
 }
 
 [BobcatFeature("Reloading an event-sourced actor for every message")]
+[BobcatRule("With the reload switch on, an event-sourced actor is rebuilt from its stream for every message")]
 public class reloading_an_event_sourced_actor_for_every_message(FlightReloadSpecHost app)
     : FlightSpec(app), IClassFixture<FlightReloadSpecHost>
 {
     private readonly Guid theFlight = Guid.NewGuid();
 
-    [BobcatSpec(Rule = "With the reload switch on, an event-sourced actor is rebuilt from its stream for every message")]
+    [BobcatSpec]
     public async Task each_message_rebuilds_the_flight_from_its_stream()
     {
         await GivenReceived(new ScheduleFlight(theFlight, "Oslo"));
@@ -93,13 +95,14 @@ public class reloading_an_event_sourced_actor_for_every_message(FlightReloadSpec
 // stream's events alone. The inline snapshot is written from the copy in memory, so reading it back would hide a member a
 // handler changed without an event; the rebuild does not
 [BobcatFeature("Checking that an event-sourced actor survives a rebuild from its stream")]
+[BobcatRule("The round-trip check rebuilds an event-sourced actor from its stream and compares it with the copy in memory")]
 public class checking_that_an_event_sourced_actor_survives_a_rebuild(FlightSpecHost app)
     : FlightSpec(app), IClassFixture<FlightSpecHost>
 {
     private readonly Guid theFlight = Guid.NewGuid();
     private ActorRoundTrip? _roundTrip;
 
-    [BobcatSpec(Rule = "The round-trip check rebuilds an event-sourced actor from its stream and compares it with the copy in memory")]
+    [BobcatSpec]
     public async Task an_actor_whose_whole_state_comes_from_its_events_passes_the_check()
     {
         await GivenReceived(new ScheduleFlight(theFlight, "Oslo"));
@@ -111,7 +114,7 @@ public class checking_that_an_event_sourced_actor_survives_a_rebuild(FlightSpecH
         ThenTheCheckPasses();
     }
 
-    [BobcatSpec(Rule = "The round-trip check rebuilds an event-sourced actor from its stream and compares it with the copy in memory")]
+    [BobcatSpec]
     public async Task a_member_no_event_records_fails_the_check_with_a_readable_difference()
     {
         await GivenReceived(new ScheduleFlight(theFlight, "Oslo"));
@@ -148,6 +151,7 @@ public class checking_that_an_event_sourced_actor_survives_a_rebuild(FlightSpecH
 }
 
 [BobcatFeature("Reloading an actor for every message outside Development")]
+[BobcatRule("The reload switch is meant for tests: outside the Development environment it logs a warning at startup")]
 public class reloading_outside_development : IAsyncDisposable
 {
     private readonly CapturedLog _log = new();
@@ -160,7 +164,7 @@ public class reloading_outside_development : IAsyncDisposable
         _host.Dispose();
     }
 
-    [BobcatSpec(Rule = "The reload switch is meant for tests: outside the Development environment it logs a warning at startup")]
+    [BobcatSpec]
     public async Task the_switch_in_production_logs_a_warning()
     {
         await WhenAHostWithTheReloadSwitchStartsIn("Production");
@@ -168,7 +172,7 @@ public class reloading_outside_development : IAsyncDisposable
         ThenAWarningNaming("ReloadOnEveryMessage", "Production");
     }
 
-    [BobcatSpec(Rule = "The reload switch is meant for tests: outside the Development environment it logs a warning at startup")]
+    [BobcatSpec]
     public async Task the_switch_in_development_logs_nothing()
     {
         await WhenAHostWithTheReloadSwitchStartsIn("Development");

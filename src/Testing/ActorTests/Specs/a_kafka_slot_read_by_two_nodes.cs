@@ -75,6 +75,7 @@ public class TwoReadersOfOneKafkaSlotHost : IAsyncLifetime
 // Run by CIActorsKafka, which starts Kafka, rather than CIActors, which does not
 [Trait(ActorBackends.Trait, ActorBackends.Kafka)]
 [BobcatFeature("A Kafka slot read by two nodes")]
+[BobcatRule("On Kafka the consumer group keeps a second node off a slot topic with one partition")]
 public class a_kafka_slot_read_by_two_nodes(TwoReadersOfOneKafkaSlotHost app)
     : ActorVocabulary(app.One), IClassFixture<TwoReadersOfOneKafkaSlotHost>
 {
@@ -120,7 +121,7 @@ public class a_kafka_slot_read_by_two_nodes(TwoReadersOfOneKafkaSlotHost app)
         SpecAssert.Fact(one == 0 || two == 0, $"only one node handled them. The first handled {one}, the second {two}");
     }
 
-    [BobcatSpec(Rule = "On Kafka the consumer group keeps a second node off a slot topic with one partition")]
+    [BobcatSpec]
     public async Task only_one_node_in_the_group_reads_a_kafka_slot()
     {
         GivenTwoReaders();

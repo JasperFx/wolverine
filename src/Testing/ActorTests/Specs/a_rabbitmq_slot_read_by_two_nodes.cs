@@ -110,6 +110,7 @@ public class TwoReadersOfOneSingleActiveConsumerSlotHost : TwoReadersOfOneRabbit
 // slot queues declared without a single active consumer (WithoutSingleActiveConsumer(), since 7.5 the opt-out), the
 // leader's assignment and nothing else: the broker hands a slot's messages to every node that listens to it
 [BobcatFeature("A RabbitMQ slot read by two nodes")]
+[BobcatRule("With WithoutSingleActiveConsumer(), only the leader's assignment keeps a second node off a RabbitMQ slot: the broker lets both read it")]
 public class a_rabbitmq_slot_read_by_two_nodes(TwoReadersOfOneRabbitMqSlotHost app)
     : ActorVocabulary(app.One), IClassFixture<TwoReadersOfOneRabbitMqSlotHost>
 {
@@ -156,7 +157,7 @@ public class a_rabbitmq_slot_read_by_two_nodes(TwoReadersOfOneRabbitMqSlotHost a
         SpecAssert.Fact(two > 0, $"the second node handled some. It handled {two}");
     }
 
-    [BobcatSpec(Rule = "With WithoutSingleActiveConsumer(), only the leader's assignment keeps a second node off a RabbitMQ slot: the broker lets both read it")]
+    [BobcatSpec]
     public async Task two_nodes_listening_to_one_rabbitmq_slot_both_receive_its_messages()
     {
         GivenTwoReaders();
@@ -170,6 +171,7 @@ public class a_rabbitmq_slot_read_by_two_nodes(TwoReadersOfOneRabbitMqSlotHost a
 // GH-6945 (8.2), GH-7057 (7.5). A single active consumer on the sharded queues has the broker keep a second reader off a
 // slot. Since 7.5 it is the default for actor slot queues; SingleActiveConsumer() still says so explicitly
 [BobcatFeature("A RabbitMQ slot with a single active consumer")]
+[BobcatRule("By default an actor slot queue on RabbitMQ has a single active consumer, so the broker hands a slot's messages to only one of the nodes listening to it")]
 public class a_rabbitmq_slot_with_a_single_active_consumer(TwoReadersOfOneSingleActiveConsumerSlotHost app)
     : ActorVocabulary(app.One), IClassFixture<TwoReadersOfOneSingleActiveConsumerSlotHost>
 {
@@ -215,7 +217,7 @@ public class a_rabbitmq_slot_with_a_single_active_consumer(TwoReadersOfOneSingle
         SpecAssert.Fact(one == 0 || two == 0, $"only one node handled them. The first handled {one}, the second {two}");
     }
 
-    [BobcatSpec(Rule = "By default an actor slot queue on RabbitMQ has a single active consumer, so the broker hands a slot's messages to only one of the nodes listening to it")]
+    [BobcatSpec]
     public async Task only_one_node_reads_a_rabbitmq_slot()
     {
         GivenTwoReaders();
@@ -286,12 +288,13 @@ public class ExistingSlotQueuesWithoutSingleActiveConsumerHost : IAsyncLifetime
 // GH-7057. RabbitMQ cannot add x-single-active-consumer to a queue that exists, so the new default must not stop an
 // application whose slot queues an earlier version declared: the queue is used as it is, and the node says what to do
 [BobcatFeature("A RabbitMQ slot with a single active consumer")]
+[BobcatRule("A slot queue that already exists without a single active consumer is used as it is, with a warning that says how to migrate")]
 public class an_existing_rabbitmq_slot_queue_without_a_single_active_consumer(ExistingSlotQueuesWithoutSingleActiveConsumerHost app)
     : ActorVocabulary(app.Host), IClassFixture<ExistingSlotQueuesWithoutSingleActiveConsumerHost>
 {
     private readonly Guid theDevice = Guid.NewGuid();
 
-    [BobcatSpec(Rule = "A slot queue that already exists without a single active consumer is used as it is, with a warning that says how to migrate")]
+    [BobcatSpec]
     public async Task an_existing_slot_queue_is_used_as_it_is_and_the_node_warns()
     {
         GivenTheSlotQueuesExistedWithoutASingleActiveConsumer();

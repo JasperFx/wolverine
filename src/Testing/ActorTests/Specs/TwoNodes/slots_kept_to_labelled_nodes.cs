@@ -216,13 +216,14 @@ public abstract class LabelledNodesSpec(LabelledClusterSpecHost app)
 }
 
 [BobcatFeature("Slots kept to the nodes with a label")]
+[BobcatRule("A topology's slots run only on the nodes that carry its labels")]
 public class slots_kept_to_the_nodes_with_a_label : LabelledNodesSpec, IClassFixture<LabelledClusterSpecHost>
 {
     public slots_kept_to_the_nodes_with_a_label(LabelledClusterSpecHost app) : base(app)
     {
     }
 
-    [BobcatSpec(Rule = "A topology's slots run only on the nodes that carry its labels")]
+    [BobcatSpec]
     public async Task the_import_slots_all_run_on_the_one_node_labelled_for_imports()
     {
         await GivenNodeStarted("one", "imports");
@@ -237,13 +238,14 @@ public class slots_kept_to_the_nodes_with_a_label : LabelledNodesSpec, IClassFix
 }
 
 [BobcatFeature("Slots kept to the nodes with a label, when no such node is alive")]
+[BobcatRule("With no live node carrying a topology's labels, its slots stay unassigned, and that is reported")]
 public class no_live_node_carries_the_label : LabelledNodesSpec, IClassFixture<LabelledClusterSpecHost>
 {
     public no_live_node_carries_the_label(LabelledClusterSpecHost app) : base(app)
     {
     }
 
-    [BobcatSpec(Rule = "With no live node carrying a topology's labels, its slots stay unassigned, and that is reported")]
+    [BobcatSpec]
     public async Task with_no_labelled_node_alive_the_slots_stay_unassigned_and_that_is_reported()
     {
         await GivenNodeStarted("one", "imports");
@@ -258,13 +260,14 @@ public class no_live_node_carries_the_label : LabelledNodesSpec, IClassFixture<L
 }
 
 [BobcatFeature("Slots kept to the nodes with a label, when a labelled node joins")]
+[BobcatRule("Slots waiting for a labelled node start on the first node with the labels that joins")]
 public class a_labelled_node_joins : LabelledNodesSpec, IClassFixture<LabelledClusterSpecHost>
 {
     public a_labelled_node_joins(LabelledClusterSpecHost app) : base(app)
     {
     }
 
-    [BobcatSpec(Rule = "Slots waiting for a labelled node start on the first node with the labels that joins")]
+    [BobcatSpec]
     public async Task the_slots_move_to_a_labelled_node_when_one_starts()
     {
         await GivenNodeStarted("one", "nothing");
@@ -278,13 +281,14 @@ public class a_labelled_node_joins : LabelledNodesSpec, IClassFixture<LabelledCl
 }
 
 [BobcatFeature("A slot pinned to a node label")]
+[BobcatRule("A slot pinned to a node label is owned by a node with that label, even after it restarts under a new number")]
 public class a_slot_pinned_to_a_node_label : LabelledNodesSpec, IClassFixture<LabelledClusterSpecHost>
 {
     public a_slot_pinned_to_a_node_label(LabelledClusterSpecHost app) : base(app)
     {
     }
 
-    [BobcatSpec(Rule = "A slot pinned to a node label is owned by a node with that label, even after it restarts under a new number")]
+    [BobcatSpec]
     public async Task a_pin_survives_its_node_restarting()
     {
         await GivenNodeStarted("one", "imports");

@@ -26,6 +26,7 @@ public class BackPressureSpecHost : ActorSpecHost
 // actor in the same slot waits with it. The limit is checked on a timer, so a slot can take in more than its maximum
 // before it stops
 [BobcatFeature("One hot actor and its slot")]
+[BobcatRule("An actor that receives faster than it handles fills its slot's buffers, and back pressure then holds up the whole slot")]
 public class one_hot_actor_and_its_slot : ActorSpec, IClassFixture<BackPressureSpecHost>, IAsyncDisposable
 {
     private readonly Guid theGauge = Guid.NewGuid();
@@ -38,7 +39,7 @@ public class one_hot_actor_and_its_slot : ActorSpec, IClassFixture<BackPressureS
 
     public ValueTask DisposeAsync() => CleanUpLongRunningWorkAsync();
 
-    [BobcatSpec(Rule = "An actor that receives faster than it handles fills its slot's buffers, and back pressure then holds up the whole slot")]
+    [BobcatSpec]
     public async Task one_hot_actor_applies_back_pressure_to_its_slot()
     {
         await GivenReceived(new InstallGauge(theGauge));

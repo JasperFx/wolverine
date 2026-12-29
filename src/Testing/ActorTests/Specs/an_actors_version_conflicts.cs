@@ -8,11 +8,12 @@ namespace ActorTests.Specs;
 // GH-7023. Every actor message gets one immediate retry of its own for a version conflict, against a fresh load of the
 // actor. After that, the application's own error handling for a ConcurrencyException decides, as for any other message
 [BobcatFeature("An actor's version conflicts")]
+[BobcatRule("After an actor's own retry for a version conflict, the application's own error handling decides")]
 public class an_actors_version_conflicts(TurnstileSpecHost app) : ActorSpec(app), IClassFixture<TurnstileSpecHost>
 {
     private readonly Guid theTurnstile = Guid.NewGuid();
 
-    [BobcatSpec(Rule = "After an actor's own retry for a version conflict, the application's own error handling decides")]
+    [BobcatSpec]
     public async Task a_message_that_loses_once_is_handled_on_its_second_attempt()
     {
         await GivenReceived(new InstallTurnstile(theTurnstile));
@@ -24,7 +25,7 @@ public class an_actors_version_conflicts(TurnstileSpecHost app) : ActorSpec(app)
         await ThenPassages(theTurnstile, 1);
     }
 
-    [BobcatSpec(Rule = "After an actor's own retry for a version conflict, the application's own error handling decides")]
+    [BobcatSpec]
     public async Task a_message_that_loses_twice_is_retried_by_the_application_rule()
     {
         await GivenReceived(new InstallTurnstile(theTurnstile));
@@ -37,7 +38,7 @@ public class an_actors_version_conflicts(TurnstileSpecHost app) : ActorSpec(app)
         await ThenPassages(theTurnstile, 1);
     }
 
-    [BobcatSpec(Rule = "After an actor's own retry for a version conflict, the application's own error handling decides")]
+    [BobcatSpec]
     public async Task a_message_that_outlasts_the_application_rule_is_dead_lettered()
     {
         // The dead letter is what this specification is about, not a failure of the act
@@ -73,12 +74,13 @@ public class an_actors_version_conflicts(TurnstileSpecHost app) : ActorSpec(app)
 // save loses twice is up to the application's own rule for a ConcurrencyException, and without one it is dead-lettered.
 // The chaos rig found exactly that: 49 dead letters in an unfenced cluster, none with the fence on
 [BobcatFeature("An actor's version conflicts")]
+[BobcatRule("Without a rule of the application's own, a message that loses its version check a second time is dead-lettered")]
 public class an_actors_version_conflicts_without_a_rule(TurnstileWithoutARuleSpecHost app)
     : ActorSpec(app), IClassFixture<TurnstileWithoutARuleSpecHost>
 {
     private readonly Guid theTurnstile = Guid.NewGuid();
 
-    [BobcatSpec(Rule = "Without a rule of the application's own, a message that loses its version check a second time is dead-lettered")]
+    [BobcatSpec]
     public async Task a_message_that_loses_twice_without_an_application_rule_is_dead_lettered()
     {
         // The dead letter is what this specification is about, not a failure of the act
@@ -95,7 +97,7 @@ public class an_actors_version_conflicts_without_a_rule(TurnstileWithoutARuleSpe
         await ThenPassages(theTurnstile, 0);
     }
 
-    [BobcatSpec(Rule = "Without a rule of the application's own, a message that loses its version check a second time is dead-lettered")]
+    [BobcatSpec]
     public async Task a_message_that_loses_once_without_an_application_rule_is_still_handled()
     {
         await GivenReceived(new InstallTurnstile(theTurnstile));

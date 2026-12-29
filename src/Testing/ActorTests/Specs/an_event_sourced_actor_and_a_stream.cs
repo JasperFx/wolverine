@@ -52,11 +52,12 @@ namespace ActorTests.Specs
     // GH-7053. A handler of an event-sourced actor that returned IAsyncEnumerable<T> had the stream itself appended as
     // one event, and the caller got a serializer's NotSupportedException that named neither the actor nor the rule
     [BobcatFeature("An event-sourced actor and a stream")]
+    [BobcatRule("An event-sourced actor's handler can't answer with a stream: what it returns is appended to its event stream, so a handler that returns IAsyncEnumerable<T> is refused, naming the handler")]
     public class an_event_sourced_actor_and_a_stream(NumberLineSpecHost app) : MartenActorSpec(app), IClassFixture<NumberLineSpecHost>
     {
         private readonly Guid theNumberLine = Guid.NewGuid();
 
-        [BobcatSpec(Rule = "An event-sourced actor's handler can't answer with a stream: what it returns is appended to its event stream, so a handler that returns IAsyncEnumerable<T> is refused, naming the handler")]
+        [BobcatSpec]
         public async Task a_handler_that_returns_a_stream_is_refused_naming_the_handler()
         {
             // No tracked step first: Bobcat warms a host's handlers before its first tracked act, and the compiler it
