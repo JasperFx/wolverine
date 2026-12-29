@@ -21,8 +21,9 @@ namespace Wolverine.Grpc.Client;
 ///     </para>
 ///     <para>
 ///         Outside a handler there is no envelope, so only <c>correlation-id</c> and
-///         <c>tenant-id</c> are stamped. This interceptor no-ops only when Wolverine is not
-///         registered, so no <see cref="IMessageContext"/> resolves. It never overwrites a header
+///         <c>tenant-id</c> are stamped, and only <c>correlation-id</c> when a singleton holds the
+///         client. This interceptor no-ops only when Wolverine is not registered, so no
+///         <see cref="IMessageContext"/> resolves. It never overwrites a header
 ///         the caller has already set via the call's <see cref="Metadata"/>.
 ///     </para>
 /// </remarks>
