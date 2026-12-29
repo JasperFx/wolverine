@@ -1736,6 +1736,21 @@ partial class Build
         });
 
     /// <summary>
+    /// The SignalR transport's tests were in no workflow until GH-7089, so nothing noticed that a message received over
+    /// SignalR could not be stored. They host their own hubs on Kestrel and keep envelopes in SQLite: no container.
+    /// </summary>
+    Target CISignalR => _ => _
+        .ProceedAfterFailure()
+        .Executes(() =>
+        {
+            var tests = RootDirectory / "src" / "Transports" / "SignalR" / "Wolverine.SignalR.Tests" / "Wolverine.SignalR.Tests.csproj";
+
+            BuildTestProjects(tests);
+
+            RunTestProject(tests);
+        });
+
+    /// <summary>
     /// TracingTests asserts that correlation and causation IDs survive an HTTP invoke, a local
     /// message, a TCP hop and two RabbitMQ subscribers -- the OpenTelemetry plumbing no unit test
     /// covers. It had rotted to the point of not compiling (GH-3704), because nothing built it: it
