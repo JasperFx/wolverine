@@ -761,6 +761,11 @@ public partial class Envelope
 
     internal void MaybeCorrectReplyUri()
     {
+        // GH-7088. The answer to an actor ask goes to the caller's node control endpoint, whose transport is rarely the
+        // one the ask arrived on. With the scheme of the slot it named an endpoint that does not exist, so no ask from
+        // another node was ever answered
+        if (HasHeaders && Headers.ContainsKey(EnvelopeConstants.ActorAskKey)) return;
+
         if (ReplyUri != null && Destination != null)
         {
             ReplyUri = ReplyUri.MaybeCorrectScheme(Destination.Scheme);
