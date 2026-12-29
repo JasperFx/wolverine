@@ -4962,6 +4962,11 @@ An HTTP endpoint that starts an actor can return `AcceptedOperation<TActor>`. It
 An actor that implements `IOperationStatus<TResult>` reports its own status instead. See
 [Long-Running Operations and Status Endpoints](/guide/http/operation-status#actors).
 
+<!-- Jeremy to review -->
+To push the progress to the client that started the work instead of having it poll, see
+[The Progress of a Long-Running Step](/guide/durability/actor-recipes#the-progress-of-a-long-running-step) in the actor
+recipes <Badge type="tip" text="7.5" />.
+
 <!-- snippet: sample_actor_operation_status_endpoint -->
 <a id='snippet-sample_actor_operation_status_endpoint'></a>
 ```cs
@@ -6229,65 +6234,18 @@ public void Handle(CreditDecision decision, Envelope envelope)
 <!-- endSpec -->
 :::
 
-#### Pushing an Actor's Changes to Browsers
+#### Pushing Changes to Browsers, and Answers from Outside <Badge type="tip" text="7.5" /> {#recipes}
 
 <!-- Jeremy to review -->
-Wolverine doesn't have its own push from an actor to a browser or a mobile app, because the pieces are already there.
-The actor publishes its change as a cascaded message, which goes through the outbox and so is only sent once the actor's
-state was saved, and Wolverine's [SignalR transport](/guide/messaging/transports/signalr) delivers it to a SignalR group
-named for the actor. A client joins the group with a message of its own:
+Two more things are built from what's on this page, with no feature of their own. Both are written up, with samples
+that run, in [Actor Recipes](/guide/durability/actor-recipes):
 
-<!-- snippet: sample_actor_client_push_messages -->
-<a id='snippet-sample_actor_client_push_messages'></a>
-```cs
-// Sent by a browser over SignalR to follow one order
-public record WatchOrder(Guid OrderId) : WebSocketMessage;
-
-// Pushed to every browser following the order
-public record OrderStatusChanged(Guid OrderId, string Status) : WebSocketMessage;
-
-public record ShipOrder([property: SagaIdentity] Guid OrderId);
-```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/SignalR/Wolverine.SignalR.Tests/Samples/actor_client_push_sample.cs#L12-L22' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_client_push_messages' title='Start of snippet'>anchor</a></sup>
-<!-- endSnippet -->
-
-<!-- snippet: sample_actor_client_push -->
-<a id='snippet-sample_actor_client_push'></a>
-```cs
-[WolverineIgnore] // Only the documentation's sample: keeps this test assembly's own discovery away from it
-[Actor("watched-order")]
-public class WatchedOrder : Actor
-{
-    public Guid Id { get; set; }
-    public string Status { get; set; } = "placed";
-
-    public static string GroupFor(Guid orderId) => $"order:{orderId}";
-
-    public SignalRMessage<OrderStatusChanged> Handle(ShipOrder command)
-    {
-        Status = "shipped";
-
-        // Cascaded, so it goes out only if the order's new state was saved
-        return new OrderStatusChanged(Id, Status).ToWebSocketGroup(GroupFor(Id));
-    }
-}
-
-[WolverineIgnore]
-public static class WatchOrderHandler
-{
-    // Received from the browser's own SignalR connection, which joins the order's group. Check that the user may see
-    // the order before letting the connection in: nobody should follow an actor by guessing its id
-    public static AddConnectionToGroup Handle(WatchOrder command) => new(WatchedOrder.GroupFor(command.OrderId));
-}
-```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/SignalR/Wolverine.SignalR.Tests/Samples/actor_client_push_sample.cs#L24-L52' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_client_push' title='Start of snippet'>anchor</a></sup>
-<!-- endSnippet -->
-
-* Check that the user may see the actor before you add their connection to its group. Nobody should be able to follow
-  an actor by guessing its id
-* The actor keeps no state about who's watching. Delivery is best effort to whoever is connected right now, so a client
-  that reconnects should read the actor's current state, with [`StateAsync()`](#reading-an-actors-state) behind an
-  endpoint, and then carry on following it
+* [Following an actor from a browser](/guide/durability/actor-recipes#following-an-actor-from-a-browser) or a mobile
+  app without polling. The actor publishes its change as a cascaded message to a SignalR group named for the actor, and
+  the [progress of a long-running step](/guide/durability/actor-recipes#the-progress-of-a-long-running-step) reaches the
+  client that started it the same way
+* [Callback tokens](/guide/durability/actor-recipes#callback-tokens), for when the one who answers an actor isn't a
+  Wolverine handler: a person approving something, or a payment provider's webhook
 
 ## What Actors Don't Do (Yet)
 

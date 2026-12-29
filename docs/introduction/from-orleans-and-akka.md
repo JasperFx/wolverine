@@ -295,8 +295,10 @@ And two things you'll go looking for next that Wolverine actors don't have, with
   If the actor's state is an [event stream](/guide/durability/actors#event-sourced-actors), a Marten
   [event subscription](/guide/durability/marten/subscriptions) reads everything it appended, in order, and pushing
   updates out to browsers is [SignalR through `WolverineFx.SignalR`](/guide/messaging/transports/signalr). <!-- Jeremy to review -->
-  Pushing from an actor to a client and callbacks are discussed in
-  [#6958](https://github.com/JasperFx/wolverine/issues/6958).
+  [Following an actor from a browser](/guide/durability/actor-recipes#following-an-actor-from-a-browser) shows an actor
+  pushing its changes, and the progress of a long-running step, to the clients that follow it, and
+  [callback tokens](/guide/durability/actor-recipes#callback-tokens) are how something outside Wolverine answers an
+  actor later <Badge type="tip" text="7.5" />. Both are recipes built from existing pieces. <!-- Jeremy to review -->
 * **Supervision.** There are no supervision trees, restart strategies or parent actors to escalate to. An actor that
   throws is handled by Wolverine's [error handling policies](/guide/handlers/error-handling) for that message: retry,
   retry with a cool-down, requeue, schedule a retry, or move it to the dead letter queue, and the actor's copy in memory
