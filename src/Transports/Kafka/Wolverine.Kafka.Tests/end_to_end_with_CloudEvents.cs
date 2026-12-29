@@ -29,7 +29,10 @@ public class end_to_end_with_CloudEvents : IAsyncLifetime
         _receiver = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
-                opts.UseKafka(KafkaContainerFixture.ConnectionString).AutoProvision();
+                // GH-7065: from the start of the topic when the group has no offset yet. On a fresh broker (a LocalGate
+                // lane's, or a new CI container) the default skipped a message sent before the partition was assigned
+                opts.UseKafka(KafkaContainerFixture.ConnectionString).AutoProvision()
+                    .ConfigureConsumers(c => c.AutoOffsetReset = AutoOffsetReset.Earliest);
                 opts.RegisterMessageType(typeof(ColorMessage), CloudEventsKafkaTestConstants.ColorMessageTypeAlias);
                 opts.ListenToKafkaTopic("cloudevents").InteropWithCloudEvents();
 
@@ -111,7 +114,10 @@ public class interop_with_CloudEvents_on_both_sides : IAsyncLifetime
         _receiver = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
-                opts.UseKafka(KafkaContainerFixture.ConnectionString).AutoProvision();
+                // GH-7065: from the start of the topic when the group has no offset yet. On a fresh broker (a LocalGate
+                // lane's, or a new CI container) the default skipped a message sent before the partition was assigned
+                opts.UseKafka(KafkaContainerFixture.ConnectionString).AutoProvision()
+                    .ConfigureConsumers(c => c.AutoOffsetReset = AutoOffsetReset.Earliest);
                 opts.RegisterMessageType(typeof(ColorMessage), CloudEventsKafkaTestConstants.ColorMessageTypeAlias);
                 opts.ListenToKafkaTopic("cloudevents-both").InteropWithCloudEvents();
                 opts.Discovery.IncludeAssembly(GetType().Assembly);
@@ -166,7 +172,10 @@ public class inline_end_to_end_with_CloudEvents : IAsyncLifetime
         _receiver = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
-                opts.UseKafka(KafkaContainerFixture.ConnectionString).AutoProvision();
+                // GH-7065: from the start of the topic when the group has no offset yet. On a fresh broker (a LocalGate
+                // lane's, or a new CI container) the default skipped a message sent before the partition was assigned
+                opts.UseKafka(KafkaContainerFixture.ConnectionString).AutoProvision()
+                    .ConfigureConsumers(c => c.AutoOffsetReset = AutoOffsetReset.Earliest);
                 opts.RegisterMessageType(typeof(ColorMessage), CloudEventsKafkaTestConstants.ColorMessageTypeAlias);
                 opts.ListenToKafkaTopic("cloudevents-inline")
                     .InteropWithCloudEvents()
