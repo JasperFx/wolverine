@@ -288,8 +288,9 @@ A few more things:
 
 * Progress is throttled to about two reports a second. A step that reports faster than that has the reports in between
   dropped in favour of the latest one. The start and the end of a step are always reported
-* Nothing puts the reports of one step in order on their way to the client. Keep the highest `processed` you've seen, and
-  treat `Completed`, `Failed`, `Cancelled` and `Interrupted` as the last word until a new `Started`
+* The reports of one step are pushed in the order the step made them, so a client can show each one as it comes. Only a
+  push that failed and was sent again, or a step running again after a retry or on another node, can arrive out of turn,
+  so once you've seen `Completed`, `Failed`, `Cancelled` or `Interrupted`, ignore everything until a new `Started`
 * An observer hears the steps of every actor type, on the node that runs the step. Filter by the actor's alias, as the
   sample does
 * Don't push the `ActorProgress` itself. It carries the node number and the text of a failure, which a browser has no
