@@ -23,9 +23,35 @@ public static class SignalRWolverineExtensions
 
         var transport = transports.GetOrCreate<SignalRTransport>(name);
         transport.HubType = typeof(THub);
+
+        // GH-7089. A handler or middleware method can take the SignalRCaller, and the generated code calls into
+        // this assembly to find it
+        if (!endpoints.CodeGeneration.Sources.OfType<SignalRCallerVariableSource>().Any())
+        {
+            endpoints.CodeGeneration.ReferenceAssembly(typeof(SignalRCaller).Assembly);
+            endpoints.CodeGeneration.Sources.Add(new SignalRCallerVariableSource());
+        }
+
         return transport;
     }
-    
+
+    /// <summary>
+    /// The SignalR connection and user that sent this message, or null if this envelope was not received directly
+    /// from a SignalR connection. An envelope that was read back from the message store has no caller either
+    /// </summary>
+    /// <param name="envelope"></param>
+    /// <returns></returns>
+    public static SignalRCaller? GetSignalRCaller(this Envelope? envelope)
+        => envelope is SignalREnvelope se ? new SignalRCaller(se.ConnectionId, se.Principal, se.UserName) : null;
+
+    /// <summary>
+    /// The SignalR connection and user that sent the message being handled, or null if that message was not received
+    /// directly from a SignalR connection. A message that was read back from the message store has no caller either
+    /// </summary>
+    /// <param name="context"></param>
+    /// <returns></returns>
+    public static SignalRCaller? GetSignalRCaller(this IMessageContext context) => context.Envelope.GetSignalRCaller();
+
     /// <summary>
     /// Send this message back to the SignalR connection where the current message
     /// was received from

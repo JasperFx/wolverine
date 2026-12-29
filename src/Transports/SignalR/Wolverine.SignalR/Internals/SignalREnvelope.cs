@@ -22,8 +22,9 @@ public class SignalREnvelope : Envelope
     /// <summary>
     ///     The connecting client's <see cref="ClaimsPrincipal" /> (<c>HubCallerContext.User</c>), captured
     ///     so Wolverine handlers/middleware can perform per-message authorization from the principal's
-    ///     claims — not just connection-time <c>[Authorize]</c> on the hub. Null if the connection is
-    ///     unauthenticated. See GH-2927.
+    ///     claims — not just connection-time <c>[Authorize]</c> on the hub. SignalR itself supplies an
+    ///     unauthenticated principal, not null, for an anonymous connection. See GH-2927.
+    ///     <para>Handlers should take a <see cref="SignalRCaller" /> instead of casting to this type (GH-7089).</para>
     /// </summary>
     public ClaimsPrincipal? Principal { get; }
 }

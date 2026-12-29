@@ -42,6 +42,8 @@
       <ProjectReference Include="..\Wolverine.SignalR\Wolverine.SignalR.csproj" />
       <!-- GH-6958: the documentation's sample of pushing an actor's changes over SignalR -->
       <ProjectReference Include="..\..\..\Wolverine.Actors\Wolverine.Actors.csproj" />
+      <!-- GH-7089: a message store without a container, for a SignalR message that is stored and read back -->
+      <ProjectReference Include="..\..\..\Persistence\Wolverine.Sqlite\Wolverine.Sqlite.csproj" />
     </ItemGroup>
 
     <ItemGroup>
