@@ -69,7 +69,7 @@ public sealed class WolverineGrpcExceptionInterceptor : Interceptor
         }
         catch (Exception ex) when (ex is not RpcException)
         {
-            throw Translate(ex, context);
+            throw Translate(ex, context, typeof(TRequest));
         }
 
         return response ?? throw noResponse<TRequest, TResponse>(context, observation.DiscardedAsDuplicate);
@@ -87,7 +87,7 @@ public sealed class WolverineGrpcExceptionInterceptor : Interceptor
         }
         catch (Exception ex) when (ex is not RpcException)
         {
-            throw Translate(ex, context);
+            throw Translate(ex, context, typeof(TRequest));
         }
 
         return response ?? throw noResponse<TRequest, TResponse>(context, false);
@@ -105,7 +105,7 @@ public sealed class WolverineGrpcExceptionInterceptor : Interceptor
         }
         catch (Exception ex) when (ex is not RpcException)
         {
-            throw Translate(ex, context);
+            throw Translate(ex, context, typeof(TRequest));
         }
     }
 
@@ -140,7 +140,7 @@ public sealed class WolverineGrpcExceptionInterceptor : Interceptor
             $"The {requestType} request was handled, but no {responseType} response was returned. Its work may have been done, so do not retry it blindly. A Wolverine handler behind a gRPC method must return the response type (or add it to its OutgoingMessages)."));
     }
 
-    private RpcException Translate(Exception exception, ServerCallContext context)
+    private RpcException Translate(Exception exception, ServerCallContext context, Type requestType)
     {
         // GH-7054. A caller that cancels its own call, which is how a client normally ends a server stream, is not a
         // failure of the service. Logged at Debug and without the exception, so a service with many clients that come
@@ -169,24 +169,54 @@ public sealed class WolverineGrpcExceptionInterceptor : Interceptor
         var userCode = _options.TryMapException(exception);
         if (userCode.HasValue)
         {
-            var rpc = new RpcException(new global::Grpc.Core.Status(userCode.Value, WolverineErrorReference.MessageForClients(exception)));
-            _logger.LogWarning(
-                exception,
-                "Mapped {ExceptionType} thrown by {Method} to gRPC status {StatusCode} (user-configured mapping)",
-                exception.GetType().FullName,
-                context.Method,
-                userCode.Value);
+            var rpc = new RpcException(new global::Grpc.Core.Status(userCode.Value, WolverineGrpcExceptionMapper.DetailForClients(exception)));
+            if (!logFailedAsk(exception, context, requestType, userCode.Value))
+            {
+                _logger.LogWarning(
+                    exception,
+                    "Mapped {ExceptionType} thrown by {Method} to gRPC status {StatusCode} (user-configured mapping)",
+                    exception.GetType().FullName,
+                    context.Method,
+                    userCode.Value);
+            }
+
             return rpc;
         }
 
         var mapped = WolverineGrpcExceptionMapper.ToRpcException(exception);
-        _logger.LogWarning(
-            exception,
-            "Mapped {ExceptionType} thrown by {Method} to gRPC status {StatusCode}",
-            exception.GetType().FullName,
-            context.Method,
-            mapped.StatusCode);
+        if (!logFailedAsk(exception, context, requestType, mapped.StatusCode))
+        {
+            _logger.LogWarning(
+                exception,
+                "Mapped {ExceptionType} thrown by {Method} to gRPC status {StatusCode}",
+                exception.GetType().FullName,
+                context.Method,
+                mapped.StatusCode);
+        }
+
         return mapped;
+    }
+
+    /// <summary>
+    ///     GH-7047. A failed actor ask answers with <see cref="Wolverine.Actors.ActorAskFailedException.DetailForClients" />,
+    ///     not the handler's failure, so the failure is logged here, at Error, with the actor, the message type and the
+    ///     trace id. The handler's own exception is logged where it ran, by the node that owns the actor
+    /// </summary>
+    private bool logFailedAsk(Exception exception, ServerCallContext context, Type requestType, StatusCode code)
+    {
+        if (exception is not Wolverine.Actors.ActorAskFailedException failed) return false;
+
+        var httpContext = context.GetHttpContext();
+        _logger.LogError(
+            failed,
+            "The ask of {MessageType} to actor {Actor} from {Method} failed in the actor's handler; answered gRPC status {StatusCode} with traceId {TraceId}",
+            requestType.FullNameInCode(),
+            failed.Actor ?? "(unknown)",
+            context.Method,
+            code,
+            System.Diagnostics.Activity.Current?.Id ?? httpContext.TraceIdentifier);
+
+        return true;
     }
 
     private static Status? TryBuildRichStatus(Exception exception, ServerCallContext context)

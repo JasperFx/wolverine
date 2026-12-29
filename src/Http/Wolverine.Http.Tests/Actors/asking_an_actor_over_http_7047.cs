@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Alba;
 using IntegrationTests;
 using JasperFx.Core;
@@ -7,6 +8,7 @@ using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Shouldly;
 using Wolverine.Actors;
 using Wolverine.Attributes;
@@ -62,10 +64,12 @@ public class asking_an_actor_over_http_7047 : IAsyncLifetime
 {
     private const string Schema = "http_actor_asks";
     private IAlbaHost _host = null!;
+    private readonly CapturedAskLogs _logs = new();
 
     public async ValueTask InitializeAsync()
     {
         var builder = WebApplication.CreateBuilder([]);
+        builder.Logging.AddProvider(_logs);
         builder.Host.UseWolverine(opts =>
         {
             opts.ApplicationAssembly = typeof(Boiler).Assembly;
@@ -171,7 +175,7 @@ public class asking_an_actor_over_http_7047 : IAsyncLifetime
     }
 
     [Fact]
-    public async Task an_ask_whose_handler_fails_is_500_with_the_failure()
+    public async Task an_ask_whose_handler_fails_is_500_without_the_failure()
     {
         var id = await boilerWithAsync(60.5);
 
@@ -182,9 +186,25 @@ public class asking_an_actor_over_http_7047 : IAsyncLifetime
             x.ContentTypeShouldBe("application/problem+json");
         });
 
+        // The handler's failure is the server's business: the client is told only that the ask failed, with the
+        // traceId to find the failure in the server's log
         var problem = (await result.ReadAsJsonAsync<ProblemDetails>())!;
         problem.Title.ShouldBe("The actor's handler failed the ask");
-        problem.Detail!.ShouldContain("A boiler cannot read -1");
+        problem.Detail.ShouldBe("The actor's handler failed the ask. The failure is logged on the server.");
+        problem.Detail!.ShouldNotContain("A boiler cannot read -1");
+        problem.Extensions["actor"]!.ToString().ShouldBe(ActorIdentity.UriFor("boiler", id).ToString());
+
+        var traceId = problem.Extensions["traceId"]!.ToString();
+        traceId.ShouldNotBeNullOrEmpty();
+
+        // Logged at Error, once, with the failure, the actor, the message type and the traceId the client has
+        var logged = _logs.Entries.Where(x => x.Exception is ActorAskFailedException).ToArray();
+        logged.Length.ShouldBe(1);
+        logged[0].Level.ShouldBe(LogLevel.Error);
+        logged[0].Exception!.Message.ShouldContain("A boiler cannot read -1");
+        logged[0].Message.ShouldContain(ActorIdentity.UriFor("boiler", id).ToString());
+        logged[0].Message.ShouldContain(nameof(TakeBoilerReading));
+        logged[0].Message.ShouldContain(traceId!);
     }
 
     [Fact]
@@ -202,5 +222,32 @@ public class asking_an_actor_over_http_7047 : IAsyncLifetime
         }
 
         endpoint.Metadata.GetMetadata<IAcceptsMetadata>()!.RequestType.ShouldBe(typeof(TakeBoilerReading));
+    }
+}
+
+/// <summary>Every log entry the host writes, to show where a failed ask is logged</summary>
+public sealed class CapturedAskLogs : ILoggerProvider
+{
+    public record Entry(string Category, LogLevel Level, string Message, Exception? Exception);
+
+    private readonly ConcurrentQueue<Entry> _entries = new();
+
+    public IReadOnlyList<Entry> Entries => _entries.ToArray();
+
+    public ILogger CreateLogger(string categoryName) => new Logger(categoryName, _entries);
+
+    public void Dispose()
+    {
+    }
+
+    private sealed class Logger(string category, ConcurrentQueue<Entry> entries) : ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) =>
+            entries.Enqueue(new Entry(category, logLevel, formatter(state, exception), exception));
     }
 }

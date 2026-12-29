@@ -5256,7 +5256,7 @@ actor, and answers each outcome of the ask with a fixed status:
 | Answered | `200`, with the answer as the body | `OK`, with the answer as the response |
 | Refused | `409 Conflict`, ProblemDetails with the `reason` (`Paused`, `Parked`, ...) and the `actor` | `FAILED_PRECONDITION` |
 | Timed out | `504 Gateway Timeout`, ProblemDetails with the `timeoutMilliseconds` and the `actor` | `DEADLINE_EXCEEDED` |
-| Failed | `500 Internal Server Error`, ProblemDetails with the handler's failure as the `detail` and the `actor` | `INTERNAL`, with the handler's failure as the detail |
+| Failed | `500 Internal Server Error`, ProblemDetails with a fixed `detail`, the `actor` and the `traceId` | `INTERNAL`, with a fixed detail |
 
 <!-- Jeremy to review -->
 Why those: a refused ask was turned down because of the state the actor is in, and asking again is no use until an
@@ -5265,6 +5265,15 @@ load balancer or a retry policy that the server itself is down. The endpoint is 
 answer in time, hence `504` rather than `408`, which is about the client's request. A handler that throws is a failure
 on the server's side, so `500` and `INTERNAL`; to answer a broken business rule with a `4xx` instead, validate the
 request before it is asked (the `customize` argument below takes the endpoint's validation middleware like any other).
+
+<!-- Jeremy to review -->
+A failed ask doesn't tell the client why it failed <Badge type="tip" text="7.5" />. The handler's exception message can
+carry anything from inside the service, so both answers say only `The actor's handler failed the ask. The failure is
+logged on the server.` (the constant `ActorAskFailedException.DetailForClients`), the same rule Wolverine.HTTP follows
+for an unhandled exception. The failure itself is logged at `Error` where the ask was answered, with the actor, the
+message type and the trace id, which the HTTP answer also carries as `traceId` so a support request can be matched to
+the log entry. The handler's own exception, stack trace and all, is logged by the node that owns the actor, as any
+failed message is.
 
 For HTTP, declare the endpoint in `MapWolverineEndpoints()`, the way `SendMessage<T>()` and `PublishMessage<T>()` forward a
 message. The JSON request body is the message, which names its actor as a sent message does:
@@ -5278,7 +5287,7 @@ opts.AskActor<TakeBoilerReading, BoilerReadings>("/boilers/readings");
 // With a timeout of its own, in place of ActorOptions.DefaultAskTimeout
 opts.AskActor<MullItOver, BoilerReadings>("/boilers/mull", timeout: 500.Milliseconds());
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Tests/Actors/asking_an_actor_over_http_7047.cs#L94-L102' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_asking_an_actor_over_http' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Tests/Actors/asking_an_actor_over_http_7047.cs#L98-L106' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_asking_an_actor_over_http' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 * `AskActor<TMessage, TAnswer>(url)` is a `POST`; `AskActor<TMessage, TAnswer>(HttpMethod, url)` takes another method
@@ -5306,7 +5315,7 @@ public interface IKettleService
     Task<KettleReadings> Ponder(PonderTheKettle request, CallContext context = default);
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Grpc/asking_an_actor_over_grpc_7047.cs#L79-L94' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_asking_an_actor_over_grpc' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Grpc/asking_an_actor_over_grpc_7047.cs#L81-L96' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_asking_an_actor_over_grpc' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 * Only a unary method can ask: a streaming method marked `[AskActor]` is refused when Wolverine generates the service
@@ -5346,14 +5355,14 @@ public interface IKettleService
 - **Then** the response status is `504`
 - **And** the response is the problem `The actor did not answer in time`, whose `timeoutMilliseconds` is `1000`
 
-**Rule: An ask whose handler fails answers 500, with the handler's failure**
+**Rule: An ask whose handler fails answers 500, without the handler's failure, which is logged on the server**
 
 *an ask whose handler fails answers 500*
 
 - **Given** the thermostat `#theThermostat` is installed with the readings `20.5`
 - **When** POST /thermostats/temperatures asks the thermostat `#theThermostat` to take the temperature `-1`
 - **Then** the response status is `500`
-- **And** the response is the problem `The actor's handler failed the ask`, whose detail includes `A thermostat cannot read -1`
+- **And** the response is the problem `The actor's handler failed the ask`, whose detail is `The actor's handler failed the ask. The failure is logged on the server.` and leaves out the handler's failure `A thermostat cannot read -1`
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/asking_an_actor_over_http.cs' title='Specification source'>asking_an_actor_over_http.cs</a></sup>
 <!-- endSpec -->
