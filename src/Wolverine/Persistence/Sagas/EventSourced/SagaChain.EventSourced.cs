@@ -275,8 +275,14 @@ public partial class SagaChain
 
         yield return new SetSagaIdFrame(sagaId, SagaType);
 
+        var body = new List<Frame>();
+
+        // GH-6957: an actor's OnActivated method runs on a copy that has just come into memory, before anything else
+        // is called on it
+        if (IsActor && actorsFeature.ActivationFrame(SagaType, saga) is { } activate) body.Add(activate);
+
         // GH-7022: the saga's own before methods, and their stop checks, ahead of its handler
-        var body = new List<Frame>(middlewareOnTheSaga);
+        body.AddRange(middlewareOnTheSaga);
 
         // GH-5673: a step's reply confirms the undo entries pushed before the step
         if (tracksUndoSteps) body.Add(SagaUndoFrame.Before(saga));

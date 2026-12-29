@@ -158,6 +158,14 @@ public sealed partial class ActorType
     internal IActorPersistenceSupport? Persistence { get; set; }
 
     /// <summary>
+    ///     GH-6957. The actor type's <c>OnActivated</c> and <c>OnPassivating</c> methods, or null when it declares neither
+    /// </summary>
+    internal ActorLifecycle? Lifecycle { get; set; }
+
+    /// <summary>GH-6957. Whether this actor type declares an <c>OnPassivating</c> method</summary>
+    internal bool HasOnPassivating => Lifecycle?.HasOnPassivating ?? false;
+
+    /// <summary>
     ///     The actor id in its own type, from the string in the actor's identity, or null when it cannot be parsed
     /// </summary>
     internal object? ParseId(string id)

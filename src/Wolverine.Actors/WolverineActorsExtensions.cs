@@ -89,6 +89,7 @@ internal sealed class ActorsFeature : IActorsFeature
     public ActorsFeature(ActorOptions options)
     {
         Options = options;
+        Lifecycles = new ActorLifecycles(options.Parent);
     }
 
     public ActorOptions Options { get; }
@@ -110,4 +111,15 @@ internal sealed class ActorsFeature : IActorsFeature
 
     public Frame FlushEventSourcedRemindersFrame(Type actorType, Variable stream, Variable actor, Variable actorId,
         bool isNew) => EventSourcedActorFrame.Flush(actorType, stream, actor, actorId, isNew);
+
+    /// <summary>
+    ///     GH-6957. The <c>OnActivated</c> and <c>OnPassivating</c> methods of the actor types, and their generated code
+    /// </summary>
+    public ActorLifecycles Lifecycles { get; }
+
+    // Only for an actor type with a lifecycle method, so every other actor type's generated code is what it was
+    public Frame? ActivationFrame(Type actorType, Variable actor) =>
+        Lifecycles.For(actorType) == null ? null : new ActivateActorFrame(actor);
+
+    public IEnumerable<JasperFx.CodeGeneration.ICodeFile> LifecycleCodeFiles() => Lifecycles.CodeFiles();
 }

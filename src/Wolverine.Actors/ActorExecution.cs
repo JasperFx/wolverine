@@ -22,6 +22,42 @@ public static class ActorExecution
     internal static Func<string, Task>? AfterRemindersAppliedForTesting;
 
     /// <summary>
+    ///     GH-6957. Run the actor's <c>OnActivated</c> method if this copy of the actor has not been activated yet: it was
+    ///     just loaded from storage, by this message or by its slot when the slot started, or it is the copy a
+    ///     <c>Start</c> left in memory. A copy that has been activated goes straight on. A failure is the message's
+    ///     failure: the handler is not called on a copy that was not prepared, and the copy is not kept
+    /// </summary>
+    public static ValueTask ActivateAsync(MessageContext context, Saga? actor, CancellationToken cancellation)
+    {
+        if (actor is not IActorCopy copy || copy.Activated) return ValueTask.CompletedTask;
+
+        if (context.Runtime is not WolverineRuntime { Actors: ActorRuntime actors } runtime ||
+            actors.TypeFor(actor.GetType())?.Lifecycle is not { } lifecycle)
+        {
+            copy.Activated = true;
+            return ValueTask.CompletedTask;
+        }
+
+        // An actor type with only OnPassivating: the copy still counts as activated, so OnPassivating runs for it
+        if (!lifecycle.HasOnActivated)
+        {
+            copy.Activated = true;
+            return ValueTask.CompletedTask;
+        }
+
+        return activateAsync(runtime, lifecycle, actor, copy, context.TenantId, cancellation);
+    }
+
+    private static async ValueTask activateAsync(WolverineRuntime runtime, ActorLifecycle lifecycle, Saga actor,
+        IActorCopy copy, string? tenantId, CancellationToken cancellation)
+    {
+        await lifecycle.ActivatedAsync(runtime, actor, tenantId, cancellation).ConfigureAwait(false);
+
+        // Only now: a copy whose OnActivated threw is never handed to a handler, and is not kept
+        copy.Activated = true;
+    }
+
+    /// <summary>
     ///     Keep the actor in memory after its message succeeded, or forget it if the message completed it
     /// </summary>
     public static ValueTask RetainAsync(MessageContext context, Saga? actor, CancellationToken cancellation)

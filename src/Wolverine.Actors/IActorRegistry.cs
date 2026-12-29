@@ -1024,6 +1024,9 @@ public static class ActorControlHandler
         var activation = context.Envelope?.ActorActivation as ActorActivation;
         if (activation != null)
         {
+            // GH-6957. This is the actor's own turn: its OnPassivating method runs on the copy in memory before the copy
+            // is forgotten
+            await actors.RunOnPassivatingAsync(activation.ActorUri, activation.PeekInstance(), cancellation);
             activation.Evict();
 
             // Its next message marks it Active again

@@ -16,10 +16,19 @@ namespace Wolverine;
 ///     Actors are opt-in: an application with actor types must call <c>opts.UseActors(...)</c>. Name the actor with
 ///     <see cref="Actors.ActorAttribute" /> so renaming the class does not orphan the actors already stored.
 /// </remarks>
-public abstract class Actor : Saga, IActorReminderSource, IActorRequestSource, IActorSaga
+public abstract class Actor : Saga, IActorReminderSource, IActorRequestSource, IActorSaga, IActorCopy
 {
     // Deliberately a private field: never serialized with the actor's state
     private readonly ActorReminderRequests _reminders = new();
+
+    // GH-6957. Also a private field, so a copy that comes out of storage has never been activated
+    private bool _activated;
+
+    bool IActorCopy.Activated
+    {
+        get => _activated;
+        set => _activated = value;
+    }
 
     /// <summary>
     ///     GH-6257. Remind this actor once, at <paramref name="dueAt" />, by delivering <paramref name="message" /> to
@@ -104,10 +113,20 @@ public abstract class Actor : Saga, IActorReminderSource, IActorRequestSource, I
 ///     snapshot is written with the events) and everything an <see cref="Actor" /> gets: one slot, its own mailbox, the
 ///     registry and reminders. The stream version is the fence: an append from a stale state fails.
 /// </summary>
-public abstract class EventSourcedActor : EventSourcedSaga, IActorReminderSource, IActorRequestSource, IActorSaga
+public abstract class EventSourcedActor : EventSourcedSaga, IActorReminderSource, IActorRequestSource, IActorSaga,
+    IActorCopy
 {
     // Deliberately a private field: never serialized with the snapshot
     private readonly ActorReminderRequests _reminders = new();
+
+    // GH-6957. Never serialized with the snapshot, so a copy that comes out of the store has never been activated
+    private bool _activated;
+
+    bool IActorCopy.Activated
+    {
+        get => _activated;
+        set => _activated = value;
+    }
 
     /// <inheritdoc cref="Actor.ScheduleReminder(string, object, DateTimeOffset)" />
     public void ScheduleReminder(string name, object message, DateTimeOffset dueAt) =>

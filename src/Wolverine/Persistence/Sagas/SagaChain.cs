@@ -813,6 +813,9 @@ public partial class SagaChain : HandlerChain
 
         var body = new List<Frame>();
 
+        // GH-6957: an actor's OnActivated method runs on a copy that has just come into memory, before its handler
+        if (IsActor && actorsFeature.ActivationFrame(SagaType, saga) is { } activate) body.Add(activate);
+
         // GH-5673: a step's reply confirms the undo entries pushed before the step
         if (tracksUndoSteps) body.Add(SagaUndoFrame.Before(saga));
 

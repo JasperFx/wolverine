@@ -154,6 +154,13 @@ public sealed class ActorOptions
     public TimeSpan PassivationPollingTime { get; set; } = 30.Seconds();
 
     /// <summary>
+    ///     GH-6957 (7.5). How long an actor's <c>OnPassivating</c> method gets. After that its
+    ///     <see cref="CancellationToken" /> is cancelled, Wolverine stops waiting for it, and the actor leaves memory all
+    ///     the same. Default 5 seconds
+    /// </summary>
+    public TimeSpan OnPassivatingTimeout { get; set; } = 5.Seconds();
+
+    /// <summary>
     ///     GH-6256. How many registered actors a slot loads into memory at a time when it starts. Default 100
     /// </summary>
     public int LoadBatchSize { get; set; } = 100;

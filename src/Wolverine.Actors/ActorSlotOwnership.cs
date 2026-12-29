@@ -489,30 +489,41 @@ internal sealed class ActorSlotOwnership
         {
             if (dropped >= over) break;
 
-            // Checked again under the activation's lock: a message may have arrived since
-            if (!_slot.TryRemoveIdle(activation, true)) continue;
+            // Checked again under the activation's lock: a message may have arrived since. GH-6957: an actor with an
+            // OnPassivating method is passivated in a turn of its own
+            if (!await _slot.TryPassivateIdleAsync(activation, () => afterPassivatedAsync(activation, ActorMetrics.Limit, now, token),
+                    token))
+            {
+                continue;
+            }
+
             dropped++;
 
-            actors.Metrics.Passivated(activation.Alias, ActorMetrics.Limit);
-
-            try
-            {
-                if (actors.Store.Enabled)
-                {
-                    await actors.Store.SetStatusAsync(activation.ActorUri, ActorStatus.Passivated, now, token);
-                }
-
-                _runtime.Logger.LogDebug("Passivated actor {Actor}: slot {Slot} is over its limit of {Limit} loaded actors",
-                    activation.ActorUri, _slot.External.Uri, limit);
-            }
-            catch (Exception e) when (!token.IsCancellationRequested)
-            {
-                _runtime.Logger.LogWarning(e, "Could not mark passivated actor {Actor} in the actor registry",
-                    activation.ActorUri);
-            }
+            _runtime.Logger.LogDebug("Passivated actor {Actor}: slot {Slot} is over its limit of {Limit} loaded actors",
+                activation.ActorUri, _slot.External.Uri, limit);
         }
 
         return dropped;
+    }
+
+    // What follows an actor leaving memory for being idle or over the slot's limit: the metric, and its registry row
+    private async Task afterPassivatedAsync(ActorActivation activation, string cause, DateTimeOffset now,
+        CancellationToken token)
+    {
+        actors.Metrics.Passivated(activation.Alias, cause);
+
+        try
+        {
+            if (actors.Store.Enabled)
+            {
+                await actors.Store.SetStatusAsync(activation.ActorUri, ActorStatus.Passivated, now, token);
+            }
+        }
+        catch (Exception e) when (!token.IsCancellationRequested)
+        {
+            _runtime.Logger.LogWarning(e, "Could not mark passivated actor {Actor} in the actor registry",
+                activation.ActorUri);
+        }
     }
 
     /// <summary>
@@ -565,25 +576,14 @@ internal sealed class ActorSlotOwnership
             var timeout = actors.TypeForAlias(activation.Alias)?.IdleTimeout;
             if (timeout == null || now - activation.LastActivity < timeout.Value) continue;
 
-            if (!_slot.TryRemoveIdle(activation, true)) continue;
-
-            // GH-6343
-            actors.Metrics.Passivated(activation.Alias, ActorMetrics.Idle);
-
-            try
+            // GH-6343 for the metric. GH-6957: an actor with an OnPassivating method is passivated in a turn of its own
+            if (!await _slot.TryPassivateIdleAsync(activation, () => afterPassivatedAsync(activation, ActorMetrics.Idle, now, token),
+                    token))
             {
-                if (actors.Store.Enabled)
-                {
-                    await actors.Store.SetStatusAsync(activation.ActorUri, ActorStatus.Passivated, now, token);
-                }
+                continue;
+            }
 
-                _runtime.Logger.LogDebug("Passivated idle actor {Actor}", activation.ActorUri);
-            }
-            catch (Exception e) when (!token.IsCancellationRequested)
-            {
-                _runtime.Logger.LogWarning(e, "Could not mark passivated actor {Actor} in the actor registry",
-                    activation.ActorUri);
-            }
+            _runtime.Logger.LogDebug("Passivated idle actor {Actor}", activation.ActorUri);
         }
     }
 }

@@ -393,3 +393,49 @@ public record StartBackfill(string Id);
 public record RunBackfill(string Id, int Pages);
 
 #endregion
+
+public interface IKioskPriceList
+{
+    Task<IReadOnlyDictionary<string, decimal>> ReadAsync(CancellationToken cancellation);
+}
+
+[WolverineIgnore]
+#region sample_actor_on_activated
+
+[Actor("kiosk")]
+public class KioskActor : Actor
+{
+    public Guid Id { get; set; }
+    public decimal Takings { get; set; }
+
+    // Not part of the kiosk's state. A private field is never saved, whatever the storage
+    private IReadOnlyDictionary<string, decimal>? _prices;
+
+    public static KioskActor Start(OpenKiosk command) => new() { Id = command.KioskId };
+
+    // Runs each time a copy of this kiosk comes into memory, before the next message that copy handles.
+    // Its parameters are services, as a handler's are
+    public async Task OnActivatedAsync(IKioskPriceList prices, CancellationToken cancellation)
+    {
+        _prices = await prices.ReadAsync(cancellation);
+    }
+
+    public void Handle(SellItem command)
+    {
+        // OnActivated has run on this copy by now, so the prices are there
+        Takings += _prices![command.Item];
+    }
+
+    // Runs when the kiosk leaves memory in an orderly way. It's best effort: it never runs after a crash
+    // or a failed message, so nothing here may be needed for the kiosk to be right
+    public void OnPassivating()
+    {
+        _prices = null;
+    }
+}
+
+public record OpenKiosk(Guid KioskId);
+
+public record SellItem(Guid KioskId, string Item);
+
+#endregion
