@@ -141,6 +141,11 @@ public static class ActorExecution
     private static void keepWhatTheStoreDidNotWriteBack<TActor>(MessageContext context, ActorType type, string id,
         IEventStream<TActor> stream, TActor? actor) where TActor : EventSourcedSaga
     {
+        // GH-7090. No store handed out an aggregate, so this message created the actor. Whatever instance its Start or
+        // StartOrHandle ran on was made by the generated code and never had the starting events applied, so it is not the
+        // actor at the committed version. The next message loads the actor from the store
+        if (stream.Aggregate == null) return;
+
         if (actor == null || stream.Events.Count == 0 || stream.CurrentVersion is not { } committed || committed <= 0) return;
         if (context.Envelope?.ActorActivation is not ActorActivation activation || activation.IsLoaded) return;
         if (type.IdentityFor(id, context.TenantId) != activation.ActorUri) return;

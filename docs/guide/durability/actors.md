@@ -4620,6 +4620,40 @@ any failure, because a copy is only handed back after a commit. The version chec
 so an event appended to the actor's stream from outside the actor is never missed: the next message sees it.
 
 <!-- Jeremy to review -->
+The message right after the one that created the actor loads it from the store as well. A `Start` or `StartOrHandle`
+method that creates an actor runs before there's any state, and what it returns is only applied by the event store as
+it saves. There's no copy with those events in it to keep yet, so the actor comes into memory with its second message:
+
+<!-- spec: The event that creates an event-sourced actor -->
+**Rule: An event-sourced actor's state counts every event of its stream, the one that created it included**
+
+*the second message sees the event that created the actor*
+
+- **Given** `SignPetition(PetitionId: #thePetition, Name: "Ann")` has already been received
+- **When** `SignPetition(PetitionId: #thePetition, Name: "Cy")` is received
+- **Then** `PetitionSigned(Number: 2, Name: "Cy")` are emitted
+- **And** the stored petition `#thePetition` is `untitled`, signed by `Ann, Cy`
+
+*every later message still sees it*
+
+- **Given** `SignPetition(PetitionId: #thePetition, Name: "Ann")` has already been received
+- **And** `SignPetition(PetitionId: #thePetition, Name: "Bob")` has already been received
+- **When** `SignPetition(PetitionId: #thePetition, Name: "Cy")` is received
+- **Then** `PetitionSigned(Number: 3, Name: "Cy")` are emitted
+- **And** the stored petition `#thePetition` is `untitled`, signed by `Ann, Bob, Cy`
+- **And** the `Petition` `#thePetition` is held in memory
+
+*what a starting message recorded is kept too*
+
+- **Given** `OpenPetition(PetitionId: #thePetition, Title: "Longer lunch breaks")` has already been received
+- **When** `SignPetition(PetitionId: #thePetition, Name: "Ann")` is received
+- **Then** `PetitionSigned(Number: 1, Name: "Ann")` are emitted
+- **And** the stored petition `#thePetition` is `Longer lunch breaks`, signed by `Ann`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/the_event_that_creates_an_actor.cs' title='Specification source'>the_event_that_creates_an_actor.cs</a></sup>
+<!-- endSpec -->
+
+<!-- Jeremy to review -->
 The same rules as specifications:
 
 <!-- spec: Event-sourced actors -->
