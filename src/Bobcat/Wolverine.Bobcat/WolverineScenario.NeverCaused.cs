@@ -24,26 +24,34 @@ public partial class WolverineScenario
     /// </summary>
     protected override async Task judgeNeverCausedAsync(Type type, TimeSpan within)
     {
-        if (!actCompleted()) return;
-
         var window = DescribeWindow(within);
-
-        if (LastAct.Session is { } actSession && firstOf(actSession, type, LastAct.OwnMessages) is { } byTheAct)
-        {
-            fail($"Expected no {nameOf(type)} for {window} after the act, but the act's own handling had one: {describe(byTheAct, "into the act")}");
-            return;
-        }
-
-        if (LastAct.AllNewEvents.FirstOrDefault(x => type.IsInstanceOfType(x.Data)) is { } appendedByTheAct)
-        {
-            fail($"Expected no {nameOf(type)} for {window} after the act, but the act appended one: {DescribeNeverCausedEvent(appendedByTheAct)}");
-            return;
-        }
-
         var tracking = trackActivity().Timeout(within + Timeout);
-        if ((LastAct.Session as TrackedSession)?.StartedAt is { } actStarted && actStarted != DateTimeOffset.MinValue)
+
+        if (HasActed)
         {
-            tracking.Session.IgnoreEnvelopesSentBefore(actStarted);
+            if (!actCompleted()) return;
+
+            if (LastAct.Session is { } actSession && firstOf(actSession, type, LastAct.OwnMessages) is { } byTheAct)
+            {
+                fail($"Expected no {nameOf(type)} for {window} after the act, but the act's own handling had one: {describe(byTheAct, "into the act")}");
+                return;
+            }
+
+            if (LastAct.AllNewEvents.FirstOrDefault(x => type.IsInstanceOfType(x.Data)) is { } appendedByTheAct)
+            {
+                fail($"Expected no {nameOf(type)} for {window} after the act, but the act appended one: {DescribeNeverCausedEvent(appendedByTheAct)}");
+                return;
+            }
+
+            if ((LastAct.Session as TrackedSession)?.StartedAt is { } actStarted && actStarted != DateTimeOffset.MinValue)
+            {
+                tracking.Session.IgnoreEnvelopesSentBefore(actStarted);
+            }
+        }
+        else
+        {
+            // A When that is a step of its own, not an act: whatever it sent is watched however long ago it was sent
+            tracking.Session.RecordEnvelopesFromBeforeTheSession();
         }
 
         // GH-6821. Real time: the window is a wait on real work, which a frozen application clock would never end
@@ -51,7 +59,7 @@ public partial class WolverineScenario
 
         if (firstOf(watched, type, []) is { } inTheWindow)
         {
-            fail($"Expected no {nameOf(type)} for {window} after the act, but one came: {describe(inTheWindow, "into the window")}");
+            fail($"Expected no {nameOf(type)} for {window}, but one came: {describe(inTheWindow, "into the window")}");
             return;
         }
 
@@ -63,7 +71,7 @@ public partial class WolverineScenario
             var by = appended.Commit.Envelope is { } envelope
                 ? $", by the handling of {describeEnvelope(envelope)}"
                 : "";
-            fail($"Expected no {nameOf(type)} for {window} after the act, but one was appended: {DescribeNeverCausedEvent(inTheStore)}{by}");
+            fail($"Expected no {nameOf(type)} for {window}, but one was appended: {DescribeNeverCausedEvent(inTheStore)}{by}");
         }
     }
 

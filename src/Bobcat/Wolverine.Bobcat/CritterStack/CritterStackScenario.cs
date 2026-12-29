@@ -1461,12 +1461,16 @@ public class CritterStackScenario
     /// </summary>
     protected virtual async Task judgeNeverCausedAsync(Type type, TimeSpan within)
     {
-        if (!actCompleted()) return;
-
-        if (LastAct.AllNewEvents.FirstOrDefault(x => type.IsInstanceOfType(x.Data)) is { } byTheAct)
+        // A specification whose When is a step of its own, rather than an act, is watched from the step on
+        if (HasActed)
         {
-            fail($"Expected no {nameOf(type)} for {DescribeWindow(within)} after the act, but the act appended one: {DescribeNeverCausedEvent(byTheAct)}");
-            return;
+            if (!actCompleted()) return;
+
+            if (LastAct.AllNewEvents.FirstOrDefault(x => type.IsInstanceOfType(x.Data)) is { } byTheAct)
+            {
+                fail($"Expected no {nameOf(type)} for {DescribeWindow(within)} after the act, but the act appended one: {DescribeNeverCausedEvent(byTheAct)}");
+                return;
+            }
         }
 
         if (storesToObserve().Count == 0)
@@ -1483,9 +1487,12 @@ public class CritterStackScenario
         var gained = await readBackSinceAsync(marks, null);
         if (gained.AllNewEvents.FirstOrDefault(x => type.IsInstanceOfType(x.Data)) is { } inTheWindow)
         {
-            fail($"Expected no {nameOf(type)} for {DescribeWindow(within)} after the act, but one was appended: {DescribeNeverCausedEvent(inTheWindow)}");
+            fail($"Expected no {nameOf(type)} for {DescribeWindow(within)}, but one was appended: {DescribeNeverCausedEvent(inTheWindow)}");
         }
     }
+
+    /// <summary>GH-7068. Has an act run, whose outcome <see cref="LastAct" /> is?</summary>
+    protected bool HasActed => _state.Acted;
 
     /// <summary>GH-7068. A window as <see cref="ThenNeverCaused{T}" /> reads it: "3 seconds", "500 milliseconds"</summary>
     protected internal static string DescribeWindow(TimeSpan window)

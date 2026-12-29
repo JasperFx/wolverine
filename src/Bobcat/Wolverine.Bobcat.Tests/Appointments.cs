@@ -1,3 +1,4 @@
+using Wolverine.Runtime;
 using Wolverine.Marten;
 using Wolverine.Persistence;
 using Wolverine.Persistence.EventSourcing;
@@ -124,8 +125,9 @@ public static class CheckInWindowClosedHandler
         => [new PatientNoShow(message.AppointmentId)];
 }
 
-// GH-7068: a reminder sent now or a little later, whose handler logs it on the appointment's stream, for ThenNeverCaused
-public record RemindPatient(Guid AppointmentId, int DelayMilliseconds);
+// GH-7068: a reminder sent now, a little later from the background (outside anything the act's tracked session waits
+// for), or scheduled for later, whose handler logs it on the appointment's stream, for ThenNeverCaused
+public record RemindPatient(Guid AppointmentId, int DelayMilliseconds, bool Scheduled = false);
 
 public record PatientReminded(Guid AppointmentId);
 
@@ -133,12 +135,23 @@ public record ReminderLogged(Guid AppointmentId);
 
 public static class RemindPatientHandler
 {
-    public static OutgoingMessages Handle(RemindPatient command)
+    public static OutgoingMessages Handle(RemindPatient command, IWolverineRuntime runtime)
     {
         var reminder = new PatientReminded(command.AppointmentId);
-        return command.DelayMilliseconds == 0
-            ? new OutgoingMessages { reminder }
-            : new OutgoingMessages { reminder.DelayedFor(TimeSpan.FromMilliseconds(command.DelayMilliseconds)) };
+        if (command.DelayMilliseconds == 0) return new OutgoingMessages { reminder };
+
+        if (command.Scheduled)
+        {
+            return new OutgoingMessages { reminder.DelayedFor(TimeSpan.FromMilliseconds(command.DelayMilliseconds)) };
+        }
+
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(command.DelayMilliseconds);
+            await new MessageBus(runtime).SendAsync(reminder);
+        });
+
+        return new OutgoingMessages();
     }
 }
 

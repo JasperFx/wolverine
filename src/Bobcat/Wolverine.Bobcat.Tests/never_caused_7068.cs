@@ -7,7 +7,7 @@ namespace Wolverine.Bobcat.Tests;
 
 // GH-7068. ThenNeverCaused<T>(within): the counterpart of ThenCaused. For a window after the act, no T is sent, published
 // or handled, and none is appended to the event store; the step fails on the first one, naming when and which. The
-// window starts when the step does, so the reminder is due well after the act's own work is done
+// window starts when the step does, so the reminder is sent from the background a second and a half after the act's handler ran
 [Collection(nameof(AppointmentsCollection))]
 public class never_caused_7068(AppointmentsHost app) : WolverineSpec(app.Host)
 {
@@ -38,7 +38,7 @@ public class never_caused_7068(AppointmentsHost app) : WolverineSpec(app.Host)
         var failure = await Should.ThrowAsync<SpecificationFailedException>(
             () => ThenNeverCaused<PatientReminded>(TimeSpan.FromSeconds(3)));
 
-        failure.Message.ShouldContain("Expected no PatientReminded for 3 seconds after the act, but one came");
+        failure.Message.ShouldContain("Expected no PatientReminded for 3 seconds, but one came");
         failure.Message.ShouldContain("seconds into the window");
         failure.Message.ShouldContain("envelope ");
     }
@@ -60,7 +60,7 @@ public class never_caused_7068(AppointmentsHost app) : WolverineSpec(app.Host)
         }
 
         var failure = thrown.ShouldBeOfType<SpecificationFailedException>();
-        failure.Message.ShouldContain("Expected no ReminderLogged for 3 seconds after the act, but one was appended");
+        failure.Message.ShouldContain("Expected no ReminderLogged for 3 seconds, but one was appended");
         failure.Message.ShouldContain($"of stream {theAppointment}");
         failure.Message.ShouldContain("by the handling of envelope");
     }
@@ -82,7 +82,7 @@ public class never_caused_7068(AppointmentsHost app) : WolverineSpec(app.Host)
     public async Task a_message_still_scheduled_past_the_window_has_not_happened()
     {
         await scheduled();
-        await WhenReceived(new RemindPatient(theAppointment, 60_000));
+        await WhenReceived(new RemindPatient(theAppointment, 60_000, Scheduled: true));
 
         await ThenNeverCaused<PatientReminded>(TimeSpan.FromMilliseconds(500));
     }

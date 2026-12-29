@@ -181,6 +181,15 @@ internal partial class TrackedSession : ITrackedSession
         _startedAt = startedAt;
     }
 
+    /// <summary>
+    /// GH-7068. Turn <see cref="IgnoreEnvelopesFromBeforeTheSession" /> back off: a <c>ThenNeverCaused</c> that follows
+    /// no act watches every envelope of its type, whenever it was sent
+    /// </summary>
+    internal void RecordEnvelopesFromBeforeTheSession()
+    {
+        _ignoreFromBeforeTheSession = false;
+    }
+
     private bool isFromBeforeTheSession(Envelope envelope)
     {
         if (!_ignoreFromBeforeTheSession) return false;
