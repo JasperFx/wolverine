@@ -18,7 +18,7 @@ namespace Wolverine.AmazonSqs.Tests;
 /// </summary>
 public class strict_tenancy_5196
 {
-    private const string ServiceUrl = "http://localhost:4566";
+    private static readonly string ServiceUrl = LocalStackLane.Url;
     private const string SharedRegion = "us-east-1";
     private const string TenantRegion = "us-west-2";
 

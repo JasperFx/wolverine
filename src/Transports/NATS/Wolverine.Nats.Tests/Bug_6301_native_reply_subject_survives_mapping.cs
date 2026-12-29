@@ -111,7 +111,7 @@ public class Bug_6301_native_reply_subject_survives_mapping
 public class Bug_6301_plain_nats_requester_gets_its_reply : IAsyncLifetime
 {
     private readonly ITestOutputHelper _output;
-    private readonly string _natsUrl = Environment.GetEnvironmentVariable("NATS_URL") ?? "nats://localhost:4222";
+    private readonly string _natsUrl = NatsTestHelpers.ResolveUrl();
     private readonly string _subject = $"gh6301.ping.{Guid.NewGuid():N}";
     private IHost? _host;
 

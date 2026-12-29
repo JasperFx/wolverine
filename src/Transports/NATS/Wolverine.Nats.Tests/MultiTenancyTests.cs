@@ -308,7 +308,7 @@ public class MultiTenancyIntegrationTests : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
-        _natsUrl = Environment.GetEnvironmentVariable("NATS_URL") ?? "nats://localhost:4222";
+        _natsUrl = NatsTestHelpers.ResolveUrl();
         _baseSubject = $"test.multitenancy.{Guid.NewGuid():N}";
         
         _output.WriteLine($"Using NATS URL: {_natsUrl}");
@@ -501,7 +501,7 @@ public class TenantIdRequiredBehaviorTests : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
-        _natsUrl = Environment.GetEnvironmentVariable("NATS_URL") ?? "nats://localhost:4222";
+        _natsUrl = NatsTestHelpers.ResolveUrl();
         _baseSubject = $"test.required.{Guid.NewGuid():N}";
 
         if (!await IsNatsAvailable(_natsUrl))

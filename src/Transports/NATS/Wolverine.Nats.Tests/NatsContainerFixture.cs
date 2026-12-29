@@ -23,6 +23,10 @@ public class NatsContainerFixture : IAsyncLifetime
     private static NatsContainer? _container;
     private static string? _connectionString;
     private static int _referenceCount;
+
+    // GH-7065: the lane's own server, when LocalGate gave the process one, is what the tests go back to once the
+    // fixture's container is gone. Clearing NATS_URL sent them to the compose server, which every lane shares.
+    private static readonly string? LaneUrl = Environment.GetEnvironmentVariable("NATS_URL");
     private static readonly SemaphoreSlim Lock = new(1, 1);
 
     public string ConnectionString => _connectionString!;
@@ -57,7 +61,7 @@ public class NatsContainerFixture : IAsyncLifetime
             _referenceCount--;
             if (_referenceCount > 0 || _container == null) return;
 
-            Environment.SetEnvironmentVariable("NATS_URL", null);
+            Environment.SetEnvironmentVariable("NATS_URL", LaneUrl);
             await _container.DisposeAsync();
             _container = null;
             _connectionString = null;

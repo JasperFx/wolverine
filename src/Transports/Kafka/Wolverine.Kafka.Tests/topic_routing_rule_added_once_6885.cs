@@ -23,7 +23,7 @@ public class topic_routing_rule_added_once_6885
         builder.UseWolverine(opts =>
         {
             opts.ServiceName = "Rules6885";
-            opts.UseKafka("localhost:9092");
+            opts.UseKafka(KafkaContainerFixture.ConnectionString);
         });
 
         using var host = builder.Build();

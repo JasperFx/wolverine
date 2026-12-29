@@ -21,7 +21,7 @@ public class RequestReplyTests : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
-        var natsUrl = Environment.GetEnvironmentVariable("NATS_URL") ?? "nats://localhost:4222";
+        var natsUrl = NatsTestHelpers.ResolveUrl();
 
         if (!await IsNatsServerAvailable(natsUrl))
         {

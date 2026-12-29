@@ -32,9 +32,9 @@ public class NatsTransportIntegrationTests : IAsyncLifetime
 
         if (string.IsNullOrEmpty(natsUrl))
         {
-            if (await IsNatsAvailable("nats://localhost:4222"))
+            if (await IsNatsAvailable(NatsTestHelpers.ComposeUrl))
             {
-                natsUrl = "nats://localhost:4222";
+                natsUrl = NatsTestHelpers.ComposeUrl;
             }
             return;
             
@@ -187,7 +187,7 @@ public class NatsTransportIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task receive_message_without_type_header_using_default_incoming_message()
     {
-        var natsUrl = Environment.GetEnvironmentVariable("NATS_URL") ?? "nats://localhost:4222";
+        var natsUrl = NatsTestHelpers.ResolveUrl();
         if (!await IsNatsAvailable(natsUrl)) return;
 
         var subject = Guid.NewGuid().ToString();

@@ -8,12 +8,20 @@ namespace Wolverine.Nats.Tests;
 /// Shared helpers for the NATS integration tests. The whole NATS suite resolves the broker from the
 /// NATS_URL environment variable (set by <see cref="NatsContainerFixture"/> when Testcontainers is used),
 /// falling back to the docker-compose broker on localhost:4222.
+///
+/// <para>GH-7065: LocalGate runs this project on several lanes, each on a NATS server of its own, and hands each
+/// lane's workers its server through NATS_URL (build/GateLaneServers.cs). A test that connects takes its address from
+/// <see cref="ResolveUrl"/>; <c>nats_lane_brokers_are_used_everywhere</c> fails when a literal compose address
+/// comes back.</para>
 /// </summary>
 internal static class NatsTestHelpers
 {
+    /// <summary>The docker-compose server, used when the process is on no lane and no fixture started one.</summary>
+    public const string ComposeUrl = "nats://localhost:4222";
+
     public static string ResolveUrl()
     {
-        return Environment.GetEnvironmentVariable("NATS_URL") ?? "nats://localhost:4222";
+        return Environment.GetEnvironmentVariable("NATS_URL") ?? ComposeUrl;
     }
 
     /// <summary>

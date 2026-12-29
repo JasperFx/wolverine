@@ -61,7 +61,7 @@ public class Bug_5752_fifo_requeue_does_not_lose_the_message
         if (rawJson)
         {
             var client = new AmazonSQSClient(new BasicAWSCredentials("ignore", "ignore"),
-                new AmazonSQSConfig { ServiceURL = "http://localhost:4566", AuthenticationRegion = "us-east-1" });
+                new AmazonSQSConfig { ServiceURL = LocalStackLane.Url, AuthenticationRegion = "us-east-1" });
             var url = (await client.GetQueueUrlAsync(queueName, TestContext.Current.CancellationToken)).QueueUrl;
             for (var i = 1; i <= Count; i++)
             {

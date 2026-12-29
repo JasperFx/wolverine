@@ -21,7 +21,7 @@ namespace Wolverine.Nats.Tests;
 public class Gh6302_replies_to_requesters_that_are_not_wolverine : IAsyncLifetime
 {
     private readonly ITestOutputHelper _output;
-    private readonly string _natsUrl = Environment.GetEnvironmentVariable("NATS_URL") ?? "nats://localhost:4222";
+    private readonly string _natsUrl = NatsTestHelpers.ResolveUrl();
     private readonly string _prefix = $"gh6302.{Guid.NewGuid():N}";
     private IHost? _host;
 
