@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using JasperFx.Resources;
@@ -106,9 +107,8 @@ public class reset_forgets_actor_reminders_6901 : IAsyncLifetime
         // The next one uses the same id, sets no reminder, and lets 16 minutes pass
         await spec.GivenEvents<Tally>(id, new TallyOpened(id));
         _clock.Offset = 16.Minutes();
-        await Task.Delay(3.Seconds(), TestContext.Current.CancellationToken);
-
-        Tally.Reminded.ShouldNotContain(id);
+        (await SpecAssert.ContinuallyAsync(() => !Tally.Reminded.Contains(id), 3.Seconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("Tally.Reminded stays without id for 3.Seconds()");
     }
 }
 

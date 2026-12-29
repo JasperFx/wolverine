@@ -85,7 +85,7 @@ public class set_aside_sends_follow_ups : IAsyncDisposable
             $"{envelopes.Count} envelopes are sent, {protocol.SentIds.Length} were at first");
 
         // Long enough for a second send of any of them to show up
-        await Task.Delay(100, TestContext.Current.CancellationToken);
+        (await SpecAssert.ContinuallyAsync(() => protocol.SentIds.Length == envelopes.Count, TimeSpan.FromMilliseconds(100), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("no envelope is sent a second time within 100ms");
         protocol.SentIds.ShouldBe(envelopes.Select(x => x.Id), ignoreOrder: true);
     }
 

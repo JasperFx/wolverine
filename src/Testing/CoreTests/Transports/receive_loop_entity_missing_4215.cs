@@ -1,3 +1,4 @@
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
@@ -144,10 +145,9 @@ public class receive_loop_entity_missing_4215
         await waitUntil(() => theLoop.ReceiveLoopStatus == ReceiveLoopStatus.EntityMissing);
 
         var failures = theLoop.ConsecutiveFailures;
-        await Task.Delay(400.Milliseconds(), TestContext.Current.CancellationToken);
 
         // The 5s floor, not the 1s cap: a handful of retries in 400ms would mean the old cadence.
-        theLoop.ConsecutiveFailures.ShouldBe(failures);
+        (await SpecAssert.ContinuallyAsync("theLoop.ConsecutiveFailures", () => theLoop.ConsecutiveFailures, failures, 400.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("theLoop.ConsecutiveFailures stays failures for 400.Milliseconds()");
 
         await theLoop.DisposeAsync();
     }

@@ -94,8 +94,7 @@ public class error_policy_pause_is_observed_5945 : IAsyncLifetime
         theObserver.Resumed.Single().ShouldBeSameAs(agent.Endpoint);
 
         // Once per pause
-        await Task.Delay(300.Milliseconds(), TestContext.Current.CancellationToken);
-        theObserver.Resumed.Count.ShouldBe(1);
+        (await SpecAssert.ContinuallyAsync("theObserver.Resumed.Count", () => theObserver.Resumed.Count, 1, 300.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("theObserver.Resumed.Count stays 1 for 300.Milliseconds()");
     }
 
     [Fact]
@@ -121,10 +120,8 @@ public class error_policy_pause_is_observed_5945 : IAsyncLifetime
 
         await agent.PauseAsync(250.Milliseconds());
         await waitUntil(() => agent.Status == ListeningStatus.Accepting);
-        await Task.Delay(100.Milliseconds(), TestContext.Current.CancellationToken);
 
-        theObserver.Paused.ShouldBeEmpty();
-        theObserver.Resumed.ShouldBeEmpty();
+        (await SpecAssert.ContinuallyAsync(() => theObserver.Paused.IsEmpty && theObserver.Resumed.IsEmpty, 100.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("theObserver.Paused and theObserver.Resumed stay empty for 100.Milliseconds()");
     }
 
     [Fact]

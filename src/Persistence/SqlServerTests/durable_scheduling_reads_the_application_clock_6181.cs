@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
@@ -61,8 +62,7 @@ public class durable_scheduling_reads_the_application_clock_6181 : IAsyncLifetim
         var message = new Gh6181SqlServerMessage(Guid.NewGuid(), FailFirst: false);
         await _host.MessageBus().ScheduleAsync(message, _clock.GetUtcNow().AddHours(1));
 
-        await Task.Delay(SeveralPolls, TestContext.Current.CancellationToken);
-        Gh6181SqlServerHandler.AttemptsFor(message.Id).ShouldBe(0);
+        (await SpecAssert.ContinuallyAsync("Gh6181SqlServerHandler.AttemptsFor(message.Id)", () => Gh6181SqlServerHandler.AttemptsFor(message.Id), 0, SeveralPolls, cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("Gh6181SqlServerHandler.AttemptsFor(message.Id) stays 0 for SeveralPolls");
 
         _clock.Advance(1.Hours());
         await Gh6181SqlServerHandler.WaitForAttemptsAsync(message.Id, 1);
@@ -82,8 +82,7 @@ public class durable_scheduling_reads_the_application_clock_6181 : IAsyncLifetim
         await Gh6181SqlServerHandler.WaitForScheduledAsync(_host, 1);
 
         _clock.Advance(59.Minutes());
-        await Task.Delay(SeveralPolls, TestContext.Current.CancellationToken);
-        Gh6181SqlServerHandler.AttemptsFor(message.Id).ShouldBe(1);
+        (await SpecAssert.ContinuallyAsync("Gh6181SqlServerHandler.AttemptsFor(message.Id)", () => Gh6181SqlServerHandler.AttemptsFor(message.Id), 1, SeveralPolls, cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("Gh6181SqlServerHandler.AttemptsFor(message.Id) stays 1 for SeveralPolls");
 
         _clock.Advance(1.Minutes());
         await Gh6181SqlServerHandler.WaitForAttemptsAsync(message.Id, 2);

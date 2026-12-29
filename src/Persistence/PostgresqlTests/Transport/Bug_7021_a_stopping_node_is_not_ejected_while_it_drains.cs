@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
@@ -159,11 +160,11 @@ public class Bug_7021_a_stopping_node_is_not_ejected_while_it_drains : IAsyncLif
         // The handler finished during the drain. Give a second run, had there been one, time to show up
         await waitForAsync(() => DrainingWorkHandler.Ends.Any(x => x.GroupId == groupId),
             () => $"The message never finished: {describe(groupId)}", 60.Seconds());
-        await Task.Delay(5.Seconds(), TestContext.Current.CancellationToken);
+        (await SpecAssert.ContinuallyAsync(() => DrainingWorkHandler.Starts.Count(x => x.GroupId == groupId) == 1, 5.Seconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue($"The message ran on more than one node while node {stoppingNode} drained (stopped at {stoppedAt:O}): {describe(groupId)}");
 
         var starts = DrainingWorkHandler.Starts.Where(x => x.GroupId == groupId).ToArray();
-        starts.Length.ShouldBe(1,
-            $"The message ran on more than one node while node {stoppingNode} drained (stopped at {stoppedAt:O}): {describe(groupId)}");
         starts.Single().Node.ShouldBe(stoppingNode);
     }
 

@@ -1,3 +1,4 @@
+using Bobcat;
 using CoreTests.Runtime;
 using JasperFx.Core;
 using Microsoft.Extensions.Logging;
@@ -170,8 +171,7 @@ public class deferred_re_route_waits_out_the_cool_down_6482
 
         // ... but handed back once the cool-down is over, exactly once
         await eventually(() => deferrals(listener, source) == 1, 5.Seconds());
-        await Task.Delay(100, TestContext.Current.CancellationToken);
-        deferrals(listener, source).ShouldBe(1);
+        (await SpecAssert.ContinuallyAsync("deferrals(listener, source)", () => deferrals(listener, source), 1, TimeSpan.FromMilliseconds(100), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("deferrals(listener, source) stays 1 for 100ms");
         await listener.DidNotReceive().CompleteAsync(source);
     }
 

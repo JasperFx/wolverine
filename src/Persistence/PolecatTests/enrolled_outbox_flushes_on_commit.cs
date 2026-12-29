@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using JasperFx.Resources;
@@ -176,8 +177,7 @@ public class enrolled_outbox_flushes_on_commit : IAsyncLifetime
 
         await Should.ThrowAsync<RolledBackOnPurpose>(() => session.SaveChangesAsync(Token));
 
-        await Task.Delay(1.Seconds(), Token);
-        EnrolledDeliveries.WasReceived(id).ShouldBeFalse();
+        (await SpecAssert.ContinuallyAsync(() => !EnrolledDeliveries.WasReceived(id), 1.Seconds(), cancellation: Token)).ShouldBeTrue("EnrolledDeliveries.WasReceived(id) stays false for 1.Seconds()");
     }
 
     [Fact]

@@ -105,8 +105,7 @@ public class circuit_breaker_reset_is_observed_5446 : IAsyncLifetime
         observer.Reasons.Single().ShouldBe(CircuitBreakerResetReason.PauseTimeElapsed);
         agent.CircuitBreaker!.IsAwaitingReset.ShouldBeFalse();
 
-        await Task.Delay(300.Milliseconds(), TestContext.Current.CancellationToken);
-        observer.Reasons.Count.ShouldBe(1);
+        (await SpecAssert.ContinuallyAsync("observer.Reasons.Count", () => observer.Reasons.Count, 1, 300.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("observer.Reasons.Count stays 1 for 300.Milliseconds()");
     }
 
     [Fact]
@@ -167,10 +166,8 @@ public class circuit_breaker_reset_is_observed_5446 : IAsyncLifetime
         agent.Status.ShouldBe(ListeningStatus.Paused);
 
         await waitUntil(() => agent.Status == ListeningStatus.Accepting);
-        await Task.Delay(100.Milliseconds(), TestContext.Current.CancellationToken);
 
-        observer.Tripped.ShouldBe(0);
-        observer.Reasons.ShouldBeEmpty();
+        (await SpecAssert.ContinuallyAsync(() => observer.Tripped == 0 && observer.Reasons.IsEmpty, 100.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("observer.Tripped stays 0 and observer.Reasons stays empty for 100.Milliseconds()");
     }
 
     [Fact]

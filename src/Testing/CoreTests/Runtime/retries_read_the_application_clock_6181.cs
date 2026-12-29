@@ -1,3 +1,4 @@
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
@@ -33,10 +34,8 @@ public class retries_read_the_application_clock_6181
         var envelope = ObjectMother.Envelope();
         scheduler.Enqueue(Start.AddHours(1), envelope);
 
-        await Task.Delay(250.Milliseconds(), TestContext.Current.CancellationToken);
-
         // Nothing was handed to the queue yet
-        queue.ReceivedCalls().ShouldBeEmpty();
+        (await SpecAssert.ContinuallyAsync(() => !queue.ReceivedCalls().Any(), 250.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("queue.ReceivedCalls() stays empty for 250.Milliseconds()");
         scheduler.Count().ShouldBe(1);
     }
 

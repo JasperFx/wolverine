@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using Dekaf.Consumer;
 using JasperFx.Core;
 using Microsoft.Extensions.Hosting;
@@ -95,8 +96,9 @@ public class kafka_listener_commits_a_record_finished_during_the_drain_5934
         var stopping = first.StopAsync(CancellationToken.None);
 
         // Let the stop get past the listener and into the drain before the handler finishes
-        await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
-        stopping.IsCompleted.ShouldBeFalse("the drain should still be waiting on the held handler");
+        (await SpecAssert.ContinuallyAsync(() => !stopping.IsCompleted, 2.Seconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("the drain should still be waiting on the held handler");
 
         DrainCommitState.ReleaseHeld();
 
@@ -115,11 +117,11 @@ public class kafka_listener_commits_a_record_finished_during_the_drain_5934
         await waitForAsync(() => secondBatch.Contains("fresh"),
             describe: () => $"second: [{string.Join(", ", secondBatch.Order())}]");
 
-        // "fresh" comes after "held" in the partition, so a redelivered "held" would have shown up by now
-        await Task.Delay(3.Seconds(), TestContext.Current.CancellationToken);
-
-        secondBatch.ShouldNotContain("held",
-            $"first: [{string.Join(", ", firstBatch.Order())}], second: [{string.Join(", ", secondBatch.Order())}]");
+        // "fresh" comes after "held" in the partition, so a redelivered "held" would have shown up already. Watch anyway
+        (await SpecAssert.ContinuallyAsync(() => !secondBatch.Contains("held"), 3.Seconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue(
+                $"first: [{string.Join(", ", firstBatch.Order())}], second: [{string.Join(", ", secondBatch.Order())}]");
     }
 
     private static async Task waitForAsync(Func<bool> condition, int timeoutMs = 60000, Func<string>? describe = null)

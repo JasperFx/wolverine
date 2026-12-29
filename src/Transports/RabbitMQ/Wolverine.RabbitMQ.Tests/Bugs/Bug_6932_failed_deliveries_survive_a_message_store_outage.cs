@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using Microsoft.Extensions.Hosting;
@@ -93,8 +94,9 @@ public class Bug_6932_failed_deliveries_survive_a_message_store_outage : IAsyncL
             "the listener never paused");
         Gh6932Handler.Attempts.Count.ShouldBeGreaterThan(0);
 
-        await Task.Delay(1.Seconds(), TestContext.Current.CancellationToken);
-        theListener.Status.ShouldBe(ListeningStatus.Paused);
+        (await SpecAssert.ContinuallyAsync("theListener.Status", () => theListener.Status, ListeningStatus.Paused, 1.Seconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("theListener.Status stays Paused for 1.Seconds()");
 
         await executeAsync($"alter table {SchemaName}.incoming_away rename to wolverine_incoming_envelopes");
         await executeAsync($"alter table {SchemaName}.dead_letters_away rename to wolverine_dead_letters");

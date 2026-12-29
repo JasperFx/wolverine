@@ -1,3 +1,4 @@
+using Bobcat;
 using JasperFx;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
@@ -128,10 +129,9 @@ public class Bug_5087_listener_shutdown
             receiver.StopReturned = true;
 
             // Give a still-running worker every chance to finish its batch
-            await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
-
-            receiver.DeliveredAfterStop.ShouldBe(0,
-                "the dequeue worker kept handing envelopes to the receiver after StopAsync had returned");
+            (await SpecAssert.ContinuallyAsync("receiver.DeliveredAfterStop", () => receiver.DeliveredAfterStop, 0,
+                    2.Seconds(), cancellation: TestContext.Current.CancellationToken))
+                .ShouldBeTrue("the dequeue worker kept handing envelopes to the receiver after StopAsync had returned");
         }
         finally
         {

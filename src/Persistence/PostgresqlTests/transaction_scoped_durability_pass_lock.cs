@@ -1,4 +1,5 @@
 using System.Transactions;
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using JasperFx.Core.Reflection;
@@ -334,9 +335,10 @@ public class transaction_scoped_durability_pass_lock : IAsyncLifetime
 
             try
             {
-                await Task.Delay(2500.Milliseconds(), Token);
-
-                (await lockHolderStatesAsync(store.DurabilityPassLockId)).ShouldBe(["idle in transaction"]);
+                (await SpecAssert.ContinuallyAsync(
+                        async () => (await lockHolderStatesAsync(store.DurabilityPassLockId)).SequenceEqual(["idle in transaction"]),
+                        2500.Milliseconds(), interval: 250.Milliseconds(), cancellation: Token))
+                    .ShouldBeTrue("the lock's holder stays idle in transaction for 2500.Milliseconds()");
                 (await store.TryAcquireDurabilityPassLockAsync(Token)).ShouldBeNull();
             }
             finally

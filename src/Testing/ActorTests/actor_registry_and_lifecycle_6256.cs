@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using JasperFx.Resources;
@@ -185,8 +186,7 @@ public abstract class actor_registry_and_lifecycle_6256<TBackend> : IAsyncLifeti
             // A second node starting at the same time declares it too, and starts nothing
             var runtime = first.GetRuntime();
             await runtime.ActorRuntime()!.DeclareWellKnownActorsAsync(TestContext.Current.CancellationToken);
-            await Task.Delay(500, TestContext.Current.CancellationToken);
-            LifecycleActor.Starts["well-known"].ShouldBe(1);
+            (await SpecAssert.ContinuallyAsync("LifecycleActor.Starts[\"well-known\"]", () => LifecycleActor.Starts["well-known"], 1, 500.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("LifecycleActor.Starts[\"well-known\"] stays 1 for 500.Milliseconds()");
 
             var registry = first.Services.GetRequiredService<IActorRegistry>();
             (await registry.FindAsync(identity, TestContext.Current.CancellationToken))!.Record.Declared.ShouldBeTrue();
@@ -203,8 +203,7 @@ public abstract class actor_registry_and_lifecycle_6256<TBackend> : IAsyncLifeti
         // The next startup finds the Completed row and does not run it again
         using (var second = await buildHostAsync(schema, declare: true))
         {
-            await Task.Delay(1.Seconds(), TestContext.Current.CancellationToken);
-            LifecycleActor.Starts["well-known"].ShouldBe(1);
+            (await SpecAssert.ContinuallyAsync("LifecycleActor.Starts[\"well-known\"]", () => LifecycleActor.Starts["well-known"], 1, 1.Seconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("LifecycleActor.Starts[\"well-known\"] stays 1 for 1.Seconds()");
             await second.StopAsync(TestContext.Current.CancellationToken);
         }
     }

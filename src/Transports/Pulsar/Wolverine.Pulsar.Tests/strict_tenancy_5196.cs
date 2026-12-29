@@ -1,3 +1,4 @@
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.Hosting;
 using Shouldly;
@@ -81,8 +82,11 @@ public class strict_tenancy_5196 : IAsyncLifetime
 
         unknown.ShouldNotBeNull().TenantId.ShouldBe("tenantZ");
 
-        // Give a wrongly sent message a moment longer to show up behind the other two
-        await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
+        // Watch a moment longer for a wrongly sent message to show up behind the other two
+        (await SpecAssert.ContinuallyAsync(
+                () => session.Received.Envelopes().Count(x => x.Message is TenantColorMessage) == 2, 2.Seconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("only the two TenantColorMessage messages are received for 2.Seconds()");
 
         var received = session.Received.Envelopes().Where(x => x.Message is TenantColorMessage).ToArray();
         received.Select(x => ((TenantColorMessage)x.Message!).Color).OrderBy(x => x)

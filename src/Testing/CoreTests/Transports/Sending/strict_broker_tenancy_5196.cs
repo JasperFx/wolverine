@@ -1,3 +1,4 @@
+using Bobcat;
 using CoreTests.Runtime;
 using JasperFx;
 using JasperFx.Core;
@@ -240,9 +241,11 @@ public class sending_agents_dead_letter_unknown_tenants_5196 : IAsyncDisposable
     private async Task nothingWasSent()
     {
         // Give a background sending block a moment, should anything have been posted to it
-        await Task.Delay(100, TestContext.Current.CancellationToken);
-        await theDefault.DidNotReceiveWithAnyArgs().SendAsync(default!);
-        await one.DidNotReceiveWithAnyArgs().SendAsync(default!);
+        (await SpecAssert.ContinuallyAsync(async () =>
+        {
+            await theDefault.DidNotReceiveWithAnyArgs().SendAsync(default!);
+            await one.DidNotReceiveWithAnyArgs().SendAsync(default!);
+        }, TimeSpan.FromMilliseconds(100), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("nothing is sent to either sender for 100ms");
     }
 
     [Fact]

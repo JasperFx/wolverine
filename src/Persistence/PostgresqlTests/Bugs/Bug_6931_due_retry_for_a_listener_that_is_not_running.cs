@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using JasperFx.Resources;
@@ -114,8 +115,7 @@ public class Bug_6931_due_retry_for_a_listener_that_is_not_running : IAsyncLifet
         await Gh6931RetryHandler.WaitForAsync(message.Id, 60.Seconds());
 
         // A few more recovery passes, to show it does not run a second time
-        await Task.Delay(1.Seconds(), TestContext.Current.CancellationToken);
-        Gh6931RetryHandler.Count(message.Id).ShouldBe(1);
+        (await SpecAssert.ContinuallyAsync("Gh6931RetryHandler.Count(message.Id)", () => Gh6931RetryHandler.Count(message.Id), 1, 1.Seconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("Gh6931RetryHandler.Count(message.Id) stays 1 for 1.Seconds()");
         transport.Queue.SendAttempts.ShouldBe(0);
     }
 
@@ -176,8 +176,7 @@ public class Bug_6931_due_retry_for_a_listener_that_is_not_running : IAsyncLifet
 
         await Gh6931RetryHandler.WaitForAsync(message.Id, 60.Seconds());
 
-        await Task.Delay(1.Seconds(), TestContext.Current.CancellationToken);
-        Gh6931RetryHandler.Count(message.Id).ShouldBe(1);
+        (await SpecAssert.ContinuallyAsync("Gh6931RetryHandler.Count(message.Id)", () => Gh6931RetryHandler.Count(message.Id), 1, 1.Seconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("Gh6931RetryHandler.Count(message.Id) stays 1 for 1.Seconds()");
         transport.Queue.SendAttempts.ShouldBe(0);
     }
 

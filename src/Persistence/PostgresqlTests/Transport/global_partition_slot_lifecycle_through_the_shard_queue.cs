@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
@@ -199,11 +200,10 @@ public class global_partition_slot_lifecycle_through_the_shard_queue : IAsyncLif
             "Precondition: the queue has to still have a backlog when the slot is given up, or this test " +
             "proves nothing. Lower the handler delay or raise the message count if this trips.");
 
-        await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
-
-        ShardPathHandler.Handled.Count.ShouldBe(atStop,
-            $"A node that has given up the slot must not execute any more of its messages. Handled {atStop} " +
-            $"at the stop and {ShardPathHandler.Handled.Count} two seconds later");
+        (await SpecAssert.ContinuallyAsync("ShardPathHandler.Handled.Count", () => ShardPathHandler.Handled.Count, atStop,
+                2.Seconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue($"A node that has given up the slot must not execute any more of its messages. Handled {atStop} " +
+                          $"at the stop and {ShardPathHandler.Handled.Count} two seconds later");
 
         // Nothing may be left owned by this live node: that is a row no sweep will ever look at.
         var inbox = await _runtime.Storage.Admin.AllIncomingAsync();
@@ -295,10 +295,10 @@ public class global_partition_slot_lifecycle_through_the_shard_queue : IAsyncLif
         await waitForAsync(async () => (await inboxRowAsync(first.EnvelopeId)) is { Status: EnvelopeStatus.Incoming },
             async () => $"The dead letter was never moved back to the inbox. inbox: {await describeInboxAsync()}");
 
-        await Task.Delay(1.Seconds(), TestContext.Current.CancellationToken);
-
-        ShardPathHandler.Received.Count(x => x.GroupId == groupId)
-            .ShouldBe(1, "A node that does not own the slot must not execute the replayed message");
+        (await SpecAssert.ContinuallyAsync("ShardPathHandler.Received.Count(x => x.GroupId == groupId)",
+                () => ShardPathHandler.Received.Count(x => x.GroupId == groupId), 1, 1.Seconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("A node that does not own the slot must not execute the replayed message");
 
         var row = (await inboxRowAsync(first.EnvelopeId)).ShouldNotBeNull();
         row.OwnerId.ShouldBe(TransportConstants.AnyNode, "The replayed row has to stay dormant for the owner");
@@ -354,8 +354,10 @@ public class global_partition_slot_lifecycle_through_the_shard_queue : IAsyncLif
         await waitForAsync(() => ShardPathHandler.Received.Count(x => x.GroupId == groupId) == 2,
             async () => $"The forwarded retry never ran on the owner. inbox: {await describeInboxAsync()}");
 
-        await Task.Delay(1.Seconds(), TestContext.Current.CancellationToken);
-        ShardPathHandler.Received.Count(x => x.GroupId == groupId).ShouldBe(2, "Exactly one retry");
+        (await SpecAssert.ContinuallyAsync("ShardPathHandler.Received.Count(x => x.GroupId == groupId)",
+                () => ShardPathHandler.Received.Count(x => x.GroupId == groupId), 2, 1.Seconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("Exactly one retry");
         ShardPathHandler.Received.Where(x => x.GroupId == groupId).ShouldAllBe(x => x.Destination == slot.Uri);
     }
 
@@ -396,8 +398,10 @@ public class global_partition_slot_lifecycle_through_the_shard_queue : IAsyncLif
         await waitForAsync(() => ShardPathHandler.Received.Count(x => x.GroupId == groupId) == 2,
             async () => $"The forwarded retry never ran on the owner. inbox: {await describeInboxAsync()}");
 
-        await Task.Delay(1.Seconds(), TestContext.Current.CancellationToken);
-        ShardPathHandler.Received.Count(x => x.GroupId == groupId).ShouldBe(2, "Exactly one retry");
+        (await SpecAssert.ContinuallyAsync("ShardPathHandler.Received.Count(x => x.GroupId == groupId)",
+                () => ShardPathHandler.Received.Count(x => x.GroupId == groupId), 2, 1.Seconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("Exactly one retry");
 
         // Re-addressed to the slot by the forward (GH-4700), so the owner receives the retry through the shard
         // queue: one execution at each address. (ConcurrentBag does not enumerate in insertion order, so this

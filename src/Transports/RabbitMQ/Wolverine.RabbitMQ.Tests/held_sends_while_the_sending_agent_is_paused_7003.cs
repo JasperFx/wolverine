@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.Hosting;
 using Shouldly;
@@ -40,8 +41,9 @@ public class held_sends_while_the_sending_agent_is_paused_7003
         foreach (var id in held) await host.MessageBus().PublishAsync(new HeldSend7003(id));
 
         // Plenty of time for a message that went to the broker to come back to the listener
-        await Task.Delay(3.Seconds(), TestContext.Current.CancellationToken);
-        HeldSend7003Handler.Received.ShouldBeEmpty();
+        (await SpecAssert.ContinuallyAsync(() => HeldSend7003Handler.Received.IsEmpty, 3.Seconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("HeldSend7003Handler.Received stays empty for 3.Seconds()");
 
         await agent.ResumeSendingAsync();
 

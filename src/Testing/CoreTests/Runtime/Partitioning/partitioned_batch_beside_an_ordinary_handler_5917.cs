@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using JasperFx.CodeGeneration;
 using JasperFx.Core;
 using Microsoft.Extensions.Hosting;
@@ -48,7 +49,8 @@ public class partitioned_batch_beside_an_ordinary_handler_5917
         await waitForAsync(() => TallyLog.Singles.Count >= 4 && TallyLog.Batched.Count >= 4);
 
         // Give a duplicate a moment to show up before counting
-        await Task.Delay(250, TestContext.Current.CancellationToken);
+        (await SpecAssert.ContinuallyAsync(() => TallyLog.Singles.Count == 4 && TallyLog.Batched.Count == 4,
+            TimeSpan.FromMilliseconds(250), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("no duplicate shows up within 250ms");
 
         TallyLog.Singles.OrderBy(x => x).ShouldBe([1, 2, 3, 4]);
         TallyLog.Batched.OrderBy(x => x).ShouldBe([1, 2, 3, 4]);

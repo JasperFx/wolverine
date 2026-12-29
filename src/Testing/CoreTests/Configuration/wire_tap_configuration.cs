@@ -1,3 +1,4 @@
+using Bobcat;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Wolverine.Configuration;
@@ -58,9 +59,8 @@ public class wire_tap_configuration : IAsyncLifetime
             }).StartAsync(cancellationToken: TestContext.Current.CancellationToken);
 
         await host.SendMessageAndWaitAsync(new WireTapMessage("no-tap"));
-        await Task.Delay(500, TestContext.Current.CancellationToken);
 
-        tap.Successes.ShouldBeEmpty();
+        (await SpecAssert.ContinuallyAsync(() => tap.Successes.Count == 0, TimeSpan.FromMilliseconds(500), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("tap.Successes stays empty for 500ms");
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
@@ -123,7 +124,6 @@ public class draining_does_not_wait_out_an_outage_jasperfx_1544
     {
         // A drained block takes no more posts, so nothing is left to try again
         var afterDrain = Volatile.Read(ref _attempts);
-        await Task.Delay(2.Seconds());
-        Volatile.Read(ref _attempts).ShouldBe(afterDrain);
+        (await SpecAssert.ContinuallyAsync("Volatile.Read(ref _attempts)", () => Volatile.Read(ref _attempts), afterDrain, 2.Seconds())).ShouldBeTrue("Volatile.Read(ref _attempts) stays afterDrain for 2.Seconds()");
     }
 }

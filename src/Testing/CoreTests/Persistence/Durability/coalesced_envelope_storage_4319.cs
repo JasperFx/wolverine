@@ -1,3 +1,4 @@
+using Bobcat;
 using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
 using Wolverine;
@@ -117,8 +118,7 @@ public class coalesced_envelope_storage_4319
         var pending = theCoalescer.StoreAsync(envelope());
         await started.Task;
 
-        await Task.Delay(100, TestContext.Current.CancellationToken);
-        pending.IsCompleted.ShouldBeFalse("StoreAsync returned before the write finished");
+        (await SpecAssert.ContinuallyAsync(() => !pending.IsCompleted, TimeSpan.FromMilliseconds(100), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("StoreAsync returned before the write finished");
 
         gate.SetResult();
         await pending.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);

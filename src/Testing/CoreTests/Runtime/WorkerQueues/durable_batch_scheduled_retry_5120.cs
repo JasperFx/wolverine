@@ -1,3 +1,4 @@
+using Bobcat;
 using JasperFx.Core;
 using NSubstitute;
 using Shouldly;
@@ -65,9 +66,8 @@ public class durable_batch_scheduled_retry_5120 : IAsyncLifetime
         // The carrier has no row, so an inbox reschedule could only ever be a silent no-op
         await theReceiver.MoveToScheduledUntilAsync(aBatchCarrier(), DateTimeOffset.UtcNow.AddMinutes(5));
 
-        await Task.Delay(250.Milliseconds(), TestContext.Current.CancellationToken);
-
-        await theRuntime.Storage.Inbox.DidNotReceive().ScheduleExecutionAsync(Arg.Any<Envelope>());
+        (await SpecAssert.ContinuallyAsync(async () => await theRuntime.Storage.Inbox.DidNotReceive().ScheduleExecutionAsync(Arg.Any<Envelope>()),
+            250.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("the inbox receives no ScheduleExecutionAsync for 250.Milliseconds()");
     }
 
     [Fact]
@@ -79,9 +79,7 @@ public class durable_batch_scheduled_retry_5120 : IAsyncLifetime
 
         await theReceiver.DrainAsync();
 
-        await Task.Delay(600.Milliseconds(), TestContext.Current.CancellationToken);
-
-        theCarrierWasExecuted(carrier).ShouldBeFalse();
+        (await SpecAssert.ContinuallyAsync(() => !theCarrierWasExecuted(carrier), 600.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("theCarrierWasExecuted(carrier) stays false for 600.Milliseconds()");
     }
 
     private bool theCarrierWasExecuted(Envelope carrier)

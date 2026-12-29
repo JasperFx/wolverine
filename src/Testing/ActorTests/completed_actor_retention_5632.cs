@@ -1,3 +1,4 @@
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using JasperFx.Resources;
@@ -96,7 +97,7 @@ public abstract class completed_actor_retention_5632<TBackend> : IAsyncLifetime 
             .ShouldBe(ActorStatus.Completed);
 
         // Well past the retention, and many purges later
-        await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
+        (await SpecAssert.ContinuallyAsync(async () => await theRegistry.FindAsync(actor, TestContext.Current.CancellationToken) != null, 2.Seconds(), 250.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("theRegistry.FindAsync(actor) stays not null for 2.Seconds()");
 
         var row = await theRegistry.FindAsync(actor, TestContext.Current.CancellationToken);
         row.ShouldNotBeNull();

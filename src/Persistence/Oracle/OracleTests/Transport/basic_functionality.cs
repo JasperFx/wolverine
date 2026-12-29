@@ -1,3 +1,4 @@
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using Microsoft.Extensions.Hosting;
@@ -255,8 +256,8 @@ public class basic_functionality : IAsyncLifetime
         var move = Task.Run(() => sender.MoveFromOutgoingToScheduledAsync(envelope, timeout.Token), timeout.Token);
 
         // The move's MERGE cannot see the uncommitted row, so it inserts and waits on the other transaction
-        await Task.Delay(2.Seconds(), ct);
-        move.IsCompleted.ShouldBeFalse("The move should be waiting on the other transaction's scheduled row");
+        (await SpecAssert.ContinuallyAsync(() => !move.IsCompleted, 2.Seconds(), cancellation: ct))
+            .ShouldBeTrue("The move should be waiting on the other transaction's scheduled row");
 
         // Committed, the MERGE's insert fails with ORA-00001
         await otherTx.CommitAsync(ct);

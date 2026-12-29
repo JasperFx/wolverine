@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using JasperFx.Resources;
@@ -127,8 +128,7 @@ public abstract class actor_reminders_6257<TBackend> : IAsyncLifetime where TBac
         await Poll.UntilAsync(() => AlarmActor.Rings.GetValueOrDefault(id + "/wake") == 1, 20.Seconds());
         await Poll.UntilAsync(async () => (await remindersOf(id)).All(x => x.Name != "wake"));
 
-        await Task.Delay(500, TestContext.Current.CancellationToken);
-        AlarmActor.Rings[id + "/wake"].ShouldBe(1);
+        (await SpecAssert.ContinuallyAsync("AlarmActor.Rings[id + \"/wake\"]", () => AlarmActor.Rings[id + "/wake"], 1, 500.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("AlarmActor.Rings[id + \"/wake\"] stays 1 for 500.Milliseconds()");
     }
 
     [Fact]
@@ -194,10 +194,8 @@ public abstract class actor_reminders_6257<TBackend> : IAsyncLifetime where TBac
         await theRuntime.Endpoints.StartListenerAsync(slot.External, CancellationToken.None);
 
         await Poll.UntilAsync(() => AlarmActor.Heartbeats[id] == before + 1, 20.Seconds());
-        await Task.Delay(300, TestContext.Current.CancellationToken);
-
         // Once, not six hundred times, and the next one is after now
-        AlarmActor.Heartbeats[id].ShouldBe(before + 1);
+        (await SpecAssert.ContinuallyAsync("AlarmActor.Heartbeats[id]", () => AlarmActor.Heartbeats[id], before + 1, 300.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("AlarmActor.Heartbeats[id] stays before + 1 for 300.Milliseconds()");
         (await remindersOf(id)).Single().NextDue.ShouldBeGreaterThan(DateTimeOffset.UtcNow.AddSeconds(-1));
     }
 

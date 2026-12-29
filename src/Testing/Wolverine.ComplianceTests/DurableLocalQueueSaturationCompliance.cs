@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using JasperFx.Blocks;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
@@ -200,8 +201,8 @@ public class SaturatedQueueGate
         _handled.Count.ShouldBe(expected, "Every persisted message is delivered");
 
         // Anything delivered twice would have shown up by now, but give a late duplicate a moment to land
-        await Task.Delay(1.Seconds());
-        _handled.Where(x => x.Value > 1).Select(x => x.Key).ShouldBeEmpty("No message is delivered twice");
+        (await SpecAssert.ContinuallyAsync(() => !_handled.Any(x => x.Value > 1), 1.Seconds()))
+            .ShouldBeTrue("No message is delivered twice: _handled stays free of duplicates for 1.Seconds()");
     }
 }
 

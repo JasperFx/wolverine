@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using IntegrationTests;
 using JasperFx;
 using JasperFx.Core;
@@ -176,7 +177,8 @@ public class Bug_6431_queued_rows_after_a_timed_out_drain : PostgresqlContext, I
             .ShouldBeTrue("Not every message finished");
 
         // Long enough for a stray second copy to have been recovered and run
-        await Task.Delay(3.Seconds());
+        (await SpecAssert.ContinuallyAsync(() => ids.All(id => Gh6431WorkHandler.Starts[id] == 1), 3.Seconds()))
+            .ShouldBeTrue("every message stays started exactly once for 3.Seconds()");
 
         foreach (var id in ids)
         {
@@ -217,8 +219,7 @@ public class Bug_6431_queued_rows_after_a_timed_out_drain : PostgresqlContext, I
         await theInboxHasAFaultAsync();
 
         // Well past the bounded attempts the release used to give up after
-        await Task.Delay(4.Seconds(), TestContext.Current.CancellationToken);
-        queued.Any(started).ShouldBeFalse();
+        (await SpecAssert.ContinuallyAsync(() => !queued.Any(started), 4.Seconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("queued.Any(started) stays false for 4.Seconds()");
 
         await renameInboxAsync(DatabaseConstants.IncomingTable + "_down", DatabaseConstants.IncomingTable);
 

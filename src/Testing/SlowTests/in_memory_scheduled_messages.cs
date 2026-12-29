@@ -1,3 +1,4 @@
+using Bobcat;
 using JasperFx.Core;
 using Shouldly;
 using Wolverine;
@@ -79,9 +80,9 @@ public class in_memory_scheduled_messages
 
         queue.Sent.ShouldBeEmpty();
 
-        await Task.Delay(2000.Milliseconds(), TestContext.Current.CancellationToken);
-
-        queue.Sent.ShouldBeEmpty();
+        (await SpecAssert.ContinuallyAsync(() => !queue.Sent.Any(), 2000.Milliseconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("queue.Sent stays empty for 2000.Milliseconds()");
     }
 
     [Fact]

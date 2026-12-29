@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using MySqlConnector;
@@ -233,10 +234,9 @@ public class exclusive_queue_fence_6340 : IAsyncLifetime
 
         // Another session holds the lock, so nothing is polled, however long the listener waits
         await sendStepsAsync(host, 1, 5);
-        await Task.Delay(1500.Milliseconds(), TestContext.Current.CancellationToken);
-
-        MySqlFencedStepHandler.Handled.ShouldBeEmpty();
-        fenceOf(host).ShouldBe(ListenerFenceStatus.Lost);
+        (await SpecAssert.ContinuallyAsync(() => MySqlFencedStepHandler.Handled.IsEmpty && fenceOf(host) == ListenerFenceStatus.Lost,
+                1500.Milliseconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("nothing is handled, and the fence stays Lost, for 1500.Milliseconds()");
         (await queueOf(host).CountAsync()).ShouldBe(5);
 
         // Let go of the lock: the listener takes it back and works through the backlog, in order
@@ -287,9 +287,9 @@ public class exclusive_queue_fence_6340 : IAsyncLifetime
 
         // Work arrives while the owner is hung. Without the fence the new owner would take it now.
         await sendStepsAsync(leader, 1, 10);
-        await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
-        MySqlFencedStepHandler.Handled.ShouldBeEmpty();
-        fenceOf(spare).ShouldBe(ListenerFenceStatus.Waiting);
+        (await SpecAssert.ContinuallyAsync(() => MySqlFencedStepHandler.Handled.IsEmpty && fenceOf(spare) == ListenerFenceStatus.Waiting,
+                2.Seconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("nothing is handled, and the new owner's fence stays Waiting, for 2.Seconds()");
 
         // The hung node resumes, still holding the lock, and is the only one that polls
         resume.SetResult();
@@ -298,9 +298,9 @@ public class exclusive_queue_fence_6340 : IAsyncLifetime
             () => $"handled {MySqlFencedStepHandler.Handled.Count} of 10");
 
         // A moment longer for any second reader to show itself
-        await Task.Delay(1.Seconds(), TestContext.Current.CancellationToken);
-        MySqlFencedStepHandler.Handled.Count.ShouldBe(10,
-            $"owner {ownerName}; handled: {string.Join(", ", MySqlFencedStepHandler.Handled.Select(x => $"{x.Node}#{x.Sequence}"))}");
+        (await SpecAssert.ContinuallyAsync("MySqlFencedStepHandler.Handled.Count", () => MySqlFencedStepHandler.Handled.Count, 10,
+                1.Seconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue($"owner {ownerName}; handled: {string.Join(", ", MySqlFencedStepHandler.Handled.Select(x => $"{x.Node}#{x.Sequence}"))}");
         MySqlFencedStepHandler.Handled.ShouldAllBe(x => x.Node == ownerName);
         MySqlFencedStepHandler.Handled.Select(x => x.Sequence).ShouldBe(Enumerable.Range(1, 10));
         fenceOf(spare).ShouldBe(ListenerFenceStatus.Waiting);
@@ -317,7 +317,9 @@ public class exclusive_queue_fence_6340 : IAsyncLifetime
         await waitForAsync(() => MySqlFencedStepHandler.Handled.Count >= 15, 20.Seconds(),
             () => $"handled {MySqlFencedStepHandler.Handled.Count} of 15");
 
-        await Task.Delay(1.Seconds(), TestContext.Current.CancellationToken);
+        (await SpecAssert.ContinuallyAsync("MySqlFencedStepHandler.Handled.Count", () => MySqlFencedStepHandler.Handled.Count, 15,
+                1.Seconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("MySqlFencedStepHandler.Handled.Count stays 15 for 1.Seconds()");
         MySqlFencedStepHandler.Handled.Select(x => x.Sequence).ShouldBe(Enumerable.Range(1, 15));
         MySqlFencedStepHandler.Handled.Skip(10).ShouldAllBe(x => x.Node != ownerName);
     }
@@ -377,10 +379,10 @@ public class exclusive_queue_fence_6340 : IAsyncLifetime
         // Long enough for a second copy queued behind the first ten to run, and for another sweep and recovery
         await waitForAsync(() => listeningAgentOf(owner)!.QueueCount == 0, 20.Seconds(),
             () => "the owner never worked through its queue");
-        await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
 
-        MySqlFencedStepHandler.Handled.Count.ShouldBe(10,
-            $"owner {ownerName}; recovered {recoveryLog.Recovered}, skipped {recoveryLog.Skipped}; handled: {string.Join(", ", MySqlFencedStepHandler.Handled.Select(x => $"{x.Node}#{x.Sequence}"))}");
+        (await SpecAssert.ContinuallyAsync("MySqlFencedStepHandler.Handled.Count", () => MySqlFencedStepHandler.Handled.Count, 10,
+                2.Seconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue($"owner {ownerName}; recovered {recoveryLog.Recovered}, skipped {recoveryLog.Skipped}; handled: {string.Join(", ", MySqlFencedStepHandler.Handled.Select(x => $"{x.Node}#{x.Sequence}"))}");
         MySqlFencedStepHandler.Handled.ShouldAllBe(x => x.Node == ownerName);
         MySqlFencedStepHandler.Handled.Select(x => x.Sequence).ShouldBe(Enumerable.Range(1, 10));
         recoveryLog.Recovered.ShouldBe(0);

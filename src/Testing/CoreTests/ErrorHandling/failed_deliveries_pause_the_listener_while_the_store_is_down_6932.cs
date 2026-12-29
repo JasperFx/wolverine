@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using JasperFx.Core;
 using JasperFx.MultiTenancy;
 using Microsoft.Extensions.Hosting;
@@ -168,8 +169,7 @@ public class failed_deliveries_pause_the_listener_while_the_store_is_down_6932 :
         theAgent.IsPausedForStoreOutage.ShouldBeTrue();
 
         // Still down after a few probes, still paused
-        await Task.Delay(300.Milliseconds(), TestContext.Current.CancellationToken);
-        theAgent.Status.ShouldBe(ListeningStatus.Paused);
+        (await SpecAssert.ContinuallyAsync("theAgent.Status", () => theAgent.Status, ListeningStatus.Paused, 300.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("theAgent.Status stays Paused for 300.Milliseconds()");
 
         _storeIsDown = false;
         await theListenerResumesAsync();
@@ -333,8 +333,7 @@ public class failed_deliveries_pause_the_listener_while_the_store_is_down_6932 :
         releases.ShouldBeEmpty();
 
         // Still down after a few probes
-        await Task.Delay(300.Milliseconds(), TestContext.Current.CancellationToken);
-        theAgent.UnreleasedCount.ShouldBe(5);
+        (await SpecAssert.ContinuallyAsync("theAgent.UnreleasedCount", () => theAgent.UnreleasedCount, 5, 300.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("theAgent.UnreleasedCount stays 5 for 300.Milliseconds()");
 
         _storeIsDown = false;
 

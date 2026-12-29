@@ -5,6 +5,7 @@ using Azure.Messaging.EventHubs.Consumer;
 using Azure.Messaging.EventHubs.Primitives;
 using Azure.Messaging.EventHubs.Producer;
 using Azure.Storage.Blobs;
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using JasperFx.Resources;
@@ -325,8 +326,9 @@ public class listening_to_the_emulator : IAsyncLifetime
         await sendAsync("0", 2, 3);
 
         // Longer than the ownership expiry, so this also shows that a paused listener keeps renewing it
-        await Task.Delay(7.Seconds(), TestContext.Current.CancellationToken);
-        NumberedHandler.Handled(theRun).ShouldBe([1]);
+        (await SpecAssert.ContinuallyAsync(() => NumberedHandler.Handled(theRun).SequenceEqual(new[] { 1 }), 7.Seconds(),
+                interval: 250.Milliseconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("NumberedHandler.Handled(theRun) stays [1] for 7.Seconds()");
         listener.Checkpointer.ProgressFor("0").ShouldBeSameAs(progress);
 
         await pausable.ResumeAfterBackPressureAsync();

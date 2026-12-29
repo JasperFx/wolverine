@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using JasperFx.Resources;
@@ -177,9 +178,11 @@ public class deregistering_a_removed_tenant_5840 : PostgresqlContext, IAsyncLife
 
         theErrors.Clear();
         await dropDatabaseAsync(DatabaseA);
-        await Task.Delay(3.Seconds(), TestContext.Current.CancellationToken);
+        var quiet = await SpecAssert.ContinuallyAsync(() => theErrors.Errors.IsEmpty, 3.Seconds(),
+            cancellation: TestContext.Current.CancellationToken);
 
         foreach (var error in theErrors.Errors) _output.WriteLine(error);
+        quiet.ShouldBeTrue("theErrors.Errors stays empty for 3.Seconds()");
         theErrors.Errors.ShouldBeEmpty();
     }
 
@@ -242,11 +245,9 @@ public class deregistering_a_removed_tenant_5840 : PostgresqlContext, IAsyncLife
             "tenant A's agent to stop everywhere");
 
         // Several assignment evaluations later, it has not been put back anywhere
-        await Task.Delay(4.Seconds(), TestContext.Current.CancellationToken);
-        foreach (var host in hosts)
-        {
-            host.GetRuntime().AllRunningAgentUris().ShouldNotContain(storeA.Uri);
-        }
+        (await SpecAssert.ContinuallyAsync(() => hosts.All(h => !h.GetRuntime().AllRunningAgentUris().Contains(storeA.Uri)), 4.Seconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("tenant A's agent stays stopped on every node for 4.Seconds()");
 
         var leader = hosts.Single(h => h.GetRuntime().IsLeader());
         (await leader.GetRuntime().DeregisterTenantAsync("tenanta", TestContext.Current.CancellationToken))
@@ -272,8 +273,7 @@ public class deregistering_a_removed_tenant_5840 : PostgresqlContext, IAsyncLife
         first.DeregisteredStores.ShouldBeEmpty();
         first.StoppedAgents.ShouldBeEmpty();
 
-        await Task.Delay(1.Seconds(), TestContext.Current.CancellationToken);
-        runtime.AllRunningAgentUris().ShouldContain(storeA.Uri);
+        (await SpecAssert.ContinuallyAsync(() => runtime.AllRunningAgentUris().Contains(storeA.Uri), 1.Seconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("the shared store's agent stays running for 1.Seconds()");
 
         // Marten gives each of the two tenants its own store, and so its own listener, over the one database.
         // Tenant A's goes, before Marten disposes the data source under it; tenant C's carries on.
@@ -289,8 +289,7 @@ public class deregistering_a_removed_tenant_5840 : PostgresqlContext, IAsyncLife
         last.DeregisteredStores.ShouldBe([storeA.Uri]);
         last.StoppedAgents.ShouldBe([storeA.Uri]);
 
-        await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
-        runtime.AllRunningAgentUris().ShouldNotContain(storeA.Uri);
+        (await SpecAssert.ContinuallyAsync(() => !runtime.AllRunningAgentUris().Contains(storeA.Uri), 2.Seconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("the database's agent stays stopped for 2.Seconds()");
         queueListener(host).IsListeningToDatabase(storeC.Name).ShouldBeFalse();
 
         foreach (var error in theErrors.Errors) _output.WriteLine(error);

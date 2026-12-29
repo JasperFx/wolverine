@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Bobcat;
 using IntegrationTests;
 using JasperFx;
 using JasperFx.Core;
@@ -145,9 +146,10 @@ public class scheduled_messages_use_message_store_when_AlwaysMakeScheduledMessag
     {
         // Give any async outgoing flush a moment to complete; no scheduled rows should appear
         // because the in-memory scheduler is the destination, not the message store.
-        await Task.Delay(500, TestContext.Current.CancellationToken);
-        var counts = await host.Services.GetRequiredService<IMessageStore>().Admin.FetchCountsAsync();
-        counts.Scheduled.ShouldBe(0);
+        var admin = host.Services.GetRequiredService<IMessageStore>().Admin;
+        (await SpecAssert.ContinuallyAsync("counts.Scheduled", async () => (await admin.FetchCountsAsync()).Scheduled, 0,
+                500.Milliseconds(), interval: 250.Milliseconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("counts.Scheduled stays 0 for 500.Milliseconds()");
     }
 
     private async Task<PersistedCounts> pollScheduledCountAsync(IMessageStore store, int expected)

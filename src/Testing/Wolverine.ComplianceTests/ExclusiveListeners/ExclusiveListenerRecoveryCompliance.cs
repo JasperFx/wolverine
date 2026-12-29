@@ -1,3 +1,4 @@
+using Bobcat;
 using JasperFx.Core;
 using JasperFx.Resources;
 using Microsoft.Extensions.DependencyInjection;
@@ -286,11 +287,11 @@ public abstract class ExclusiveListenerRecoveryCompliance : IAsyncLifetime
         var seeded = await seedDormantMessagesAsync(store, runtime, destination, 5);
 
         // Give the durability agent several polling passes to misbehave
-        await Task.Delay(2.Seconds());
-
-        var stillDormant = await store.LoadPageOfGloballyOwnedIncomingAsync(destination, 100);
-        stillDormant.Count.ShouldBe(seeded.Length,
-            "The durability agent must never claim inbox rows for a listener that only runs on one node");
+        (await SpecAssert.ContinuallyAsync("stillDormant.Count",
+                async () => (await store.LoadPageOfGloballyOwnedIncomingAsync(destination, 100)).Count, seeded.Length,
+                2.Seconds(), 250.Milliseconds()))
+            .ShouldBeTrue(
+                "The durability agent must never claim inbox rows for a listener that only runs on one node: the dormant rows stay seeded.Length for 2.Seconds()");
 
         var expected = seeded.Select(x => x.Id).ToArray();
 

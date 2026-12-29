@@ -1,3 +1,4 @@
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using JasperFx.Events.Daemon;
@@ -117,17 +118,15 @@ public class catch_up_on_all_marten_stores : IAsyncLifetime
         // Appended while every coordinator is paused
         var firstId = await startStreamAsync(_host.DocumentStore<ILetterStore>(), "AAA");
         var secondId = await startStreamAsync(_host.DocumentStore<ISecondLetterStore>(), "BBB");
-        await Task.Delay(500.Milliseconds(), TestContext.Current.CancellationToken);
+        (await SpecAssert.ContinuallyAsync(async () =>
+                {
+                    await using var first = _host.DocumentStore<ILetterStore>().QuerySession();
+                    if (await first.LoadAsync<LetterCounts>(firstId, TestContext.Current.CancellationToken) != null) return false;
 
-        await using (var session = _host.DocumentStore<ILetterStore>().QuerySession())
-        {
-            (await session.LoadAsync<LetterCounts>(firstId, TestContext.Current.CancellationToken)).ShouldBeNull();
-        }
-
-        await using (var session = _host.DocumentStore<ISecondLetterStore>().QuerySession())
-        {
-            (await session.LoadAsync<LetterCounts>(secondId, TestContext.Current.CancellationToken)).ShouldBeNull();
-        }
+                    await using var second = _host.DocumentStore<ISecondLetterStore>().QuerySession();
+                    return await second.LoadAsync<LetterCounts>(secondId, TestContext.Current.CancellationToken) == null;
+                }, 500.Milliseconds(), interval: 250.Milliseconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("neither store's paused projection builds its LetterCounts for 500.Milliseconds()");
 
         await _host.PauseThenCatchUpOnAllMartenDaemonActivityAsync(
             cancellation: TestContext.Current.CancellationToken);

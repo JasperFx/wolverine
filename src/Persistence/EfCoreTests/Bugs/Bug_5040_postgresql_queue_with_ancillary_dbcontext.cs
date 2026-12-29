@@ -1,3 +1,4 @@
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using JasperFx.Resources;
@@ -114,7 +115,9 @@ public class Bug_5040_postgresql_queue_with_ancillary_dbcontext
         using (var host = await startHostAsync())
         {
             // Inbox recovery replays any row left Incoming here
-            await Task.Delay(3.Seconds(), TestContext.Current.CancellationToken);
+            (await SpecAssert.ContinuallyAsync("Reply5040Handler.Count", () => Reply5040Handler.Count, 1, 3.Seconds(),
+                    cancellation: TestContext.Current.CancellationToken))
+                .ShouldBeTrue("a handled message was replayed after a restart");
             await host.StopAsync(TestContext.Current.CancellationToken);
         }
 

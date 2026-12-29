@@ -1,3 +1,4 @@
+using Bobcat;
 using Fisher;
 using JasperFx;
 using JasperFx.Core;
@@ -200,7 +201,9 @@ public class Bug_5045_registered_handler_on_ancillary_session_marks_handled : IA
 
         using (var host = await startAsync())
         {
-            await Task.Delay(3.Seconds(), TestContext.Current.CancellationToken);
+            (await SpecAssert.ContinuallyAsync("DiscoveredReplayHandler.Count", () => DiscoveredReplayHandler.Count, 1,
+                    3.Seconds(), cancellation: TestContext.Current.CancellationToken))
+                .ShouldBeTrue("DiscoveredReplayHandler.Count stays 1 for 3.Seconds() after the restart");
             await host.StopAsync(TestContext.Current.CancellationToken);
         }
 
@@ -262,7 +265,9 @@ public class Bug_5045_registered_handler_on_ancillary_session_marks_handled : IA
 
         using (var host = await startAsync())
         {
-            await Task.Delay(3.Seconds(), TestContext.Current.CancellationToken);
+            (await SpecAssert.ContinuallyAsync("RegisteredNoSessionReplayHandler.Count", () => RegisteredNoSessionReplayHandler.Count, 1,
+                    3.Seconds(), cancellation: TestContext.Current.CancellationToken))
+                .ShouldBeTrue("RegisteredNoSessionReplayHandler.Count stays 1 for 3.Seconds() after the restart");
             await host.StopAsync(TestContext.Current.CancellationToken);
         }
 

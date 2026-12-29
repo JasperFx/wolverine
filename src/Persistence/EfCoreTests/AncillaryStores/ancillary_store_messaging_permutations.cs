@@ -1,3 +1,4 @@
+using Bobcat;
 using JasperFx.Core;
 using JasperFx.Resources;
 using Microsoft.Extensions.Hosting;
@@ -227,9 +228,12 @@ public class ancillary_store_messaging_permutations
         using (var host = await startHostAsync(target, transport, wolverineMapped))
         {
             // Inbox recovery would replay a row left Incoming
-            await Task.Delay(3.Seconds(), token);
-            AncillaryStoreHarness.ExecutionsOf(id, "work").ShouldBe(1, "a handled message was replayed after a restart");
-            AncillaryStoreHarness.ExecutionsOf(id, "finished").ShouldBe(1, "a sent message was sent again after a restart");
+            (await SpecAssert.ContinuallyAsync(
+                    () => AncillaryStoreHarness.ExecutionsOf(id, "work") == 1 && AncillaryStoreHarness.ExecutionsOf(id, "finished") == 1,
+                    3.Seconds(), cancellation: token))
+                .ShouldBeTrue($"a handled message was replayed, or a sent message was sent again, after a restart: " +
+                              $"work ran {AncillaryStoreHarness.ExecutionsOf(id, "work")} time(s), " +
+                              $"finished ran {AncillaryStoreHarness.ExecutionsOf(id, "finished")} time(s)");
             (await host.StrandedIncomingAsync(workType)).ShouldBeEmpty();
 
             await host.StopAsync(token);

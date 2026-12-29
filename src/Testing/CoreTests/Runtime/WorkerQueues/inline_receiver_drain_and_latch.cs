@@ -1,3 +1,4 @@
+using Bobcat;
 using NSubstitute;
 using Wolverine.ComplianceTests;
 using Wolverine.Configuration;
@@ -73,9 +74,7 @@ public class inline_receiver_drain_waits_for_in_flight
         // Simulate shutdown: Latch() is called first, then DrainAsync()
         theReceiver.Latch();
         var drainTask = theReceiver.DrainAsync().AsTask();
-        await Task.Delay(50, TestContext.Current.CancellationToken);
-
-        Assert.False(drainTask.IsCompleted, "DrainAsync should not complete while a message is in-flight");
+        (await SpecAssert.ContinuallyAsync(() => !drainTask.IsCompleted, TimeSpan.FromMilliseconds(50), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("DrainAsync should not complete while a message is in-flight: drainTask.IsCompleted stays false for 50ms");
 
         // Release the message
         messageBlocking.SetResult();
@@ -248,9 +247,7 @@ public class inline_receiver_batch_drain_waits_for_all_messages
         // Simulate shutdown: Latch() first, then DrainAsync while the first message is still in-flight.
         theReceiver.Latch();
         var drainTask = theReceiver.DrainAsync().AsTask();
-        await Task.Delay(50, TestContext.Current.CancellationToken);
-
-        Assert.False(drainTask.IsCompleted, "DrainAsync must not complete while batch messages are still in-flight");
+        (await SpecAssert.ContinuallyAsync(() => !drainTask.IsCompleted, TimeSpan.FromMilliseconds(50), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("DrainAsync must not complete while batch messages are still in-flight: drainTask.IsCompleted stays false for 50ms");
 
         // Release the first message — the remaining two should be deferred (latched)
         firstMessageBlocking.SetResult();
@@ -307,9 +304,7 @@ public class inline_receiver_process_inline_while_draining_processes_batch
         // Simulate shutdown: Latch() first, then DrainAsync while the first message is still in-flight
         theReceiver.Latch();
         var drainTask = theReceiver.DrainAsync().AsTask();
-        await Task.Delay(50, TestContext.Current.CancellationToken);
-
-        Assert.False(drainTask.IsCompleted, "DrainAsync must not complete while batch messages are still in-flight");
+        (await SpecAssert.ContinuallyAsync(() => !drainTask.IsCompleted, TimeSpan.FromMilliseconds(50), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("DrainAsync must not complete while batch messages are still in-flight: drainTask.IsCompleted stays false for 50ms");
 
         // Release the first message — with ProcessInlineWhileDraining, remaining messages should be processed, not deferred
         firstMessageBlocking.SetResult();

@@ -1,3 +1,4 @@
+using Bobcat;
 using JasperFx.Core;
 using NSubstitute;
 using Shouldly;
@@ -188,9 +189,8 @@ public class durable_receiver_release_waits_for_running_work : IAsyncLifetime
 
         // The old handler finishes, and the old receiver's held release runs
         _releaseHandler.TrySetResult();
-        await Task.Delay(500.Milliseconds(), TestContext.Current.CancellationToken);
 
-        theAddressWasReleased().ShouldBeFalse(
+        (await SpecAssert.ContinuallyAsync(() => !theAddressWasReleased(), 500.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue(
             "The previous receiver's release handed back every row at the address, including the rebuilt receiver's");
     }
 

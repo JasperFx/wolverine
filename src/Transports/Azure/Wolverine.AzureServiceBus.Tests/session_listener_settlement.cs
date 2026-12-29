@@ -1,3 +1,4 @@
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.Hosting;
 using Shouldly;
@@ -89,9 +90,9 @@ public class session_listener_settlement : IAsyncLifetime
 
         // Now let the session go idle and be re-accepted. An original that was never settled
         // becomes visible again here and the handler runs a third time.
-        await Task.Delay(20.Seconds(), TestContext.Current.CancellationToken);
-
-        SessionSettlementHandler.Attempts.ShouldBe(2);
+        (await SpecAssert.ContinuallyAsync("SessionSettlementHandler.Attempts", () => SessionSettlementHandler.Attempts, 2,
+                20.Seconds(), interval: 250.Milliseconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("SessionSettlementHandler.Attempts stays 2 for 20.Seconds()");
 
         await host.StopAsync(TestContext.Current.CancellationToken);
     }

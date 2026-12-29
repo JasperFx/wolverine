@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
@@ -110,9 +111,9 @@ public class playing_a_durable_scheduled_message_removes_its_stored_row : IAsync
 
         // The application's clock now reads the stored row's due time, so a scheduled job poll delivers the stored
         // row if it is still in the inbox
-        await Task.Delay(SeveralPolls, TestContext.Current.CancellationToken);
-
-        SendReminderHandler.HandledCount(reminder.Id).ShouldBe(1);
+        (await SpecAssert.ContinuallyAsync("SendReminderHandler.HandledCount(reminder.Id)", () => SendReminderHandler.HandledCount(reminder.Id), 1,
+                SeveralPolls, cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("SendReminderHandler.HandledCount(reminder.Id) stays 1 for SeveralPolls");
         (await storedScheduledCountAsync(host)).ShouldBe(0);
     }
 
@@ -129,9 +130,9 @@ public class playing_a_durable_scheduled_message_removes_its_stored_row : IAsync
         await session.PlayScheduledMessagesAsync(advanceBy: 1.Hours());
         SendReminderHandler.HandledCount(visit.Id).ShouldBe(1);
 
-        await Task.Delay(SeveralPolls, TestContext.Current.CancellationToken);
-
-        SendReminderHandler.HandledCount(visit.Id).ShouldBe(1);
+        (await SpecAssert.ContinuallyAsync("SendReminderHandler.HandledCount(visit.Id)", () => SendReminderHandler.HandledCount(visit.Id), 1,
+                SeveralPolls, cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("SendReminderHandler.HandledCount(visit.Id) stays 1 for SeveralPolls");
         (await storedScheduledCountAsync(host)).ShouldBe(0);
     }
 

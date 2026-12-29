@@ -1,3 +1,4 @@
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using JasperFx.Resources;
@@ -62,11 +63,11 @@ public class inbox_stale_time_long_running_handler : IAsyncLifetime
         }
 
         // Give a released and recovered copy time to start
-        await Task.Delay(3.Seconds(), TestContext.Current.CancellationToken);
+        (await SpecAssert.ContinuallyAsync("SlowStaleHandler.Started", () => SlowStaleHandler.Started, 1, 3.Seconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue($"started {SlowStaleHandler.Started} time(s), at most {SlowStaleHandler.MaxConcurrent} at once");
 
         SlowStaleHandler.Completed.ShouldBeGreaterThan(0);
-        SlowStaleHandler.Started.ShouldBe(1,
-            $"started {SlowStaleHandler.Started} time(s), at most {SlowStaleHandler.MaxConcurrent} at once");
     }
 }
 

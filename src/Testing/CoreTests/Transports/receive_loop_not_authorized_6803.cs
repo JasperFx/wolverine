@@ -1,3 +1,4 @@
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
@@ -77,8 +78,7 @@ public class receive_loop_not_authorized_6803
 
         // Not after the one second the old curve would have waited
         clock.Advance(4.Seconds());
-        await Task.Delay(100.Milliseconds(), TestContext.Current.CancellationToken);
-        Volatile.Read(ref attempts).ShouldBe(1);
+        (await SpecAssert.ContinuallyAsync("Volatile.Read(ref attempts)", () => Volatile.Read(ref attempts), 1, 100.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("Volatile.Read(ref attempts) stays 1 for 100.Milliseconds()");
 
         clock.Advance(1.Seconds());
         await waitUntil(() => Volatile.Read(ref attempts) == 2);

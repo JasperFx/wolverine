@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using JasperFx.Resources;
@@ -99,8 +100,9 @@ public class nservicebus_postgresql_requeue_attempts_5830 : IAsyncLifetime
         }
 
         // ...and never handled again
-        await Task.Delay(1.Seconds(), TestContext.Current.CancellationToken);
-        PgNsbAlwaysFails5830Handler.AttemptsFor(run).ShouldBe([1, 2, 3]);
+        (await SpecAssert.ContinuallyAsync(() => PgNsbAlwaysFails5830Handler.AttemptsFor(run).SequenceEqual([1, 2, 3]), 1.Seconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("PgNsbAlwaysFails5830Handler.AttemptsFor(run) stays [1, 2, 3] for 1.Seconds()");
         var table = _publisher.Services.GetRequiredService<IWolverineRuntime>().Options.Transports
             .GetOrCreate<NServiceBusPostgresqlTransport>().Queues[_queueName].TableIdentifier.QualifiedName;
         (await scalarAsync($"select count(*) from {table}")).ShouldBe(0);

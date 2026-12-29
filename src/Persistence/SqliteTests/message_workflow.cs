@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -53,8 +54,7 @@ public class message_workflow
             var message = new RegistrationSubmitted(Guid.NewGuid().ToString("N"), "marco@example.com");
             await firstHost.SendAsync(message, new DeliveryOptions { ScheduleDelay = 3.Seconds() });
 
-            await Task.Delay(300.Milliseconds(), TestContext.Current.CancellationToken);
-            audit.ReceivedMessage.Task.IsCompleted.ShouldBeFalse();
+            (await SpecAssert.ContinuallyAsync(() => !audit.ReceivedMessage.Task.IsCompleted, 300.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("audit.ReceivedMessage.Task.IsCompleted stays false for 300.Milliseconds()");
 
             await stopHost(firstHost);
             firstHost = null;

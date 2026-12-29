@@ -631,7 +631,7 @@ ancillary store that was integrated with `IntegrateWithWolverine()`, one store a
 await _host.PauseThenCatchUpOnAllMartenDaemonActivityAsync(
     cancellation: TestContext.Current.CancellationToken);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/TestHelpers/catch_up_on_all_marten_stores.cs#L97-L104' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_pause_then_catch_up_on_all_marten_daemon_activity' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/TestHelpers/catch_up_on_all_marten_stores.cs#L98-L105' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_pause_then_catch_up_on_all_marten_daemon_activity' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 The tracked session version is `PauseThenCatchUpOnAllMartenDaemonActivity()`:
@@ -657,7 +657,7 @@ await _host.TrackActivity()
         await second.SaveChangesAsync();
     });
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/TestHelpers/catch_up_on_all_marten_stores.cs#L146-L166' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_tracked_session_pause_then_catch_up_on_all_marten_daemon_activity' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/TestHelpers/catch_up_on_all_marten_stores.cs#L145-L165' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_tracked_session_pause_then_catch_up_on_all_marten_daemon_activity' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Both take the same `CatchUpMode` as the single-store helpers. A few differences from calling those

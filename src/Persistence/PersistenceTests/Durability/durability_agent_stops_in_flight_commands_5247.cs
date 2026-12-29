@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Data.Common;
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -52,8 +53,7 @@ public class durability_agent_stops_in_flight_commands_5247
 
         var stopping = agent.StopAsync(TestContext.Current.CancellationToken);
 
-        await Task.Delay(250.Milliseconds(), TestContext.Current.CancellationToken);
-        stopping.IsCompleted.ShouldBeFalse();
+        (await SpecAssert.ContinuallyAsync(() => !stopping.IsCompleted, 250.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("stopping.IsCompleted stays false for 250.Milliseconds()");
 
         dataSource.Release();
         await stopping.WaitAsync(10.Seconds(), TestContext.Current.CancellationToken);
@@ -83,8 +83,7 @@ public class durability_agent_stops_in_flight_commands_5247
         // And nothing opens a connection once the host has stopped
         var opens = dataSource.Opens;
         dataSource.Release();
-        await Task.Delay(100.Milliseconds(), TestContext.Current.CancellationToken);
-        dataSource.Opens.ShouldBe(opens);
+        (await SpecAssert.ContinuallyAsync("dataSource.Opens", () => dataSource.Opens, opens, 100.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("dataSource.Opens stays opens for 100.Milliseconds()");
     }
 
     private Task<IHost> startHostAsync(Action<IServiceCollection>? configure = null)

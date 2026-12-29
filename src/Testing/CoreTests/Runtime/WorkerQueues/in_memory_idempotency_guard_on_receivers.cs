@@ -1,3 +1,4 @@
+using Bobcat;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Shouldly;
@@ -152,10 +153,8 @@ public class in_memory_idempotency_guard_on_receivers : IAsyncLifetime
         // still running: acking the redelivery settles the message at the broker underneath the original, and a
         // node that then drains or dies loses it. It is held, unsettled.
         await receiver.ReceivedAsync(listener, pingEnvelope("one", first.Id));
-        await Task.Delay(250, TestContext.Current.CancellationToken);
 
-        listener.Completed.Count.ShouldBe(0);
-        listener.Deferred.Count.ShouldBe(0);
+        (await SpecAssert.ContinuallyAsync(() => listener.Completed.Count == 0 && listener.Deferred.Count == 0, TimeSpan.FromMilliseconds(250), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("the listener completes and defers nothing for 250ms");
         NativeAckPingHandler.Handled.ShouldBeEmpty();
 
         gate.SetResult();

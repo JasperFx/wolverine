@@ -1,4 +1,5 @@
 using System.Text;
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
@@ -137,8 +138,9 @@ public class nats_system_reply_subject_6796 : IAsyncLifetime
         transport.RefusedSubscriptions[responseSubject].ShouldContain("Permissions Violation for Subscription");
 
         // The server keeps the connection: no reconnect, no storm
-        await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
-        transport.Connection.ConnectionState.ShouldBe(NatsConnectionState.Open);
+        (await SpecAssert.ContinuallyAsync("transport.Connection.ConnectionState", () => transport.Connection.ConnectionState,
+                NatsConnectionState.Open, 2.Seconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("transport.Connection.ConnectionState stays Open for 2.Seconds()");
 
         // The reply listener says it is not receiving; the application listener is fine
         var runtime = host.GetRuntime();
@@ -229,8 +231,9 @@ public class nats_system_reply_subject_6796 : IAsyncLifetime
             TestContext.Current.CancellationToken, 10.Seconds());
         reply.Text.ShouldBe("pong to ping");
 
-        await Task.Delay(1.Seconds(), TestContext.Current.CancellationToken);
-        transport.RefusedSubscriptions.ShouldBeEmpty();
+        (await SpecAssert.ContinuallyAsync(() => transport.RefusedSubscriptions.Count == 0, 1.Seconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("transport.RefusedSubscriptions stays empty for 1.Seconds()");
     }
 
     [Fact]

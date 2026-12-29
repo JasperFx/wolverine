@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
@@ -193,11 +194,10 @@ public class Bug_4777_companion_backlog_released_when_a_slot_moves : IAsyncLifet
 
         // Several handler durations and several durability cycles. Before this fix the companion queue kept
         // draining straight through here.
-        await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
-
-        SlowSlotHandler.Handled.Count.ShouldBe(atStop,
-            $"A node that has given up the slot must not execute any more of its messages. Handled {atStop} " +
-            $"at the stop and {SlowSlotHandler.Handled.Count} two seconds later");
+        (await SpecAssert.ContinuallyAsync("SlowSlotHandler.Handled.Count", () => SlowSlotHandler.Handled.Count, atStop,
+                2.Seconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue($"A node that has given up the slot must not execute any more of its messages. Handled {atStop} " +
+                          $"at the stop and {SlowSlotHandler.Handled.Count} two seconds later");
 
         // "Finish or release" -- the remainder is back at owner 0 for whoever owns the slot next, not lost and
         // not still owned by this node.

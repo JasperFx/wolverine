@@ -1,3 +1,4 @@
+using Bobcat;
 using JasperFx.Core;
 using JasperFx.Core.Reflection;
 using Microsoft.Extensions.Hosting;
@@ -136,7 +137,15 @@ public class batching_as_a_group_member_5138
         }
 
         // Give a duplicate delivery a moment to show up before counting
-        await Task.Delay(250, TestContext.Current.CancellationToken);
+        (await SpecAssert.ContinuallyAsync(() =>
+        {
+            lock (GroupedHandlers5138.Singles)
+            {
+                if (GroupedHandlers5138.Singles.Count != 6) return false;
+            }
+
+            lock (GroupedHandlers5138.Batched) return GroupedHandlers5138.Batched.Count == 3;
+        }, TimeSpan.FromMilliseconds(250), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("no duplicate delivery shows up within 250ms");
 
         lock (GroupedHandlers5138.Singles)
         {

@@ -1,3 +1,4 @@
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using JasperFx.Resources;
@@ -84,8 +85,7 @@ public abstract class actor_slot_handover_chaos_6260<TBackend> : IAsyncLifetime 
         await Poll.UntilAsync(async () => await readCountAsync(id) == 2, 30.Seconds());
 
         CounterActor.SlowRuns[id].ShouldBe(2);
-        await Task.Delay(500, TestContext.Current.CancellationToken);
-        (await readCountAsync(id)).ShouldBe(2);
+        (await SpecAssert.ContinuallyAsync("readCountAsync(id)", () => readCountAsync(id), 2, 500.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("readCountAsync(id) stays 2 for 500.Milliseconds()");
     }
 
     private static async Task<int> readCountAsync(Guid id)

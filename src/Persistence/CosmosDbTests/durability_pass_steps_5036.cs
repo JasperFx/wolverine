@@ -1,3 +1,4 @@
+using Bobcat;
 using JasperFx.Core;
 using JasperFx.Core.Reflection;
 using Microsoft.Azure.Cosmos;
@@ -237,8 +238,9 @@ public class durability_pass_steps_5036 : IAsyncLifetime
         held.ShouldNotBeNull();
 
         // Well past the TTL, and the lock is still held because it was renewed
-        await Task.Delay(5.Seconds(), Token);
-        (await theStore.TryAcquireDurabilityPassLockAsync(Token)).ShouldBeNull();
+        (await SpecAssert.ContinuallyAsync(async () => await theStore.TryAcquireDurabilityPassLockAsync(Token) == null,
+                5.Seconds(), interval: 1.Seconds(), cancellation: Token))
+            .ShouldBeTrue("TryAcquireDurabilityPassLockAsync() stays refused for 5.Seconds()");
 
         await held.DisposeAsync();
 

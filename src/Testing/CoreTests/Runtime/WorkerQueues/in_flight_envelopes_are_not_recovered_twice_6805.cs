@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using CoreTests.Persistence.Durability;
 using JasperFx.Core;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -239,9 +240,8 @@ public class in_flight_envelopes_are_not_recovered_twice_6805 : IAsyncLifetime
 
         // The first run ends while the second is still running
         finishFirst.SetResult();
-        await Task.Delay(250.Milliseconds(), TestContext.Current.CancellationToken);
+        (await SpecAssert.ContinuallyAsync(() => inFlight(envelope).Contains(envelope.Id), 250.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("inFlight(envelope) keeps envelope.Id for 250.Milliseconds()");
 
-        inFlight(envelope).ShouldContain(envelope.Id);
         receiver.StillRunning().ShouldContain(envelope);
 
         // And the second run's own end takes the entry away: nothing is left behind

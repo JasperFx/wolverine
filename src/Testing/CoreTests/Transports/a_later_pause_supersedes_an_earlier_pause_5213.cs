@@ -1,3 +1,4 @@
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.Hosting;
 using Shouldly;
@@ -60,8 +61,6 @@ public class a_later_pause_supersedes_an_earlier_pause_5213 : IAsyncLifetime
         await agent.PauseAsync(5.Minutes());
 
         // Well past the first pause. Only the second pause's restart is still scheduled.
-        await Task.Delay(3.Seconds(), TestContext.Current.CancellationToken);
-
-        agent.Status.ShouldBe(ListeningStatus.Paused);
+        (await SpecAssert.ContinuallyAsync("agent.Status", () => agent.Status, ListeningStatus.Paused, 3.Seconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("agent.Status stays Paused for 3.Seconds()");
     }
 }

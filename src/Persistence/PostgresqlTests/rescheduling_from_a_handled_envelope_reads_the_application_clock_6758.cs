@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
@@ -79,8 +80,7 @@ public class rescheduling_from_a_handled_envelope_reads_the_application_clock_67
         // The first attempt fails and the custom action puts the message back in the inbox a second from now
         await Gh6758Handler.WaitForAttemptsAsync(message.Id, 1);
 
-        await Task.Delay(SeveralPolls, TestContext.Current.CancellationToken);
-        Gh6758Handler.AttemptsFor(message.Id).ShouldBe(1);
+        (await SpecAssert.ContinuallyAsync("Gh6758Handler.AttemptsFor(message.Id)", () => Gh6758Handler.AttemptsFor(message.Id), 1, SeveralPolls, cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("Gh6758Handler.AttemptsFor(message.Id) stays 1 for SeveralPolls");
 
         // The scheduled time was a second past the real clock, which this clock never reaches
         _clock.Advance(1.Minutes());

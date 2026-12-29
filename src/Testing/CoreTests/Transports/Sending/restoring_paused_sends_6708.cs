@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.Hosting;
 using Shouldly;
@@ -120,8 +121,7 @@ public class restoring_paused_sends_6708
         await agent.PauseAsync(30.Seconds());
 
         // The first pause's timer would have resumed the agent by now
-        await Task.Delay(1.Seconds(), TestContext.Current.CancellationToken);
-        agent.Latched.ShouldBeTrue();
+        (await SpecAssert.ContinuallyAsync(() => agent.Latched, 1.Seconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("agent.Latched stays true for 1.Seconds()");
 
         await agent.ResumeSendingAsync();
         agent.Latched.ShouldBeFalse();

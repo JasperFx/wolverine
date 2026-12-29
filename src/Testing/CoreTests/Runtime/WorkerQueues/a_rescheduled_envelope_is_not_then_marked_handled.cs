@@ -1,3 +1,4 @@
+using Bobcat;
 using JasperFx.Core;
 using NSubstitute;
 using Shouldly;
@@ -56,10 +57,9 @@ public class a_rescheduled_envelope_is_not_then_marked_handled : IAsyncLifetime
         // The reschedule lands through the receiver's background block; give the mark-as-handled block every chance
         // to run after it
         await waitForAsync(() => inboxReceived(nameof(IMessageInbox.ScheduleExecutionAsync)));
-        await Task.Delay(500.Milliseconds(), TestContext.Current.CancellationToken);
+        (await SpecAssert.ContinuallyAsync(() => !inboxReceived(nameof(IMessageInbox.MarkIncomingEnvelopeAsHandledAsync)), 500.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("MarkIncomingEnvelopeAsHandledAsync stays unreceived for 500.Milliseconds()");
 
         inboxReceived(nameof(IMessageInbox.ScheduleExecutionAsync)).ShouldBeTrue();
-        inboxReceived(nameof(IMessageInbox.MarkIncomingEnvelopeAsHandledAsync)).ShouldBeFalse();
     }
 
     [Fact]

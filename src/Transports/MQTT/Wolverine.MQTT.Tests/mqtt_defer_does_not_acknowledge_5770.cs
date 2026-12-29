@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using Bobcat;
 using Microsoft.Extensions.Logging.Abstractions;
 using MQTTnet;
 using MQTTnet.Extensions.ManagedClient;
@@ -127,8 +128,9 @@ public class mqtt_defer_does_not_acknowledge_5770 : IAsyncDisposable
         await Task.Delay(100, TestContext.Current.CancellationToken);
         var receives = _receiver.Receives;
 
-        await Task.Delay(300, TestContext.Current.CancellationToken);
-        _receiver.Receives.ShouldBe(receives, "a stopped listener must not keep re-feeding its receiver");
+        (await SpecAssert.ContinuallyAsync("_receiver.Receives", () => _receiver.Receives, receives,
+                TimeSpan.FromMilliseconds(300), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("a stopped listener must not keep re-feeding its receiver");
         Acks.ShouldBe(0);
     }
 
@@ -138,9 +140,10 @@ public class mqtt_defer_does_not_acknowledge_5770 : IAsyncDisposable
         await _listener.StopAsync();
 
         await _listener.DeferAsync(receivedEnvelope());
-        await Task.Delay(200, TestContext.Current.CancellationToken);
+        (await SpecAssert.ContinuallyAsync("_receiver.Receives", () => _receiver.Receives, 0,
+                TimeSpan.FromMilliseconds(200), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("_receiver.Receives stays 0 for 200ms");
 
-        _receiver.Receives.ShouldBe(0);
         Acks.ShouldBe(0);
     }
 

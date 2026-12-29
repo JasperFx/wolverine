@@ -1,4 +1,5 @@
 using System.Text;
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -197,9 +198,8 @@ public class redis_requeue_stays_in_its_consumer_group_5811_integration(ITestOut
         await _poller.WaitForAsync("group B settled everything it read", async () =>
             (await database.StreamPendingAsync(_streamKey, "groupB")).PendingMessageCount == 0 &&
             (await database.StreamGroupInfoAsync(_streamKey)).Single(x => x.Name == "groupB").EntriesRead >= 2);
-        await Task.Delay(1.Seconds());
-
-        _trackerB.Attempts.ShouldBe(1, "group B handles the original once and never the retry copy");
+        (await SpecAssert.ContinuallyAsync(() => _trackerB.Attempts == 1, 1.Seconds()))
+            .ShouldBeTrue("group B handles the original once and never the retry copy");
         (await database.StreamPendingAsync(_streamKey, "groupB")).PendingMessageCount.ShouldBe(0);
     }
 

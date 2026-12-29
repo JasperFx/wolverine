@@ -1,6 +1,7 @@
 using Azure.Messaging.EventHubs;
 using Azure.Messaging.EventHubs.Primitives;
 using Azure.Messaging.EventHubs.Processor;
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
@@ -88,8 +89,9 @@ public class EventHubListenerTests : IAsyncLifetime
 
         theHandler.PartitionLost("0", ProcessingStoppedReason.OwnershipLost);
 
-        await Task.Delay(EventHubListener.DeferralDelay + 500.Milliseconds(), TestContext.Current.CancellationToken);
-        Volatile.Read(ref _received).ShouldBe(1);
+        (await SpecAssert.ContinuallyAsync("_received", () => Volatile.Read(ref _received), 1,
+                EventHubListener.DeferralDelay + 500.Milliseconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("_received stays 1 for EventHubListener.DeferralDelay + 500.Milliseconds()");
     }
 
     // The same partition, but another assignment of it
@@ -101,7 +103,8 @@ public class EventHubListenerTests : IAsyncLifetime
         theHandler.PartitionLost("0", ProcessingStoppedReason.OwnershipLost);
         await theHandler.PartitionAssignedAsync("0", TestContext.Current.CancellationToken);
 
-        await Task.Delay(EventHubListener.DeferralDelay + 500.Milliseconds(), TestContext.Current.CancellationToken);
-        Volatile.Read(ref _received).ShouldBe(1);
+        (await SpecAssert.ContinuallyAsync("_received", () => Volatile.Read(ref _received), 1,
+                EventHubListener.DeferralDelay + 500.Milliseconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("_received stays 1 for EventHubListener.DeferralDelay + 500.Milliseconds()");
     }
 }

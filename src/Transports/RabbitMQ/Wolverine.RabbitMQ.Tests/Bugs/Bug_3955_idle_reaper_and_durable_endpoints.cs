@@ -1,3 +1,4 @@
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using JasperFx.Resources;
@@ -93,11 +94,11 @@ public class Bug_3955_idle_reaper_and_durable_endpoints : IAsyncLifetime
 
         // Two full reaper ticks. Before the fix the second tick removed the sending agent for a
         // DURABLE endpoint and the send below never reached the broker.
-        await Task.Delay(3.Seconds(), TestContext.Current.CancellationToken);
-
         var runtime = _host.GetRuntime();
-        runtime.Endpoints.ActiveSendingAgents().Select(x => x.Destination)
-            .ShouldContain(_uri, "A durable endpoint's sending agent owns the outbox drain for its destination and must not be reaped as idle.");
+        (await SpecAssert.ContinuallyAsync(
+                () => runtime.Endpoints.ActiveSendingAgents().Any(x => x.Destination == _uri), 3.Seconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("A durable endpoint's sending agent owns the outbox drain for its destination and must not be reaped as idle.");
 
         await sendAndWaitAsync("second");
     }

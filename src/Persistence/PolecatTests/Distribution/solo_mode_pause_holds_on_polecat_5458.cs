@@ -1,3 +1,4 @@
+using Bobcat;
 using IntegrationTests;
 using JasperFx;
 using JasperFx.Core;
@@ -104,10 +105,10 @@ public class solo_mode_pause_holds_on_polecat_5458 : IAsyncLifetime
         await appendTripsAsync(5);
         var high = highestSequence();
         await waitUntilAsync(() => progressOf("Trip:All") >= high, 30.Seconds());
-        await Task.Delay(2.Seconds(), ct);
-
-        runtime.Agents.AllRunningAgentUris().ShouldNotContain(day);
-        progressOf("Day:All").ShouldBe(pausedAt);
+        (await SpecAssert.ContinuallyAsync(
+                () => !runtime.Agents.AllRunningAgentUris().Contains(day) && progressOf("Day:All") == pausedAt,
+                2.Seconds(), interval: 250.Milliseconds(), cancellation: ct))
+            .ShouldBeTrue("the paused Day:All agent stays stopped, and its progress stays at pausedAt, for 2.Seconds()");
 
         // Scoped to the one shard: its siblings keep running
         runningShards(runtime).Length.ShouldBe(2);

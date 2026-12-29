@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using JasperFx.Events;
@@ -122,11 +123,10 @@ public class Bug_3666_pause_must_not_start_the_agent_being_paused : IAsyncDispos
 
         // The kickstart's commands cascade through the message bus asynchronously, so give any
         // pre-fix churn a moment to surface before asserting silence.
-        await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
-
-        recorder.StartedAgents.ShouldNotContain(uri,
-            "pausing an agent must never start it — the kickstarted evaluation ran before the " +
-            "restriction was persisted and re-assigned the agent being paused");
+        (await SpecAssert.ContinuallyAsync(() => !recorder.StartedAgents.Contains(uri), 2.Seconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("pausing an agent must never start it — the kickstarted evaluation ran before the " +
+                          "restriction was persisted and re-assigned the agent being paused");
         runtime.Agents.AllRunningAgentUris().ShouldNotContain(uri);
         runtime.Restrictions.FindPausedAgentUris().ShouldContain(uri);
     }

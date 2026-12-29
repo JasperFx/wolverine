@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -51,8 +52,7 @@ public class transport_workflow
             var message = new FileBasedTransportMessage(Guid.NewGuid().ToString("N"), "scheduled");
             await sendToQueue(host, message, 2.Seconds());
 
-            await Task.Delay(300.Milliseconds(), TestContext.Current.CancellationToken);
-            audit.ReceivedMessage.Task.IsCompleted.ShouldBeFalse();
+            (await SpecAssert.ContinuallyAsync(() => !audit.ReceivedMessage.Task.IsCompleted, 300.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("audit.ReceivedMessage.Task.IsCompleted stays false for 300.Milliseconds()");
 
             var received = await audit.ReceivedMessage.Task.WaitAsync(10.Seconds(), TestContext.Current.CancellationToken);
             received.Payload.ShouldBe("scheduled");
@@ -78,8 +78,7 @@ public class transport_workflow
             var message = new FileBasedTransportMessage(Guid.NewGuid().ToString("N"), "after-restart");
             await sendToQueue(firstHost, message, 3.Seconds());
 
-            await Task.Delay(300.Milliseconds(), TestContext.Current.CancellationToken);
-            audit.ReceivedMessage.Task.IsCompleted.ShouldBeFalse();
+            (await SpecAssert.ContinuallyAsync(() => !audit.ReceivedMessage.Task.IsCompleted, 300.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("audit.ReceivedMessage.Task.IsCompleted stays false for 300.Milliseconds()");
 
             await stopHost(firstHost);
             firstHost = null;

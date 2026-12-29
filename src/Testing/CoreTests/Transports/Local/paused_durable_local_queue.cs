@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using System.Diagnostics;
 using System.Reflection;
 using JasperFx.Core;
@@ -116,8 +117,7 @@ public class paused_durable_local_queue
         ((ILocalReceiver)queue).Enqueue(envelopeFor(queue, "sync"));
 #pragma warning restore VSTHRD103
 
-        await Task.Delay(250.Milliseconds(), TestContext.Current.CancellationToken);
-        PausedQueueHandler.Handled.ShouldBeEmpty("nothing runs on a paused queue");
+        (await SpecAssert.ContinuallyAsync(() => PausedQueueHandler.Handled.IsEmpty, 250.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("nothing runs on a paused queue: PausedQueueHandler.Handled stays empty for 250.Milliseconds()");
 
         await ((IListenerCircuit)queue).StartAsync();
 
@@ -287,9 +287,7 @@ public class paused_durable_local_queue
         await queue.PauseAsync(1.Seconds());
         queue.Dispose();
 
-        await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
-
-        ((IListenerCircuit)queue).Status.ShouldBe(ListeningStatus.Paused);
+        (await SpecAssert.ContinuallyAsync("queue.Status", () => ((IListenerCircuit)queue).Status, ListeningStatus.Paused, 2.Seconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("queue.Status stays Paused for 2.Seconds()");
         receiverOf(queue).ShouldBeNull();
     }
 

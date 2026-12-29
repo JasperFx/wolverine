@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -453,9 +454,10 @@ public class native_ack_mode : IAsyncLifetime
         }, 30.Seconds());
 
         // The guard used to XACK those redeliveries -- and a redelivered stream entry is the SAME entry, so that
-        // settled the message underneath its parked original. Give a wrong XACK time to land, then look.
-        await Task.Delay(1.Seconds());
-        (await pendingCountAsync(streamKey, group)).ShouldBe(count);
+        // settled the message underneath its parked original. Watch for a wrong XACK across the window.
+        (await SpecAssert.ContinuallyAsync(async () => await pendingCountAsync(streamKey, group) == count, 1.Seconds(),
+                interval: 250.Milliseconds()))
+            .ShouldBeTrue("pendingCountAsync(streamKey, group) stays count for 1.Seconds()");
         session.Handled.ShouldBeEmpty();
 
         return host;
@@ -501,8 +503,9 @@ public class native_ack_mode : IAsyncLifetime
         await waitFor(async () => await pendingCountAsync(streamKey, group) == 0, 30.Seconds());
 
         // Every redelivery was held rather than run
-        await Task.Delay(1.Seconds(), TestContext.Current.CancellationToken);
-        session.Handled.OrderBy(x => x).ShouldBe(Enumerable.Range(400, 3));
+        (await SpecAssert.ContinuallyAsync(() => session.Handled.OrderBy(x => x).SequenceEqual(Enumerable.Range(400, 3)),
+                1.Seconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("session.Handled stays [400, 401, 402] for 1.Seconds()");
     }
 
     /// <summary>

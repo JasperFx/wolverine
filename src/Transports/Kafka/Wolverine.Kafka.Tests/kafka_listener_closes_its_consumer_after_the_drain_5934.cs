@@ -1,3 +1,4 @@
+using Bobcat;
 using Dekaf;
 using Dekaf.Consumer;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -175,9 +176,10 @@ public class kafka_listener_closes_its_consumer_after_the_drain_5934
             .Returns(_ => new ValueTask<ConsumeResult<string, byte[]>?>(
                 TestRecords.Incoming("orders", "key", [1, 2, 3], partition: 0, offset: 99)));
 
-        await Task.Delay(250, Token);
-
-        await theReceiver.DidNotReceiveWithAnyArgs().ReceivedAsync(default!, default(Envelope)!);
+        (await SpecAssert.ContinuallyAsync(
+                async () => await theReceiver.DidNotReceiveWithAnyArgs().ReceivedAsync(default!, default(Envelope)!),
+                TimeSpan.FromMilliseconds(250), cancellation: Token))
+            .ShouldBeTrue("nothing is handed to the receiver for 250ms after the stop");
 
         await listener.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(30), Token);
         await theConsumer.DidNotReceive().CommitAsync(Arg.Any<IEnumerable<TopicPartitionOffset>>(), Arg.Any<CancellationToken>());
@@ -191,9 +193,10 @@ public class kafka_listener_closes_its_consumer_after_the_drain_5934
 
         // A latched receiver defers what it still had queued. Kafka can't hand it back, so it is simply not completed
         await listener.DeferAsync(new Envelope { TopicName = "orders", PartitionId = 0, Offset = 3 });
-        await Task.Delay(KafkaDeferredRedelivery.Delay + TimeSpan.FromMilliseconds(250), Token);
-
-        await theReceiver.DidNotReceiveWithAnyArgs().ReceivedAsync(default!, default(Envelope)!);
+        (await SpecAssert.ContinuallyAsync(
+                async () => await theReceiver.DidNotReceiveWithAnyArgs().ReceivedAsync(default!, default(Envelope)!),
+                KafkaDeferredRedelivery.Delay + TimeSpan.FromMilliseconds(250), cancellation: Token))
+            .ShouldBeTrue("the deferred record is not handed back to the receiver for KafkaDeferredRedelivery.Delay + 250ms");
 
         await listener.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(30), Token);
     }

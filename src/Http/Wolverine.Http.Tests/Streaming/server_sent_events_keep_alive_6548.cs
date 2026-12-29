@@ -3,6 +3,7 @@ using System.Net.ServerSentEvents;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Alba;
+using Bobcat;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.Extensions.DependencyInjection;
@@ -91,8 +92,7 @@ public class server_sent_events_keep_alive_6548(AppFixture fixture) : Integratio
         written.Count.ShouldBeInRange(3, 7);
 
         // Nothing more once the client has gone
-        await Task.Delay(400, TestContext.Current.CancellationToken);
-        body.Writes.Count.ShouldBe(written.Count);
+        (await SpecAssert.ContinuallyAsync("body.Writes.Count", () => body.Writes.Count, written.Count, TimeSpan.FromMilliseconds(400), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("body.Writes.Count stays written.Count for 400ms");
     }
 
     [Fact]
@@ -114,8 +114,7 @@ public class server_sent_events_keep_alive_6548(AppFixture fixture) : Integratio
         var count = body.Writes.Count;
         count.ShouldBeGreaterThan(0);
 
-        await Task.Delay(300, TestContext.Current.CancellationToken);
-        body.Writes.Count.ShouldBe(count);
+        (await SpecAssert.ContinuallyAsync("body.Writes.Count", () => body.Writes.Count, count, TimeSpan.FromMilliseconds(300), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("body.Writes.Count stays count for 300ms");
 
         neverEnds.SetResult();
     }

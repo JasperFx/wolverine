@@ -1,3 +1,4 @@
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using JasperFx.Resources;
@@ -137,8 +138,7 @@ public abstract class acknowledged_purge_and_cancel_6412<TBackend> : IAsyncLifet
         // A tick already on its way into the mailbox finishes; nothing comes due after that
         await Task.Delay(500, TestContext.Current.CancellationToken);
         var ticks = PurgeableActor.Ticks[id];
-        await Task.Delay(1500, TestContext.Current.CancellationToken);
-        PurgeableActor.Ticks[id].ShouldBe(ticks);
+        (await SpecAssert.ContinuallyAsync("PurgeableActor.Ticks[id]", () => PurgeableActor.Ticks[id], ticks, 1500.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("PurgeableActor.Ticks[id] stays ticks for 1500.Milliseconds()");
 
         // Nor is it left in the reminder table for the slot's next owner to load
         (await registry.RemindersAsync(new Uri(identity), TestContext.Current.CancellationToken)).ShouldBeEmpty();
