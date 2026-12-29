@@ -103,6 +103,27 @@ public class hand_written_chain_integration_tests : IClassFixture<HandWrittenCha
         replies.ShouldBe(["a", "b", "c"]);
     }
 
+    [Fact]
+    public async Task exception_in_a_bidi_stream_reaches_the_client_as_its_status()
+    {
+        var client = _fixture.CreateClient<IHandWrittenTestService>();
+
+        var requests = ToAsyncEnumerable([
+            new HandWrittenTestRequest { Text = "a" },
+            new HandWrittenTestRequest { Text = "missing" }
+        ]);
+        var replies = new List<string>();
+        var ex = await Should.ThrowAsync<RpcException>(async () =>
+        {
+            await foreach (var reply in client.EchoBidi(requests))
+                replies.Add(reply.Echo);
+        });
+
+        ex.StatusCode.ShouldBe(StatusCode.NotFound);
+        ex.Status.Detail.ShouldBe("There is no such item");
+        replies.ShouldBe(["a"]);
+    }
+
     // --- Validate short-circuit ---
 
     [Fact]

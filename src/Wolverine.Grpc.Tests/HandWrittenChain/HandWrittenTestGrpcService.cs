@@ -47,6 +47,10 @@ public class HandWrittenTestGrpcService : IHandWrittenTestService
     public async IAsyncEnumerable<HandWrittenTestReply> EchoBidi(IAsyncEnumerable<HandWrittenTestRequest> requests, CallContext context = default)
     {
         await foreach (var req in requests)
+        {
+            if (req.Text == "missing") throw new KeyNotFoundException("There is no such item");
+
             yield return new HandWrittenTestReply { Echo = req.Text };
+        }
     }
 }

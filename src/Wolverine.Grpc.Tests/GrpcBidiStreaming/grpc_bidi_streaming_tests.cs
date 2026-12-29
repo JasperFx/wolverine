@@ -93,6 +93,34 @@ public class grpc_bidi_streaming_tests : IClassFixture<BidiStreamingFixture>
         chain.UnaryMethods.ShouldBeEmpty();
         chain.ServerStreamingMethods.ShouldBeEmpty();
     }
+
+    // As in the other three kinds of call. The first request is answered in full before the second one fails, and the
+    // second fails before or after an item of its own
+    [Theory]
+    [InlineData("not found", 0, StatusCode.NotFound, "There is no such item")]
+    [InlineData("not found", 2, StatusCode.NotFound, "There is no such item")]
+    [InlineData("mapped by the application", 0, StatusCode.ResourceExhausted, "The echo is full")]
+    [InlineData("mapped by the application", 2, StatusCode.ResourceExhausted, "The echo is full")]
+    [InlineData("a status of its own", 2, StatusCode.DataLoss, "The echo is lost")]
+    public async Task an_exception_reaches_the_client_as_its_status_after_the_items(string text, int repeatCount,
+        StatusCode expected, string detail)
+    {
+        using var call = _fixture.CreateClient().Echo(cancellationToken: TestContext.Current.CancellationToken);
+        await call.RequestStream.WriteAsync(new EchoRequest { Text = "ping", RepeatCount = 1 }, TestContext.Current.CancellationToken);
+        await call.RequestStream.WriteAsync(new EchoRequest { Text = text, RepeatCount = repeatCount }, TestContext.Current.CancellationToken);
+        await call.RequestStream.CompleteAsync();
+
+        var replies = new List<string>();
+        var ex = await Should.ThrowAsync<RpcException>(async () =>
+        {
+            await foreach (var reply in call.ResponseStream.ReadAllAsync(cancellationToken: TestContext.Current.CancellationToken))
+                replies.Add(reply.Text);
+        });
+
+        ex.StatusCode.ShouldBe(expected);
+        ex.Status.Detail.ShouldBe(detail);
+        replies.ShouldBe(["ping", .. Enumerable.Repeat(text, repeatCount)]);
+    }
 }
 
 public class grpc_bidi_discovery_tests

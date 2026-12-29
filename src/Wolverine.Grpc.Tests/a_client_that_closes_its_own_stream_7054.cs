@@ -35,6 +35,23 @@ public class a_client_that_closes_its_own_stream_7054
     }
 
     [Fact]
+    public async Task the_end_of_a_bidirectional_stream_the_client_cancelled_is_logged_the_same_way()
+    {
+        using var callerGone = new CancellationTokenSource();
+        await callerGone.CancelAsync();
+        var context = new FakeServerCallContext(callerGone.Token);
+
+        var ex = await Should.ThrowAsync<RpcException>(() => theInterceptor().DuplexStreamingServerHandler<string, string>(
+            null!, null!, context, (_, _, c) => throw new OperationCanceledException(c.CancellationToken)));
+
+        ex.StatusCode.ShouldBe(StatusCode.Cancelled);
+
+        var entry = _logger.Entries.ShouldHaveSingleItem();
+        entry.Level.ShouldBe(LogLevel.Debug);
+        entry.Exception.ShouldBeNull();
+    }
+
+    [Fact]
     public async Task a_cancellation_the_caller_did_not_ask_for_is_still_a_warning()
     {
         // The call is still open: something inside the handler gave up

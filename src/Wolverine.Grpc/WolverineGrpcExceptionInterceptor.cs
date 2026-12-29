@@ -35,10 +35,9 @@ namespace Wolverine.Grpc;
 ///     </para>
 ///     <para>
 ///         Applies to both code-first (protobuf-net.Grpc) and proto-first (Grpc.Tools) services,
-///         since both route through the same ASP.NET Core gRPC pipeline. Unary, server-streaming,
-///         and client-streaming RPCs are intercepted; bidirectional remains deferred — its generated
-///         wrapper streams responses incrementally, so a trailing exception translation would arrive
-///         after items have already been written.
+///         since both route through the same ASP.NET Core gRPC pipeline. All four kinds of RPC are
+///         intercepted. In a stream, the client can have received items before the status, which
+///         always comes last, in the trailers.
 ///     </para>
 /// </remarks>
 public sealed class WolverineGrpcExceptionInterceptor : Interceptor
@@ -102,6 +101,22 @@ public sealed class WolverineGrpcExceptionInterceptor : Interceptor
         try
         {
             await continuation(request, responseStream, context);
+        }
+        catch (Exception ex) when (ex is not RpcException)
+        {
+            throw Translate(ex, context, typeof(TRequest));
+        }
+    }
+
+    public override async Task DuplexStreamingServerHandler<TRequest, TResponse>(
+        IAsyncStreamReader<TRequest> requestStream,
+        IServerStreamWriter<TResponse> responseStream,
+        ServerCallContext context,
+        DuplexStreamingServerMethod<TRequest, TResponse> continuation)
+    {
+        try
+        {
+            await continuation(requestStream, responseStream, context);
         }
         catch (Exception ex) when (ex is not RpcException)
         {
