@@ -138,7 +138,7 @@ internal sealed class AspVersioningPolicy : IHttpPolicy
             if (!vc.Chain.HasExplicitOperationId)
                 vc.Chain.SetExplicitOperationId(vc.Chain.OperationId);
 
-            vc.Chain.WithApiVersionSet(versionSet);
+            new LeadingConventions(vc.Chain).WithApiVersionSet(versionSet);
 
             if (vc.IsVersionNeutral)
             {
@@ -282,6 +282,10 @@ internal sealed class AspVersioningPolicy : IHttpPolicy
     // an endpoint that is mapped to versions, as this policy maps one with version attributes, serves only those
     private static void warnAboutUnservedVersions(HttpChain chain, IList<object> metadata, ILogger logger)
     {
+        // Asp.Versioning ignores every version of a neutral endpoint, mapped or not
+        if (metadata.OfType<IApiVersionNeutral>().Any())
+            return;
+
         var providers = metadata.OfType<IApiVersionProvider>().ToList();
         var served = providers
             .Where(p => p.Options == ApiVersionProviderOptions.Mapped)
@@ -290,6 +294,11 @@ internal sealed class AspVersioningPolicy : IHttpPolicy
 
         if (served.Count == 0)
             return;
+
+        // A method can't have both attributes
+        var advice = chain.Method.Method.IsDefined(typeof(MapToApiVersionAttribute), inherit: false)
+            ? "Declare it with [ApiVersion] on the class and list it in the method's [MapToApiVersion] instead."
+            : "Declare it with [ApiVersion] instead.";
 
         // An attribute can declare a version that its method is not mapped to, which is not a mistake
         foreach (var provider in providers.Where(p => p is not Attribute))
@@ -309,9 +318,8 @@ internal sealed class AspVersioningPolicy : IHttpPolicy
                 logger.LogWarning(
                     "Endpoint '{Endpoint}' declares version {Version} with Asp.Versioning's `{Method}()`, but the "
                         + "Asp.Versioning integration (`UseAspVersioning()`) reads versions from attributes only. The "
-                        + "version is reported as {Role}, but the endpoint does not answer requests for it. Declare it "
-                        + "with [ApiVersion] instead.",
-                    chain.DisplayName, version, method, role);
+                        + "version is reported as {Role}, but the endpoint does not answer requests for it. {Advice}",
+                    chain.DisplayName, version, method, role, advice);
             }
         }
     }
@@ -320,4 +328,13 @@ internal sealed class AspVersioningPolicy : IHttpPolicy
     // or whitespace route — and the root route "/" — all normalize to the empty string.
     private static string normalizeRoute(string? rawRoutePattern) =>
         string.IsNullOrWhiteSpace(rawRoutePattern) ? string.Empty : rawRoutePattern.Trim('/');
+
+    // Asp.Versioning's fluent calls throw unless the version set is already in the metadata, and a
+    // ConfigureEndpoints() registered before UseAspVersioning() has already added its own
+    private sealed class LeadingConventions(HttpChain chain) : IEndpointConventionBuilder
+    {
+        public void Add(Action<EndpointBuilder> convention) => chain.AddFirst(convention);
+
+        public void Finally(Action<EndpointBuilder> finallyConvention) => chain.Finally(finallyConvention);
+    }
 }
