@@ -42,7 +42,10 @@ public sealed class AppointmentsHost : IAsyncLifetime
                     .IncludeType(typeof(AwaitConfirmationHandler))
                     .IncludeType(typeof(ConfirmationOverdueHandler))
                     .IncludeType(typeof(EscalateUnconfirmedAppointmentHandler))
-                    .IncludeType(typeof(CheckInWindowClosedHandler));
+                    .IncludeType(typeof(CheckInWindowClosedHandler))
+                    // GH-7068
+                    .IncludeType(typeof(RemindPatientHandler))
+                    .IncludeType(typeof(PatientRemindedHandler));
             })
             .StartAsync();
 

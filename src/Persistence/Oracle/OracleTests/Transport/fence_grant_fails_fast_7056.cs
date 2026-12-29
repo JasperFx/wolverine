@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using IntegrationTests;
 using JasperFx.Core;
 using Microsoft.Extensions.Hosting;
@@ -5,6 +6,7 @@ using Oracle.ManagedDataAccess.Client;
 using Shouldly;
 using Wolverine;
 using Wolverine.Oracle;
+using Wolverine.Transports;
 
 namespace OracleTests.Transport;
 
@@ -96,6 +98,10 @@ END;");
             {
                 opts.Durability.Mode = DurabilityMode.Solo;
 
+                // GH-7070. Long enough that a failure retried until the budget runs out is told apart from one that
+                // stops the retries at once
+                opts.BrokerInitializationTimeout = 30.Seconds();
+
                 opts.Discovery.DisableConventionalDiscovery();
                 // The queue tables in the user's own schema too: this user may not create another
                 opts.PersistMessagesWithOracle(connectionStringWithoutTheGrant(), User)
@@ -131,7 +137,12 @@ END;");
     [Fact]
     public async Task a_fenced_oracle_listener_without_execute_on_dbms_lock_fails_at_startup()
     {
+        var stopwatch = Stopwatch.StartNew();
         var ex = await Should.ThrowAsync<Exception>(async () => _host = await startAsync(fence: true));
+
+        // GH-7070. At once, not after BrokerInitializationTimeout: no retry can give the user a grant
+        stopwatch.Elapsed.ShouldBeLessThan(10.Seconds());
+        PermanentBrokerStartupException.IsPermanent(ex, out _).ShouldBeTrue();
 
         var message = ex.ToString();
         message.ShouldContain("GRANT EXECUTE ON SYS.DBMS_LOCK TO " + User);
@@ -144,6 +155,7 @@ END;");
     {
         // GH-7056. The slots of UseShardedOracleQueues() are exclusive Oracle queue listeners, so the same check
         // covers them (an actor topology's slots are fenced by default in Balanced mode)
+        var stopwatch = Stopwatch.StartNew();
         var ex = await Should.ThrowAsync<Exception>(async () => _host = await startAsync(opts =>
         {
             opts.Durability.FenceExclusiveDatabaseQueueListeners = true;
@@ -155,6 +167,9 @@ END;");
                 topology.Message<FenceGrantSlotMessage>();
             });
         }));
+
+        // GH-7070. At once, not after BrokerInitializationTimeout
+        stopwatch.Elapsed.ShouldBeLessThan(10.Seconds());
 
         var message = ex.ToString();
         message.ShouldContain("GRANT EXECUTE ON SYS.DBMS_LOCK TO " + User);

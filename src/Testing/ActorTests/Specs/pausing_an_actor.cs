@@ -37,6 +37,9 @@ public class pausing_an_actor(ActorSpecHost app) : ActorSpec(app), IClassFixture
 
         await ThenHolding(typeof(Device), theDevice, 3);
         await ThenDeviceHandledNoReadings(theDevice);
+
+        // GH-7068. And they stay there: none is handled while the actor is paused
+        await ThenNeverCaused<DeviceReading>(TimeSpan.FromSeconds(1));
     }
 
     [BobcatSpec(Rule = "A resumed actor handles the messages it held, in the order they came")]

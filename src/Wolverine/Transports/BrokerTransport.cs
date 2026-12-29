@@ -193,6 +193,14 @@ public abstract class BrokerTransport<TEndpoint> : TransportBase<TEndpoint>, IBr
                 await attempt();
                 return;
             }
+            catch (Exception e) when (PermanentBrokerStartupException.IsPermanent(e, out var permanent))
+            {
+                // GH-7070. No retry can fix it -- a missing grant, a setting the broker refuses -- so the host fails now
+                // rather than once BrokerInitializationTimeout has passed
+                runtime.Logger.LogError(e, "Starting message broker {Broker} failed in a way no retry can fix; not retrying", Protocol);
+                if (ReferenceEquals(permanent, e)) throw;
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(permanent!);
+            }
             catch (Exception e)
             {
                 lastFailure = e;

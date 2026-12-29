@@ -1,3 +1,4 @@
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using JasperFx.Resources;
@@ -121,8 +122,7 @@ public abstract class first_actor_pause_takes_effect_6405<TBackend> : IAsyncLife
         isPausedOn(host, actor).ShouldBeTrue();
 
         await host.MessageBus().SendAsync(new Increment(id, 1));
-        await Task.Delay(1.Seconds(), TestContext.Current.CancellationToken);
-        CounterActor.Counts[id].ShouldBe(0);
+        (await SpecAssert.ContinuallyAsync("CounterActor.Counts[id]", () => CounterActor.Counts[id], 0, 1.Seconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("CounterActor.Counts[id] stays 0 for 1.Seconds()");
         isPausedOn(host, actor).ShouldBeTrue();
 
         (await registry.ResumeAsync(actor, TestContext.Current.CancellationToken)).Outcome
@@ -140,8 +140,7 @@ public abstract class first_actor_pause_takes_effect_6405<TBackend> : IAsyncLife
         isPausedOn(host, actor).ShouldBeTrue();
 
         await host.MessageBus().SendAsync(new Increment(id, 2));
-        await Task.Delay(1.Seconds(), TestContext.Current.CancellationToken);
-        isPausedOn(host, actor).ShouldBeTrue();
+        (await SpecAssert.ContinuallyAsync(() => isPausedOn(host, actor), 1.Seconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("isPausedOn(host, actor) stays true for 1.Seconds()");
         CounterActor.Counts[id].ShouldBe(1);
 
         (await registry.ResumeAsync(actor, TestContext.Current.CancellationToken)).Outcome
@@ -175,8 +174,7 @@ public abstract class first_actor_pause_takes_effect_6405<TBackend> : IAsyncLife
         isPausedOn(two, actor).ShouldBeTrue();
 
         await one.MessageBus().SendAsync(new Increment(id, 1));
-        await Task.Delay(1.Seconds(), TestContext.Current.CancellationToken);
-        CounterActor.Counts[id].ShouldBe(0);
+        (await SpecAssert.ContinuallyAsync("CounterActor.Counts[id]", () => CounterActor.Counts[id], 0, 1.Seconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("CounterActor.Counts[id] stays 0 for 1.Seconds()");
 
         (await registry.ResumeAsync(actor, TestContext.Current.CancellationToken)).Outcome
             .ShouldBe(ActorControlOutcome.Accepted);
@@ -224,8 +222,7 @@ public abstract class first_actor_pause_takes_effect_6405<TBackend> : IAsyncLife
         await Poll.UntilAsync(async () =>
             (await registry.FindAsync(actor, TestContext.Current.CancellationToken))?.Record.Status
             is null or ActorStatus.Completed, 30.Seconds());
-        await Task.Delay(1.Seconds(), TestContext.Current.CancellationToken);
-        CounterActor.Counts[id].ShouldBe(0);
+        (await SpecAssert.ContinuallyAsync("CounterActor.Counts[id]", () => CounterActor.Counts[id], 0, 1.Seconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("CounterActor.Counts[id] stays 0 for 1.Seconds()");
     }
 }
 

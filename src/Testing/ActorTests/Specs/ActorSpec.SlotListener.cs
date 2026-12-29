@@ -10,7 +10,11 @@ public abstract partial class ActorSpec
     private TimeSpan _slotListenerStopTook;
 
     [When("the listener of the device {id}'s slot is stopped, and started again")]
-    public async Task WhenTheSlotListenerStopsAndStarts(Guid id)
+    public Task WhenTheSlotListenerStopsAndStarts(Guid id) => restartTheSlotListenerAsync(id);
+
+    // GH-7069. Not a step, so a fixture's InitializeAsync can restart the listener before the specification starts
+    // (Bobcat 1.6's BOBCAT048 refuses a step called from there)
+    private protected async Task restartTheSlotListenerAsync(Guid id)
     {
         var slot = mailboxSlotOf(typeof(Device), id);
         var agent = theRuntime.Endpoints.FindListeningAgent(slot.External.Uri)

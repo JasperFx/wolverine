@@ -81,6 +81,15 @@ public class EnrollAndFetchSagaStorageFrame : AsyncFrame, ISagaStorageFrame, IAo
         return rendered.StartsWith('.') ? rendered.TrimStart('.') : rendered;
     }
 
+    private readonly List<Frame> _afterCommit = new();
+
+    /// <summary>
+    ///     GH-7071. A frame that must run only once the saga storage has committed, which this frame does after
+    ///     everything it wraps: an actor is handed back to its slot, and written to the actor registry, after the commit.
+    ///     On SQLite, whose database has one writer, the registry's write waited out the storage's open transaction
+    /// </summary>
+    internal void AfterCommit(Frame frame) => _afterCommit.Add(frame);
+
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
         _context = chain.FindVariable(typeof(MessageContext));
@@ -88,6 +97,11 @@ public class EnrollAndFetchSagaStorageFrame : AsyncFrame, ISagaStorageFrame, IAo
 
         _cancellation = chain.FindVariable(typeof(CancellationToken));
         yield return _cancellation;
+
+        foreach (var frame in _afterCommit)
+        {
+            foreach (var variable in frame.FindVariables(chain)) yield return variable;
+        }
     }
 
     [UnconditionalSuppressMessage("AOT", "IL3050",
@@ -119,6 +133,8 @@ public class EnrollAndFetchSagaStorageFrame : AsyncFrame, ISagaStorageFrame, IAo
         Next?.GenerateCode(method, writer);
 
         writer.Write($"await {Variable.Usage}.{nameof(ISagaStorage<int, Saga>.SaveChangesAsync)}({_cancellation.Usage});");
+
+        foreach (var frame in _afterCommit) frame.GenerateCode(method, writer);
     }
 
     /// <summary>
@@ -150,6 +166,8 @@ public class EnrollAndFetchSagaStorageFrame : AsyncFrame, ISagaStorageFrame, IAo
         Next?.GenerateFSharpCode(method, writer);
 
         writer.Write($"do! {Variable.Usage}.{nameof(ISagaStorage<int, Saga>.SaveChangesAsync)}({_cancellation.FSharpUsage})");
+
+        foreach (var frame in _afterCommit) frame.GenerateFSharpCode(method, writer);
     }
 
     /// <summary>The F# counterpart of <see cref="typeNameFor" />, for a type in the global namespace</summary>

@@ -1,3 +1,4 @@
+using Bobcat;
 using JasperFx.Core;
 using NSubstitute;
 using Shouldly;
@@ -78,8 +79,7 @@ public class dead_letter_write_failures_5105 : IAsyncLifetime
         var move = theReceiver.MoveToErrorsAsync(theEnvelope, theException);
 
         // Before GH-5105 the move had already "finished" here, with nothing written
-        await Task.Delay(100.Milliseconds(), TestContext.Current.CancellationToken);
-        move.IsCompleted.ShouldBeFalse();
+        (await SpecAssert.ContinuallyAsync(() => !move.IsCompleted, 100.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("move.IsCompleted stays false for 100.Milliseconds()");
 
         write.SetResult();
         await move.WaitAsync(5.Seconds(), TestContext.Current.CancellationToken);

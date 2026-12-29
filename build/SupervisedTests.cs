@@ -45,6 +45,20 @@ partial class Build
     [Parameter] readonly bool DisableTestRetry;
 
     /// <summary>
+    /// GH-7069. Writes each whole-suite run's test counts to <see cref="TestCountsPath"/> instead of checking them
+    /// (<c>--record-test-counts</c>). Record from a run you trust, then commit the file.
+    /// </summary>
+    [Parameter] readonly bool RecordTestCounts;
+
+    /// <summary>
+    /// GH-7069. The committed record of how many tests each suite discovers and skips, per framework, which every
+    /// supervised run of a whole suite is checked against with Bobcat's <see cref="CountCheck"/> (bobcat#992): a suite
+    /// that stopped testing, because a filter went stale or a fixture now skips half of it, fails its run instead of
+    /// going green on fewer tests. Units are <c>{project}.{framework}</c>.
+    /// </summary>
+    static AbsolutePath TestCountsPath => RootDirectory / "build" / "test-counts.json";
+
+    /// <summary>
     /// Retries a whole project run may spend before every remaining failure is reported as failed
     /// WITHOUT being retried at all. Read the retry ledger (see RetryLedger.cs) against this number:
     /// a run at the cap is not "N flaky tests", it is N flaky tests plus an unknown tail.
@@ -196,7 +210,38 @@ partial class Build
 
         var results = supervisor.Run().GetAwaiter().GetResult();
 
-        return report(projectName, framework, results, shardFilter is not null);
+        var passed = report(projectName, framework, results, shardFilter is not null);
+        return checkTestCounts(projectName, framework, results, shardFilter is not null) && passed;
+    }
+
+    /// <summary>
+    /// GH-7069. The run's counts against <see cref="TestCountsPath"/>. A sharded run sees only its share of the suite, so
+    /// only a whole suite is checked; a suite the file has nothing for is reported and passes, until it is recorded.
+    /// </summary>
+    bool checkTestCounts(string projectName, string framework, SupervisorResults results, bool sharded)
+    {
+        if (sharded) return true;
+
+        var unit = $"{projectName}.{framework}";
+        if (RecordTestCounts)
+        {
+            var recorded = CountCheck.Record(TestCountsPath, unit, results);
+            if (recorded.Failed) Log.Error("  {Message}", recorded.Message);
+            else Log.Information("  {Message}", recorded.Message);
+            return !recorded.Failed;
+        }
+
+        if (CountCheck.Problem(TestCountsPath, unit, recording: false) is { } problem)
+        {
+            Log.Warning("  Test counts not checked: {Problem} Record them with --record-test-counts", problem);
+            return true;
+        }
+
+        var check = CountCheck.Against(TestCountsPath, unit, results);
+        if (check.Failed) Log.Error("  {Message}", check.Message);
+        else Log.Information("  {Message}", check.Message);
+
+        return !check.Failed;
     }
 
     /// <summary>

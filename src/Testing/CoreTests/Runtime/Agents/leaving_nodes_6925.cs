@@ -1,3 +1,4 @@
+using Bobcat;
 using Microsoft.Extensions.Time.Testing;
 using CoreTests.Transports;
 using JasperFx;
@@ -784,8 +785,7 @@ public class leaving_with_starts_in_flight
         stopwatch.Elapsed.ShouldBeLessThan(3.Seconds());
 
         // It returns after all, and does not stay
-        await Task.Delay(2500.Milliseconds(), TestContext.Current.CancellationToken);
-        _controller.Agents.ContainsKey(Slow).ShouldBeFalse();
+        (await SpecAssert.ContinuallyAsync(() => !_controller.Agents.ContainsKey(Slow), 2500.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("_controller.Agents.ContainsKey(Slow) stays false for 2500.Milliseconds()");
         await _controller.StopAsync(Substitute.For<IMessageBus>());
     }
 }

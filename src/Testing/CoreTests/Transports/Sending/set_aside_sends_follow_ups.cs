@@ -1,3 +1,4 @@
+using Bobcat;
 using System.Diagnostics.Metrics;
 using JasperFx.Core;
 using Microsoft.Extensions.Logging;
@@ -126,8 +127,7 @@ public class set_aside_sends_follow_ups : IAsyncDisposable
         theSettings.Cancel();
         await agent.ResumeSendingAsync();
 
-        await Task.Delay(100, TestContext.Current.CancellationToken);
-        protocol.SentIds.ShouldBeEmpty();
+        (await SpecAssert.ContinuallyAsync(() => !protocol.SentIds.Any(), 100.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("protocol.SentIds stays empty for 100.Milliseconds()");
         theLogger.Entries.ShouldNotContain(x => x.Level >= LogLevel.Error);
     }
 

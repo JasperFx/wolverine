@@ -83,13 +83,15 @@ public class HttpActorSpecHost : IAsyncLifetime
 
 // GH-6941, tier 1 over HTTP. [ActorState] on an endpoint's parameter reads the actor through IActorRegistry.StateAsync()
 [BobcatFeature("Reading an actor's state")]
+// GH-7069. Bobcat 1.6: every specification here illustrates the one rule, stated once for the class
+[BobcatRule("Over HTTP, a GET with an [ActorState] parameter answers with the actor's saved state, or 404")]
 public class reading_an_actors_state_over_http(HttpActorSpecHost app)
     : ActorVocabulary(app.Host), IClassFixture<HttpActorSpecHost>
 {
     private readonly Guid theDevice = Guid.NewGuid();
     private IScenarioResult? _response;
 
-    [BobcatSpec(Rule = "Over HTTP, a GET with an [ActorState] parameter answers with the actor's saved state, or 404")]
+    [BobcatSpec]
     public async Task an_http_get_reads_an_actors_saved_state()
     {
         await GivenReceived(new RegisterDevice(theDevice));
@@ -102,7 +104,7 @@ public class reading_an_actors_state_over_http(HttpActorSpecHost app)
         await ThenTheBodyHasTheReadings("20.5, 21");
     }
 
-    [BobcatSpec(Rule = "Over HTTP, a GET with an [ActorState] parameter answers with the actor's saved state, or 404")]
+    [BobcatSpec]
     public async Task an_http_get_for_an_actor_that_does_not_exist_answers_404()
     {
         await WhenGetDevice(theDevice);

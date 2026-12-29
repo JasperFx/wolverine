@@ -35,6 +35,28 @@ the error that was already available. Raise the budget if your broker is genuine
 connections at deploy time; lower it if you would rather fail fast and let your orchestrator restart the
 process.
 
+### A failure no retry can fix <Badge type="tip" text="7.5" />
+
+Some startup failures are not going to go away on the next attempt: a database user without a grant the transport
+needs, a setting the broker refuses, an option the transport does not support. A transport throws
+`Wolverine.Transports.PermanentBrokerStartupException` for those, and the retry loop rethrows it at once instead of
+retrying until `BrokerInitializationTimeout` has passed. The host fails to start with that exception and its message.
+The Oracle transport does this when a fenced queue listener's database user lacks `EXECUTE` on `SYS.DBMS_LOCK`
+(see [Oracle](/guide/durability/oracle)).
+
+For a transport author, throw it (or a type derived from it) from the transport's `ConnectAsync()` or anything else
+that runs inside broker startup. It is found anywhere in the chain of inner exceptions, so wrapping it is fine:
+
+```csharp
+if (!await userMayHoldTheLockAsync(token))
+{
+    throw new PermanentBrokerStartupException(
+        "The database user needs EXECUTE on SYS.DBMS_LOCK. Have a DBA grant it, or turn the fence off.");
+}
+```
+
+Anything else a startup attempt throws is retried as before.
+
 ## Endpoint Names That Differ Only in Case <Badge type="tip" text="7.0" />
 
 Wolverine identifies every endpoint by its `Uri`, and `System.Uri` lower cases the host part of a `Uri`. Several

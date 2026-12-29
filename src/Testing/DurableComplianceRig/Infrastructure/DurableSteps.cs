@@ -1,5 +1,6 @@
 using Bobcat;
 using Bobcat.Engine;
+using Bobcat.Runtime;
 using JasperFx.Resources;
 using Microsoft.Extensions.Hosting;
 using Wolverine;
@@ -93,6 +94,9 @@ public sealed partial class DurableSteps : IAsyncDisposable
                 Store.ConfigurePersistence(opts, Transport is DatabaseQueueTransport);
                 Transport.Configure(opts, Store, QueueName);
                 opts.Services.AddRigNode(name);
+
+                // GH-7069. What each node logs during a scenario is written out when the scenario fails
+                opts.Services.CaptureLogs();
 
                 foreach (var configure in _nodeConfiguration) configure(opts);
             }).StartAsync();

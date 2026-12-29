@@ -864,23 +864,17 @@
     }
   ],
   "notGated": {
-    "AppWithMiddleware.Tests": "a sample\u0027s tests; only the Full target runs it, and no workflow runs Full",
     "BackPressureTests": "in no workflow",
     "BankingService.Tests": "a sample\u0027s tests; only the Full target runs it, and no workflow runs Full",
     "ChaosTesting": "a soak, in no workflow",
     "DiagnosticsTests": "a sample\u0027s tests, in no workflow",
-    "ItemService.Tests": "a sample\u0027s tests; only the Full target runs it, and no workflow runs Full",
     "MetricsTests": "in no workflow",
-    "MultiTenantedTodoWebService.Tests": "a sample\u0027s tests, in no workflow",
     "MySqlTests.LeaderElection": "in no workflow",
     "OracleTests.LeaderElection": "in no workflow",
     "PolicyTests": "only the Test target runs it, and no workflow runs Test",
     "PostgresqlTests.LeaderElection": "in no workflow",
     "SlowTests": "wall-clock bound by design; slow-tests.yml runs it by hand (CISlowTests), not on a push",
     "SqlServerTests.LeaderElection": "in no workflow",
-    "TeleHealth.Tests": "a sample\u0027s tests, in no workflow",
-    "TodoWebServiceTests": "a sample\u0027s tests; only the Full target runs it, and no workflow runs Full",
-    "Wolverine.ComplianceTests": "a helper library of compliance suites, not a test host (IsTestingPlatformApplication=false)",
     "Wolverine.HealthChecks.Tests": "in no workflow",
     "Wolverine.SignalR.Tests": "in no workflow"
   }

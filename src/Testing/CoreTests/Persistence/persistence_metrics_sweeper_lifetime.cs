@@ -1,3 +1,4 @@
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -40,8 +41,7 @@ public class persistence_metrics_sweeper_lifetime
         var stopping = host.StopAsync(TestContext.Current.CancellationToken);
 
         // The query is still running against the store, so shutdown must not get past it
-        await Task.Delay(250.Milliseconds(), TestContext.Current.CancellationToken);
-        stopping.IsCompleted.ShouldBeFalse();
+        (await SpecAssert.ContinuallyAsync(() => !stopping.IsCompleted, 250.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("stopping.IsCompleted stays false for 250.Milliseconds()");
 
         store.Release();
         await stopping.WaitAsync(10.Seconds(), TestContext.Current.CancellationToken);
@@ -50,8 +50,7 @@ public class persistence_metrics_sweeper_lifetime
 
         // And nothing touches the store once the host has stopped
         var fetches = store.Fetches;
-        await Task.Delay(100.Milliseconds(), TestContext.Current.CancellationToken);
-        store.Fetches.ShouldBe(fetches);
+        (await SpecAssert.ContinuallyAsync("store.Fetches", () => store.Fetches, fetches, 100.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("store.Fetches stays fetches for 100.Milliseconds()");
     }
 
     [Fact]
@@ -69,16 +68,14 @@ public class persistence_metrics_sweeper_lifetime
         // DurabilityAgent.StopAsync() removes its registration this way
         var removing = ((IAsyncDisposable)registration).DisposeAsync().AsTask();
 
-        await Task.Delay(250.Milliseconds(), TestContext.Current.CancellationToken);
-        removing.IsCompleted.ShouldBeFalse();
+        (await SpecAssert.ContinuallyAsync(() => !removing.IsCompleted, 250.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("removing.IsCompleted stays false for 250.Milliseconds()");
 
         store.Release();
         await removing.WaitAsync(10.Seconds(), TestContext.Current.CancellationToken);
         store.Finished.Task.IsCompleted.ShouldBeTrue();
 
         var fetches = store.Fetches;
-        await Task.Delay(100.Milliseconds(), TestContext.Current.CancellationToken);
-        store.Fetches.ShouldBe(fetches);
+        (await SpecAssert.ContinuallyAsync("store.Fetches", () => store.Fetches, fetches, 100.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("store.Fetches stays fetches for 100.Milliseconds()");
     }
 
     public class GatedStore

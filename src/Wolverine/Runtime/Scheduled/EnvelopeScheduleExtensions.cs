@@ -21,7 +21,11 @@ internal static class EnvelopeScheduleExtensions
             OwnerId = TransportConstants.AnyNode,
             Sender = sender,
             Data = EnvelopeSerializer.Serialize(envelope),
-            TopicName = envelope.TopicName
+            TopicName = envelope.TopicName,
+
+            // GH-7064. Sent when the message inside was, on the application's clock that stamped it
+            SentAt = envelope.SentAt,
+            Clock = envelope.Clock
         };
     }
 }
