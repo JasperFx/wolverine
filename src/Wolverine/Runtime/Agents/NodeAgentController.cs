@@ -459,6 +459,15 @@ public partial class NodeAgentController
 
         if (Agents.TryGetValue(agentUri, out var existing))
         {
+            // Here already, but its store refused to start the shard. Ask again: on a Solo node this is the only retry
+            // there is, because the sweep of ReportFailedLocalAgentsAsync does not run there.
+            if (existing is IEventSubscriptionAgent { StartRefusal: not null } refused)
+            {
+                await retryRefusedStartAsync(agentUri, refused);
+                if (isRegistered(agentUri, refused)) await upsertAssignmentAsync(agentUri);
+                return;
+            }
+
             // Idempotent for an agent that is genuinely still running -- or one deliberately Paused by an
             // error backoff / blue-green side-effect gate, which owns its own resume schedule and must not
             // be fought here.
@@ -691,6 +700,15 @@ public partial class NodeAgentController
             try
             {
                 await agent.StartAsync(_cancellation.Token);
+
+                // The store refuses the shard until somebody acts on its projection. The agent is placed all the same and
+                // waits here, because starting it on another node is no answer. See retryRefusedStartsAsync().
+                if (agent is IEventSubscriptionAgent { StartRefusal: { } refusal })
+                {
+                    await reportRefusedStartAsync(agentUri, refusal);
+                    return agent;
+                }
+
                 await _observer.AgentStarted(agentUri);
 
                 if (attempt > 1)
@@ -786,6 +804,9 @@ public partial class NodeAgentController
         // budget the setting promises.
         _failedStarts.TryRemove(agentUri, out _);
 
+        // Reported again if the agent comes back here and its store still refuses it
+        _refusedStarts.TryRemove(agentUri, out _);
+
         try
         {
             await withinTimeLimitAsync(agentUri, _overdueStops, "stop",
@@ -879,6 +900,10 @@ public partial class NodeAgentController
     /// <see cref="AgentStartingException" />. Returns null for every other exception, which keeps the
     /// pre-existing behaviour for <c>Faulted</c>, <c>Unknown</c> and the two transient reasons — the
     /// whole point of the classification is that only these two are new information. See GH-4676.</para>
+    ///
+    /// <para>A deliberate refusal by the store (<see cref="ShardStartRefusals.IsDeliberate" />, such as an unfinished
+    /// rebuild) never gets here: <see cref="EventSubscriptionAgent" /> keeps it as its
+    /// <see cref="IEventSubscriptionAgent.StartRefusal" /> instead of failing its start.</para>
     /// </summary>
     private static ShardStartException? findUnstartableShard(Exception? exception)
     {
@@ -1162,6 +1187,7 @@ public partial class NodeAgentController
     {
         List<ReleaseCandidate>? exhausted = null;
         List<OutOfOrderCandidate>? outOfOrder = null;
+        List<(Uri Uri, IEventSubscriptionAgent Agent)>? refused = null;
 
         // GH-6892: taken before the snapshot, so a stop that lands while this loop is still awaiting an earlier
         // entry's restart revokes any restart the loop later makes from its stale copy of that entry
@@ -1205,6 +1231,15 @@ public partial class NodeAgentController
                 continue;
             }
 
+            // Its store refuses to start the shard until somebody acts on the projection. Reported here as well, because a
+            // rebuild that is interrupted while the agent runs leaves it refused without another start.
+            if (subscription.StartRefusal is { } refusal)
+            {
+                if (!_refusedStarts.ContainsKey(entry.Key)) await reportRefusedStartAsync(entry.Key, refusal);
+                (refused ??= new()).Add((entry.Key, subscription));
+                continue;
+            }
+
             // GH-3888: an agent that burned through its local auto-restart budget without ever
             // advancing is asking to be placed somewhere else. Checked BEFORE the Running
             // short-circuit below — a stalled shard still reads Running.
@@ -1233,6 +1268,9 @@ public partial class NodeAgentController
                 }
 
                 clearOutOfOrderRestartsOnceRunningCleanly(entry.Key);
+
+                // Started by a rebuild through the agent itself, not by a retry of this node
+                await reportRefusalIsOverAsync(entry.Key);
 
                 continue;
             }
@@ -1283,6 +1321,11 @@ public partial class NodeAgentController
         if (outOfOrder != null)
         {
             await restartOrphanedOutOfOrderShardsAsync(outOfOrder, sweepSequence);
+        }
+
+        if (refused != null)
+        {
+            await retryRefusedStartsAsync(refused, sweepSequence);
         }
 
         // GH-3970: the other half of the sweep. These agents are NOT in Agents -- the start threw before

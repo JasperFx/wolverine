@@ -45,7 +45,9 @@ public enum NodeRecordType
     /// An agent could not be started on this node for a reason retrying cannot change — the shard is not
     /// registered on the store, or the daemon has it deliberately paused. The record's Description carries
     /// the daemon's classified reason (jasperfx#912) so a misconfigured projection name is legible after
-    /// the fact and from another process, rather than only in one node's logs. See GH-4676.
+    /// the fact and from another process, rather than only in one node's logs. See GH-4676. With the reason
+    /// <c>RebuildIncomplete</c> or <c>DefinitionChanged</c> the agent waits on this node for its projection, and an
+    /// <see cref="AgentStarted" /> record follows once it runs.
     /// </summary>
     AgentStartFailed
 }

@@ -62,6 +62,29 @@ public interface IEventSubscriptionAgent : IAgent
     ShardFailure? Failure => null;
 
     /// <summary>
+    /// Why the store refuses to start this shard, while it does. Not a failure: the shard is registered and nothing is
+    /// broken, but it must not run until somebody acts on its projection. The reasons are
+    /// <see cref="ShardStartFailureReason.RebuildIncomplete" />, a rebuild by identity that was interrupted or abandoned,
+    /// until the rebuild is resumed and finished or the projection is rebuilt, and
+    /// <see cref="ShardStartFailureReason.DefinitionChanged" />, a projection that changed without a new version, until it
+    /// is rebuilt or the changed definition is accepted.
+    ///
+    /// <para>An agent in this state counts as started, reads <see cref="JasperFx.AgentStatus.Paused" /> and keeps its
+    /// assignment, because starting the shard on another node is no answer. <see cref="NodeAgentController" /> calls
+    /// <see cref="RetryRefusedStartAsync" /> now and then. Null in every other state. Default null so existing
+    /// implementations are unaffected.</para>
+    /// </summary>
+    ShardStartException? StartRefusal => null;
+
+    /// <summary>
+    /// Ask the store once more to start a shard it refused (<see cref="StartRefusal" />). Afterwards
+    /// <see cref="StartRefusal" /> is null when the shard runs, and set when it is still refused. Throws when the start
+    /// fails in any other way. Does nothing for an agent that isn't refused. Default no-op so existing implementations
+    /// are unaffected.
+    /// </summary>
+    Task RetryRefusedStartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <summary>
     /// GH-5003: whether this agent's projection is being rebuilt right now. A rebuild hard-stops the
     /// continuous agent and leaves its old failure in place, so for the whole replay the agent reads as a
     /// stopped shard -- which is exactly what <see cref="NodeAgentController.ReportFailedLocalAgentsAsync" />

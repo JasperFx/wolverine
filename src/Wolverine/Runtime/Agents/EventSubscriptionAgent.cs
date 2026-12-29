@@ -127,10 +127,51 @@ public class EventSubscriptionAgent : IEventSubscriptionAgent
     // projections publish no side effects until the node is cut over and restarted as a serving node.
     private async Task resumeContinuousAsync(CancellationToken cancellationToken)
     {
-        _startedAgent = StartsInRebuildMode
-            ? await _daemon.StartAgentInRebuildModeAsync(_shardName, cancellationToken)
-            : await _daemon.StartAgentAsync(_shardName, cancellationToken);
+        try
+        {
+            _startedAgent = StartsInRebuildMode
+                ? await _daemon.StartAgentInRebuildModeAsync(_shardName, cancellationToken)
+                : await _daemon.StartAgentAsync(_shardName, cancellationToken);
+            _startRefusal = null;
+        }
+        catch (ShardStartException e) when (ShardStartRefusals.IsDeliberate(e.Reason))
+        {
+            // Not a failed start. The agent keeps its place and reads Paused until RetryRefusedStartAsync gets it running
+            _startRefusal = e;
+            _startedAgent = null;
+        }
+
         Status = AgentStatus.Running;
+    }
+
+    private volatile ShardStartException? _startRefusal;
+
+    // Counts the stops, so a retry can tell that one landed while its start was out
+    private int _stops;
+
+    /// <inheritdoc cref="IEventSubscriptionAgent.StartRefusal" />
+    public ShardStartException? StartRefusal => _startRefusal;
+
+    /// <inheritdoc cref="IEventSubscriptionAgent.RetryRefusedStartAsync" />
+    public async Task RetryRefusedStartAsync(CancellationToken cancellationToken)
+    {
+        // Held by a paused coordinator: ResumeHeldAsync starts the shard, or finds it refused again
+        if (_startRefusal == null || _held || _status == AgentStatus.Stopped) return;
+
+        var stops = Volatile.Read(ref _stops);
+        await resumeContinuousAsync(cancellationToken);
+
+        if (stops != Volatile.Read(ref _stops))
+        {
+            // Stopped in the meantime. That stop has been counted, so only the shard is stopped again
+            await _daemon.StopAgentAsync(_shardName);
+            _startRefusal = null;
+            Status = AgentStatus.Stopped;
+            return;
+        }
+
+        // The same check as in StartAsync
+        if (IsStorePaused?.Invoke() == true && !_held) await HoldAsync();
     }
 
     /// <summary>
@@ -192,7 +233,9 @@ public class EventSubscriptionAgent : IEventSubscriptionAgent
     public async Task StopAsync(CancellationToken cancellationToken)
     {
         _held = false;
+        Interlocked.Increment(ref _stops);
         await _daemon.StopAgentAsync(_shardName);
+        _startRefusal = null;
         Status = AgentStatus.Stopped;
 
         OnStopped?.Invoke();
@@ -322,7 +365,7 @@ public class EventSubscriptionAgent : IEventSubscriptionAgent
     public AgentStatus Status
     {
         get => _status == AgentStatus.Stopped ? AgentStatus.Stopped
-            : _held ? AgentStatus.Paused
+            : _held || _startRefusal != null ? AgentStatus.Paused
             : innerAgent?.Status ?? _status;
         private set => _status = value;
     }
@@ -406,6 +449,13 @@ public class EventSubscriptionAgent : IEventSubscriptionAgent
         if (_held && _status != AgentStatus.Stopped)
         {
             return Task.FromResult(HealthCheckResult.Degraded($"Agent {Uri} is paused by its projection coordinator"));
+        }
+
+        // Degraded, not Unhealthy: nothing is wrong with this node, and restarting it would not help
+        if (_startRefusal is { } refusal && _status != AgentStatus.Stopped)
+        {
+            return Task.FromResult(HealthCheckResult.Degraded(
+                $"Projection {Uri} is waiting, because its store refuses to start it ({refusal.Reason}): {refusal.Message} {ShardStartRefusals.WhatEndsIt(refusal.Reason)}"));
         }
 
         var status = Status;
@@ -568,6 +618,9 @@ public class EventSubscriptionAgent : IEventSubscriptionAgent
 
             _consecutiveStallCount = 0;
             _lastAdvancedAt = TimeProvider.GetUtcNow();
+
+            // Refused, so not restarted. The sweep of NodeAgentController reports it
+            if (_startRefusal != null) return;
 
             _logger.LogInformation("Projection {Uri} auto-restart completed successfully", Uri);
 
