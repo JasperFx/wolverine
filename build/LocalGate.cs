@@ -536,12 +536,7 @@ partial class Build
         ["MetricsTests"] = "in no workflow",
         ["PolicyTests"] = "only the Test target runs it, and no workflow runs Test",
         ["DiagnosticsTests"] = "a sample's tests, in no workflow",
-        ["TeleHealth.Tests"] = "a sample's tests, in no workflow",
-        ["MultiTenantedTodoWebService.Tests"] = "a sample's tests, in no workflow",
-        ["ItemService.Tests"] = "a sample's tests; only the Full target runs it, and no workflow runs Full",
-        ["AppWithMiddleware.Tests"] = "a sample's tests; only the Full target runs it, and no workflow runs Full",
         ["BankingService.Tests"] = "a sample's tests; only the Full target runs it, and no workflow runs Full",
-        ["TodoWebServiceTests"] = "a sample's tests; only the Full target runs it, and no workflow runs Full",
     };
 
     /// <summary>
