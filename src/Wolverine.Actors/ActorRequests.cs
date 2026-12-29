@@ -48,7 +48,17 @@ internal interface IActorRequestSource
 }
 
 /// <summary>GH-6940. A request an actor made while handling the current message, sent when the message commits</summary>
-internal sealed record ActorOutgoingRequest(Guid Id, object Message, TimeSpan Timeout, object TimedOut);
+/// <param name="Id">What <c>Request()</c> returned</param>
+/// <param name="Prepare">
+///     The message to send and the timeout to set. Called once, as the message being handled is about to commit, with the
+///     actor's identity and the time the request times out
+/// </param>
+/// <param name="ReplyType">GH-7088. The type of the reply a request with a reply token takes. Null for any other</param>
+internal sealed record ActorOutgoingRequest(Guid Id, TimeSpan Timeout,
+    Func<string, DateTimeOffset, PreparedActorRequest> Prepare, Type? ReplyType);
+
+/// <param name="Token">GH-7088. The request's reply token, which must not be stored with its timeout</param>
+internal sealed record PreparedActorRequest(object Message, object TimedOut, string? Token);
 
 /// <summary>GH-6940. The requests an actor made while handling the current message</summary>
 internal sealed class ActorOutgoingRequests
@@ -58,15 +68,37 @@ internal sealed class ActorOutgoingRequests
     public Guid Add<TRequest>(TRequest message, TimeSpan timeout) where TRequest : notnull
     {
         ArgumentNullException.ThrowIfNull(message);
-        if (timeout <= TimeSpan.Zero)
-        {
-            throw new ArgumentOutOfRangeException(nameof(timeout), "A request needs a positive timeout");
-        }
 
         var id = Guid.NewGuid();
+        var prepared = new PreparedActorRequest(message, new RequestTimedOut<TRequest>(id, message), null);
+        return add(new ActorOutgoingRequest(id, timeout, (_, _) => prepared, null));
+    }
+
+    /// <summary>GH-7088. A request whose reply can also be given with a token</summary>
+    public Guid Add<TRequest, TReply>(Func<string, TRequest> request, TimeSpan timeout) where TRequest : notnull
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var token = ActorReplyToken.New(typeof(TReply));
+        return add(new ActorOutgoingRequest(token.RequestId, timeout, (actor, expiresAt) =>
+        {
+            var text = token.TextFor(actor, expiresAt);
+            var message = request(text) ??
+                          throw new InvalidOperationException("The function given to Request() returned no request");
+            return new PreparedActorRequest(message, new RequestTimedOut<TRequest>(token.RequestId, message), text);
+        }, typeof(TReply)));
+    }
+
+    private Guid add(ActorOutgoingRequest request)
+    {
+        if (request.Timeout <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException("timeout", "A request needs a positive timeout");
+        }
+
         _requests ??= new List<ActorOutgoingRequest>();
-        _requests.Add(new ActorOutgoingRequest(id, message, timeout, new RequestTimedOut<TRequest>(id, message)));
-        return id;
+        _requests.Add(request);
+        return request.Id;
     }
 
     /// <summary>What is asked for so far, without taking it</summary>

@@ -259,6 +259,11 @@ internal class Executor : IExecutor
         {
             await context.SendActorAskFailureAsync(EnvelopeConstants.ActorAskRefusedKey, refusal.Reason, refusal.Message)
                 .ConfigureAwait(false);
+
+            // GH-7088. A refused reply to an actor's request asked for an acknowledgement, which is only for a reply that
+            // was handled
+            if (envelope.AckRequested) await context.ClearAllAsync().ConfigureAwait(false);
+
             _tracker.ExecutionFinished(envelope);
             return MessageSucceededContinuation.Instance;
         }

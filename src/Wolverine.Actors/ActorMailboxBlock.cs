@@ -190,6 +190,12 @@ internal sealed class ActorMailboxBlock : BlockBase<Envelope>
                         }
                         else
                         {
+                            // GH-7088. In the actor's own turn, so of two replies with one token only the first runs
+                            if (_slot.Actors is { } actors && ActorReplyTokens.IsTokenReply(envelope))
+                            {
+                                await ActorReplyTokens.RefuseUnlessPendingAsync(actors, envelope).ConfigureAwait(false);
+                            }
+
                             await _execute(envelope, CancellationToken.None).ConfigureAwait(false);
                         }
                     }

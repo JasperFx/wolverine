@@ -422,24 +422,49 @@ public static class ActorExecution
         // reply's change to the actor, so exactly one of the reply or the timeout is handled, for a reply in time
         if (context.Envelope is { } incoming && incoming.ActorId == identity && ActorRequests.IsReply(incoming))
         {
-            var name = ActorRequests.ReminderNameFor(ActorRequests.RequestIdOf(incoming)!.Value);
-            changes.TryAdd(name, ActorReminderChange.Delete(identity, name));
+            // GH-7088. For a request made with a reply token, it is also remembered that the token was used
+            var actors = (ActorRuntime)((WolverineRuntime)context.Runtime).Actors!;
+            await ActorReplyTokens.AssertStillPendingAsync(actors, incoming, cancellation).ConfigureAwait(false);
+
+            var answered = await ActorReplyTokens.ChangeForReplyAsync(actors,
+                actors.SlotFor(type, identity, context.TenantId), identity, ActorRequests.RequestIdOf(incoming)!.Value, now,
+                cancellation).ConfigureAwait(false);
+            if (answered != null) changes.TryAdd(answered.Name, answered);
         }
 
         if (outgoing != null)
         {
             foreach (var request in outgoing)
             {
+                // GH-7088. A token for a reply this actor could never handle would only fail once somebody used it
+                if (request.ReplyType is { } replyType && !type.Handles(replyType))
+                {
+                    throw new InvalidActorException(
+                        $"Actor type {type.Type.FullNameInCode()} made a request to be answered with {replyType.FullNameInCode()}, which it does not handle. Give it a handler method for {replyType.FullNameInCode()}");
+                }
+
+                var due = now.Add(request.Timeout);
+                var prepared = request.Prepare(identity, due);
+
                 // The timeout is a durable one-time reminder named for the request
                 var name = ActorRequests.ReminderNameFor(request.Id);
-                var timeout = new ActorReminderRequest(name, request.TimedOut, now.Add(request.Timeout), null, null);
-                changes[name] = ActorReminderChange.Replace(timeout.ToReminder(type, identity, context.TenantId, now));
+                var timeout = new ActorReminderRequest(name, prepared.TimedOut, due, null, null)
+                    .ToReminder(type, identity, context.TenantId, now);
+
+                // GH-7088. The timeout holds the request, and the request holds its reply token, of which only the hash in
+                // the request's id may be stored. A token has no character that JSON escapes
+                if (prepared.Token is { } token)
+                {
+                    timeout = timeout with { Body = timeout.Body.Replace(token, "", StringComparison.Ordinal) };
+                }
+
+                changes[name] = ActorReminderChange.Replace(timeout);
 
                 // Through the message's outbox, so it is sent only once the actor's transaction commits
                 var options = new DeliveryOptions();
                 ActorCallChain.Write(options.Headers, [identity]);
                 options.Headers[EnvelopeConstants.ActorRequestIdKey] = request.Id.ToString();
-                await context.SendAsync(request.Message, options).ConfigureAwait(false);
+                await context.SendAsync(prepared.Message, options).ConfigureAwait(false);
             }
         }
 

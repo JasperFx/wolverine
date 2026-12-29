@@ -82,22 +82,10 @@ public static class ActorAskExtensions
         messageBus.TrackEnvelopeCorrelation(envelope, Activity.Current);
         envelope.ConversationId = envelope.Id;
 
-        // Owned here: the answer comes back through the local replies queue. Owned elsewhere: through this node's control
-        // endpoint, which every slot transport's owner can reach
-        envelope.ReplyUri = envelope.Destination?.Scheme == TransportConstants.Local
-            ? TransportConstants.RepliesUri
-            : runtime.Options.Transports.NodeControlEndpoint?.Uri ?? envelope.ReplyUri ??
-              throw new InvalidOperationException(
-                  $"Actor {target} is owned by another node, and this node has no control endpoint for the answer to come back to. Asking an actor on another node needs DurabilityMode.Balanced");
+        envelope.ReplyUri = replyUriFor(envelope, target, runtime);
 
         runtime.RegisterMessageType(typeof(T));
-        var replies = runtime.Replies as ReplyTracker ??
-                      throw new InvalidOperationException("Asking an actor needs Wolverine's own reply tracker");
-        var listener = new ActorAskListener<T>(envelope, target, replies, wait, cancellation);
-        replies.Register(listener);
-
-        // A caller's token that was already cancelled completed the listener before it was registered
-        if (listener.Task.IsCompleted) replies.Unregister(listener);
+        var listener = listenFor<T>(envelope, target, runtime, wait, null, cancellation);
 
         // GH-6939 / 2.4: a handler waiting on an ask gives its slot's permit back while it waits, so handlers waiting on
         // actors of their own slot cannot stall the slot. Its own mailbox stays blocked
@@ -114,6 +102,92 @@ public static class ActorAskExtensions
         {
             if (mailbox != null) await mailbox.TakePermitAsync().ConfigureAwait(false);
         }
+    }
+
+    // Owned here: the answer comes back through the local replies queue. Owned elsewhere: through this node's control
+    // endpoint, which every slot transport's owner can reach
+    private static Uri replyUriFor(Envelope envelope, string target, WolverineRuntime runtime) =>
+        envelope.Destination?.Scheme == TransportConstants.Local
+            ? TransportConstants.RepliesUri
+            : runtime.Options.Transports.NodeControlEndpoint?.Uri ?? envelope.ReplyUri ??
+              throw new InvalidOperationException(
+                  $"Actor {target} is owned by another node, and this node has no control endpoint for the answer to come back to. Asking an actor on another node needs DurabilityMode.Balanced");
+
+    private static ActorAskListener<T> listenFor<T>(Envelope envelope, string target, WolverineRuntime runtime,
+        TimeSpan wait, Func<Envelope, (bool Found, T Answer)>? read, CancellationToken cancellation)
+    {
+        var replies = runtime.Replies as ReplyTracker ??
+                      throw new InvalidOperationException("Asking an actor needs Wolverine's own reply tracker");
+        var listener = new ActorAskListener<T>(envelope, target, replies, wait, cancellation, read);
+        replies.Register(listener);
+
+        // A caller's token that was already cancelled completed the listener before it was registered
+        if (listener.Task.IsCompleted) replies.Unregister(listener);
+        return listener;
+    }
+
+    /// <summary>
+    ///     GH-7088. Send the reply to an actor's pending request, given with the request's reply token, through the actor's
+    ///     mailbox, and wait until it was handled or refused. An ask, so a paused actor refuses it and a failed handler is
+    ///     answered with its failure, and the request is still pending after either. Unlike any other ask it takes an
+    ///     acknowledgement for its answer, sent when the actor's transaction committed, and carries the request's id as a
+    ///     handler's reply does
+    /// </summary>
+    internal static async Task<ActorReplyResult> ReplyAsync(ActorRuntime actors, ActorReplyToken token, ActorType type,
+        string id, string? tenantId, object reply, TimeSpan? timeout, CancellationToken cancellation)
+    {
+        var runtime = actors.Runtime;
+        if (timeout <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(timeout), "A reply needs a positive timeout");
+
+        var route = runtime.RoutingFor(reply.GetType()).Routes.OfType<ActorMessageRoute>()
+            .FirstOrDefault(x => x.ActorType == type);
+        if (route == null) return ActorReplyTokens.Result(ActorReplyOutcome.WrongReplyType);
+
+        var options = new DeliveryOptions { SagaId = id, TenantId = tenantId };
+        options.Headers[EnvelopeConstants.ActorRequestIdKey] = token.RequestId.ToString();
+        options.Headers[EnvelopeConstants.ActorReplyTokenExpiryKey] = token.ExpiresAt.ToUnixTimeMilliseconds().ToString();
+        options.Headers[EnvelopeConstants.ActorAskKey] = "true";
+
+        var localDurableQueue = runtime.Endpoints.GetOrBuildSendingAgent(TransportConstants.DurableLocalUri);
+        var envelope = route.CreateForSending(reply, options, localDurableQueue, runtime, null);
+        if (envelope.ActorId != token.Actor)
+        {
+            throw new ArgumentException(
+                $"The {reply.GetType().FullNameInCode()} carries the id of another actor ({envelope.ActorId}) than the one whose request it answers ({token.Actor}). A reply needs no id of its own",
+                nameof(reply));
+        }
+
+        envelope.AckRequested = true;
+        new MessageBus(runtime).TrackEnvelopeCorrelation(envelope, Activity.Current);
+        envelope.ConversationId = envelope.Id;
+        envelope.ReplyUri = replyUriFor(envelope, token.Actor, runtime);
+
+        // The answer from another node may wait for this node's next poll of its control queue, and the caller is somebody
+        // whose reply was handled: the default leaves room for it
+        var wait = timeout ?? actors.Options.DefaultAskTimeout;
+        if (timeout == null && envelope.ReplyUri != TransportConstants.RepliesUri &&
+            runtime.Options.Transports.NodeControlEndpoint is IPolledControlEndpoint polled)
+        {
+            wait += polled.MaximumPollDelay;
+        }
+
+        envelope.DeliverWithin = wait;
+
+        var listener = listenFor(envelope, token.Actor, runtime, wait, readReplyAnswer, cancellation);
+        await envelope.StoreAndForwardAsync().ConfigureAwait(false);
+        return await listener.Task.ConfigureAwait(false);
+    }
+
+    // Anything else (a paused actor, a failed handler) is left to the listener, as for any ask
+    private static (bool Found, ActorReplyResult Answer) readReplyAnswer(Envelope envelope)
+    {
+        if (envelope.Message is Acknowledgement) return (true, ActorReplyTokens.Result(ActorReplyOutcome.Accepted));
+
+        return envelope.HasHeaders &&
+               envelope.Headers.TryGetValue(EnvelopeConstants.ActorAskRefusedKey, out var reason) &&
+               Enum.TryParse<ActorReplyOutcome>(reason, out var outcome)
+            ? (true, ActorReplyTokens.Result(outcome))
+            : (false, null!);
     }
 
     internal static bool IsAsk(Envelope envelope) =>
@@ -188,10 +262,14 @@ internal sealed class ActorAskListener<T> : IReplyListener
     private readonly TimeSpan _wait;
     private readonly string _messageType;
 
+    // GH-7088. Tried before anything else, for an answer that is not a T itself
+    private readonly Func<Envelope, (bool Found, T Answer)>? _read;
+
     public ActorAskListener(Envelope envelope, string actor, ReplyTracker parent, TimeSpan wait,
-        CancellationToken cancellation)
+        CancellationToken cancellation, Func<Envelope, (bool Found, T Answer)>? read = null)
     {
         RequestId = envelope.Id;
+        _read = read;
         _actor = actor;
         _parent = parent;
         _wait = wait;
@@ -209,6 +287,13 @@ internal sealed class ActorAskListener<T> : IReplyListener
 
     public void Complete(Envelope envelope)
     {
+        if (_read?.Invoke(envelope) is { Found: true } read)
+        {
+            _completion.TrySetResult(read.Answer);
+            _parent.Unregister(this);
+            return;
+        }
+
         switch (envelope.Message)
         {
             case T answer:

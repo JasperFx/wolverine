@@ -295,6 +295,30 @@ public interface IActorRegistry
     /// <param name="count">How many to answer with</param>
     Task<IReadOnlyList<ActorMailboxDepth>> DeepestMailboxesAsync(int count = 10, CancellationToken token = default) =>
         throw new NotSupportedException($"{GetType().FullNameInCode()} cannot report mailbox depths");
+
+    /// <summary>
+    ///     GH-7088. Answer an actor's pending request from outside a Wolverine handler, such as an HTTP endpoint or a
+    ///     webhook, with the reply token the actor handed out
+    ///     (<see cref="Actor.Request{TRequest, TReply}(Func{string, TRequest}, TimeSpan)" />). The reply goes through the
+    ///     actor's mailbox, on whichever node owns it, to the handler a Wolverine handler's reply would reach, and cancels
+    ///     the request's timeout with the change it makes to the actor. Answers once that was saved, or with the reason the
+    ///     token was refused. When this throws, the token has not been used, except after an
+    ///     <see cref="ActorAskTimeoutException" />, when the reply may have been handled after all: give it again, and
+    ///     <see cref="ActorReplyOutcome.AlreadyAnswered" /> says that it was. A default interface member (decision 0.2)
+    ///     that throws <see cref="NotSupportedException" /> unless the registry implements it, as Wolverine's own does
+    /// </summary>
+    /// <param name="replyToken">The token, as it came in. Any text is safe to pass</param>
+    /// <param name="reply">The reply, of the type the request was made for</param>
+    /// <param name="timeout">
+    ///     How long to wait for the actor to handle the reply. <see cref="ActorOptions.DefaultAskTimeout" /> when null
+    /// </param>
+    /// <param name="token">Stops the waiting</param>
+    /// <exception cref="ActorAskTimeoutException">The actor did not get to the reply in time</exception>
+    /// <exception cref="ActorAskRefusedException">The actor is paused or parked</exception>
+    /// <exception cref="ActorAskFailedException">The actor's handler failed on the reply</exception>
+    Task<ActorReplyResult> ReplyToRequestAsync(string replyToken, object reply, TimeSpan? timeout = null,
+        CancellationToken token = default) =>
+        throw new NotSupportedException($"{GetType().FullNameInCode()} cannot reply to an actor's request");
 }
 
 /// <summary>GH-6942. Asks another node for its deepest actor mailboxes. Not meant to be used directly</summary>
@@ -700,9 +724,36 @@ internal sealed class ActorRegistry : IActorRegistry
     public Task<int> PurgeTenantAsync(string tenantId, CancellationToken token = default) =>
         actors.PurgeTenantAsync(tenantId, token);
 
-    public Task<IReadOnlyList<ActorReminder>> RemindersAsync(Uri actor, CancellationToken token = default)
+    public async Task<IReadOnlyList<ActorReminder>> RemindersAsync(Uri actor, CancellationToken token = default)
     {
-        return actors.Store.RemindersForAsync(actor.ToString(), token);
+        var reminders = await actors.Store.RemindersForAsync(actor.ToString(), token);
+
+        // GH-7088. The marker of a request answered with its token is not a reminder: it never fires
+        return reminders.Any(ActorReplyTokens.IsAnsweredMarker)
+            ? reminders.Where(x => !ActorReplyTokens.IsAnsweredMarker(x)).ToArray()
+            : reminders;
+    }
+
+    public async Task<ActorReplyResult> ReplyToRequestAsync(string replyToken, object reply, TimeSpan? timeout = null,
+        CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(replyToken);
+        ArgumentNullException.ThrowIfNull(reply);
+
+        if (!ActorReplyToken.TryRead(replyToken, out var read) ||
+            !actors.TryResolve(read.Actor, out var type, out var id, out var tenant))
+        {
+            return ActorReplyTokens.Result(ActorReplyOutcome.UnknownToken);
+        }
+
+        // Turned away here with one read, without waking up the actor. The actor's mailbox asks again right before the
+        // reply runs
+        var refusal = await ActorReplyTokens.RefusalOfAsync(actors, read.Actor, read.RequestId, read.ExpiresAt, token);
+        if (refusal is { } outcome) return ActorReplyTokens.Result(outcome);
+
+        if (!read.Takes(reply.GetType())) return ActorReplyTokens.Result(ActorReplyOutcome.WrongReplyType);
+
+        return await ActorAskExtensions.ReplyAsync(actors, read, type, id, tenant, reply, timeout, token);
     }
 
     public async Task<ActorControlResult> PauseAsync(Uri actor, string reason, CancellationToken token = default)
@@ -821,7 +872,8 @@ internal sealed class ActorRegistry : IActorRegistry
         if (actors.TryResolve(identity, out _, out _, out _) && actors.Store.Enabled)
         {
             var reminders = await actors.Store.RemindersForAsync(identity, token);
-            if (reminders.All(x => x.Name != name) && await actors.Store.FindAsync(identity, token) != null)
+            var found = reminders.Any(x => x.Name == name && !ActorReplyTokens.IsAnsweredMarker(x));
+            if (!found && await actors.Store.FindAsync(identity, token) != null)
             {
                 return new ActorControlResult(actor, ActorControlOutcome.NotFound,
                     $"Actor {identity} has no reminder named '{name}'");
