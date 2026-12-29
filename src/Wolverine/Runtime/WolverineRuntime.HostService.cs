@@ -952,6 +952,10 @@ public partial class WolverineRuntime
         {
             // Step 2: Now teardown agents — safe after endpoints drained and ownership released
             await teardownAgentsAsync();
+
+            // GH-7094. Last, so a step the drain interrupted has had the time to end. A bounded wait, and none at all
+            // when every report was delivered
+            if (Actors != null) await Actors.DrainProgressReportsAsync();
         }
 
         DurabilitySettings.Cancel();

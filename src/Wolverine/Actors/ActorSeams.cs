@@ -153,6 +153,12 @@ internal interface IActorsRuntime
     ///     node could not be asked. Read by the generated HTTP status endpoint of an actor
     /// </summary>
     Task<ActorProgress?> ProgressOfAsync(Saga actor, string? tenantId, CancellationToken token);
+
+    /// <summary>
+    ///     GH-7094. The application is stopping, and its long-running steps have ended: wait for the progress observers to
+    ///     hear how, for up to 5 seconds or <see cref="DurabilitySettings.DrainTimeout" />, whichever is shorter
+    /// </summary>
+    Task DrainProgressReportsAsync();
 }
 
 /// <summary>

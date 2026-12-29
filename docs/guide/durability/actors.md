@@ -4906,6 +4906,76 @@ Observers get at most one progress report every 500 milliseconds. A report that 
 back, and the latest one held back is published once the window closes, so an observer is never left showing an old
 number while a step works through one slow item. The start and the end of a step are always published right away.
 
+<!-- Jeremy to review -->
+**The order of the reports.** <Badge type="tip" text="7.5" /> An observer hears the reports of one step in the order the
+step made them. Wolverine keeps a small queue for each running step and calls the observer again only once its last call
+has finished, so an observer that forwards progress to a browser never sends page 7 ahead of page 6. The queue exists
+only when an observer is registered, and it's gone once the step has ended and its reports are delivered.
+
+* The step doesn't wait for its observers. `step.Report()` returns right away, and the step's message completes without
+  waiting for the reports still on their way. Observers are called on a background thread, not on the step's own
+* With several observers, each one hears every step in order, and a slow one doesn't hold up the others
+* An observer that falls behind skips to the latest progress. At most three reports of a step wait for it: the start, the
+  latest progress and the end. A newer progress report replaces the one still waiting, and nothing is lost by that,
+  because the counts are running totals
+* An observer that throws is logged, and still hears the reports that follow
+* An observer gets up to a minute after a step has ended to finish hearing about it. Past that, Wolverine drops what's
+  left and logs a warning. When the application stops, it waits up to 5 seconds, or `opts.Durability.DrainTimeout` if
+  that's shorter, for the steps that have ended. Giving up a slot doesn't wait for observers at all
+
+The order holds within one run of one step. Nothing orders the reports of different steps, and a step that runs again,
+as a retry or on [the slot's next owner](#interrupted-steps-resume-on-the-next-owner), counts as a different step. Its
+`Started` can reach an observer before the end of the run it replaces does. Compare `Attempt`, `NodeNumber` and
+`StartedAt` to tell the runs apart. An interrupted step runs again under the same `Attempt`. `IActorRegistry.ProgressOf()`
+and `ProgressAsync()` don't go through the queue, so they can be ahead of what an observer has heard.
+
+Before 7.5 the reports weren't kept in order, and an observer had to sort them out for itself
+([#7094](https://github.com/JasperFx/wolverine/issues/7094)).
+
+The same rules as specifications:
+
+<!-- spec: Long-running work: what a progress observer is told -->
+**Rule: A progress observer is told what one step reported in the order the step made the reports, however long it takes over each**
+
+*the end of a step does not overtake its earlier reports*
+
+- **Given** `StartReindex(ReindexId: #theReindex)` has already been received
+- **And** a slow progress observer is held up in the middle of the first report about the step of the `Reindex` `#theReindex`
+- **And** the reindex `#theReindex` is running a step over `2` pages, and has reported page `2`
+- **And** the application's other progress observer has been told of `page 2` of the `Reindex` `#theReindex`
+- **And** the step of the `Reindex` `#theReindex` has run to its end
+- **When** the slow progress observer of the `Reindex` `#theReindex` carries on
+- **Then** the slow progress observer was told of the step of the `Reindex` `#theReindex`, in this order: `Started, page 2, Completed`
+
+**Rule: An observer that falls behind is told the latest progress in place of the progress it missed, and always how the step started and ended**
+
+*an observer that falls behind is told the latest progress*
+
+- **Given** `StartReindex(ReindexId: #theReindex)` has already been received
+- **And** a slow progress observer is held up in the middle of the first report about the step of the `Reindex` `#theReindex`
+- **And** the reindex `#theReindex` is running a step over `2` pages, and has reported page `1`
+- **And** the application's other progress observer has been told of `page 1` of the `Reindex` `#theReindex`
+- **And** the step of the reindex `#theReindex` has gone on to page `2`
+- **And** the application's other progress observer has been told of `page 2` of the `Reindex` `#theReindex`
+- **And** the step of the `Reindex` `#theReindex` has run to its end
+- **When** the slow progress observer of the `Reindex` `#theReindex` carries on
+- **Then** the slow progress observer was told of the step of the `Reindex` `#theReindex`, in this order: `Started, page 2, Completed`
+
+**Rule: Neither the step nor another observer waits for a slow progress observer**
+
+*a step completes while a progress observer is held up*
+
+- **Given** `StartReindex(ReindexId: #theReindex)` has already been received
+- **And** a slow progress observer is held up in the middle of the first report about the step of the `Reindex` `#theReindex`
+- **And** the reindex `#theReindex` is running a step over `2` pages, and has reported page `2`
+- **When** the step of the reindex `#theReindex` is let run to its end
+- **Then** the stored state of the reindex `#theReindex` has `2` pages indexed, finished: `true`
+- **And** the application's progress observer is told the step of the `Reindex` `#theReindex` ended as `Completed`
+- **And** the slow progress observer of the `Reindex` `#theReindex` is still held up in the middle of its first report
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/what_a_progress_observer_is_told.cs' title='Specification source'>what_a_progress_observer_is_told.cs</a></sup>
+<!-- endSpec -->
+
 A step can also say how long it may go without reporting before someone watching should suspect it's stuck:
 
 <!-- snippet: sample_actor_step_expects_progress -->

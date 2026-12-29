@@ -12,7 +12,8 @@ namespace ActorTests.Specs;
 
 /// <summary>
 ///     The application of the long-running step specifications. Its execution timeout and its drain timeout are one
-///     second each, so a step that outlives either does so quickly, and it registers a progress observer
+///     second each, so a step that outlives either does so quickly, and it registers two progress observers, one of which a
+///     specification can hold up
 /// </summary>
 public class LongRunningSpecHost : ActorSpecHost
 {
@@ -23,6 +24,8 @@ public class LongRunningSpecHost : ActorSpecHost
         opts.DefaultExecutionTimeout = 1.Seconds();
         opts.Durability.DrainTimeout = 1.Seconds();
 
+        // GH-7094. The slow one first, so it would hold up the other one if anything did
+        opts.Services.AddSingleton<IActorProgressObserver>(new SlowStepReports());
         opts.Services.AddSingleton<IActorProgressObserver>(new StepReports());
     }
 }
@@ -333,6 +336,49 @@ public abstract partial class ActorSpec
             async () => (await theRegistry.FindAsync(UriOf(actorType, id)))?.Record.Status.ToString() ?? "not registered",
             status.ToString(), LongRunningSettles);
     }
+
+    // ---- what a progress observer is told ----------------------------------------------------
+
+    [Given("a slow progress observer is held up in the middle of the first report about the step of the {actorType} {id}")]
+    public void GivenSlowObserverHeldUp(Type actorType, Guid id)
+    {
+        var actor = UriOf(actorType, id);
+        SlowStepReports.HoldUp(actor);
+        _longRunningCleanUp.Add(() =>
+        {
+            SlowStepReports.LetGo(actor);
+            return Task.CompletedTask;
+        });
+    }
+
+    [Given("the application's other progress observer has been told of {step} of the {actorType} {id}")]
+    public Task GivenObserverTold(Type actorType, Guid id, string step) =>
+        SpecAssert.EventuallyAsync("told of", () => StepReports.For(UriOf(actorType, id)).LastOrDefault()?.Step ?? "nothing yet",
+            step, LongRunningSettles);
+
+    [Given("the step of the reindex {id} has gone on to page {page}")]
+    public void GivenStepWentOnTo(Guid id, int page) => HeldWork.GoOnTo(id, page);
+
+    [Given("the step of the {actorType} {id} has run to its end")]
+    public async Task GivenStepRanToItsEnd(Type actorType, Guid id)
+    {
+        HeldWork.Release(id);
+        await SpecAssert.EventuallyAsync("transition",
+            () => theRegistry.ProgressOf(UriOf(actorType, id))?.Transition, ActorProgressTransition.Completed, LongRunningSettles);
+    }
+
+    [When("the slow progress observer of the {actorType} {id} carries on")]
+    public void WhenSlowObserverCarriesOn(Type actorType, Guid id) => SlowStepReports.LetGo(UriOf(actorType, id));
+
+    [Then("the slow progress observer was told of the step of the {actorType} {id}, in this order: {reports}")]
+    public Task ThenSlowObserverWasTold(Type actorType, Guid id, string reports) =>
+        SpecAssert.EventuallyAsync("reports", () => string.Join(", ", SlowStepReports.For(UriOf(actorType, id))
+                .Select(x => x.Transition == ActorProgressTransition.Progressed ? x.Step : x.Transition.ToString())),
+            reports, LongRunningSettles);
+
+    [Then("the slow progress observer of the {actorType} {id} is still held up in the middle of its first report")]
+    public void ThenSlowObserverIsStillHeldUp(Type actorType, Guid id) =>
+        SpecAssert.Check("reports it finished with", SlowStepReports.For(UriOf(actorType, id)).Length, 0);
 
     // ---- a slot changes owner ----------------------------------------------------------------
 

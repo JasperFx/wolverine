@@ -194,7 +194,8 @@ public abstract class long_running_actors_6259<TBackend> : IAsyncLifetime where 
 
         BackfillActor.CancelledAt[id].ShouldBeLessThan(500);
 
-        // The observer saw the step start, progress and end
+        // The observer saw the step start, progress and end. GH-7094: it hears about the end just after the step is over
+        await _observer.EndOf(actor.ToString());
         var seen = _observer.Seen.Where(x => x.ActorUri == actor.ToString()).Select(x => x.Transition).ToArray();
         seen.First().ShouldBe(ActorProgressTransition.Started);
         seen.ShouldContain(ActorProgressTransition.Progressed);
@@ -247,7 +248,7 @@ public class actor_step_reporting
         step.Cancel();
         step.End(true, null);
 
-        observer.Seen.Last().Transition.ShouldBe(ActorProgressTransition.Cancelled);
+        (await observer.EndOf("actor://backfill/cancelled")).Transition.ShouldBe(ActorProgressTransition.Cancelled);
         await host.StopAsync(TestContext.Current.CancellationToken);
     }
 
@@ -265,7 +266,7 @@ public class actor_step_reporting
         step.IsCancellationRequested.ShouldBeTrue();
         step.End(false, new OperationCanceledException());
 
-        observer.Seen.Last().Transition.ShouldBe(ActorProgressTransition.Interrupted);
+        (await observer.EndOf("actor://backfill/interrupted")).Transition.ShouldBe(ActorProgressTransition.Interrupted);
         await host.StopAsync(TestContext.Current.CancellationToken);
     }
 
@@ -293,7 +294,7 @@ public class actor_step_reporting
         progressed[0].Processed.ShouldBe(250_000);
 
         step.End(true, null);
-        observer.Seen.Last().Transition.ShouldBe(ActorProgressTransition.Completed);
+        (await observer.EndOf("actor://backfill/quiet")).Transition.ShouldBe(ActorProgressTransition.Completed);
         await host.StopAsync(TestContext.Current.CancellationToken);
     }
 
@@ -309,7 +310,7 @@ public class actor_step_reporting
         step.End(true, null);
 
         (await SpecAssert.ContinuallyAsync("observer.Seen.Count(x => x.Transition == ActorProgressTransition.Progressed)", () => observer.Seen.Count(x => x.Transition == ActorProgressTransition.Progressed), 0, ActorStep.Throttle * 2, cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("observer.Seen.Count(x => x.Transition == ActorProgressTransition.Progressed) stays 0 for ActorStep.Throttle * 2");
-        observer.Seen.Last().Transition.ShouldBe(ActorProgressTransition.Completed);
+        (await observer.EndOf("actor://backfill/ended")).Transition.ShouldBe(ActorProgressTransition.Completed);
         await host.StopAsync(TestContext.Current.CancellationToken);
     }
 
@@ -327,7 +328,7 @@ public class actor_step_reporting
         step.Progress.ExpectedProgressWithin.ShouldBe(2.Minutes());
 
         step.End(true, null);
-        observer.Seen.Last().ExpectedProgressWithin.ShouldBe(2.Minutes());
+        (await observer.EndOf("actor://backfill/declared")).ExpectedProgressWithin.ShouldBe(2.Minutes());
 
         Should.Throw<ArgumentOutOfRangeException>(() => step.ExpectProgressWithin(TimeSpan.Zero));
         await host.StopAsync(TestContext.Current.CancellationToken);
@@ -345,6 +346,7 @@ public class actor_step_reporting
         using var _ = host;
 
         var step = stepOf(host, "actor://backfill/defaulted", CancellationToken.None);
+        await Poll.UntilAsync(() => !observer.Seen.IsEmpty);
         observer.Seen.First().ExpectedProgressWithin.ShouldBe(1.Minutes());
         step.End(true, null);
 
@@ -356,6 +358,16 @@ public class actor_step_reporting
 public class RecordingProgressObserver : IActorProgressObserver
 {
     public readonly ConcurrentQueue<ActorProgress> Seen = new();
+
+    /// <summary>GH-7094. An observer hears how a step ended just after the step is over, so wait for it</summary>
+    public async Task<ActorProgress> EndOf(string actorUri)
+    {
+        await Poll.UntilAsync(() => endOf(actorUri) != null);
+        return endOf(actorUri)!;
+    }
+
+    private ActorProgress? endOf(string actorUri) => Seen.LastOrDefault(x => x.ActorUri == actorUri &&
+        x.Transition is not (ActorProgressTransition.Started or ActorProgressTransition.Progressed));
 
     public ValueTask OnProgressAsync(ActorProgress progress)
     {

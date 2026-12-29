@@ -47,6 +47,9 @@ internal sealed class ActorRuntime : IActorsRuntime
         // GH-6343
         Metrics = new ActorMetrics(this, runtime.Meter, runtime.Options.ServiceName);
 
+        // GH-7094
+        ProgressDeliveries = new ActorProgressDeliveries(runtime.Logger, ActorProgressDeliveries.AfterTheStep);
+
         // GH-6410. Reminders come due on the application's clock, as scheduled messages do (GH-6174)
         Clock = runtime.DurabilitySettings.Clock;
         foreach (var slot in AllSlots())
@@ -69,6 +72,19 @@ internal sealed class ActorRuntime : IActorsRuntime
     ///     GH-6343. The actor runtime's instruments
     /// </summary>
     public ActorMetrics Metrics { get; }
+
+    /// <summary>
+    ///     GH-7094. The ended long-running steps whose observers have yet to hear all of their reports
+    /// </summary>
+    internal ActorProgressDeliveries ProgressDeliveries { get; }
+
+    public Task DrainProgressReportsAsync()
+    {
+        var drain = Runtime.Options.Durability.DrainTimeout;
+        return ProgressDeliveries.DrainAsync(drain < ActorProgressDeliveries.WhenStopping
+            ? drain
+            : ActorProgressDeliveries.WhenStopping);
+    }
 
     public WolverineRuntime Runtime { get; }
     public ActorOptions Options { get; }
