@@ -81,7 +81,7 @@ opts.Publish(x =>
 // Hears the progress of every long-running step
 opts.Services.AddSingleton<IActorProgressObserver, PushImportProgress>();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Recipes/pushing_an_actors_changes_to_clients.cs#L99-L114' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_push_configuration' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Recipes/pushing_an_actors_changes_to_clients.cs#L100-L115' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_push_configuration' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Map the hub as you would any [custom hub](/guide/messaging/transports/signalr#custom-hubs), with
@@ -296,6 +296,81 @@ A few more things:
 
 ::: details The specifications
 <!-- spec: Pushing an actor's changes to clients -->
+**Rule: What an actor publishes to its group reaches every client following that actor, once the actor's state is saved**
+
+*a client following an order hears that it shipped*
+
+- **Given** `alice` has placed the order `#theOrder`
+- **And** `alice`'s client is connected and following the order `#theOrder`
+- **When** `ShipOrder(OrderId: #theOrder)` is received
+- **Then** the order `#theOrder` is saved as `shipped`
+- **And** `alice`'s client is pushed that the order `#theOrder` is `shipped`
+
+*a client following another order hears nothing*
+
+- **Given** `alice` has placed the order `#theOrder`
+- **And** `bob` has placed the order `#anotherOrder`
+- **And** `alice`'s client is connected and following the order `#theOrder`
+- **And** `bob`'s client is connected and following the order `#anotherOrder`
+- **When** `ShipOrder(OrderId: #theOrder)` is received
+- **Then** `alice`'s client is pushed that the order `#theOrder` is `shipped`
+- **And** `bob`'s client is pushed nothing
+
+**Rule: A client follows an actor only when the application's own check allows it**
+
+*a client follows its own order and is answered with where it stands*
+
+- **Given** `alice` has placed the order `#theOrder`
+- **When** `alice`'s client asks to follow the order `#theOrder`
+- **Then** the client is answered with the order's status, `placed`
+
+*a client cannot follow somebody elses order*
+
+- **Given** `alice` has placed the order `#theOrder`
+- **When** `bob`'s client asks to follow the order `#theOrder`
+- **Then** the client is refused: `You can't follow this order`
+
+*a client that was refused hears nothing*
+
+- **Given** `alice` has placed the order `#theOrder`
+- **And** `bob`'s client has asked to follow the order `#theOrder`, and was refused
+- **When** `ShipOrder(OrderId: #theOrder)` is received
+- **Then** the order `#theOrder` is saved as `shipped`
+- **And** `bob`'s client is pushed nothing
+
+*an order that does not exist is refused in the same words*
+
+- **When** `bob`'s client asks to follow the order `#theOrder`
+- **Then** the client is refused: `You can't follow this order`
+
+**Rule: Delivery is best effort and nothing is kept for a client that is away: one that reconnects starts from the actor's saved state**
+
+*a client that reconnects starts from the saved state*
+
+- **Given** `alice` has placed the order `#theOrder`
+- **And** `alice`'s client is connected and following the order `#theOrder`
+- **And** `alice`'s client has lost its connection
+- **And** `ShipOrder(OrderId: #theOrder)` has already been received
+- **When** `alice`'s client connects again and asks to follow the order `#theOrder`
+- **Then** the client is answered with the order's status, `shipped`
+- **And** `alice`'s client is pushed nothing
+
+**Rule: The progress of a long-running step is pushed to the client that started it**
+
+*the client that started an import follows its progress*
+
+- **Given** `alice` has started the import `#theImport` of `4` rows with POST /imports, and was answered 202 Accepted
+- **And** `alice`'s client is connected and following the import `#theImport`
+- **When** the import's rows are read to the end
+- **Then** `alice`'s client is pushed the progress of the import `#theImport`, ending `Completed` at `4` of `4`
+
+*another user cannot follow the import*
+
+- **Given** `alice` has started the import `#theImport` of `4` rows with POST /imports, and was answered 202 Accepted
+- **When** `bob`'s client asks to follow the import `#theImport`
+- **Then** the client is refused: `You can't follow this import`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Recipes/pushing_an_actors_changes_to_clients.cs' title='Specification source'>pushing_an_actors_changes_to_clients.cs</a></sup>
 <!-- endSpec -->
 :::
 
@@ -367,7 +442,9 @@ public record CallbackAnswer(CallbackOutcome Outcome);
 <!-- endSnippet -->
 
 The actor creates the token, keeps its hash, sets a [one-time reminder](/guide/durability/actors#reminders) as the
-timeout, and cascades the request. All of that is saved and sent together, or not at all if the message fails:
+timeout, and cascades the request. All of that is saved and sent together, or not at all if the message fails. Note
+that the actor doesn't call `Request()`. `Request()` is for a Wolverine handler on the other side, and its timeout is
+only cancelled by a reply from that handler, so here the actor schedules and cancels the reminder itself:
 
 <!-- snippet: sample_actor_callback_actor -->
 <a id='snippet-sample_actor_callback_actor'></a>
@@ -498,11 +575,97 @@ What to know about it:
 
 ::: tip
 When the other side *is* a Wolverine handler, you don't need any of this. `Request()` sends the request, addresses the
-reply to the actor that asked and sets the timeout for you. See
+reply to the actor that asked, and sets and cancels the timeout for you. See
 [Request, Then Continue](/guide/durability/actors#request-then-continue).
 :::
 
 ::: details The specifications
 <!-- spec: Callback tokens -->
+**Rule: A token is recorded with the actor, and its timeout set, in the same transaction that hands the token out**
+
+*the token leaves with the saved expense*
+
+- **Given** the application's clock reads `09:00`
+- **When** `SubmitExpense(ExpenseId: #theExpense, Amount: 120, Approver: "the approver")` is received
+- **Then** the approver was sent a link with a token for the expense `#theExpense`
+- **And** the expense `#theExpense` has saved the token's hash, and not the token
+- **And** the expense `#theExpense` is `waiting for approval`
+- **And** the `Expense` `#theExpense` has a `approval-timeout` reminder due in `3 days`
+
+**Rule: Completing a token over HTTP hands the answer to the actor through its own mailbox**
+
+*the approver answers with the token*
+
+- **Given** the expense `#theExpense` was submitted, and its approver was sent a link with a token
+- **When** the approver posts `approved` to the link for the expense `#theExpense`
+- **Then** the response status is `204`
+- **And** the expense `#theExpense` is `approved`
+
+**Rule: A token can be completed once. A token that is unknown, used or past its time is refused**
+
+*a second answer with the same token is refused*
+
+- **Given** the expense `#theExpense` was submitted, and its approver was sent a link with a token
+- **And** the approver has posted `approved` to the link for the expense `#theExpense`
+- **When** the approver posts `rejected` to the link for the expense `#theExpense`
+- **Then** the response status is `409`
+- **And** the expense `#theExpense` is `approved`
+
+*a token that was never handed out is refused*
+
+- **Given** the expense `#theExpense` was submitted, and its approver was sent a link with a token
+- **When** `approved` is posted with a token for the expense `#theExpense` that was never handed out
+- **Then** the response status is `404`
+- **And** the expense `#theExpense` is `waiting for approval`
+
+*a token for an expense nobody submitted is refused*
+
+- **When** `approved` is posted with a token for the expense `#theExpense` that was never handed out
+- **Then** the response status is `404`
+- **And** the `Expense` `#theExpense` is not in the registry
+
+*something that is not a token is refused*
+
+- **When** `approved` is posted to /expenses/approvals/`not-a-token`
+- **Then** the response status is `404`
+
+*a token answered after its time is up is refused*
+
+- **Given** the application's clock reads `09:00`
+- **And** the expense `#theExpense` was submitted, and its approver was sent a link with a token
+- **And** `4 days` have passed, and the timeout's reminder is still to be delivered
+- **When** the approver posts `approved` to the link for the expense `#theExpense`
+- **Then** the response status is `410`
+- **And** the expense `#theExpense` is `waiting for approval`
+
+**Rule: A token nobody completes in time tells the actor so, once**
+
+*the expense is told when nobody answered in time*
+
+- **Given** the application's clock reads `09:00`
+- **And** the expense `#theExpense` was submitted, and its approver was sent a link with a token
+- **When** `3 days` pass
+- **Then** the expense `#theExpense` is `timed out`
+- **And** the `Expense` `#theExpense` has no reminders
+
+*an answer after the timeout was handled is refused*
+
+- **Given** the application's clock reads `09:00`
+- **And** the expense `#theExpense` was submitted, and its approver was sent a link with a token
+- **And** `3 days` have passed, and the timeout's reminder was handled
+- **When** the approver posts `approved` to the link for the expense `#theExpense`
+- **Then** the response status is `410`
+- **And** the expense `#theExpense` is `timed out`
+
+**Rule: Completing a token cancels its timeout**
+
+*completing a token cancels its timeout*
+
+- **Given** the expense `#theExpense` was submitted, and its approver was sent a link with a token
+- **When** the approver posts `approved` to the link for the expense `#theExpense`
+- **Then** the response status is `204`
+- **And** the `Expense` `#theExpense` has no reminders
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Recipes/callback_tokens.cs' title='Specification source'>callback_tokens.cs</a></sup>
 <!-- endSpec -->
 :::

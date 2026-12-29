@@ -24,6 +24,7 @@ using Microsoft.Extensions.Options;
 using Wolverine;
 using Wolverine.Actors;
 using Wolverine.Http;
+using Wolverine.RDBMS;
 using Wolverine.SignalR;
 using Wolverine.Util;
 

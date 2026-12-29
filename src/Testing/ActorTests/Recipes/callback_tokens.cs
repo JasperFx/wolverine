@@ -13,6 +13,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Wolverine;
 using Wolverine.Actors;
 using Wolverine.Http;
+using Wolverine.RDBMS;
 
 namespace ActorTests.Recipes;
 
@@ -226,14 +227,13 @@ public class callback_tokens(CallbackSpecHost app) : ActorVocabulary(app.Host), 
     [BobcatSpec(Rule = "Completing a token cancels its timeout")]
     public async Task completing_a_token_cancels_its_timeout()
     {
-        GivenTheClockReads("09:00");
         await GivenSubmitted(theExpense);
-        await GivenTheApproverPosted("approved", theExpense);
 
-        await WhenElapsed("3 days");
+        await WhenTheApproverPosts("approved", theExpense);
 
+        // Read before any time passes: a timeout that was only left to come due would still be there
+        ThenTheStatusIs(204);
         await ThenNoReminders(typeof(Expense), theExpense);
-        await ThenTheExpenseIs(theExpense, "approved");
     }
 
     // ---- arrange ---------------------------------------------------------------------------
