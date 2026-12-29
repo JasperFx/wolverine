@@ -103,7 +103,8 @@ internal class MartenEnvelopeTransaction : IEnvelopeTransaction
 
         // SaveChangesAsync skips a session with nothing queued, and would then leave the transaction holding the
         // Handled row uncommitted -- a handler that saves nothing still has to leave its record of completion
-        Session.QueueSqlCommand("select 1");
+        // It reads its own answer, so the handler's operations still read theirs
+        Session.QueueOperation(new CommitSessionTransaction());
 
         return true;
     }
