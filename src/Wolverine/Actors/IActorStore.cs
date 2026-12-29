@@ -115,10 +115,16 @@ public enum ActorQueryOrder
     /// <summary>By the actor's identity. The default</summary>
     Uri,
 
-    /// <summary>Least recently active first: the list to look at for stuck actors</summary>
+    /// <summary>
+    ///     Longest since the actor was registered or last changed status first. The registry's last activity isn't moved by
+    ///     every message an actor handles
+    /// </summary>
     LastActivityAscending,
 
-    /// <summary>Most recently active first: what is busy now</summary>
+    /// <summary>
+    ///     Most recently registered, loaded again, paused, resumed or passivated first. The registry's last activity isn't
+    ///     moved by every message an actor handles
+    /// </summary>
     LastActivityDescending
 }
 

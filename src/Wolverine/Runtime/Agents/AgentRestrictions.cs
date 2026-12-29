@@ -19,7 +19,9 @@ public enum AgentRestrictionType
     ///     rather than to a node number, so the pin outlasts that node restarting under a new number. The row's
     ///     <see cref="AgentRestriction.AgentUri" /> is a label pin URI (<see cref="NodeLabelPin.UriFor" />) naming both the
     ///     agent and the label, which is why no store's restriction table changes. A node of a Wolverine older than 7.5
-    ///     skips the row, as it does any restriction type it does not know.
+    ///     can't read the row on any store: the relational stores fail on a restriction type they don't know, and RavenDB
+    ///     and CosmosDB keep the type as a typed value an older node may fail to read. So pin to a label only once every
+    ///     node runs 7.5.
     /// </summary>
     PinnedToLabel
 }

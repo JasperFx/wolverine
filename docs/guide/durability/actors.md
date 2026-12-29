@@ -28,7 +28,6 @@ Not sure whether you need a saga or an actor? This eight minute video compares t
 
 ## Turning Actors On
 
-<!-- Jeremy to review -->
 Actors ship in their own NuGet package, `WolverineFx.Actors`, which brings in the `Actor` and `EventSourcedActor`
 base classes, `IActorRegistry` and the `UseActors()` extension method:
 
@@ -37,7 +36,7 @@ dotnet add package WolverineFx.Actors
 ```
 
 The `Actor` and `EventSourcedActor` base classes and `UseActors()` are in the `Wolverine` namespace. Everything else,
-like `[Actor]`, `[ActorReminder]`, `IActorRegistry`, `ActorQuery` and `ActorStep`, is in `Wolverine.Actors`. <!-- Jeremy to review -->
+like `[Actor]`, `[ActorReminder]`, `IActorRegistry`, `ActorQuery` and `ActorStep`, is in `Wolverine.Actors`.
 
 Actors are opt-in. You turn them on with `UseActors()`, which also says where the actors live. Actors are built on
 [global partitioning](/guide/messaging/partitioning): you give them a global partitioned topology of their own, and
@@ -82,13 +81,11 @@ using var host = await Host.CreateDefaultBuilder()
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L21-L55' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_actors' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-<!-- Jeremy to review -->
 The actor topology is an ordinary global partitioned topology, so you configure it the same way: PostgreSQL or
 SQL Server queues as in the sample above, or Rabbit MQ, Amazon SQS, Azure Service Bus, Kafka and the rest through their
 own `UseSharded...()` methods. Wolverine adds every message type your actors handle to it for you. Fisher
 applications use SQLite queues, see [Actors on Polecat and Fisher](#actors-on-polecat-and-fisher).
 
-<!-- Jeremy to review -->
 Wolverine's own actor tests run on these slot transports <Badge type="tip" text="7.0" />:
 
 | Slot transport | `UseSharded...()` | Actor tests |
@@ -107,7 +104,6 @@ Wolverine's own actor tests run on these slot transports <Badge type="tip" text=
 | Azure Service Bus queues | `UseShardedAzureServiceBusQueues()` | the same as Rabbit MQ, against the Azure Service Bus emulator |
 | SQLite queues | `UseShardedSqliteQueues()` | Fisher's single node |
 
-<!-- Jeremy to review -->
 ::: tip
 The Azure Service Bus row is from the Azure Service Bus emulator, not a real namespace. The emulator caps a namespace
 at 50 queues and topics, and every node adds a reply queue of its own, so size a test namespace with your slots, your
@@ -453,26 +449,27 @@ A few things to know:
   `ServerlessWithOutbox` durability modes
 * The actor topology has to be durable, and can't use `ProcessInParallelWithNativeAcks()`, which takes away the local
   queues the actors' mailboxes run on
-* `UseActors()` adds two tables to your main message store, `wolverine_actors` and `wolverine_actor_reminders`, on
-  PostgreSQL, SQL Server, MySQL <Badge type="tip" text="7.0" />, SQLite and Oracle <Badge type="tip" text="7.5" />
-  (`WOLVERINE_ACTORS` and `WOLVERINE_ACTOR_REMINDERS`). A RavenDB or CosmosDB message store <Badge type="tip" text="7.5" />
+* `UseActors()` adds three tables to your main message store, `wolverine_actors`, `wolverine_actor_reminders` and,
+  from 7.5, `wolverine_actor_layouts`, on PostgreSQL, SQL Server, MySQL <Badge type="tip" text="7.5" />, SQLite and
+  Oracle <Badge type="tip" text="7.5" /> (`WOLVERINE_ACTORS`, `WOLVERINE_ACTOR_REMINDERS` and
+  `WOLVERINE_ACTOR_LAYOUTS`). A RavenDB or CosmosDB message store <Badge type="tip" text="7.5" />
   keeps the registry and the reminders as documents instead. Applications that don't use actors get no schema change
-  at all <!-- Jeremy to review -->
+  at all
 * MySQL and Oracle message stores have sharded queues of their own since 7.5 (`UseShardedMySqlQueues()`,
-  `UseShardedOracleQueues()`), or their actors' slots can go on a message broker. RavenDB and CosmosDB have no queues at
-  all, so their actors' slots go on a message broker, such as Rabbit MQ ([#6953](https://github.com/JasperFx/wolverine/issues/6953),
-  [#6954](https://github.com/JasperFx/wolverine/issues/6954)) <!-- Jeremy to review -->
+  `UseShardedOracleQueues()`), or their actors' slots can go on a message broker
+  ([#6953](https://github.com/JasperFx/wolverine/issues/6953), [#6954](https://github.com/JasperFx/wolverine/issues/6954)).
+  RavenDB and CosmosDB have no queues at all, so their actors' slots go on a message broker, such as Rabbit MQ
 * Wolverine checks your actor types and their topology at startup, and refuses anything it can't run as an actor with
-  an [InvalidActorException](/errors/invalid-actor-exception) that names the type and the rule it broke <!-- Jeremy to review -->
+  an [InvalidActorException](/errors/invalid-actor-exception) that names the type and the rule it broke
 
 ### Actors on Polecat and Fisher <Badge type="tip" text="7.0" />
 
-<!-- Jeremy to review -->
 Polecat and Fisher hold actors just like Marten does. Document actors must implement `JasperFx.IRevisioned`,
 event-sourced actors use their stream version, and the registry and reminders live in the store's own message
 storage. When an actor's message moves a reminder forward, that change commits in the same Polecat or Fisher
-transaction as the actor's state. The one exception is a session on a tenant database, which can't reach the main
-store's reminder table, so the reminder change is written right after the commit instead.
+transaction as the actor's state. The one exception is an application with a database per tenant: a session on a
+tenant database can't reach the main store's reminder table, so there every reminder change is written right after the
+commit instead.
 
 With Polecat, the slots can sit on SQL Server queues in the same database with `t.UseShardedSqlServerQueues(...)`, or
 on any broker. With Fisher, `t.UseShardedSqliteQueues(...)` puts the slots in the Fisher file itself. A SQLite file has
@@ -493,7 +490,6 @@ opts.UseActors(actors =>
 
 ### Actors in RavenDB and CosmosDB <Badge type="tip" text="7.5" /> {#actors-in-ravendb-and-cosmosdb}
 
-<!-- Jeremy to review -->
 An actor can be kept as a RavenDB or CosmosDB document, with the registry and its reminders as documents of the same
 store. CosmosDB documents are known by strings, so a CosmosDB actor needs a `string` identity.
 
@@ -904,14 +900,12 @@ await bus.SendAsync(new DeviceReading(deviceId, 21.5));
 Wolverine works out which actor the message is for, stamps the actor's identity on the envelope and sends it to the
 slot that owns that actor.
 
-<!-- Jeremy to review -->
 Like any saga, an actor with a `Handle(Fault<T>)` (or a `Compensate(T, ...)`) method asks for the fault of every `T` it
 sends, so it's told when that message is dead-lettered even if you never turned on `PublishFaultEvents()`. With fault
 events on as well, the fault still reaches the actor only once.
 
 ### Activate on First Message
 
-<!-- Jeremy to review -->
 An Orleans grain exists the moment something calls it. The Wolverine equivalent is a `StartOrHandle` method, which the
 saga conventions run whether or not the actor exists yet. The first message for an id creates the actor, which is
 registered and kept in memory like any other, and every later message for that id reaches the same copy:
@@ -941,7 +935,6 @@ public record Visit(Guid Id);
 Use `Start` instead when an actor should only be created by one particular message, and `StartOrHandle` when any
 message of that type may be the first one.
 
-<!-- Jeremy to review -->
 The same rules as specifications:
 
 <!-- spec: Starting an actor -->
@@ -1011,7 +1004,6 @@ The actor's slot is a hash of that whole identity, so a tenant's actors spread o
 rather keep all of a tenant's actors on the same node (each one still in its own mailbox), opt in with
 `[Actor("device", TenantPlacement = true)]`.
 
-<!-- Jeremy to review -->
 ### Placing Related Actors Together <Badge type="tip" text="7.5" /> {#placing-related-actors-together}
 
 An actor type can be placed by a key worked out from its id instead of by its whole identity, so related actors share a
@@ -1039,10 +1031,9 @@ opts.UseActors(actors =>
   finds each actor in its slot as before. Each actor still has a mailbox of its own
 * An actor type can't be placed both by its tenant and by a key
 * The placement, `with:purchase-order` or `key:order`, is part of [the topology's layout](#nodes-agree-on-a-topologys-layout),
-  and is shown by `saga-flow` and the service capabilities. Changing it needs every node stopped
+  and is shown in the service capabilities. Changing it needs every node stopped
 
-Keeping a topology's slots on chosen nodes, pins that outlast a node, and preferring the newest nodes during a rolling
-deploy aren't offered yet.
+Preferring the newest nodes during a rolling deploy isn't offered yet.
 
 <!-- spec: Placing actors by a key -->
 **Rule: An actor placed with an actor of another type lives in that actor's slot**
@@ -1115,7 +1106,6 @@ deploy aren't offered yet.
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/placing_actors_by_a_key.cs' title='Specification source'>placing_actors_by_a_key.cs</a></sup>
 <!-- endSpec -->
 
-<!-- Jeremy to review -->
 ### Changes That Need Every Node Stopped {#changes-that-need-every-node-stopped}
 
 Every node works out an actor's slot by itself, from the actor's identity and the number of slots. That means a few
@@ -1134,12 +1124,12 @@ a slot's queue was put there by the old layout. If you do get it wrong, the opti
 two copies of an actor from overwriting each other's state, but that actor's messages are no longer handled in one
 place, in order. Since Wolverine 7.5 a starting node checks itself against the layout the other nodes use, see below.
 
-<!-- Jeremy to review -->
 ### Nodes Agree on a Topology's Layout <Badge type="tip" text="7.5" /> {#nodes-agree-on-a-topologys-layout}
 
 Wolverine records the layout of every actor topology in the message store: its slot count, the version of the hashing
-that places an identity in a slot, and how each actor type on it is placed (by its whole identity, or by its tenant). The
-first node to start records it. Every node after that checks itself against the record as it starts, before any of its
+that places an identity in a slot, and how each actor type on it is placed (by its whole identity, by its tenant, by a key,
+or with another actor type). The first node to start records it. Every node after that checks itself against the record
+as it starts, before any of its
 slots can start:
 
 * A node that agrees starts as usual. A node that adds an actor type agrees too, since a new type moves no actor, and the
@@ -1266,7 +1256,6 @@ Changing a layout while keeping the messages waiting in the old slots (a "relayo
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/nodes_agree_on_a_topology_layout.cs' title='Specification source'>nodes_agree_on_a_topology_layout.cs</a></sup>
 <!-- endSpec -->
 
-<!-- Jeremy to review -->
 ### Keeping Slots to Some Nodes <Badge type="tip" text="7.5" /> {#keeping-slots-to-some-nodes}
 
 By default the leader spreads every slot evenly over the live nodes, and doesn't care what a node can do. When some work
@@ -1298,7 +1287,8 @@ A node needs every label you name. Labels are compared trimmed and in lower case
   logs a warning, and each slot's agent in the assignment grid says why with `UnplacedReason.NoNodeWithLabels`, which is
   what CritterWatch shows. The slots start on the first labelled node that joins.
 * A slot an operator pinned to a node number stays there, labels or not.
-* A node of a Wolverine older than 7.5 has no labels, so it never takes these slots in a rolling upgrade.
+* A node of a Wolverine older than 7.5 has no labels, so a leader on 7.5 never gives it these slots. While an older node
+  still leads during a rolling upgrade, the slots are spread without looking at labels.
 
 ::: tip Why new labels, and not `NodeWorkloads`
 `Durability.Workloads` (`NodeWorkloads`) is a fixed set of flags for the work Wolverine itself splits between tiers
@@ -1352,7 +1342,6 @@ either: it places agents by how loaded a node says it is, not by what the node i
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/TwoNodes/slots_kept_to_labelled_nodes.cs' title='Specification source'>slots_kept_to_labelled_nodes.cs</a></sup>
 <!-- endSpec -->
 
-<!-- Jeremy to review -->
 ### Pinning and Pausing a Slot <Badge type="tip" text="7.0" /> {#pinning-and-pausing-a-slot}
 
 You can't pin one actor to one node, and that's on purpose. An actor's slot is a function of its identity (or of its
@@ -1394,7 +1383,6 @@ An actor's slot has to depend only on its identity, or two nodes could load the 
 `GroupId` of its own.
 :::
 
-<!-- Jeremy to review -->
 #### A Pin That Survives a Restart <Badge type="tip" text="7.5" /> {#a-pin-that-survives-a-restart}
 
 A pin to a node number doesn't survive that node restarting. A restarted node usually comes back under a new number, and
@@ -1415,8 +1403,8 @@ each other on the same slot, and `RemovePin()` removes either.
 A node number belongs to one run of a process. A label is part of the node's configuration, so it's the same after a
 restart, and on a replacement machine as well. A pin to a label is stored as an ordinary restriction row (its type is
 `PinnedToLabel`, and the row's URI carries both the slot and the label), so no store's table changes. A node of a
-Wolverine older than 7.5 skips the row on the relational stores, as it does any restriction type it doesn't know. RavenDB
-and CosmosDB keep the type as a typed value an older node may fail to read, so on those stores pin to a label only once
+Wolverine older than 7.5 can't read the row on any store: the relational stores fail on a restriction type they don't
+know, and RavenDB and CosmosDB keep the type as a typed value an older node may fail to read. So pin to a label only once
 every node runs 7.5.
 :::
 
@@ -1447,17 +1435,16 @@ always has the latest state.
 The saga storage's optimistic concurrency check is what keeps two copies of one actor from ever overwriting each
 other. That's why Wolverine refuses an actor type at startup if its storage doesn't have one:
 
-* The lightweight saga tables for PostgreSQL, SQL Server and MySQL always check the saga's version <!-- Jeremy to review -->
+* The lightweight saga tables for PostgreSQL, SQL Server and MySQL always check the saga's version
 * A Marten, Polecat or Fisher document actor must implement `JasperFx.IRevisioned`
 * An [actor stored through EF Core](#actors-in-ef-core) must have a concurrency token mapped on its entity type, such as
   `Version` with `.IsConcurrencyToken()` <Badge type="tip" text="7.0" />
 * An [event-sourced actor](#event-sourced-actors) always checks its stream version
-* The lightweight saga tables for Oracle <Badge type="tip" text="7.5" /> check the saga's version just the same <!-- Jeremy to review -->
+* The lightweight saga tables for Oracle <Badge type="tip" text="7.5" /> check the saga's version just the same
 * A RavenDB actor <Badge type="tip" text="7.5" /> saves against the change vector of the document it was last read or
   saved at, and a CosmosDB actor <Badge type="tip" text="7.5" /> against its ETag. Neither needs anything on the actor
-  type. See [Actors in RavenDB and CosmosDB](#actors-in-ravendb-and-cosmosdb) <!-- Jeremy to review -->
+  type. See [Actors in RavenDB and CosmosDB](#actors-in-ravendb-and-cosmosdb)
 
-<!-- Jeremy to review -->
 An event-sourced actor needs an event store, Marten, Polecat or Fisher, so one in an application without one is refused
 at startup too, whether or not it's also mapped in a `DbContext`: EF Core can't hold an event-sourced actor.
 
@@ -1504,8 +1491,8 @@ If a message for an actor fails for any reason, Wolverine throws away the copy i
 message) loads the actor from the database again. If something outside the actor's mailbox changed the actor, the
 version check fails, the stale copy is thrown away, and Wolverine retries the message once against a fresh load.
 
-<!-- Jeremy to review -->
-That one retry, on the first attempt, is the only error handling Wolverine adds to an actor's messages. After it, your
+That one retry, on the first attempt, is the only error handling Wolverine adds to an actor's messages, apart from an
+[ask](#asking-an-actor-through-its-mailbox), whose failure goes back to the caller. After it, your
 own error handling for a `ConcurrencyException` decides, as it does for any other message. Without a rule of your own,
 a message that loses its version check a second time is dead-lettered. Attempts are counted across all rules, so a
 message that already failed once for another reason does not get the actor's own retry. Before 7.5, the actor's retry
@@ -1563,7 +1550,6 @@ hid your own rules for a `ConcurrencyException`, and a second conflict was alway
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/an_actors_version_conflicts.cs' title='Specification source'>an_actors_version_conflicts.cs</a></sup>
 <!-- endSpec -->
 
-<!-- Jeremy to review -->
 The same rules as specifications, where `Device` is an actor that keeps every reading it is sent:
 
 <!-- spec: An actor keeps its state -->
@@ -1730,7 +1716,6 @@ never activated a second time. An actor's copy comes into memory, and is activat
 * A message is [invoked inline](#what-actors-don-t-do-yet) with `InvokeAsync()`, which runs against a copy of its
   own from storage
 
-<!-- Jeremy to review -->
 `Start` is the one exception. `Start` creates the actor, so it runs without `OnActivated`, and so does a
 `StartOrHandle` method on the message that creates the actor. `OnActivated` runs before the new actor's next message.
 If `Start` needs what `OnActivated` builds, build it there too.
@@ -2186,7 +2171,6 @@ var roundTrip = await host.CheckActorRoundTripAsync<Gauge>(gaugeId);
 roundTrip.AssertPassed();
 ```
 
-<!-- Jeremy to review -->
 **An event-sourced actor is rebuilt from its stream** <Badge type="tip" text="7.5" />. For an `EventSourcedActor`, the
 same `CheckActorRoundTripAsync<T>(id)` compares the copy in memory with the actor rebuilt from its stream's events
 alone, up to the stream version the copy in memory reflects. It never reads the inline snapshot: that snapshot is
@@ -2292,7 +2276,6 @@ reminder.IsCancelled.ShouldBeFalse();
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/testing_actors.cs' title='Specification source'>testing_actors.cs</a></sup>
 <!-- endSpec -->
 
-<!-- Jeremy to review -->
 ::: tip
 `InvokeAsync()` on a message for an actor still works, but it runs right there and then, on whichever node you called
 it from, outside the actor's mailbox. It loads a copy of the actor of its own from storage and saves that, which
@@ -2311,27 +2294,25 @@ request type is an actor's own message bypasses the mailbox in the same way. One
 overlapping calls to one actor run side by side, fail the version check and come back to the callers as `Aborted`.
 Write the gRPC service by hand instead, send the actor's message from it, and return a reply that says the message was
 accepted. See [gRPC and actors](/guide/grpc/handlers#grpc-and-actors). Since 7.5 a hand-written service can also
-[ask the actor through its mailbox](#asking-an-actor-through-its-mailbox) and return its answer. <!-- Jeremy to review -->
+[ask the actor through its mailbox](#asking-an-actor-through-its-mailbox) and return its answer, and a generated
+code-first service does the same for a contract method marked `[AskActor]`.
 :::
 
 When a slot moves to another node, the old owner stops taking messages, waits for the running messages to finish (up
 to `DurabilitySettings.DrainTimeout`), forgets every actor in that slot, and only then lets the slot go.
 
-<!-- Jeremy to review -->
 If a handler is still running when the drain gives up, the new owner may already be running the same actor. The old
 handler's save then fails the version check, its copy is thrown away, and its message is retried once against the
 state the new owner saved. Nothing is ever applied to the actor's state twice. If that retry loses its version check
 too, your own error handling for a `ConcurrencyException` decides what happens next, and without a rule of your own
 the message is dead-lettered. See [How the State Is Kept](#how-the-state-is-kept).
 
-<!-- Jeremy to review -->
 A handler isn't cancelled just because its slot is moving. The `CancellationToken` an actor's handler gets is
 cancelled when the application is shutting down, or when the handler runs past its execution timeout
 (`opts.DefaultExecutionTimeout`, 60 seconds unless you change it, or `[MessageTimeout]` on the handler). A
 [long-running step](#long-running-work) is the exception: its `ActorStep.Cancellation` is cancelled when the node
 gives the slot up.
 
-<!-- Jeremy to review -->
 ### How Long a Slot Goes Without an Owner {#how-long-a-slot-goes-without-an-owner}
 
 Nothing is lost when a node goes away, but the actors in its slots do wait for a new owner, and how long depends on
@@ -2349,7 +2330,6 @@ how the node went:
   `AddWolverineGlobalPartitions()`. Wolverine's other health checks only see listeners that exist, so they say
   `Healthy` while a slot has no owner anywhere
 
-<!-- Jeremy to review -->
 ### A Node That Hangs <Badge type="tip" text="7.5" /> {#a-node-that-hangs}
 
 A node that's hung or cut off from the leader, but not dead -- a long garbage collection, a paused VM, a network
@@ -2367,8 +2347,7 @@ gone. It costs one more database connection for every slot a node owns. See
 Since 7.5, the fence is **on by default** for actor slots on database queues in `Balanced` mode: PostgreSQL, SQL
 Server, MySQL and Oracle. You don't need to do anything to get it. That's a change for an existing `Balanced` application with actor
 slots on those queues: each node now holds one more connection per slot it owns. Nothing else changes, and nothing
-outside the actor slots is fenced unless you ask for it. Before 7.5 the fence was off unless you turned it on, and a
-node warned about that at startup. <!-- Jeremy to review -->
+outside the actor slots is fenced unless you ask for it. Before 7.5 the fence was off unless you turned it on.
 
 To turn it off, say so:
 
@@ -2399,7 +2378,7 @@ Without it a fenced listener could never take its lock, so it would never read i
 whose slots would stand still, Wolverine checks the grant when the Oracle transport connects, and a node with any
 fenced Oracle queue listener and no grant **fails at startup** with an error that names the user, the grant, and the
 way to turn the fence off. That covers the actor slots of `UseShardedOracleQueues()` and an exclusive Oracle queue
-listener with the fence turned on. <Badge type="tip" text="7.5" /> <!-- Jeremy to review -->
+listener with the fence turned on. <Badge type="tip" text="7.5" />
 
 <!-- spec: The database queue fence of a Balanced actor cluster on Oracle queues -->
 **Rule: In Balanced mode the owner of an actor slot on an Oracle queue holds the slot's DBMS_LOCK lock, unless the application turns the fence off**
@@ -2425,7 +2404,6 @@ listener with the fence turned on. <Badge type="tip" text="7.5" /> <!-- Jeremy t
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/the_fence_of_a_balanced_cluster_on_oracle_queues.cs' title='Specification source'>the_fence_of_a_balanced_cluster_on_oracle_queues.cs</a></sup>
 <!-- endSpec -->
 
-<!-- Jeremy to review -->
 A process that's frozen outright (a `SIGSTOP`, a VM suspended with its connections still open) keeps its database
 session, so it keeps the lock: its slots are never read twice, but they stand still until the process either wakes up or
 dies and the database drops its session. There's no lease that expires underneath a frozen owner. That's a deliberate
@@ -2465,7 +2443,6 @@ trade: safe but stalled, and visible, since the waiting node's health for the sl
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/the_fence_of_a_balanced_cluster.cs' title='Specification source'>the_fence_of_a_balanced_cluster.cs</a></sup>
 <!-- endSpec -->
 
-<!-- Jeremy to review -->
 With the fence on, a slot also stops on its own the moment its listener loses that lock -- when the connection
 holding it fails, say -- without waiting for the leader to tell it anything. Until it has the lock back the slot
 hands nothing more from its actors' mailboxes to a handler, and keeps none of its actors in memory. A message that was
@@ -2527,7 +2504,6 @@ off a slot; see [below](#a-single-active-consumer-on-rabbitmq). See
 
 #### Who Holds the Lock <Badge type="tip" text="7.5" /> {#who-holds-the-lock}
 
-<!-- Jeremy to review -->
 On PostgreSQL, a node that's waiting for a slot's lock tells you who has it. The session holding a slot's lock calls
 itself `wolverine node {node number} {service name}` in `pg_stat_activity.application_name`, and the waiting node's
 degraded health for that slot names it, along with the session's process id and client address, for example
@@ -2630,7 +2606,6 @@ that hangs:
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_rabbitmq_slot_read_by_two_nodes.cs' title='Specification source'>a_rabbitmq_slot_read_by_two_nodes.cs</a></sup>
 <!-- endSpec -->
 
-<!-- Jeremy to review -->
 ### A Single Active Consumer on RabbitMQ <Badge type="tip" text="7.5" /> {#a-single-active-consumer-on-rabbitmq}
 
 Since 7.5, Wolverine declares the slot queues of an actor topology on RabbitMQ with a
@@ -2640,9 +2615,10 @@ its slot moved waits as a standby instead of reading the slot next to its new ow
 active consumer goes away. Only actor slot queues get this default; every other Wolverine queue, the slot queues of a
 global partitioned topology without actors included, is declared as before.
 
-The durability chaos rig is why. Three nodes on four RabbitMQ actor slots, with nodes killed, stopped, frozen past the
-stale node timeout and cut off from the database and the broker for two minutes, dead-lettered 4 and 3 actor messages
-(two seeds) for a `ConcurrencyException` without a single active consumer, with 24 and 12 handler runs of one actor
+The durability chaos rig is why. Over two-minute runs, three nodes on four RabbitMQ actor slots, with nodes killed,
+stopped, frozen past the stale node timeout and cut off from the database and the broker for 3 to 11 seconds at a time,
+dead-lettered 4 and 3 actor messages (two seeds) for a `ConcurrencyException` without a single active
+consumer, with 24 and 12 handler runs of one actor
 overlapping on two nodes. With it, both runs were clean, with 2 and 0 overlapping runs. The price is a slower typical
 handover: the new owner only gets messages once the old consumer is gone (the median handover took 4 to 10 seconds
 instead of 2 to 3), while the slowest were about the same.
@@ -2671,9 +2647,8 @@ single active consumer for those queues:
 4. Start the nodes on 7.5, which declare the queues again with the argument
 
 To keep the existing queues as they are, and stop the warning, use `WithoutSingleActiveConsumer()`. Turning the
-single active consumer off again later needs the same four steps. `SingleActiveConsumer()` still asks for it
-explicitly; a queue that asks for it explicitly and already exists without it fails at startup with these steps, as
-before.
+single active consumer off again later needs the same four steps. `SingleActiveConsumer()` asks for it
+explicitly; a queue that asks for it explicitly and already exists without it fails at startup with these steps.
 :::
 
 <!-- spec: A RabbitMQ slot with a single active consumer -->
@@ -2697,7 +2672,6 @@ before.
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_rabbitmq_slot_read_by_two_nodes.cs' title='Specification source'>a_rabbitmq_slot_read_by_two_nodes.cs</a></sup>
 <!-- endSpec -->
 
-<!-- Jeremy to review -->
 ### What Keeps a Second Node off a Slot {#what-keeps-a-second-node-off-a-slot}
 
 When a node hangs and wakes up after its slots were given away, the leader's assignment can't stop it from reading a
@@ -2715,14 +2689,13 @@ with the ones a specification checks marked:
 | Azure Service Bus queues | No | Competing consumers. Sessions would hold a lock per session, but slot queues don't use them |
 | Amazon SQS queues | No | Competing consumers |
 | Google Cloud Pub/Sub topics | No | Subscribers of one subscription share its messages |
-| NATS subjects | No | A queue group shares a subject's messages between its members |
+| NATS subjects | No | A slot subject is a JetStream work-queue stream, and the nodes listening to it pull from the same consumer and share its messages |
 | Redis streams | No | A consumer group shares a stream's entries between its consumers |
 
 Where the transport doesn't keep a slot to one reader, the version check still keeps each actor's saved state right,
 but for that window both nodes run handlers for the same actor, and their saves conflict. After the actor's one retry
 for a conflict, your own rule for a `ConcurrencyException` decides, and without one the message is dead-lettered, so
 give actors on those transports a rule such as `opts.Policies.OnException<ConcurrencyException>().RetryTimes(3)`.
-<!-- Jeremy to review -->
 
 <!-- spec: A Kafka slot read by two nodes -->
 **Rule: On Kafka the consumer group keeps a second node off a slot topic with one partition**
@@ -2738,7 +2711,6 @@ give actors on those transports a rule such as `opts.Policies.OnException<Concur
 
 A SQLite file isn't shared between machines, so actors on SQLite slots run on a single node, and there's no second
 reader to keep off a slot. The fence doesn't cover SQLite queues, and a node on them isn't warned about it.
-<!-- Jeremy to review -->
 
 <!-- spec: Actors on SQLite slots need no fence -->
 **Rule: A single node on SQLite slots needs no fence**
@@ -2769,9 +2741,9 @@ Wolverine records every actor in the `wolverine_actors` table right after its fi
 starts on a node, that node loads the slot's registered actors into memory in the background, and an actor that
 hasn't been loaded yet is loaded by its next message.
 
-<!-- Jeremy to review -->
 ::: tip
-That load takes in every active actor registered in the slot, and without an idle timeout they all stay in memory.
+That load takes in every active actor registered in the slot (an event-sourced actor is loaded by its first message
+instead), and without an idle timeout or a `MaxLoadedActorsPerSlot` they all stay in memory.
 That's what you want for hundreds or thousands of actors. If you expect a great many more than that, give the actor
 type an `IdleTimeout` with `ForActor<T>(x => x.IdleTimeout = ...)`, so the actors nobody is talking to are dropped
 from memory. A passivated actor isn't loaded again when a slot starts, only by its next message or reminder.
@@ -2802,7 +2774,6 @@ The controls answer with an `ActorControlResult` that says what actually happene
 `AlreadyCompleted`, `UnknownActorType` or `Refused`. `StopAsync()` puts a stop message in the actor's own mailbox, so
 the actor never stops halfway through its own work.
 
-<!-- Jeremy to review -->
 `StopAsync()` works for an actor that belongs to a tenant too <Badge type="tip" text="7.0" />. The actor's state is
 completed where that tenant's sagas are kept: through a session for the tenant on Marten, Polecat and Fisher (conjoined
 or database per tenant), through the tenant's `DbContext` under Wolverine-managed EF Core multi-tenancy, and in the
@@ -2814,16 +2785,16 @@ saga storage that says it can't complete a tenant's saga. The same tenant-aware 
 
 ### Listing, Finding and Counting Actors <Badge type="tip" text="7.0" />
 
-<!-- Jeremy to review -->
 `ActorQuery` filters by `Alias`, `TenantId` and `Status`, and it also takes:
 
 * `IdPrefix`, which keeps only the actors whose id starts with that text. The match is literal, so `%` and `_` aren't
   wildcards, but whether it's case sensitive is up to your database's collation
-* `OrderBy`, which is `ActorQueryOrder.Uri` (by identity, the default), `LastActivityAscending` (least recently
-  active first, the list to look at for stuck actors) or `LastActivityDescending` (what's busy right now).
+* `OrderBy`, which is `ActorQueryOrder.Uri` (by identity, the default), `LastActivityAscending` (longest since the
+  actor was registered or last changed status first) or `LastActivityDescending` (most recently registered, loaded again,
+  paused, resumed or passivated first). The registry's last activity isn't moved by every message an actor handles.
   Actors with the same last activity are ordered by identity, so paging is stable
 * `PageNumber` (from 1, the default) and `PageSize` (100 by default). Each page comes back with the `TotalCount` of
-  every actor that matches <!-- Jeremy to review -->
+  every actor that matches
 
 `QueryAsync()` returns bare `ActorRecord`s. When you want to show where each actor is, `QuerySnapshotsAsync()` returns the
 same page as `ActorSnapshot`s, each with its `Slot` and `OwningNodeNumber`. It reads the node assignments once for the
@@ -2832,7 +2803,7 @@ whole page rather than once per actor. `LoadedOnThisNode` still only tells you w
 <!-- snippet: sample_actor_registry_paging -->
 <a id='snippet-sample_actor_registry_paging'></a>
 ```cs
-// The 50 actors that have been quiet the longest, and which node owns each one
+// The 50 actors that were registered or last changed status the longest ago, and which node owns each one
 var stale = await registry.QuerySnapshotsAsync(new ActorQuery
 {
     Alias = "import",
@@ -2877,7 +2848,6 @@ in `CountAsync()` but not in the counts by slot.
 
 ### Reading an Actor's State <Badge type="tip" text="7.5" />
 
-<!-- Jeremy to review -->
 `StateAsync<TActor>(id)` reads an actor's last saved state from its storage, on any node, without going through the
 actor's mailbox. It doesn't wait for the messages queued for the actor, or for a long-running step, so a dashboard or a
 query endpoint can read an actor that's busy:
@@ -2898,11 +2868,10 @@ var other = await registry.StateAsync<Device>(deviceId, tenantId: "red");
 * An event-sourced actor's state is its event stream, so `StateAsync()` refuses it with an
   [InvalidActorException](/errors/invalid-actor-exception). Read its stream from the event store instead
 * `StateAsync()` has a default implementation on the interface, so an `IActorRegistry` you write yourself, a test fake
-  for instance, still compiles without it. Calling it on such a registry throws `NotSupportedException` <!-- Jeremy to review -->
+  for instance, still compiles without it. Calling it on such a registry throws `NotSupportedException`
 
 #### Over HTTP <Badge type="tip" text="7.5" />
 
-<!-- Jeremy to review -->
 In a [Wolverine.Http](/guide/http/) endpoint, put `[ActorState]` on a parameter of the actor's type, and Wolverine
 loads it through `StateAsync()` before the endpoint runs. The endpoint itself stays synchronous:
 
@@ -3052,7 +3021,6 @@ actor's own.
 
 ### Pausing and Resuming an Actor <Badge type="tip" text="7.0" />
 
-<!-- Jeremy to review -->
 Sometimes you need one actor to hold still and carry on later: an import hammering a downstream system that's having
 an incident, an actor failing every message for a reason that needs a fix, or a tenant who asked for their jobs to be
 suspended. Stopping it throws its work away, and leaving it running fills your dead letter queue:
@@ -3085,10 +3053,10 @@ While an actor is paused:
 you call them on, so a message sent after `PauseAsync()` returns is held. When you call them on a node that doesn't own
 the slot, it asks the other nodes and waits for the owner to confirm.
 
-<!-- Jeremy to review -->
 If a node doesn't answer within ten seconds, `PauseAsync()` and `ResumeAsync()` still answer `Accepted`, because the
-pause is already on the registry row, and the result's `Message` names the nodes that couldn't be reached. If one of
-them owns the actor's slot, it applies the pause (or the resume) when the slot next starts. `ResumeAsync()` answers
+pause is already on the registry row, and, unless the node that owns the slot did answer, the result's `Message` names
+the nodes that couldn't be reached. If one of them owns the actor's slot, it applies the pause (or the resume) when the
+slot next starts. `ResumeAsync()` answers
 `Refused` for an actor that isn't paused, and both answer `Refused` in an application with no message store, because
 the pause lives in the registry.
 
@@ -3102,16 +3070,125 @@ A few choices worth knowing about:
   a paused actor eventually applies back pressure to its whole slot. Pause for an incident, not as a place to park
   traffic for days. The same goes for any actor that gets messages faster than it handles them: unless you give its
   actor type a [mailbox limit](#mailbox-limits) <Badge type="tip" text="7.5" />, a mailbox has no limit of its own,
-  only its slot does <!-- Jeremy to review -->. The limit is checked on a timer, so a slot can take
+  only its slot does. The limit is checked on a timer, so a slot can take
   in more than its maximum before it stops, and while it's stopped a message for an idle actor in the same slot waits
-  too. The specification below shows it <!-- Jeremy to review -->
+  too. The specification below shows it
 * Controls that go through the actor's mailbox, like `StopAsync()`, `PassivateAsync()` and the reminder controls, wait
   behind the pause like everything else. Resume an actor before you stop it, or turn on the
   [control lane](#the-control-lane) <Badge type="tip" text="7.5" />, which lets a stop or a reminder control through to a
-  paused actor <!-- Jeremy to review -->
+  paused actor
 * An actor type can opt out with `[Actor("payments", Pausable = false)]` where holding its messages isn't safe, and
   `PauseAsync()` answers `Refused` for its actors. `ActorDescriptor.Pausable` says which types can be paused
 * `UseActors()` adds a nullable `paused_reason` column to the `wolverine_actors` table
+
+The same rules as specifications:
+
+<!-- spec: Pausing and resuming an actor -->
+**Rule: A paused actor's registry row has the Paused status and the reason it was paused for**
+
+*a paused actor is registered as paused with the reason*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** an operator pauses the `Device` `#theDevice` because `The billing API is down, INC-4211`
+- **Then** the `Device` `#theDevice` is registered as Paused because `The billing API is down, INC-4211`
+
+**Rule: While an actor is paused, messages for it keep arriving and wait in its mailbox**
+
+*a paused actor holds its messages*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** an operator has paused the `Device` `#theDevice` because `The billing API is down, INC-4211`
+- **When** the readings `20.5, 21, 21.5` are sent to the device `#theDevice` one after another
+- **Then** the `Device` `#theDevice` is holding `3` message(s) in its mailbox
+- **And** the device `#theDevice` has handled no readings
+- **And** for `1 second`: no `DeviceReading` is published
+
+**Rule: A resumed actor handles the messages it held, in the order they came**
+
+*a resumed actor handles what it held in order*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** an operator has paused the `Device` `#theDevice` because `The billing API is down, INC-4211`
+- **And** the readings `20.5, 21, 21.5` have been sent to the device `#theDevice` one after another, and wait in its mailbox
+- **When** an operator resumes the `Device` `#theDevice`
+- **Then** the device `#theDevice` has handled the readings `20.5, 21, 21.5`, in that order
+- **And** the `Device` `#theDevice` is holding `0` message(s) in its mailbox
+- **And** the `Device` `#theDevice` is registered as `Active`
+
+**Rule: While an actor is paused, reminders that come due wait**
+
+*a paused actors reminders wait*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** an operator has paused the `Device` `#theDevice` because `The billing API is down, INC-4211`
+- **When** `5 minutes` passes
+- **Then** the device `#theDevice` has run `0` health check(s)
+
+**Rule: A reminder that came due while its actor was paused fires once when the actor is resumed, not once for every occurrence it missed**
+
+*a reminder that came due while paused fires once on resume*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** an operator has paused the `Device` `#theDevice` because `The billing API is down, INC-4211`
+- **And** `5 minutes` has passed
+- **When** an operator resumes the `Device` `#theDevice`
+- **And** the slots next look for due reminders
+- **Then** the device `#theDevice` has run `1` health check(s)
+- **And** the `Device` `#theDevice` has a `health-check` reminder that is next due in `1 minute`
+
+**Rule: ResumeAsync() answers Refused for an actor that isn't paused**
+
+*resuming an actor that is not paused is refused*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** an operator asks to resume the `Device` `#theDevice`
+- **Then** the registry answers `Refused`
+
+**Rule: An actor type can opt out with Pausable = false, and PauseAsync() answers Refused for its actors**
+
+*an actor whose type opts out cannot be paused*
+
+- **Given** `OpenLedger(LedgerId: #theLedger)` has already been received
+- **When** an operator asks to pause the `Ledger` `#theLedger` because `The billing API is down, INC-4211`
+- **Then** the registry answers `Refused`
+- **And** the `Ledger` `#theLedger` is registered as `Active`
+
+**Rule: PauseAsync() answers NotFound for an actor that isn't registered**
+
+*pausing an actor that is not there answers not found*
+
+- **When** an operator asks to pause the `Device` `#aDeviceNobodyRegistered` because `The billing API is down, INC-4211`
+- **Then** the registry answers `NotFound`
+
+**Rule: The pause is recorded on the actor's registry row, so the slot's next owner holds the actor too**
+
+*the pause is held when the slot stops and starts again*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** an operator has paused the `Device` `#theDevice` because `The billing API is down, INC-4211`
+- **And** the slot of the `Device` `#theDevice` has stopped on this node
+- **And** the slot of the `Device` `#theDevice` has started again
+- **When** the readings `20.5` are sent to the device `#theDevice` one after another
+- **Then** the `Device` `#theDevice` is holding `1` message(s) in its mailbox
+- **And** the device `#theDevice` has handled no readings
+- **And** the `Device` `#theDevice` is registered as Paused because `The billing API is down, INC-4211`
+
+**Rule: When the slot moves, the messages a paused actor was holding go back to the inbox, and the actor handles them once it's resumed**
+
+*a message held when the slot stopped is handled after the resume*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** an operator has paused the `Device` `#theDevice` because `The billing API is down, INC-4211`
+- **And** the readings `20.5` have been sent to the device `#theDevice` one after another, and wait in its mailbox
+- **And** the slot of the `Device` `#theDevice` has stopped on this node
+- **And** the slot of the `Device` `#theDevice` has started again
+- **When** an operator resumes the `Device` `#theDevice`
+- **Then** the device `#theDevice` has handled the readings `20.5`, in that order
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/pausing_an_actor.cs' title='Specification source'>pausing_an_actor.cs</a></sup>
+<!-- endSpec -->
 
 <!-- spec: One hot actor and its slot -->
 **Rule: An actor that receives faster than it handles fills its slot's buffers, and back pressure then holds up the whole slot**
@@ -3140,7 +3217,6 @@ firing, and its next message loads it again.
 
 ### Parking a Broken Actor <Badge type="tip" text="7.5" /> {#parking-a-broken-actor}
 
-<!-- Jeremy to review -->
 Wolverine's error handling deals with a bad message. A failure budget deals with a bad actor: one whose state can't be
 loaded, or whose handlers fail for every message it gets. Give its actor type a budget, and once it has used it up, the
 actor is parked:
@@ -3303,7 +3379,6 @@ opts.UseActors(actors =>
 
 ### Mailbox Limits <Badge type="tip" text="7.5" /> {#mailbox-limits}
 
-<!-- Jeremy to review -->
 A slow actor doesn't hold up the other actors in its slot, but a flooded one still can: its messages count toward the
 slot's buffering limits, and once those are reached, back pressure stops the slot's listener for every actor in it. A
 mailbox limit bounds one actor's mailbox instead, and says what to do with a message that arrives when it's full:
@@ -3332,15 +3407,16 @@ opts.UseActors(actors =>
 
 * A mailbox has no limit unless you set one, and there's no default limit yet
 * The messages that were accepted keep their order, whatever the policy
-* A message over the limit is settled at once and never counts toward the slot's buffering limit, so the slot's other
-  actors keep going
+* Under `DeadLetter` and `Discard`, a message over the limit is settled at once and never counts toward the slot's
+  buffering limit, so the slot's other actors keep going. Under `Park` it is kept, and counts like any other held message
 * Wolverine's own controls, `StopAsync()`, `PassivateAsync()` and the reminder controls, are never turned away
 * `wolverine.actors.mailbox.overflows` counts what a full mailbox turned away, by `wolverine.actor.alias` and
   `wolverine.actor.mailbox.overflow`
 
 #### How Deep Is a Mailbox
 
-* `ActorSnapshot.MailboxDepth` says how many messages wait in an actor's mailbox, when the node you ask holds the actor
+* `ActorSnapshot.MailboxDepth`, on a snapshot from `FindAsync()`, says how many messages wait in an actor's mailbox, when
+  the node you ask holds the actor
 * `IActorRegistry.DeepestMailboxesAsync(count)` answers with the deepest mailboxes across the cluster, deepest first,
   asking every live node as the other cross-node controls do
 * `wolverine.actors.mailbox.depth_at_enqueue` is a histogram of the depth each message found when it arrived, tagged by
@@ -3589,7 +3665,6 @@ opts.UseActors(actors =>
 
 ### A Limit on the Actors a Slot Keeps in Memory <Badge type="tip" text="7.5" />
 
-<!-- Jeremy to review -->
 `MaxLoadedActorsPerSlot` caps how many actors one slot keeps in memory. It's off by default:
 
 ```cs
@@ -3743,11 +3818,12 @@ first message instead, which spreads the reads out over time.
 <!-- endSpec -->
 :::
 
-<!-- Jeremy to review -->
+### Purging Tenants and Declaring Well-Known Actors <Badge type="tip" text="7.0" />
+
 `PurgeTenantAsync(tenantId)` forgets every actor of one tenant <Badge type="tip" text="7.0" />: their registry rows and
 reminders are deleted, and every node in the cluster drops its own in-memory copies of them, along with the reminders
 its slots were holding in memory, so a purged actor's reminder never comes due again. It returns once every live node
-has done that, with the number of registry rows it deleted. <!-- Jeremy to review --> A node that doesn't answer within
+has done that, with the number of registry rows it deleted. A node that doesn't answer within
 ten seconds is logged as a warning, and it may hold the tenant's actors and their reminders in memory until its slots
 next start. A message that was already running for one of the tenant's actors still finishes, but it doesn't keep the
 actor in memory or register it again, and the reminders it scheduled or moved on are dropped with the rest. The actors' state is left alone in
@@ -3760,116 +3836,6 @@ start at the same time, and once it completes it never runs again:
 ```cs
 actors.Declare(new StartBackfill("orders"));
 ```
-
-<!-- Jeremy to review -->
-The same rules as specifications:
-
-<!-- spec: Pausing and resuming an actor -->
-**Rule: A paused actor's registry row has the Paused status and the reason it was paused for**
-
-*a paused actor is registered as paused with the reason*
-
-- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
-- **When** an operator pauses the `Device` `#theDevice` because `The billing API is down, INC-4211`
-- **Then** the `Device` `#theDevice` is registered as Paused because `The billing API is down, INC-4211`
-
-**Rule: While an actor is paused, messages for it keep arriving and wait in its mailbox**
-
-*a paused actor holds its messages*
-
-- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
-- **And** an operator has paused the `Device` `#theDevice` because `The billing API is down, INC-4211`
-- **When** the readings `20.5, 21, 21.5` are sent to the device `#theDevice` one after another
-- **Then** the `Device` `#theDevice` is holding `3` message(s) in its mailbox
-- **And** the device `#theDevice` has handled no readings
-- **And** for `1 second`: no `DeviceReading` is published
-
-**Rule: A resumed actor handles the messages it held, in the order they came**
-
-*a resumed actor handles what it held in order*
-
-- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
-- **And** an operator has paused the `Device` `#theDevice` because `The billing API is down, INC-4211`
-- **And** the readings `20.5, 21, 21.5` have been sent to the device `#theDevice` one after another, and wait in its mailbox
-- **When** an operator resumes the `Device` `#theDevice`
-- **Then** the device `#theDevice` has handled the readings `20.5, 21, 21.5`, in that order
-- **And** the `Device` `#theDevice` is holding `0` message(s) in its mailbox
-- **And** the `Device` `#theDevice` is registered as `Active`
-
-**Rule: While an actor is paused, reminders that come due wait**
-
-*a paused actors reminders wait*
-
-- **Given** the application's clock reads `09:00`
-- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
-- **And** an operator has paused the `Device` `#theDevice` because `The billing API is down, INC-4211`
-- **When** `5 minutes` passes
-- **Then** the device `#theDevice` has run `0` health check(s)
-
-**Rule: A reminder that came due while its actor was paused fires once when the actor is resumed, not once for every occurrence it missed**
-
-*a reminder that came due while paused fires once on resume*
-
-- **Given** the application's clock reads `09:00`
-- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
-- **And** an operator has paused the `Device` `#theDevice` because `The billing API is down, INC-4211`
-- **And** `5 minutes` has passed
-- **When** an operator resumes the `Device` `#theDevice`
-- **And** the slots next look for due reminders
-- **Then** the device `#theDevice` has run `1` health check(s)
-- **And** the `Device` `#theDevice` has a `health-check` reminder that is next due in `1 minute`
-
-**Rule: ResumeAsync() answers Refused for an actor that isn't paused**
-
-*resuming an actor that is not paused is refused*
-
-- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
-- **When** an operator asks to resume the `Device` `#theDevice`
-- **Then** the registry answers `Refused`
-
-**Rule: An actor type can opt out with Pausable = false, and PauseAsync() answers Refused for its actors**
-
-*an actor whose type opts out cannot be paused*
-
-- **Given** `OpenLedger(LedgerId: #theLedger)` has already been received
-- **When** an operator asks to pause the `Ledger` `#theLedger` because `The billing API is down, INC-4211`
-- **Then** the registry answers `Refused`
-- **And** the `Ledger` `#theLedger` is registered as `Active`
-
-**Rule: PauseAsync() answers NotFound for an actor that isn't registered**
-
-*pausing an actor that is not there answers not found*
-
-- **When** an operator asks to pause the `Device` `#aDeviceNobodyRegistered` because `The billing API is down, INC-4211`
-- **Then** the registry answers `NotFound`
-
-**Rule: The pause is recorded on the actor's registry row, so the slot's next owner holds the actor too**
-
-*the pause is held when the slot stops and starts again*
-
-- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
-- **And** an operator has paused the `Device` `#theDevice` because `The billing API is down, INC-4211`
-- **And** the slot of the `Device` `#theDevice` has stopped on this node
-- **And** the slot of the `Device` `#theDevice` has started again
-- **When** the readings `20.5` are sent to the device `#theDevice` one after another
-- **Then** the `Device` `#theDevice` is holding `1` message(s) in its mailbox
-- **And** the device `#theDevice` has handled no readings
-- **And** the `Device` `#theDevice` is registered as Paused because `The billing API is down, INC-4211`
-
-**Rule: When the slot moves, the messages a paused actor was holding go back to the inbox, and the actor handles them once it's resumed**
-
-*a message held when the slot stopped is handled after the resume*
-
-- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
-- **And** an operator has paused the `Device` `#theDevice` because `The billing API is down, INC-4211`
-- **And** the readings `20.5` have been sent to the device `#theDevice` one after another, and wait in its mailbox
-- **And** the slot of the `Device` `#theDevice` has stopped on this node
-- **And** the slot of the `Device` `#theDevice` has started again
-- **When** an operator resumes the `Device` `#theDevice`
-- **Then** the device `#theDevice` has handled the readings `20.5`, in that order
-
-<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/pausing_an_actor.cs' title='Specification source'>pausing_an_actor.cs</a></sup>
-<!-- endSpec -->
 
 ## Reminders
 
@@ -3890,9 +3856,7 @@ set in the method body, so `Handle(DeviceReading)` declares it with
 change how the reminder runs. It lets `saga-flow`, `describe-event-model` and CritterWatch show the reminder, and the
 host refuses to start when a declared reminder's message isn't one the actor handles. A reminder scheduled without a
 declaration isn't drawn, and the legend says so. See [Actors and their reminders](/guide/durability/sagas#actors-and-their-reminders).
-<!-- Jeremy to review -->
 
-<!-- Jeremy to review -->
 An operator, or any code that isn't the actor, can change one of an actor's reminders through `IActorRegistry`
 <Badge type="tip" text="7.0" />, without stopping the actor or touching its other reminders:
 
@@ -3928,7 +3892,6 @@ every occurrence it missed, unless [its policy](#reminder-policies) says to skip
 actor deletes its reminders. Plain scheduled messages and saga `TimeoutMessage`s work for actors exactly as they do for
 any saga.
 
-<!-- Jeremy to review -->
 ### Reminders follow the application's clock <Badge type="tip" text="7.0" />
 
 Reminders run on the same clock as scheduled messages: the `TimeProvider` registered in the container, or the system
@@ -3938,7 +3901,7 @@ interval or cron reminder from `ScheduleReminder()`, the retry after `ReminderRe
 a handler computes a one-time reminder's due time itself, take it from the injected `TimeProvider` too, so both sides
 agree. A handler can take a `TimeProvider` as an argument without the application registering one: Wolverine registers
 `TimeProvider.System` with `TryAddSingleton`, so a `TimeProvider` the application registers itself, like a
-`FakeTimeProvider` in a test, still wins: <!-- Jeremy to review -->
+`FakeTimeProvider` in a test, still wins:
 
 <!-- snippet: sample_actor_reminder_on_the_application_clock -->
 <a id='snippet-sample_actor_reminder_on_the_application_clock'></a>
@@ -3971,7 +3934,6 @@ forward, a reminder that has come due fires at the slot's next poll. A tracked s
 its reminders with `PlayScheduledMessagesAsync(advanceBy:)`, see
 [letting time pass](/guide/testing#letting-time-pass).
 
-<!-- Jeremy to review -->
 Actor housekeeping follows the application's clock too <Badge type="tip" text="7.3" />: idle passivation, purging
 completed actors, and the registry's own timestamps. Only the polls themselves (`PassivationPollingTime` and
 `ReminderPollingTime`) tick on real time. Before Wolverine 7.3 the housekeeping read the real clock.
@@ -3981,7 +3943,6 @@ with `IHost.ResetResourceState()`, Wolverine also drops what the node holds in m
 left behind by an earlier test run can't show up in this one. Before Wolverine 7.4 the copies in memory survived
 the reset.
 
-<!-- Jeremy to review -->
 The rules for reminders as specifications:
 
 <!-- spec: Actor reminders -->
@@ -4259,7 +4220,6 @@ The rules for reminders as specifications:
 
 ### Reminder Policies <Badge type="tip" text="7.5" />
 
-<!-- Jeremy to review -->
 A reminder can carry an `ActorReminderPolicy` that says what to do about the occurrences it missed, when it ends, how
 far its occurrences are spread out, and how late one may still be delivered. A reminder without one behaves exactly as
 reminders always have, and so does every reminder stored before Wolverine 7.5:
@@ -4616,7 +4576,6 @@ Derive from `EventSourcedActor` instead to keep the actor's state as its own eve
 It's an [event-sourced saga](/guide/durability/event-sourced-sagas) with all the same conventions, plus everything an
 actor gets: its own mailbox on its own node, the registry and reminders. The stream version is the fence.
 
-<!-- Jeremy to review -->
 An event-sourced actor stays in memory between messages too. Wolverine plugs the actor's slot into the event store's
 own write cache for `FetchForWriting`, the one Marten, Polecat and Fisher share. When a message for the actor runs,
 the store is handed the copy the slot keeps in memory, so it reads only the stream's version and not the snapshot.
@@ -4660,7 +4619,6 @@ it saves. There's no copy with those events in it to keep yet, so the actor come
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/the_event_that_creates_an_actor.cs' title='Specification source'>the_event_that_creates_an_actor.cs</a></sup>
 <!-- endSpec -->
 
-<!-- Jeremy to review -->
 The same rules as specifications:
 
 <!-- spec: Event-sourced actors -->
@@ -4797,7 +4755,6 @@ The same rules as specifications:
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/event_sourced_actors.cs' title='Specification source'>event_sourced_actors.cs</a></sup>
 <!-- endSpec -->
 
-<!-- Jeremy to review -->
 An event-sourced actor can't answer with a stream. <Badge type="tip" text="7.5" /> Whatever its handler returns is
 appended to its event stream, and its messages are handled one at a time in its mailbox, which a stream a caller kept
 open would run beside. A handler of an event-sourced actor that returns `IAsyncEnumerable<T>` (other than
@@ -4927,7 +4884,6 @@ nodes and answers once the node running it has cancelled it, or `Refused` when n
 any node by asking the node that owns the slot. Any `IActorProgressObserver` you register in the container is told when a step starts, makes
 progress, completes, fails or is cancelled.
 
-<!-- Jeremy to review -->
 Besides `Report()`, a step can count what it skipped with `step.Skip()`, what failed without failing the whole step with
 `step.Fail()`, and anything else under a name of your own with `step.Count("rows", 500)`. `ActorProgress` carries those
 as `Skipped`, `Failed` and `Counters`, along with where the step is (`Step` and `Message`), `StartedAt`,
@@ -4935,10 +4891,10 @@ as `Skipped`, `Failed` and `Counters`, along with where the step is (`Step` and 
 dropped), the exception of a step that failed, and its `Transition`: `Started`, `Progressed`, `Completed`, `Failed`,
 `Cancelled` or `Interrupted`.
 
-<!-- Jeremy to review -->
-A step that ends because its token was cancelled by anything other than `CancelStepAsync()` is reported as
-`Interrupted` <Badge type="tip" text="7.0" />, not `Cancelled`. That's the application stopping, or the node giving the
-actor's slot up when the drain timed out. The difference matters to whoever is watching: a cancelled step is over, but
+A step that ends because its token was cancelled by the application stopping, or by the node giving the actor's slot up
+when the drain timed out, is reported as `Interrupted` <Badge type="tip" text="7.0" />, not `Cancelled`. (A step
+cancelled by an explicit `[MessageTimeout]` ends as `Failed`, see [What bounds a step](#what-bounds-a-step).)
+The difference matters to whoever is watching: a cancelled step is over, but
 an interrupted step's message runs again on the slot's next owner, and the step picks up from its own checkpoints. That
 holds however the handler ended, so returning quietly on `step.IsCancellationRequested`, as the sample above does, is
 right for both <Badge type="tip" text="7.1" />. See [Interrupted steps resume on the next owner](#interrupted-steps-resume-on-the-next-owner).
@@ -5161,7 +5117,6 @@ Before 7.1 a handler that returned quietly on an interruption completed its mess
 ([#6454](https://github.com/JasperFx/wolverine/issues/6454)). A handler that threw on the interruption went through the
 error handling like any other failure instead, which counted an attempt and could dead-letter the message.
 
-<!-- Jeremy to review -->
 The same rules as specifications:
 
 <!-- spec: Long-running work: interrupted steps resume on the next owner -->
@@ -5194,7 +5149,6 @@ The same rules as specifications:
 
 ## Actors in EF Core <Badge type="tip" text="7.0" />
 
-<!-- Jeremy to review -->
 An actor can be an entity in one of your own `DbContext` types, just like an EF Core saga. Its state is then saved in
 the `DbContext`'s own transaction, together with everything else the handler changed through that `DbContext`, the
 messages it sent through the EF Core outbox, and its reminder changes. That's the shape stepped work wants: a chunk's
@@ -5334,7 +5288,6 @@ How it works:
   `TransactionMiddlewareMode.Lightweight`, which has no transaction of its own to write them into
 * An event-sourced actor can't be stored through EF Core, because EF Core has no event store. An application with an
   event-sourced actor and no event store is refused at startup, mapped in a `DbContext` or not
-  <!-- Jeremy to review -->
 
 ## Keeping Completed Actors
 
@@ -5345,7 +5298,6 @@ slot purges its own expired rows. An actor type that keeps its completed saga st
 keeps its registry rows for as long, unless `KeepCompletedFor` says otherwise. A declared actor's `Completed` row is never
 purged, whatever `KeepCompletedFor` says.
 
-<!-- Jeremy to review -->
 The same rules as specifications:
 
 <!-- spec: Keeping completed actors -->
@@ -5398,7 +5350,6 @@ The same rules as specifications:
 
 ## Actor Settings <Badge type="tip" text="7.0" />
 
-<!-- Jeremy to review -->
 Everything else on `UseActors()` has a default you rarely need to change:
 
 | Setting                      | Default    | What it does                                                                                     |
@@ -5416,12 +5367,15 @@ Everything else on `UseActors()` has a default you rarely need to change:
 | `ReminderRetryDelay`         | 30 seconds | How long after a failed reminder message the reminder is delivered again                         |
 | `MaxRemindersPerPoll` <Badge type="tip" text="7.5" /> | none | How many due reminders one slot delivers at each poll, the earliest first. See [reminder policies](#reminder-policies) |
 | `ExpectProgressWithin`       | none       | The default for how long a [long-running step](#long-running-work) may go without reporting progress |
+| `DefaultAskTimeout` | 5 seconds | How long `AskActorAsync()` waits for an answer when the caller names no timeout |
+| `MaxAskChainLength` | 8 | The most actors one chain of asks may span, the actor asked included |
+| `DeepMailboxWarning` | none | Log a warning, and count it, when an actor's mailbox reaches this many waiting messages |
+| `ControlLane` | `false` | Whether Wolverine's own controls wait only for the message that is running |
 
 And per actor type, through `ForActor<T>(x => ...)`: `IdleTimeout`, `KeepCompletedFor`, `ExpectProgressWithin`,
-`MaxConcurrentActorsPerSlot`, `MaxLoadedActorsPerSlot` <Badge type="tip" text="7.5" /> and `GlobalPartitioned(...)` for
-slots of its own.
+`MaxConcurrentActorsPerSlot`, `MaxLoadedActorsPerSlot` <Badge type="tip" text="7.5" />, `GlobalPartitioned(...)` for
+slots of its own, `OnlyOnNodesWith()`, `PlaceBy()` / `PlaceWith<T>()`, `MailboxLimit()` and `ParkAfter()`.
 
-<!-- Jeremy to review -->
 ### Concurrency and the Connection Pool <Badge type="tip" text="7.5" /> {#concurrency-and-the-connection-pool}
 
 Every actor message a slot runs holds a database connection for its transaction, and a slot runs up to
@@ -5527,7 +5481,6 @@ that ([#7061](https://github.com/JasperFx/wolverine/issues/7061)).
 
 ## Describing Actor Types <Badge type="tip" text="7.0" />
 
-<!-- Jeremy to review -->
 A monitoring tool such as CritterWatch lists actor instances with `IActorRegistry.QueryAsync()`, and reads how each actor
 type is configured from the service capabilities. An actor type is a saga, so it is in `ServiceCapabilities.Sagas`
 like any other, and its `SagaDescriptor.Actor` describes it as an actor. `Actor` is null for every saga that isn't an
@@ -5584,13 +5537,11 @@ JSON and travel to a console that isn't running in the same process.
 
 ### Actors in the Event Model <Badge type="tip" text="7.5" />
 
-<!-- Jeremy to review -->
 The events an event-sourced actor's handlers return go into its own stream, so
 [`describe-event-model`](/guide/command-line#what-the-derived-model-says-about-a-slice) lists them as the slice's
 emitted events and asks nothing about their delivery. Only what the actor sends, an `OutgoingMessages`, a
 `DeliveryMessage<T>` or a `TimeoutMessage`, is published (GH-7025).
 
-<!-- Jeremy to review -->
 `scaffold` writes a Command slice declared `.Against<T>()` an event-sourced actor (or `.StartsStream<T>()` it) as the
 actor's to decide. The actor gets a `Handle` method for the command, or a `static Start` when the command starts its
 stream, returning the events it appends, and an HTTP command gets an endpoint that sends the command to the actor and
@@ -5644,7 +5595,6 @@ who has its 202 already, never sees them (GH-7024).
 
 ## Metrics and Tracing <Badge type="tip" text="7.0" /> {#metrics-and-tracing}
 
-<!-- Jeremy to review -->
 The actor runtime publishes these instruments on Wolverine's own `Wolverine` meter, next to the
 [message metrics](/guide/logging#metrics). Every one is tagged with `source` (the service name):
 
@@ -5678,7 +5628,6 @@ because one series per actor would be unbounded; the id is on spans only.
 
 ### The Call Chain <Badge type="tip" text="7.5" /> {#the-call-chain}
 
-<!-- Jeremy to review -->
 When one actor asks another actor something, or sends it a request and carries on, the envelope says which actors it
 acts for in its `actor-call-chain` header. Wolverine uses the call chain to send a reply back to the actor that asked,
 and to refuse an ask that would leave actors waiting on each other in a circle.
@@ -5753,7 +5702,6 @@ include the call chain too.
 
 ### Asking an Actor Through Its Mailbox <Badge type="tip" text="7.5" /> {#asking-an-actor-through-its-mailbox}
 
-<!-- Jeremy to review -->
 `AskActorAsync<T>()` asks an actor a question and waits for the answer. Unlike `InvokeAsync()`, the message goes through
 the actor's mailbox: it waits its turn behind the messages already there, runs on the node that owns the actor against
 the copy of the actor in memory, and the answer is sent back once the actor's state was saved. It's an extension method
@@ -5979,7 +5927,6 @@ handler can finish: nothing waits at all.
 
 #### Over HTTP and gRPC <Badge type="tip" text="7.5" /> {#over-http-and-grpc}
 
-<!-- Jeremy to review -->
 You don't have to write the endpoint above by hand. Wolverine generates an HTTP endpoint or a gRPC method that asks an
 actor, and answers each outcome of the ask with a fixed status:
 
@@ -5990,7 +5937,6 @@ actor, and answers each outcome of the ask with a fixed status:
 | Timed out | `504 Gateway Timeout`, ProblemDetails with the `timeoutMilliseconds` and the `actor` | `DEADLINE_EXCEEDED` |
 | Failed | `500 Internal Server Error`, ProblemDetails with a fixed `detail`, the `actor` and the `traceId` | `INTERNAL`, with a fixed detail |
 
-<!-- Jeremy to review -->
 Why those: a refused ask was turned down because of the state the actor is in, and asking again is no use until an
 operator resumes it, which is what `409` and `FAILED_PRECONDITION` say; `503` and `UNAVAILABLE` would tell a client, a
 load balancer or a retry policy that the server itself is down. The endpoint is a gateway to the actor that didn't
@@ -5998,13 +5944,12 @@ answer in time, hence `504` rather than `408`, which is about the client's reque
 on the server's side, so `500` and `INTERNAL`; to answer a broken business rule with a `4xx` instead, validate the
 request before it is asked (the `customize` argument below takes the endpoint's validation middleware like any other).
 
-<!-- Jeremy to review -->
 A failed ask doesn't tell the client why it failed <Badge type="tip" text="7.5" />. The handler's exception message can
 carry anything from inside the service, so both answers say only `The actor's handler failed the ask. The failure is
-logged on the server.` (the constant `ActorAskFailedException.DetailForClients`), the same rule Wolverine.HTTP follows
-for an unhandled exception. The failure itself is logged at `Error` where the ask was answered, with the actor, the
-message type and the trace id, which the HTTP answer also carries as `traceId` so a support request can be matched to
-the log entry. The handler's own exception, stack trace and all, is logged by the node that owns the actor, as any
+logged on the server.` (the constant `ActorAskFailedException.DetailForClients`), as ASP.NET Core does for an
+unhandled exception outside Development. The failure itself is logged at `Error` where the ask was answered, with
+the actor, the message type and the trace id, which the HTTP answer also carries as `traceId` so a support request can
+be matched to the log entry. The handler's own exception, stack trace and all, is logged by the node that owns the actor, as any
 failed message is.
 
 For HTTP, declare the endpoint in `MapWolverineEndpoints()`, the way `SendMessage<T>()` and `PublishMessage<T>()` forward a
@@ -6102,7 +6047,6 @@ public interface IKettleService
 
 ### Request, Then Continue <Badge type="tip" text="7.5" /> {#request-then-continue}
 
-<!-- Jeremy to review -->
 The safe way for one actor to get an answer from another is not to wait for it. Send the request, finish the message
 you're handling, and handle the reply as a new message when it comes. Nothing waits, so nothing can deadlock, and a
 request in flight survives a restart or a slot moving to another node. `Request()` on `Actor` and `EventSourcedActor`
@@ -6449,18 +6393,18 @@ Two more things are built from what's on this page. Both are written up, with sa
 * Request/reply between actors with `InvokeAsync()` doesn't go through a mailbox. It runs against its own copy
   of the actor loaded from storage, as described in [How the State Is Kept](#how-the-state-is-kept), so it can't
   deadlock and it doesn't wait its turn either. When the calls form a cycle, though, the first actor's message fails
-  its version check and ends up dead-lettered. Send messages between actors instead, or use
-  [request, then continue](#request-then-continue) <!-- Jeremy to review -->
-* <!-- Jeremy to review --> Neither the application's execution timeout nor the timeout you pass to `InvokeAsync()` applies
+  its version check and ends up dead-lettered. Send messages between actors instead,
+  [ask one through its mailbox](#asking-an-actor-through-its-mailbox), or use
+  [request, then continue](#request-then-continue)
+* Neither the application's execution timeout nor the timeout you pass to `InvokeAsync()` applies
   to an invoked actor message: it runs right there, inline, to the end. The same is true of any inline invoke. Put a
   timeout inside the handler, with a `CancellationToken`, if it needs one
 * There are no read-only handlers that run beside an actor's mailbox
 * A message type handled by an actor can't also be handled by anything else
-* There are no streams and no supervision trees. Publish messages (or use a Marten <!-- Jeremy to review -->
+* There are no streams and no supervision trees. Publish messages (or use a Marten
   subscription, or SignalR) where you'd use a stream, and Wolverine's error handling policies per message where you'd
   use a supervisor. See [What's Not Here](/introduction/from-orleans-and-akka#what-s-not-here) for more
 
-<!-- Jeremy to review -->
 What `InvokeAsync()` does with an actor's message, as specifications:
 
 <!-- spec: Invoking a message for an actor -->
