@@ -251,10 +251,10 @@ src/Testing/DurabilityChaosRig/actor-night.sh 3
 Everything goes to `CHAOS_NIGHT_DIR` (`~/durability-chaos-nights/<date>-<time>` by default). `summary.md`, written at
 the end and also when the script is interrupted, lists the runs that were not clean with the command that repeats
 each, the time without an owner over every handover of the night by timings, slot transport and fault, and every run
-with its result line. `pg-pause-unfenced` is expected to dead-letter (#7056) and `pg-net`, which runs with `CHAOS_DB_RETRY=1`, to leave an
-outbox row behind; both say so in the summary.
-The script sets `CHAOS_ACTOR_ALLOW=starting-event` unless the variable is already set (set it to nothing to allow
-nothing), and the summary says in how many runs that finding showed.
+with its result line. `pg-pause-unfenced` is expected to dead-letter (#7056), and says so in the summary. `pg-net` runs with
+`CHAOS_DB_RETRY=1`.
+The script allows for nothing else: a run with an event-sourced actor that misses its starting event (#7090) or an
+outbox row left behind (#7091) is not clean, since both are fixed.
 `CHAOS_NIGHT_CELLS="pg-kill pg-term"` runs only the cells named, and `CHAOS_NIGHT_SUMMARIZE=<folder of a night>` only
 writes that night's `summary.md` again.
 
@@ -296,7 +296,7 @@ not to measure: the faults are 2 to 7 seconds apart, so the handover figures hav
 | net, with `CHAOS_DB_RETRY=1` | the same (15) | **1 outbox row left, its hop lost**; no dead letters | 222 stalls, 4.6 / 10.1 / 10.2 s |
 | RabbitMQ slots, brokerdown | `brokerdown:1` (16), 40 s | CLEAN, 8,330 sent | 165 stalls over 5 outages, 5.1 / 7.3 / 7.9 s |
 
-Three things came out of them. None has an issue or a deterministic test yet.
+Three things came out of them. The first and the third are fixed, each with a deterministic test.
 
 1. **An event-sourced actor started by `StartOrHandle` loses its starting event from its stored state.** Every run,
    the calm one included: nothing lost, duplicated or stuck, and 19 or 20 of the 20 event-sourced actors disagreed with
@@ -306,18 +306,18 @@ Three things came out of them. None has an issue or a deterministic test yet.
    that message returns is appended, and is missing from the state the actor is saved with from then on. In the
    runs with 19, the twentieth was right; a slot that moved between its first and second message, so that it was
    loaded from the store again, would explain that, and was not checked. Document actors, the hops, the steppers, the reminders and the long steps were in
-   order. This is what `event-sourced actors missing their starting event` counts.
+   order. This is what `event-sourced actors missing their starting event` counts. **Fixed in #7090.**
 2. **A network cut dead-letters actor messages unless the application has a rule for it.** With no error rule for a
    database that cannot be reached, a message whose commit failed on a dropped connection went to the dead letters
    after that one failure: 8 of them in 45 seconds. A stepper whose step is dead-lettered never steps again, and a
    dead-lettered numbered message is a lost one. With `CHAOS_DB_RETRY=1` the same seed had no dead letters and
-   nothing lost but the hop below.
+   nothing lost but the hop below. That is by design: Wolverine adds no such rule by itself, and #7092 documents it.
 3. **A commit that succeeded behind a dropped connection leaves its outgoing messages in the outbox, owned by a node
    that is still running.** In both net runs one `ActorHop` was still in `wolverine_outgoing_envelopes` three minutes
    after the network was back, owned by `w1`, which never stopped, with `attempts` 0. The message that sent it was
    applied and in the ledger. The worker log has, for that message's envelope, "was not moved to dead letter storage
    because the inbox already shows it handled": the commit went through, the node saw a failure, and nothing sends the
-   outbox row the commit wrote. The hop is lost until that node restarts.
+   outbox row the commit wrote. The hop waited for `OutboxStaleTime` (an hour by default). **Fixed in #7091.**
 
 The logs of these runs, and a `pg_dump` of the ledgers of the two net runs, are in
 `~/durability-chaos-nights/smoke-2026-12-29` on the machine that ran them.

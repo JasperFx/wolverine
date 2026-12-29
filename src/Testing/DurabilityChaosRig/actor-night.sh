@@ -15,9 +15,9 @@
 # script starts and stops no container; it only unpauses one that a dbdown or brokerdown fault left paused.
 # Nothing else should use those containers meanwhile: the faults pause them.
 #
-# CHAOS_ACTOR_ALLOW is "starting-event" unless it is set (set it to nothing to allow nothing): the finding of the first
-# calm run, event-sourced actors whose stored state lacks the event of the message that started them, is counted in
-# every run's result line and in the summary, and does not make a run unclean on its own.
+# Nothing is allowed for unless CHAOS_ACTOR_ALLOW says so. CHAOS_ACTOR_ALLOW=starting-event keeps counting event-sourced
+# actors whose stored state lacks the event of the message that started them (#7090, fixed) without holding it against a
+# run. Set it only to run the rig on a build from before that fix.
 #
 # A PostgreSQL of the rig's own, when something else holds port 5433 (see README.md): export WOLVERINE_POSTGRES,
 # CHAOS_DB_CONTAINER and CHAOS_TOXIPROXY_UPSTREAM before starting this.
@@ -30,7 +30,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 dll="$here/bin/Release/net10.0/DurabilityChaosRig.dll"
 out=${CHAOS_NIGHT_SUMMARIZE:-${CHAOS_NIGHT_DIR:-$HOME/durability-chaos-nights/$(date +%Y%m%d-%H%M%S)}}
 schema=${CHAOS_SCHEMA:-chaos}
-allow=${CHAOS_ACTOR_ALLOW-starting-event}
+allow=${CHAOS_ACTOR_ALLOW-}
 database=${CHAOS_DB_CONTAINER:-wolverine-postgresql-1}
 mkdir -p "$out"
 results="$out/results.tsv"
@@ -42,7 +42,7 @@ cells=(
   "pg-pause-fenced|150|3|CHAOS_FAULTS=pause:1|"
   "pg-pause-unfenced|150|3|CHAOS_FAULTS=pause:1 CHAOS_FENCE=0|known to dead-letter with the fence off (#7056)"
   "pg-dbdown|120|3|CHAOS_FAULTS=dbdown:1|"
-  "pg-net|120|3|CHAOS_TOXIPROXY=1 CHAOS_SHORT_TIMEOUTS=1 CHAOS_DB_RETRY=1 CHAOS_FAULTS=net:6,kill:1|known to leave an outbox row behind on a live node, and its hop lost (smoke runs of 2026-12-29, seed 15)"
+  "pg-net|120|3|CHAOS_TOXIPROXY=1 CHAOS_SHORT_TIMEOUTS=1 CHAOS_DB_RETRY=1 CHAOS_FAULTS=net:6,kill:1|"
   "pg-mixed|180|3|CHAOS_FAULTS=kill:6,term:2,pause:2,dbdown:1|"
   "pg-roll-5|180|5|CHAOS_FAULTS=roll:1 CHAOS_FAULT_GAP=5-10|"
   "pg-stubborn-term|120|3|CHAOS_FAULTS=term:1 CHAOS_TARGETS=workers CHAOS_ACTOR_STUBBORN=1 CHAOS_DRAIN_SECONDS=2 CHAOS_ACTOR_STEP_PAGES=40|a handler still running when the drain gives up"
