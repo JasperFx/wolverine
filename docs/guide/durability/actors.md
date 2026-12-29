@@ -5835,15 +5835,6 @@ handler can finish: nothing waits at all.
 - **When** `PassAlong(RelayId: relays[i], Onward: [relays[i + 4]])` is sent, and nobody waits for it to be handled
 - **Then** the relay `relays[i]` wrote down `answered`
 
-**Rule: An ask reaches the actor on whichever node owns its slot, and the answer comes back to the caller**
-
-*an ask from another node is answered by the owner* (planned, not built yet)
-
-- **Given** two nodes that share the slots between them
-- **And** a thermostat with the reading 20.5 whose slot the second node owns
-- **When** a caller on the first node asks the thermostat for its readings
-- **Then** the caller on the first node is answered with the reading 20.5
-
 **Rule: An ask that would close a circle of waiting actors is refused before it is sent**
 
 *a cycle is caught when the actors are on different nodes* (planned, not built yet)
@@ -5863,6 +5854,19 @@ handler can finish: nothing waits at all.
 - **Then** the ask is run once more against the thermostat loaded from storage, and answered with 20.5 and 21
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/ask_through_the_mailbox.cs' title='Specification source'>ask_through_the_mailbox.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Actors on a cluster of two nodes/an ask from another node is answered by the owner -->
+**Rule: An ask reaches the actor on whichever node owns its slot, and the answer comes back to the caller**
+
+*an ask from another node is answered by the owner*
+
+- **Given** node `one` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `one`
+- **When** a caller on node `two` asks `WhereWereYouLit(BeaconId: #theBeacon)`
+- **Then** the caller is answered with `lit on one, asked on one`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/TwoNodes/actors_on_two_nodes.cs' title='Specification source'>actors_on_two_nodes.cs</a></sup>
 <!-- endSpec -->
 :::
 
@@ -6311,12 +6315,208 @@ What to know about it:
 
 ::: details The specifications
 <!-- spec: Answering a request from outside -->
+**Rule: A reply given with a request's token is handled as any reply to the request is, and cancels its timeout**
+
+*the reply is handled by the actor that made the request*
+
+- **Given** the application's clock reads `09:00`
+- **And** `SendContract(ContractId: #theContract, Signer: "Ann")` has already been received
+- **When** `ContractSigned(Name: "Ann Smith", Smudged: false)` is given with the token `Ann` was sent for the contract `#theContract`
+- **Then** the caller is told `Accepted`
+- **And** the contract `#theContract` has the log `Ann signed as Ann Smith`
+- **And** the `Contract` `#theContract` has no reminders
+
+*an answered request does not time out*
+
+- **Given** the application's clock reads `09:00`
+- **And** `SendContract(ContractId: #theContract, Signer: "Ann")` has already been received
+- **And** `ContractSigned(Name: "Ann Smith", Smudged: false)` was given with the token `Ann` was sent for the contract `#theContract`, and was `Accepted`
+- **When** `4 days` passes
+- **Then** the contract `#theContract` has the log `Ann signed as Ann Smith`
+
+*each token answers the request it was made for*
+
+- **Given** `SendContract(ContractId: #theContract, Signer: "Ann")` has already been received
+- **And** `SendContract(ContractId: #theContract, Signer: "Bob")` has already been received
+- **When** `ContractSigned(Name: "B. Jones", Smudged: false)` is given with the token `Bob` was sent for the contract `#theContract`
+- **Then** the caller is told `Accepted`
+- **And** the contract `#theContract` has the log `Bob signed as B. Jones`
+
+**Rule: A token is good for one reply**
+
+*a second reply with the same token is refused*
+
+- **Given** `SendContract(ContractId: #theContract, Signer: "Ann")` has already been received
+- **And** `ContractSigned(Name: "Ann Smith", Smudged: false)` was given with the token `Ann` was sent for the contract `#theContract`, and was `Accepted`
+- **When** `ContractSigned(Name: "somebody else", Smudged: false)` is given with the token `Ann` was sent for the contract `#theContract`
+- **Then** the caller is told `AlreadyAnswered`
+- **And** the contract `#theContract` has the log `Ann signed as Ann Smith`
+
+*of two replies at the same moment one is accepted*
+
+- **Given** `SendContract(ContractId: #theContract, Signer: "Ann")` has already been received
+- **When** `ContractSigned(Name: "Ann Smith", Smudged: false)` and `ContractSigned(Name: "Ann Smith", Smudged: false)` are given at the same moment with the token `Ann` was sent for the contract `#theContract`
+- **Then** one caller is told Accepted, and the other AlreadyAnswered
+- **And** the contract `#theContract` has the log `Ann signed as Ann Smith`
+
+**Rule: A token that nobody handed out is refused**
+
+*a made up token is refused*
+
+- **Given** `SendContract(ContractId: #theContract, Signer: "Ann")` has already been received
+- **When** `ContractSigned(Name: "Mallory", Smudged: false)` is given with a token made up for the contract `#theContract`
+- **Then** the caller is told `UnknownToken`
+- **And** the contract `#theContract` has the log 
+
+*text that is not a token is refused*
+
+- **When** `ContractSigned(Name: "Mallory", Smudged: false)` is given with the text `not a token` for a token
+- **Then** the caller is told `UnknownToken`
+
+*the token of an actor that has completed is no longer known*
+
+- **Given** `SendContract(ContractId: #theContract, Signer: "Ann")` has already been received
+- **And** `ArchiveContract(ContractId: #theContract)` has already been received
+- **When** `ContractSigned(Name: "Ann Smith", Smudged: false)` is given with the token `Ann` was sent for the contract `#theContract`
+- **Then** the caller is told `UnknownToken`
+
+**Rule: A token is good until its request times out**
+
+*a reply after the timeout was handled is refused*
+
+- **Given** the application's clock reads `09:00`
+- **And** `SendContract(ContractId: #theContract, Signer: "Ann")` has already been received
+- **And** `3 days` has passed
+- **When** `ContractSigned(Name: "Ann Smith", Smudged: false)` is given with the token `Ann` was sent for the contract `#theContract`
+- **Then** the caller is told `TimedOut`
+- **And** the contract `#theContract` has the log `Ann did not sign in time`
+
+*a reply after the time is up is refused before the timeout was handled*
+
+- **Given** the application's clock reads `09:00`
+- **And** `SendContract(ContractId: #theContract, Signer: "Ann")` has already been received
+- **And** `3 days` have passed, and no slot has looked for due reminders yet
+- **When** `ContractSigned(Name: "Ann Smith", Smudged: false)` is given with the token `Ann` was sent for the contract `#theContract`
+- **Then** the caller is told `TimedOut`
+- **And** the contract `#theContract` has the log 
+
+**Rule: A token only takes the type of reply its request was made for**
+
+*a reply of another type is refused*
+
+- **Given** `SendContract(ContractId: #theContract, Signer: "Ann")` has already been received
+- **When** `ContractWithdrawn(Reason: "too slow")` is given with the token `Ann` was sent for the contract `#theContract`
+- **Then** the caller is told `WrongReplyType`
+- **And** the contract `#theContract` has the log 
+
+**Rule: A reply that was not accepted leaves the token good**
+
+*a reply of the right type is accepted after one of the wrong type*
+
+- **Given** `SendContract(ContractId: #theContract, Signer: "Ann")` has already been received
+- **And** `ContractWithdrawn(Reason: "too slow")` was given with the token `Ann` was sent for the contract `#theContract`, and was `WrongReplyType`
+- **When** `ContractSigned(Name: "Ann Smith", Smudged: false)` is given with the token `Ann` was sent for the contract `#theContract`
+- **Then** the caller is told `Accepted`
+
+*the caller is told when the actors handler failed*
+
+- **Given** `SendContract(ContractId: #theContract, Signer: "Ann")` has already been received
+- **When** `ContractSigned(Name: "Ann Smith", Smudged: true)` is given with the token `Ann` was sent for the contract `#theContract`
+- **And** `ContractSigned(Name: "Ann Smith", Smudged: false)` is given with the token `Ann` was sent for the contract `#theContract`
+- **Then** the caller is told `ActorAskFailedException, Accepted`
+- **And** the contract `#theContract` has the log `Ann signed as Ann Smith`
+
+*a paused actor takes no reply until it is resumed*
+
+- **Given** `SendContract(ContractId: #theContract, Signer: "Ann")` has already been received
+- **And** an operator has paused the `Contract` `#theContract` because `under review`
+- **When** `ContractSigned(Name: "Ann Smith", Smudged: false)` is given with the token `Ann` was sent for the contract `#theContract`
+- **And** an operator resumes the `Contract` `#theContract`
+- **And** `ContractSigned(Name: "Ann Smith", Smudged: false)` is given with the token `Ann` was sent for the contract `#theContract`
+- **Then** the caller is told `ActorAskRefusedException, Accepted`
+- **And** the contract `#theContract` has the log `Ann signed as Ann Smith`
+
+**Rule: Only a hash of a token is stored**
+
+*the token is not kept with the actor*
+
+- **When** `SendContract(ContractId: #theContract, Signer: "Ann")` is received
+- **Then** neither the contract `#theContract` nor its timeout holds the token `Ann` was sent
+
+**Rule: Nothing about a token is held in memory**
+
+*a token is good after the actors slot stops and starts again*
+
+- **Given** `SendContract(ContractId: #theContract, Signer: "Ann")` has already been received
+- **And** the slot of the `Contract` `#theContract` has stopped on this node
+- **And** the slot of the `Contract` `#theContract` has started again
+- **When** `ContractSigned(Name: "Ann Smith", Smudged: false)` is given with the token `Ann` was sent for the contract `#theContract`
+- **Then** the caller is told `Accepted`
+- **And** the contract `#theContract` has the log `Ann signed as Ann Smith`
+
+*a used token is refused after the actors slot stops and starts again*
+
+- **Given** `SendContract(ContractId: #theContract, Signer: "Ann")` has already been received
+- **And** `ContractSigned(Name: "Ann Smith", Smudged: false)` was given with the token `Ann` was sent for the contract `#theContract`, and was `Accepted`
+- **And** the slot of the `Contract` `#theContract` has stopped on this node
+- **And** the slot of the `Contract` `#theContract` has started again
+- **When** `ContractSigned(Name: "somebody else", Smudged: false)` is given with the token `Ann` was sent for the contract `#theContract`
+- **Then** the caller is told `AlreadyAnswered`
+
+**Rule: A Wolverine handler can still answer a request that has a token, and then the token is used**
+
+*a handlers reply answers the request*
+
+- **Given** `SendContract(ContractId: #theContract, Signer: "the notary")` has already been received
+- **When** `ContractSigned(Name: "somebody else", Smudged: false)` is given with the token `the notary` was sent for the contract `#theContract`
+- **Then** the caller is told `AlreadyAnswered`
+- **And** the contract `#theContract` has the log `the notary signed as a stamp`
+- **And** the `Contract` `#theContract` has no reminders
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/answering_a_request_from_outside.cs' title='Specification source'>answering_a_request_from_outside.cs</a></sup>
 <!-- endSpec -->
 
 <!-- spec: Answering a request from another node -->
+**Rule: A request's token can be used on any node, and the actor handles the reply on the node that owns it**
+
+*a reply given on another node is handled on the owner*
+
+- **Given** node `one` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `one`
+- **And** `AskTheKeeper(BeaconId: #theBeacon)` has been sent from node `one`
+- **When** the keeper of the beacon `#theBeacon` answers on node `two`, with the request's token, that they see `a ship`
+- **Then** the keeper is told `Accepted`
+- **And** the messages of the beacon `#theBeacon` were handled on nodes `one, one, one`, in that order
+- **And** the beacon `#theBeacon` has written down that its keeper saw `a ship`
+
+*a token used on one node is refused on the other*
+
+- **Given** node `one` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `one`
+- **And** `AskTheKeeper(BeaconId: #theBeacon)` has been sent from node `one`
+- **And** the keeper of the beacon `#theBeacon` has answered on node `one` that they see `a ship`
+- **When** the keeper of the beacon `#theBeacon` answers on node `two`, with the request's token, that they see `a whale`
+- **Then** the keeper is told `AlreadyAnswered`
+- **And** the beacon `#theBeacon` has written down that its keeper saw `a ship`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/TwoNodes/answering_a_request_from_another_node.cs' title='Specification source'>answering_a_request_from_another_node.cs</a></sup>
 <!-- endSpec -->
 
 <!-- spec: Answering a request after its actor's node stopped -->
+**Rule: A request's token is still good after the actor moved to another node**
+
+*the reply is handled on the surviving node*
+
+- **Given** node `two` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `one`
+- **And** `AskTheKeeper(BeaconId: #theBeacon)` has been sent from node `one`
+- **And** node `two` has stopped, and node `one` has started its slot
+- **When** the keeper of the beacon `#theBeacon` answers on node `one`, with the request's token, that they see `a ship`
+- **Then** the keeper is told `Accepted`
+- **And** the messages of the beacon `#theBeacon` were handled on nodes `two, two, one`, in that order
+- **And** the beacon `#theBeacon` has written down that its keeper saw `a ship`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/TwoNodes/answering_a_request_from_another_node.cs' title='Specification source'>answering_a_request_from_another_node.cs</a></sup>
 <!-- endSpec -->
 :::
 
