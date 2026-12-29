@@ -2796,7 +2796,7 @@ whole page rather than once per actor. `LoadedOnThisNode` still only tells you w
 <!-- snippet: sample_actor_registry_paging -->
 <a id='snippet-sample_actor_registry_paging'></a>
 ```cs
-// The 50 actors that have been quiet the longest, and which node owns each one
+// The 50 actors that were registered or last changed status the longest ago, and which node owns each one
 var stale = await registry.QuerySnapshotsAsync(new ActorQuery
 {
     Alias = "import",
