@@ -10,6 +10,7 @@ using Wolverine.Configuration;
 using Wolverine.Configuration.Capabilities;
 using Wolverine.Runtime;
 using Wolverine.Runtime.Interop;
+using Wolverine.Runtime.Serialization;
 using Wolverine.Transports;
 using Wolverine.Transports.Sending;
 
@@ -18,6 +19,7 @@ namespace Wolverine.SignalR.Internals;
 public class SignalRTransport : Endpoint, ITransport, IListener, ISender
 {
     private CloudEventsMapper? _mapper;
+    private IMessageSerializer? _storageSerializer;
     public static readonly string ProtocolName = "signalr";
     public static readonly string DefaultOperation = "ReceiveMessage";
 
@@ -70,6 +72,9 @@ public class SignalRTransport : Endpoint, ITransport, IListener, ISender
     {
         Compile(runtime);
         
+        // The application's own JSON serializer, because a stored message is read back by its content type. Set ahead of
+        // the mapper, which is what ReceiveAsync checks for
+        _storageSerializer ??= runtime.Options.FindSerializer(EnvelopeConstants.JsonContentType);
         _mapper ??= BuildCloudEventsMapper(runtime, JsonOptions);
         Logger ??= runtime.LoggerFactory.CreateLogger<SignalRTransport>();
 
@@ -129,6 +134,13 @@ public class SignalRTransport : Endpoint, ITransport, IListener, ISender
             
             var envelope = new SignalREnvelope(context, HubContext!);
             _mapper!.MapIncoming(envelope, json);
+
+            // GH-7089. The mapper reads the message straight out of the CloudEvents document, so the envelope has no
+            // body of its own. This is what writes one if the message ever has to be stored. Without it a scheduled retry
+            // through the message store was lost, and a dead letter was recorded with an empty body
+            envelope.Serializer = _storageSerializer;
+            envelope.ContentType = _storageSerializer!.ContentType;
+
             await Receiver.ReceivedAsync(this, envelope);
         }
         catch (Exception e)
