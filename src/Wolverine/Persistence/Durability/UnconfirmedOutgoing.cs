@@ -10,7 +10,7 @@ namespace Wolverine.Persistence.Durability;
 /// GH-7091. The messages a failed handler attempt stored in its own transaction. The commit of that transaction may have
 /// applied even though it reported an error, as when the connection drops while the reply is on its way. The rows are
 /// then in the database and owned by this node, but the attempt's messages were discarded from memory, and nothing
-/// recovers the rows of a live node: they would wait until this node stopped.
+/// recovers the rows of a live node before <see cref="DurabilitySettings.OutboxStaleTime" />, an hour by default.
 ///
 /// <para>
 /// So a failed attempt leaves the ids here, and once the message store answers again the ones that turn out to be there
@@ -118,7 +118,7 @@ internal sealed class UnconfirmedOutgoing
                 {
                     _warnedFull = true;
                     _logger.LogWarning(
-                        "More than {Maximum} messages of failed transactions are waiting to be checked against the message store. Any more are not checked: if such a transaction did commit, its messages are recovered when this node stops",
+                        "More than {Maximum} messages of failed transactions are waiting to be checked against the message store. Any more are not checked: if such a transaction did commit, its messages are recovered when this node stops, or by the stale outbox and inbox sweeps",
                         MaximumTracked);
                 }
 

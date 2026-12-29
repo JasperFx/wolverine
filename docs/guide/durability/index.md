@@ -196,6 +196,27 @@ A few things to know:
 
 This setting is off by default.
 
+### When a Commit Reports an Error but Went Through <Badge type="tip" text="7.5" /> {#commit-reports-an-error-but-went-through}
+
+<!-- Jeremy to review -->
+A database transaction can commit on the server and still look like a failure to your application, usually because the
+network connection dropped before the reply came back. Wolverine then runs your error handling for the message, but the
+handler's changes *and* its outgoing messages are already in the database.
+
+The message itself isn't handled a second time as long as it was received through the durable inbox: a retry finds it
+already marked as handled, and Wolverine won't move it to the dead letter storage.
+
+As of 7.5, the outgoing messages go out as well. After a message handler with transactional middleware fails, Wolverine
+checks the message store in the background for the messages that attempt had stored. If they're there, the commit went
+through, and Wolverine releases them to the normal outbox (or inbox, for durable local queues) recovery, which sends them
+within a few seconds of the database being reachable again. If the commit really did fail there's nothing stored, and
+nothing is sent. Each message is still sent once, because the failed attempt never handed any of them to a sending agent.
+
+Before 7.5, those messages sat in the outbox until the node was stopped or the stale outbox setting below picked them up
+([GH-7091](https://github.com/JasperFx/wolverine/issues/7091)). That's still what happens for a commit made outside a
+message handler, like an HTTP endpoint or your own code using `IMartenOutbox` or `IDbContextOutbox`, so leave
+`OutboxStaleTime` on if you depend on those.
+
 ### Bumping out Stale Inbox/Outbox Messages <Badge type="tip" text="5.2" />
 
 ::: warning

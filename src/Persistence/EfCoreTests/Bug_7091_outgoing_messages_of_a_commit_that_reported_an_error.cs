@@ -18,7 +18,7 @@ namespace EfCoreTests;
 /// GH-7091. The outgoing half of GH-5410. When the inbox can say that a DbContext's commit applied, GH-5410 finishes the
 /// message as a success and its outgoing messages go out. When it cannot, as for a message that was invoked and never
 /// had an inbox row, or when the check fails on the same broken network, the attempt fails, and the outgoing messages
-/// the commit stored used to wait in the outbox, owned by this live node, until the node stopped.
+/// the commit stored used to wait in the outbox, owned by this live node, for the stale outbox sweep an hour later.
 /// </summary>
 public class Bug_7091_outgoing_messages_of_a_commit_that_reported_an_error : IAsyncLifetime
 {

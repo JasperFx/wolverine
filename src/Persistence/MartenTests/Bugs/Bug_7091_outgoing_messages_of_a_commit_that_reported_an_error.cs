@@ -22,7 +22,7 @@ namespace MartenTests.Bugs;
 /// GH-7091. A handler's Marten transaction can COMMIT on the server and still fail on the client, when the connection
 /// drops before the reply arrives. The work was applied once and the inbox said so, but the messages the handler
 /// cascaded had been stored by that commit under this live node's ownership, and discarded from its memory with the
-/// failed attempt. Nothing recovers a live node's rows, so they waited until the node stopped.
+/// failed attempt. Nothing recovers a live node's rows before the stale outbox sweep, an hour later by default.
 /// </summary>
 public class Bug_7091_outgoing_messages_of_a_commit_that_reported_an_error : IAsyncLifetime
 {
