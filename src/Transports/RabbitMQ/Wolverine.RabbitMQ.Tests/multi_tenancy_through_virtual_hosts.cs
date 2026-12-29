@@ -137,7 +137,7 @@ public class MultiTenantedRabbitFixture : IAsyncLifetime
         using var client = new HttpClient(handler);
         
 
-        var request = new HttpRequestMessage(HttpMethod.Put, $"http://localhost:15672/api/vhosts/{vhname}");
+        var request = new HttpRequestMessage(HttpMethod.Put, $"http://localhost:{RabbitTesting.LaneManagementPort}/api/vhosts/{vhname}");
         
 
         var response = await client.SendAsync(request);
@@ -225,7 +225,7 @@ public class multi_tenancy_through_virtual_hosts : IClassFixture<MultiTenantedRa
 
     private static async Task publishAsync(string virtualHost, string queueName, BasicProperties properties)
     {
-        await using var connection = await new ConnectionFactory { HostName = "localhost", VirtualHost = virtualHost }
+        await using var connection = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort, VirtualHost = virtualHost }
             .CreateConnectionAsync(Token);
         await using var channel = await connection.CreateChannelAsync(cancellationToken: Token);
         await channel.BasicPublishAsync("", queueName, true, properties, MessageFromAnotherSystem.Body, Token);
@@ -233,7 +233,7 @@ public class multi_tenancy_through_virtual_hosts : IClassFixture<MultiTenantedRa
 
     private static async Task<BasicGetResult> nextMessageAsync(string virtualHost, string queueName)
     {
-        await using var connection = await new ConnectionFactory { HostName = "localhost", VirtualHost = virtualHost }
+        await using var connection = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort, VirtualHost = virtualHost }
             .CreateConnectionAsync(Token);
         await using var channel = await connection.CreateChannelAsync(cancellationToken: Token);
 
@@ -250,7 +250,7 @@ public class multi_tenancy_through_virtual_hosts : IClassFixture<MultiTenantedRa
 
     private static async Task<uint> countAsync(string virtualHost, string queueName)
     {
-        await using var connection = await new ConnectionFactory { HostName = "localhost", VirtualHost = virtualHost }
+        await using var connection = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort, VirtualHost = virtualHost }
             .CreateConnectionAsync(Token);
         await using var channel = await connection.CreateChannelAsync(cancellationToken: Token);
         return (await channel.QueueDeclarePassiveAsync(queueName, Token)).MessageCount;

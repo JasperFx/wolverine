@@ -33,9 +33,10 @@ public static class Base64Url
 public class set_up_virtual_hosts
 {
     /*
-        jeremymiller@CritterMaster wolverine % curl -u guest:guest -X PUT http://localhost:15672/api/vhosts/vh1
-       jeremymiller@CritterMaster wolverine % curl -u guest:guest -X PUT http://localhost:15672/api/vhosts/vh2
-       jeremymiller@CritterMaster wolverine % curl -u guest:guest -X PUT http://localhost:15672/api/vhosts/vh3
+        (the management port is RabbitTesting.LaneManagementPort, the compose broker's unless a gate lane says otherwise)
+        jeremymiller@CritterMaster wolverine % curl -u guest:guest -X PUT http://localhost:<management port>/api/vhosts/vh1
+       jeremymiller@CritterMaster wolverine % curl -u guest:guest -X PUT http://localhost:<management port>/api/vhosts/vh2
+       jeremymiller@CritterMaster wolverine % curl -u guest:guest -X PUT http://localhost:<management port>/api/vhosts/vh3
      */
     
     
@@ -56,7 +57,7 @@ public class set_up_virtual_hosts
         using var client = new HttpClient(handler);
         
 
-        var request = new HttpRequestMessage(HttpMethod.Put, $"http://localhost:15672/api/vhosts/{vhname}");
+        var request = new HttpRequestMessage(HttpMethod.Put, $"http://localhost:{RabbitTesting.LaneManagementPort}/api/vhosts/{vhname}");
         
 
         var response = await client.SendAsync(request);

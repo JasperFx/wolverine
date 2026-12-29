@@ -202,7 +202,7 @@ public static class ConfirmedRequeueHandler
     // Publishes one harmless message straight to the queue, and waits for the broker to confirm it is there
     private static async Task fillTheQueueAsync()
     {
-        await using var connection = await new ConnectionFactory { HostName = "localhost" }.CreateConnectionAsync();
+        await using var connection = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort }.CreateConnectionAsync();
         await using var channel = await connection.CreateChannelAsync(new CreateChannelOptions(true, true));
 
         var props = new BasicProperties
@@ -222,7 +222,7 @@ public static class ConfirmedRequeueHandler
 
     public static async Task DeleteQueueAsync(string queueName)
     {
-        await using var connection = await new ConnectionFactory { HostName = "localhost" }.CreateConnectionAsync();
+        await using var connection = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort }.CreateConnectionAsync();
         await using var channel = await connection.CreateChannelAsync();
         await channel.QueueDeleteAsync(queueName, false, false);
     }

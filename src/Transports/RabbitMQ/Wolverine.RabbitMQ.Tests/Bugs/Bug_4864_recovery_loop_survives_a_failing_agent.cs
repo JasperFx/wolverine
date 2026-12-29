@@ -193,7 +193,7 @@ public class Bug_4864_recovery_loop_survives_a_failing_agent : IAsyncLifetime
         var deadline = DateTimeOffset.UtcNow + 60.Seconds();
         while (names.Length == 0 && DateTimeOffset.UtcNow < deadline)
         {
-            var json = await client.GetStringAsync("http://localhost:15672/api/connections");
+            var json = await client.GetStringAsync("http://localhost:" + RabbitTesting.LaneManagementPort + "/api/connections");
             names = JsonDocument.Parse(json).RootElement.EnumerateArray()
                 .Where(x => x.TryGetProperty("client_properties", out var props)
                             && props.TryGetProperty("connection_name", out var name)
@@ -207,7 +207,7 @@ public class Bug_4864_recovery_loop_survives_a_failing_agent : IAsyncLifetime
         foreach (var name in names)
         {
             using var request = new HttpRequestMessage(HttpMethod.Delete,
-                $"http://localhost:15672/api/connections/{Uri.EscapeDataString(name)}");
+                $"http://localhost:{RabbitTesting.LaneManagementPort}/api/connections/{Uri.EscapeDataString(name)}");
             await client.SendAsync(request);
         }
 

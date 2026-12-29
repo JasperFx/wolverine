@@ -53,6 +53,7 @@ public class credential_refresh_on_open_connections_6395 : IAsyncLifetime
                 var expression = opts.UseRabbitMq(f =>
                     {
                         f.HostName = "localhost";
+                        f.Port = RabbitTesting.LanePort;
                         f.ClientProvidedName = _clientName;
                         f.NetworkRecoveryInterval = 1.Seconds();
                     })
@@ -156,6 +157,7 @@ public class credential_refresh_on_open_connections_6395 : IAsyncLifetime
                 opts.UseRabbitMq(f =>
                 {
                     f.HostName = "localhost";
+                    f.Port = RabbitTesting.LanePort;
                     f.UserName = _user;
                     f.Password = _credentials.Password;
                 });

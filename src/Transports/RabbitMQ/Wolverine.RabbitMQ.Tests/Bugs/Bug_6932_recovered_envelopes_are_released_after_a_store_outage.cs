@@ -72,7 +72,7 @@ public class Bug_6932_recovered_envelopes_are_released_after_a_store_outage : IA
             _host.Dispose();
         }
 
-        await using var conn = await new ConnectionFactory { HostName = "localhost" }.CreateConnectionAsync();
+        await using var conn = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort }.CreateConnectionAsync();
         await using var channel = await conn.CreateChannelAsync();
         await channel.QueueDeleteAsync(_queueName);
     }

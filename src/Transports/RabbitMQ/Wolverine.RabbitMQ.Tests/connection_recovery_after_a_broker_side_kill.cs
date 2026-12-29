@@ -113,7 +113,7 @@ public class connection_recovery_after_a_broker_side_kill
         foreach (var name in names)
         {
             var request = new HttpRequestMessage(HttpMethod.Delete,
-                $"http://localhost:15672/api/connections/{Uri.EscapeDataString(name)}");
+                $"http://localhost:{RabbitTesting.LaneManagementPort}/api/connections/{Uri.EscapeDataString(name)}");
 
             await client.SendAsync(request);
         }
@@ -128,7 +128,7 @@ public class connection_recovery_after_a_broker_side_kill
 
         while (DateTimeOffset.UtcNow < deadline)
         {
-            var json = await client.GetStringAsync("http://localhost:15672/api/connections");
+            var json = await client.GetStringAsync("http://localhost:" + RabbitTesting.LaneManagementPort + "/api/connections");
             var all = JsonDocument.Parse(json).RootElement.EnumerateArray().ToArray();
 
             var names = all

@@ -18,7 +18,7 @@ public class cluster_endpoints
     [Fact]
     public void description_has_no_cluster_nodes_when_list_is_empty()
     {
-        var factory = new ConnectionFactory { HostName = "localhost" };
+        var factory = new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort };
         var description = new RabbitMqConnectionDescription(factory, Array.Empty<AmqpTcpEndpoint>());
 
         var rendered = description.ToDescription();
@@ -202,7 +202,7 @@ public class cluster_endpoints
                 opts.UseRabbitMq(f => { f.UserName = "guest"; f.Password = "guest"; })
                     .AutoProvision()
                     .AutoPurgeOnStartup()
-                    .AddClusterNode("localhost", 5672);
+                    .AddClusterNode("localhost", RabbitTesting.LanePort);
 
                 opts.PublishMessage<ClusterPing>().ToRabbitQueue(queueName);
                 opts.ListenToRabbitQueue(queueName);

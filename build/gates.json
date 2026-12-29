@@ -370,17 +370,14 @@
       "name": "Wolverine.RabbitMQ.Tests",
       "path": "src/Transports/RabbitMQ/Wolverine.RabbitMQ.Tests/Wolverine.RabbitMQ.Tests.csproj",
       "ciTargets": "CIRabbitMQ, CIRabbitMQCluster",
-      "workers": 1,
-      "postgres": "OwnDatabase",
-      "sqlServer": "OwnDatabase",
+      "workers": 3,
+      "postgres": "DatabasePerLane",
+      "sqlServer": "DatabasePerLane",
       "services": [
         "postgresql",
-        "sqlserver",
-        "rabbitmq"
+        "sqlserver"
       ],
-      "tracks": [
-        "rabbitmq"
-      ]
+      "tracks": []
     },
     {
       "name": "CircuitBreakingTests",

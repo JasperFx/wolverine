@@ -65,7 +65,7 @@ public class Bug_3706_dead_letter_paths_settle_the_original_delivery : IAsyncLif
 
     private static async Task<uint> queueDepthAsync(string queueName)
     {
-        await using var conn = await new ConnectionFactory { HostName = "localhost" }.CreateConnectionAsync();
+        await using var conn = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort }.CreateConnectionAsync();
         await using var channel = await conn.CreateChannelAsync();
         var result = await channel.QueueDeclarePassiveAsync(queueName);
         return result.MessageCount;

@@ -266,7 +266,7 @@ public class global_partitioning_on_named_broker : IAsyncLifetime
 
     private static async Task<bool> queueExistsAsync(string virtualHost, string queueName)
     {
-        await using var conn = await new ConnectionFactory { HostName = "localhost", VirtualHost = virtualHost }
+        await using var conn = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort, VirtualHost = virtualHost }
             .CreateConnectionAsync();
         await using var channel = await conn.CreateChannelAsync();
 

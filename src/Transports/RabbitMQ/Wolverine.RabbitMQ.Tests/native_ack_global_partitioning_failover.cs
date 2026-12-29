@@ -83,7 +83,7 @@ public class native_ack_global_partitioning_failover : IAsyncLifetime
     /// </summary>
     private static async Task purgeSlotQueuesAsync()
     {
-        var factory = new ConnectionFactory { HostName = "localhost", Port = 5672 };
+        var factory = new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort };
         await using var connection = await factory.CreateConnectionAsync();
 
         for (var i = 1; i <= SlotCount; i++)
@@ -131,7 +131,7 @@ public class native_ack_global_partitioning_failover : IAsyncLifetime
             opts.Durability.CheckAssignmentPeriod = 1.Seconds();
             opts.Durability.StaleNodeTimeout = 3.Seconds();
 
-            opts.UseRabbitMq("host=localhost;port=5672").EnableWolverineControlQueues().AutoProvision();
+            opts.UseRabbitMq($"host=localhost;port={RabbitTesting.LanePort}").EnableWolverineControlQueues().AutoProvision();
 
             // Node/agent coordination only -- see the class remarks. The slots never touch it.
             opts.PersistMessagesWithPostgresql(Servers.PostgresConnectionString, SchemaName);

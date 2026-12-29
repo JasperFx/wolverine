@@ -170,7 +170,7 @@ public class single_active_consumer_6992
 
         // The queue as an earlier deployment, without the option, left it: declared by Wolverine, so with its dead letter
         // exchange. The broker names one mismatched argument at a time, and this one has to be the only mismatch
-        var factory = new ConnectionFactory { HostName = "localhost" };
+        var factory = new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort };
         await using (var connection = await factory.CreateConnectionAsync(Token))
         await using (var channel = await connection.CreateChannelAsync(cancellationToken: Token))
         {
@@ -204,7 +204,7 @@ public class single_active_consumer_6992
         // The existing deployment: a queue declared before the option existed starts exactly as it did
         var queueName = RabbitTesting.NextQueueName();
 
-        var factory = new ConnectionFactory { HostName = "localhost" };
+        var factory = new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort };
         await using (var connection = await factory.CreateConnectionAsync(Token))
         await using (var channel = await connection.CreateChannelAsync(cancellationToken: Token))
         {
@@ -292,7 +292,7 @@ public class single_active_consumer_6992
 
     private static async Task deleteQueuesAsync(params string[] queueNames)
     {
-        var factory = new ConnectionFactory { HostName = "localhost" };
+        var factory = new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort };
         await using var connection = await factory.CreateConnectionAsync(CancellationToken.None);
         await using var channel = await connection.CreateChannelAsync(cancellationToken: CancellationToken.None);
         foreach (var queueName in queueNames)

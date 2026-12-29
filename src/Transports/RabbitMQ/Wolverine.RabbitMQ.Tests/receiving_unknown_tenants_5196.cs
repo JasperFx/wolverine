@@ -29,7 +29,7 @@ public class receiving_unknown_tenants_5196
     {
         using var handler = new HttpClientHandler { Credentials = new NetworkCredential("guest", "guest") };
         using var client = new HttpClient(handler);
-        await client.SendAsync(new HttpRequestMessage(HttpMethod.Put, $"http://localhost:15672/api/vhosts/{name}"));
+        await client.SendAsync(new HttpRequestMessage(HttpMethod.Put, $"http://localhost:{RabbitTesting.LaneManagementPort}/api/vhosts/{name}"));
     }
 
     private static async Task<ITrackedSession> sendFromAnUntenantedNodeAsync(string tenantId,

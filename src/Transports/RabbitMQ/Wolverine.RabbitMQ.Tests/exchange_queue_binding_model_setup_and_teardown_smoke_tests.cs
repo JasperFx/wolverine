@@ -16,7 +16,11 @@ public class exchange_queue_binding_model_setup_and_teardown_smoke_tests
 
     public exchange_queue_binding_model_setup_and_teardown_smoke_tests()
     {
-        theTransport.ConfigureFactory(f => f.HostName = "localhost");
+        theTransport.ConfigureFactory(f =>
+        {
+            f.HostName = "localhost";
+            f.Port = RabbitTesting.LanePort;
+        });
 
         var expression = new RabbitMqTransportExpression(theTransport, new WolverineOptions());
 

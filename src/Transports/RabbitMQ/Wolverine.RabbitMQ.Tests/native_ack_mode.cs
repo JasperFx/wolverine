@@ -108,7 +108,7 @@ public class native_ack_mode : IAsyncLifetime
                 opts.UseRabbitMq(factory =>
                 {
                     factory.HostName = "localhost";
-                    factory.Port = 5672;
+                    factory.Port = RabbitTesting.LanePort;
                     factory.ClientProvidedName = nodeName;
                 }).AutoProvision();
 
@@ -238,7 +238,7 @@ public class native_ack_mode : IAsyncLifetime
             // The management plugin is part of the rabbitmq:4-management image the repo's compose file pins,
             // so this should not happen in CI. Failing loudly beats silently not testing the thing
             throw new InvalidOperationException(
-                "The RabbitMQ management API is not reachable on localhost:15672, so a hard kill cannot be performed.");
+                $"The RabbitMQ management API is not reachable on localhost:{RabbitTesting.LaneManagementPort}, so a hard kill cannot be performed.");
         }
 
         NativeAckWorkTracking.Block = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -420,7 +420,7 @@ public class native_ack_mode : IAsyncLifetime
     // A raw channel rather than the management API, whose queue statistics lag by several seconds
     private static async Task<uint> queueDepthAsync(string queueName)
     {
-        var factory = new ConnectionFactory { HostName = "localhost", Port = 5672 };
+        var factory = new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort };
         await using var connection = await factory.CreateConnectionAsync();
         await using var channel = await connection.CreateChannelAsync();
         var declared = await channel.QueueDeclarePassiveAsync(queueName);
@@ -430,7 +430,7 @@ public class native_ack_mode : IAsyncLifetime
     // A test that failed half way through a previous run must not leave deliveries behind for this one
     private static async Task purgeAsync(string queueName)
     {
-        var factory = new ConnectionFactory { HostName = "localhost", Port = 5672 };
+        var factory = new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort };
         await using var connection = await factory.CreateConnectionAsync();
         await using var channel = await connection.CreateChannelAsync();
         await channel.QueuePurgeAsync(queueName);

@@ -55,7 +55,7 @@ public class inequivalent_queue_declaration_4520
 
         // Stand up the queue out of band with one dead-letter-exchange argument, the way an older
         // version of the app -- or another team, or the management UI -- would have left it.
-        var factory = new ConnectionFactory { HostName = "localhost" };
+        var factory = new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort };
         await using (var connection = await factory.CreateConnectionAsync(TestContext.Current.CancellationToken))
         await using (var channel = await connection.CreateChannelAsync(
                          cancellationToken: TestContext.Current.CancellationToken))
@@ -100,7 +100,11 @@ public class inequivalent_queue_declaration_4520
         var queueName = RabbitTesting.NextQueueName();
 
         var transport = new RabbitMqTransport();
-        transport.ConfigureFactory(f => f.HostName = "localhost");
+        transport.ConfigureFactory(f =>
+        {
+            f.HostName = "localhost";
+            f.Port = RabbitTesting.LanePort;
+        });
 
         var queue = transport.Queues[queueName];
 

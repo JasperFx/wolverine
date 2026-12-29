@@ -202,7 +202,7 @@ public class Bug_5123_quorum_queues_behind_a_durable_inbox
     /// <summary>Gives one message on an existing queue back until the broker stops delivering it.</summary>
     private static async Task<int> giveBacksUntilDroppedAsync(string queueName)
     {
-        await using var connection = await new ConnectionFactory { HostName = "localhost" }.CreateConnectionAsync(Token);
+        await using var connection = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort }.CreateConnectionAsync(Token);
         await using var channel = await connection.CreateChannelAsync(cancellationToken: Token);
 
         await channel.QueuePurgeAsync(queueName, Token);
@@ -235,7 +235,7 @@ public class Bug_5123_quorum_queues_behind_a_durable_inbox
 
     private static async Task deleteQueueAsync(string queueName)
     {
-        await using var connection = await new ConnectionFactory { HostName = "localhost" }.CreateConnectionAsync();
+        await using var connection = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort }.CreateConnectionAsync();
         await using var channel = await connection.CreateChannelAsync();
         await channel.QueueDeleteAsync(queueName);
     }

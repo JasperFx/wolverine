@@ -67,7 +67,7 @@ public class Bug_6932_failed_deliveries_survive_a_message_store_outage : IAsyncL
             _host.Dispose();
         }
 
-        await using var conn = await new ConnectionFactory { HostName = "localhost" }.CreateConnectionAsync();
+        await using var conn = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort }.CreateConnectionAsync();
         await using var channel = await conn.CreateChannelAsync();
         await channel.QueueDeleteAsync(_queueName);
     }

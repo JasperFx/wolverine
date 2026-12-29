@@ -27,7 +27,7 @@ public class unknown_tenant_outbox_restart_5196
     private static async Task<HttpClient> managementClientAsync()
     {
         var handler = new HttpClientHandler { Credentials = new NetworkCredential("guest", "guest") };
-        var client = new HttpClient(handler) { BaseAddress = new Uri("http://localhost:15672/") };
+        var client = new HttpClient(handler) { BaseAddress = new Uri("http://localhost:" + RabbitTesting.LaneManagementPort + "/") };
         await client.PutAsync($"api/vhosts/{VirtualHost}", null);
         return client;
     }

@@ -57,7 +57,7 @@ public class serverless_reply_queue_5053
 
         await host.MessageBus().PublishAsync(new ReplyQueueEvent(Guid.NewGuid()));
 
-        var factory = new ConnectionFactory { HostName = "localhost" };
+        var factory = new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort };
         await using var connection = await factory.CreateConnectionAsync(Token);
         await using var channel = await connection.CreateChannelAsync(cancellationToken: Token);
 

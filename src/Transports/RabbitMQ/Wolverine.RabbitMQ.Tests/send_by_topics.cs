@@ -36,7 +36,7 @@ public class send_by_topics : IAsyncLifetime
         theSender = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
-                opts.UseRabbitMq("host=localhost;port=5672").AutoProvision();
+                opts.UseRabbitMq($"host=localhost;port={RabbitTesting.LanePort}").AutoProvision();
                 opts.PublishAllMessages().ToRabbitTopics("wolverine.topics", exchange =>
                 {
                     exchange.BindTopic("color.green").ToQueue("green");
@@ -312,7 +312,7 @@ public class send_by_topics_durable : IAsyncLifetime
 
                 opts.Policies.UseDurableOutboxOnAllSendingEndpoints();
 
-                opts.UseRabbitMq("host=localhost;port=5672").AutoProvision().AutoPurgeOnStartup();
+                opts.UseRabbitMq($"host=localhost;port={RabbitTesting.LanePort}").AutoProvision().AutoPurgeOnStartup();
                 // GH-5807. Its own exchange and queues too. The non-durable send_by_topics class above binds
                 // "wolverine.topics" to the same "green", "blue" and "all" queues, so a message either class left
                 // behind was delivered into the other's tracked sessions.

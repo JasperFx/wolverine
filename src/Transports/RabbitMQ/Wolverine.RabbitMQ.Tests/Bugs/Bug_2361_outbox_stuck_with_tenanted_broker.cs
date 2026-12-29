@@ -114,12 +114,12 @@ public class Bug_2361_outbox_stuck_with_tenanted_broker
         using var handler = new HttpClientHandler { Credentials = credentials };
         using var client = new HttpClient(handler);
 
-        var request = new HttpRequestMessage(HttpMethod.Put, $"http://localhost:15672/api/vhosts/{vhname}");
+        var request = new HttpRequestMessage(HttpMethod.Put, $"http://localhost:{RabbitTesting.LaneManagementPort}/api/vhosts/{vhname}");
         await client.SendAsync(request);
 
         // Grant permissions
         var permRequest = new HttpRequestMessage(HttpMethod.Put,
-            $"http://localhost:15672/api/permissions/{vhname}/guest");
+            $"http://localhost:{RabbitTesting.LaneManagementPort}/api/permissions/{vhname}/guest");
         permRequest.Content = new StringContent(
             """{"configure":".*","write":".*","read":".*"}""",
             System.Text.Encoding.UTF8,

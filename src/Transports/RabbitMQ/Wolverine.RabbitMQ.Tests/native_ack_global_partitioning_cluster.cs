@@ -85,7 +85,7 @@ public class native_ack_global_partitioning_cluster : IAsyncLifetime
                 // Storeless hosts have no cluster coordination available, so Solo is the only workable mode.
                 opts.Durability.Mode = DurabilityMode.Solo;
 
-                opts.UseRabbitMq("host=localhost;port=5672").AutoProvision().AutoPurgeOnStartup();
+                opts.UseRabbitMq($"host=localhost;port={RabbitTesting.LanePort}").AutoProvision().AutoPurgeOnStartup();
 
                 opts.UseNativeAckLetters(nodeName,
                     topology =>
