@@ -505,9 +505,8 @@ What to know about it:
 - **Given** the application's clock reads `09:00`
 - **When** `SubmitExpense(ExpenseId: #theExpense, Amount: 120, Approver: "the approver")` is received
 - **Then** the approver was sent a link with a token for the expense `#theExpense`
-- **And** the expense `#theExpense` has saved the token's hash, and not the token
 - **And** the expense `#theExpense` is `waiting for approval`
-- **And** the `Expense` `#theExpense` has a `approval-timeout` reminder due in `3 days`
+- **And** the timeout of the expense `#theExpense`'s request is due in `3 days`, and does not hold the token
 
 **Rule: Completing a token over HTTP hands the answer to the actor through its own mailbox**
 
