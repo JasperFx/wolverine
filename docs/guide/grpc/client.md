@@ -4,9 +4,9 @@
 (`Grpc.Net.ClientFactory.AddGrpcClient<T>()`). It layers three conveniences onto the standard path without
 replacing it:
 
-1. **Envelope-header propagation** -- `correlation-id`, `tenant-id`, `parent-id`, `conversation-id`, and
-   `id` are stamped on outgoing calls whenever an `IMessageContext` is resolvable from the current
-   DI scope. The wire vocabulary is the same [`EnvelopeConstants`](https://github.com/JasperFx/wolverine/blob/main/src/Wolverine/EnvelopeConstants.cs)
+1. **Envelope-header propagation** -- a call from a message handler carries that message's `correlation-id`,
+   `tenant-id`, `parent-id`, `conversation-id` and `id`. Other calls carry
+   [fewer of them](#envelope-header-propagation). The wire vocabulary is the same [`EnvelopeConstants`](https://github.com/JasperFx/wolverine/blob/main/src/Wolverine/EnvelopeConstants.cs)
    every other Wolverine transport uses, so a call routed through the gRPC client preserves the same
    correlation identity a message-bus hop would.
 2. **`RpcException` → typed-exception translation** -- the client-side inverse of
@@ -82,8 +82,8 @@ errors over silent misconfiguration.
 ## Envelope-header propagation
 
 `WolverineGrpcClientPropagationInterceptor` runs on every call shape (unary, server-streaming,
-client-streaming, duplex-streaming, blocking unary). On each call it resolves `IMessageContext` from
-the current DI scope and stamps the five envelope identifiers onto the outgoing call's `Metadata`:
+client-streaming, duplex-streaming, blocking unary). It reads the `IMessageContext` of the scope the client
+was resolved from, and stamps these envelope identifiers onto the outgoing call's `Metadata`:
 
 | Header             | Source                                     |
 |--------------------|--------------------------------------------|
@@ -93,17 +93,27 @@ the current DI scope and stamps the five envelope identifiers onto the outgoing 
 | `parent-id`        | `IMessageContext.Envelope.ParentId`        |
 | `conversation-id`  | `IMessageContext.Envelope.ConversationId`  |
 
+What a call sends depends on where its client came from:
+
+| The client comes from                                    | Headers stamped                                      |
+|----------------------------------------------------------|------------------------------------------------------|
+| a message handler's parameter                            | all five, where the message has them                 |
+| another scope, such as an HTTP request or one you create | `correlation-id`, and `tenant-id` if a tenant is set |
+| a singleton, such as a `BackgroundService`               | `correlation-id` only                                |
+
+Outside a handler, `correlation-id` starts as the current trace's root id, or a new GUID. Nothing is
+stamped when Wolverine is not registered.
+
+A singleton's client doesn't know about the current message, even when a handler calls that singleton. Take
+the client as a parameter of the handler instead. To send a tenant from a singleton, set the `tenant-id`
+header on the call, or create a scope, set `IMessageContext.TenantId` in it and resolve the client from that
+scope.
+
 The design notes worth knowing:
 
 - The interceptor **never overwrites** a header the caller stamped themselves. Per-call
   `Metadata` passed through `CallOptions` wins. This keeps explicit overrides (e.g. impersonating
   a specific tenant for a background job) idiomatic.
-- Outside a handler there is no envelope, so only `correlation-id` (the current trace's root id, or
-  a new GUID) and `tenant-id`, if set, are stamped. The interceptor no-ops only when Wolverine is not
-  registered at all, e.g. a test harness without the Wolverine bus.
-- A client that a singleton holds, such as a `BackgroundService`, belongs to no scope, so its calls are
-  stamped with a `correlation-id` only. To send a tenant from there, set the `tenant-id` header on the
-  call, or create a scope, set `IMessageContext.TenantId` in it and resolve the client from that scope.
 - Propagation can be **disabled per client** by setting
   `WolverineGrpcClientOptions.PropagateEnvelopeHeaders = false`. Rarely needed, but occasionally
   useful when the server is a third-party service that does not understand Wolverine's metadata
@@ -249,8 +259,8 @@ The interceptor stack is constructed so that:
 
 1. **Exception translation** is the outermost concern. Retries and other Polly policies live
    underneath, and their final outcome is what the typed-exception mapper sees.
-2. **Propagation** sits inside the exception interceptor. A retry that Polly issues gets a fresh
-   stamp of the current `IMessageContext` -- not stale headers captured before the retry.
+2. **Propagation** sits inside the exception interceptor and above the HTTP handlers. It stamps a call
+   once, so every retry from a resilience handler sends the same headers.
 
 If you add your own interceptor via `builder.HttpClientBuilder!.AddInterceptor(...)` (proto-first)
 it lands inside both Wolverine interceptors, which is what you almost always want.
@@ -272,5 +282,4 @@ it lands inside both Wolverine interceptors, which is what you almost always wan
 ## See also
 
 - [Error Handling](./errors) -- the server-side mapping the client-side `MapToException` table mirrors.
-- [How gRPC Handlers Work](./handlers) -- the server-side propagation interceptor that reads back
-  the headers stamped here.
+- [Multi-Tenancy and gRPC](./multi-tenancy) -- how the server uses the `tenant-id` header, and when to trust it.
