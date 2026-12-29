@@ -45,7 +45,13 @@ internal class DestinationEndpoint : IDestinationEndpoint
         }
 
         var route = _endpoint.RouteFor(message.GetType(), _parent.Runtime);
-        var envelope = new Envelope(message, _endpoint.Agent!) { WireTap = _endpoint.WireTap };
+
+        // GH-6174: judged by the application's clock. GH-7064: and stamped from it, as MessageRoute.CreateForSending
+        // stamps every other send (GH-6821), before the rules and the delivery options see the envelope
+        var clock = _parent.Runtime.DurabilitySettings.Clock;
+        var utcNow = clock.GetUtcNow();
+
+        var envelope = new Envelope(message, _endpoint.Agent!) { WireTap = _endpoint.WireTap, SentAt = utcNow, Clock = clock };
         if (options != null && options.ContentType.IsNotEmpty() && options.ContentType != envelope.ContentType)
         {
             envelope.Serializer = _parent.Runtime.Options.FindSerializer(options.ContentType);
@@ -55,9 +61,6 @@ internal class DestinationEndpoint : IDestinationEndpoint
         {
             route.Rules[i].Modify(envelope);
         }
-
-        // GH-6174: judged by the application's clock
-        var utcNow = _parent.Runtime.DurabilitySettings.Clock.GetUtcNow();
 
         // Delivery options win
         options?.Override(envelope, utcNow);
@@ -86,11 +89,15 @@ internal class DestinationEndpoint : IDestinationEndpoint
             throw new ArgumentOutOfRangeException(nameof(data), "Zero length data is not valid for this usage");
         }
 
+        // GH-7064. Stamped from the application's clock, as every other send is (GH-6821)
+        var clock = _parent.Runtime.DurabilitySettings.Clock;
         var envelope = new Envelope
         {
             Data = data,
             Sender = _parent.Runtime.Endpoints.GetOrBuildSendingAgent(_endpoint.Uri),
-            WireTap = _endpoint.WireTap
+            WireTap = _endpoint.WireTap,
+            SentAt = clock.GetUtcNow(),
+            Clock = clock
         };
 
         if (messageType != null)
@@ -107,7 +114,7 @@ internal class DestinationEndpoint : IDestinationEndpoint
         configure?.Invoke(envelope);
         
         // adjust for local, scheduled send. GH-6174: judged by the application's clock
-        var utcNow = _parent.Runtime.DurabilitySettings.Clock.GetUtcNow();
+        var utcNow = clock.GetUtcNow();
         if (envelope.IsScheduledForLater(utcNow) && !_endpoint.Agent!.SupportsNativeScheduledSendFor(envelope, utcNow))
         {
             envelope = envelope.ForScheduledSend(localDurableQueue());

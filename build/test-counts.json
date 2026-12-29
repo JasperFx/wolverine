@@ -1,0 +1,198 @@
+{
+  "Bobcat.CritterStackScenario.Tests.net10.0": {
+    "Discovered": 220,
+    "Skipped": 0
+  },
+  "BuildTests.net10.0": {
+    "Discovered": 45,
+    "Skipped": 0
+  },
+  "CircuitBreakingTests.net10.0": {
+    "Discovered": 24,
+    "Skipped": 0
+  },
+  "CoreTests.net10.0": {
+    "Discovered": 6096,
+    "Skipped": 8
+  },
+  "CosmosDbTests.LeaderElection.net10.0": {
+    "Discovered": 27,
+    "Skipped": 0
+  },
+  "CosmosDbTests.net10.0": {
+    "Discovered": 537,
+    "Skipped": 3
+  },
+  "EfCoreTests.MultiTenancy.net10.0": {
+    "Discovered": 301,
+    "Skipped": 0
+  },
+  "EfCoreTests.net10.0": {
+    "Discovered": 664,
+    "Skipped": 0
+  },
+  "ExtendingWolverine.Tests.net10.0": {
+    "Discovered": 402,
+    "Skipped": 52
+  },
+  "FisherTests.net10.0": {
+    "Discovered": 542,
+    "Skipped": 2
+  },
+  "InMemoryTests.net10.0": {
+    "Discovered": 22,
+    "Skipped": 0
+  },
+  "MartenSubscriptionTests.net10.0": {
+    "Discovered": 13,
+    "Skipped": 0
+  },
+  "MessageRoutingTests.net10.0": {
+    "Discovered": 30,
+    "Skipped": 0
+  },
+  "MessageStoreUpgradeTests.net10.0": {
+    "Discovered": 63,
+    "Skipped": 1
+  },
+  "MySqlTests.net10.0": {
+    "Discovered": 760,
+    "Skipped": 0
+  },
+  "OracleTests.net10.0": {
+    "Discovered": 617,
+    "Skipped": 0
+  },
+  "PersistenceTests.net10.0": {
+    "Discovered": 138,
+    "Skipped": 0
+  },
+  "PolecatIncidentService.Tests.net10.0": {
+    "Discovered": 14,
+    "Skipped": 0
+  },
+  "RavenDbTests.LeaderElection.net10.0": {
+    "Discovered": 54,
+    "Skipped": 0
+  },
+  "RavenDbTests.net10.0": {
+    "Discovered": 645,
+    "Skipped": 3
+  },
+  "SqliteTests.net10.0": {
+    "Discovered": 821,
+    "Skipped": 2
+  },
+  "TracingTests.net10.0": {
+    "Discovered": 19,
+    "Skipped": 0
+  },
+  "TutorialSamples.net10.0": {
+    "Discovered": 119,
+    "Skipped": 0
+  },
+  "Wolverine.AI.Tests.net10.0": {
+    "Discovered": 46,
+    "Skipped": 0
+  },
+  "Wolverine.AmazonS3.Tests.net10.0": {
+    "Discovered": 107,
+    "Skipped": 0
+  },
+  "Wolverine.AmazonSns.Tests.net10.0": {
+    "Discovered": 162,
+    "Skipped": 1
+  },
+  "Wolverine.Aspire.Hosting.Tests.net10.0": {
+    "Discovered": 16,
+    "Skipped": 0
+  },
+  "Wolverine.AzureBlobStorage.Tests.net10.0": {
+    "Discovered": 117,
+    "Skipped": 0
+  },
+  "Wolverine.AzureEventHubs.Tests.net10.0": {
+    "Discovered": 199,
+    "Skipped": 0
+  },
+  "Wolverine.Bobcat.EventModel.Tests.net10.0": {
+    "Discovered": 328,
+    "Skipped": 1
+  },
+  "Wolverine.Bobcat.Http.Tests.net10.0": {
+    "Discovered": 96,
+    "Skipped": 0
+  },
+  "Wolverine.Bobcat.Tests.net10.0": {
+    "Discovered": 510,
+    "Skipped": 19
+  },
+  "Wolverine.ClaimCheck.GoogleCloudStorage.Tests.net10.0": {
+    "Discovered": 4,
+    "Skipped": 0
+  },
+  "Wolverine.ClaimCheck.Marten.Tests.net10.0": {
+    "Discovered": 5,
+    "Skipped": 0
+  },
+  "Wolverine.ClaimCheck.Nats.Tests.net10.0": {
+    "Discovered": 11,
+    "Skipped": 0
+  },
+  "Wolverine.ClaimCheck.Postgresql.Tests.net10.0": {
+    "Discovered": 10,
+    "Skipped": 0
+  },
+  "Wolverine.ClaimCheck.SqlServer.Tests.net10.0": {
+    "Discovered": 12,
+    "Skipped": 0
+  },
+  "Wolverine.DataAnnotationsValidation.Tests.net10.0": {
+    "Discovered": 12,
+    "Skipped": 0
+  },
+  "Wolverine.FluentValidation.Tests.net10.0": {
+    "Discovered": 24,
+    "Skipped": 0
+  },
+  "Wolverine.Grpc.Tests.net10.0": {
+    "Discovered": 409,
+    "Skipped": 0
+  },
+  "Wolverine.Kafka.Tests.net10.0": {
+    "Discovered": 575,
+    "Skipped": 0
+  },
+  "Wolverine.MQTT.Tests.net10.0": {
+    "Discovered": 232,
+    "Skipped": 1
+  },
+  "Wolverine.MemoryPack.Tests.net10.0": {
+    "Discovered": 3,
+    "Skipped": 0
+  },
+  "Wolverine.MessagePack.Tests.net10.0": {
+    "Discovered": 5,
+    "Skipped": 0
+  },
+  "Wolverine.Nats.Tests.net10.0": {
+    "Discovered": 386,
+    "Skipped": 0
+  },
+  "Wolverine.Protobuf.Tests.net10.0": {
+    "Discovered": 6,
+    "Skipped": 0
+  },
+  "Wolverine.Pubsub.Tests.net10.0": {
+    "Discovered": 353,
+    "Skipped": 0
+  },
+  "Wolverine.Pulsar.Tests.net10.0": {
+    "Discovered": 344,
+    "Skipped": 0
+  },
+  "Wolverine.Redis.Tests.net10.0": {
+    "Discovered": 340,
+    "Skipped": 0
+  }
+}

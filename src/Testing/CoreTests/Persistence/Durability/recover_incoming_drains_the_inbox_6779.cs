@@ -1,3 +1,4 @@
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
@@ -258,8 +259,7 @@ public class recover_incoming_drains_the_inbox_6779
         theSettings.ScheduledJobPollingTime = 30.Seconds();
 
         var recovering = recoverAsync(40);
-        await Task.Delay(100, TestContext.Current.CancellationToken);
-        theListener.Received.ShouldBeEmpty();
+        (await SpecAssert.ContinuallyAsync(() => !theListener.Received.Any(), 100.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("theListener.Received stays empty for 100.Milliseconds()");
 
         // Back pressure lets go once the queue is down to the restart limit
         theListener.Status = ListeningStatus.Accepting;

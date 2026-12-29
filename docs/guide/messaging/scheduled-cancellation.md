@@ -95,7 +95,7 @@ public async Task cancel_through_the_handle_from_schedule_with_cancellation()
     (await scheduled.CancelAsync()).TooLate.ShouldBe(1);
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/CoreTests/Runtime/Scheduled/cancelling_and_rescheduling_scheduled_messages.cs#L48-L102' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_cancel_and_reschedule_scheduled_messages_from_the_bus' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/CoreTests/Runtime/Scheduled/cancelling_and_rescheduling_scheduled_messages.cs#L49-L103' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_cancel_and_reschedule_scheduled_messages_from_the_bus' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 The full set of operations:

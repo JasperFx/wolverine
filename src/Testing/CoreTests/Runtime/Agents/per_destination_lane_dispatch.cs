@@ -1,3 +1,4 @@
+using Bobcat;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using JasperFx.Core;
@@ -273,8 +274,7 @@ public class per_destination_lane_dispatch
 
         // The claim must be gone once the command finished, however it finished, or the pending-assignment
         // ledger's retry after its TTL would be silently dropped forever.
-        await Task.Delay(100, TestContext.Current.CancellationToken);
-        dispatcher.InFlightAgents.ShouldBeEmpty();
+        (await SpecAssert.ContinuallyAsync(() => !dispatcher.InFlightAgents.Any(), 100.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("dispatcher.InFlightAgents stays empty for 100.Milliseconds()");
 
         dispatcher.Enqueue(new AssignAgent(agent("one"), destination(NodeA)));
         await Task.Delay(200, TestContext.Current.CancellationToken);

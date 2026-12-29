@@ -5,6 +5,8 @@ using Microsoft.Extensions.Logging;
 using Oracle.ManagedDataAccess.Client;
 using Wolverine.RDBMS.Transport;
 
+using Wolverine.Transports;
+
 namespace Wolverine.Oracle.Transport;
 
 /// <summary>
@@ -106,7 +108,8 @@ END;";
             var user = new OracleConnectionStringBuilder(dataSource.ConnectionString).UserID;
             var grantee = string.IsNullOrEmpty(user) ? "<the application's user>" : user.ToUpperInvariant();
 
-            throw new InvalidOperationException(
+            // GH-7070. A grant no retry can give: the broker startup retry loop gives up at once
+            throw new PermanentBrokerStartupException(
                 $"The database queue fence for Oracle queue(s) {string.Join(", ", fencedQueues)} needs EXECUTE on SYS.DBMS_LOCK, which the database user {grantee} does not have, so the fenced listener(s) could never read their queue. " +
                 $"Have a DBA run 'GRANT EXECUTE ON SYS.DBMS_LOCK TO {grantee}', or turn the fence off with opts.Durability.FenceExclusiveDatabaseQueueListeners = false. " +
                 "Since Wolverine 7.5 the slots of an actor topology on Oracle queues are fenced by default in Balanced mode; with the fence off, give the actors a rule such as opts.Policies.OnException<ConcurrencyException>().RetryTimes(3) for the conflicts a hung node causes.",

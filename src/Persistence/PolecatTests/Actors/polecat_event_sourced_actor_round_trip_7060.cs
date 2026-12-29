@@ -5,6 +5,7 @@ using Shouldly;
 using Wolverine;
 using Wolverine.Actors;
 using Wolverine.Attributes;
+using Wolverine.Runtime;
 using Wolverine.Tracking;
 
 namespace PolecatTests.Actors;
@@ -74,6 +75,34 @@ public class polecat_event_sourced_actor_round_trip_7060 : IAsyncLifetime
 
         Should.Throw<ActorRoundTripException>(() => roundTrip.AssertPassed()).Message
             .ShouldContain("Label is \"groceries\" in memory and null after the rebuild from its stream");
+    }
+
+    // GH-7072. The labelled event has no Apply method. The actor still stays in memory after it, as after any other
+    // event, and the next message runs against the right state
+    [Fact]
+    public async Task the_actor_stays_in_memory_after_an_event_it_has_no_apply_method_for_7072()
+    {
+        var id = Guid.NewGuid();
+        await sendAsync(new StartPolecatOdometer(id));
+        await sendAsync(new DrivePolecatOdometer(id, 3));
+        await sendAsync(new LabelPolecatOdometer(id, "groceries"));
+
+        isInMemory(id).ShouldBeTrue();
+
+        await sendAsync(new DrivePolecatOdometer(id, 4));
+
+        isInMemory(id).ShouldBeTrue();
+        var roundTrip = await _host.CheckActorRoundTripAsync<PolecatOdometerActor>(id,
+            token: TestContext.Current.CancellationToken);
+        roundTrip.Differences.ShouldHaveSingleItem().Member.ShouldBe(nameof(PolecatOdometerActor.Label));
+    }
+
+    private bool isInMemory(Guid id)
+    {
+        var identity = $"actor://polecat-odometer/{id}";
+        var actors = _host.GetRuntime().ActorRuntime()!;
+        actors.TryResolve(identity, out var type, out _, out var tenant).ShouldBeTrue();
+        return actors.SlotFor(type, identity, tenant).TryFind(identity, out var activation) && activation.IsLoaded;
     }
 }
 

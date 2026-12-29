@@ -1,3 +1,4 @@
+using Bobcat;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using CoreTests.Runtime;
@@ -315,8 +316,7 @@ public class bounded_global_partitioned_re_route_6480
         var receiving = interceptor.ReceivedAsync(_listener, source).AsTask();
 
         // Well past what a bound would allow in these tests, and still waiting
-        await Task.Delay(ShortTimeout * 3, TestContext.Current.CancellationToken);
-        receiving.IsCompleted.ShouldBeFalse();
+        (await SpecAssert.ContinuallyAsync(() => !receiving.IsCompleted, ShortTimeout * 3, cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("receiving.IsCompleted stays false for ShortTimeout * 3");
 
         sender.Open();
         await receiving.WaitAsync(5.Seconds(), TestContext.Current.CancellationToken);

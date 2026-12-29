@@ -1,3 +1,4 @@
+using Bobcat;
 using System.Collections.Concurrent;
 using IntegrationTests;
 using JasperFx.Core;
@@ -151,8 +152,7 @@ public abstract class purging_a_tenant_6333<TBackend> : IAsyncLifetime where TBa
         var ticks = PurgeableActor.Ticks[id];
 
         // Due every 250ms, so several more would have fired by now
-        await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
-        PurgeableActor.Ticks[id].ShouldBe(ticks);
+        (await SpecAssert.ContinuallyAsync("PurgeableActor.Ticks[id]", () => PurgeableActor.Ticks[id], ticks, 2.Seconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("PurgeableActor.Ticks[id] stays ticks for 2.Seconds()");
 
         (await registry.FindAsync(new Uri(identity), TestContext.Current.CancellationToken)).ShouldBeNull();
         isLoadedOn(host, identity).ShouldBeFalse();

@@ -401,7 +401,7 @@ internal sealed class CompensationTarget
     {
         // A Fault of the type the compensation chain is for, which may be a base type of the failed message
         var fault = FaultPublisher.CreateFault(FailedType, original.Message!, ExceptionInfo.From(exception), original);
-        return new Envelope(fault)
+        var envelope = new Envelope(fault)
         {
             SagaId = sagaId,
             TenantId = original.TenantId,
@@ -410,6 +410,15 @@ internal sealed class CompensationTarget
             Source = original.Source,
             CompensatingException = exception
         };
+
+        // GH-7064. Stamped from the application's clock, which the failed envelope carries once the runtime handled it
+        if (original.Clock is { } clock)
+        {
+            envelope.SentAt = clock.GetUtcNow();
+            envelope.Clock = clock;
+        }
+
+        return envelope;
     }
 
     /// <summary>

@@ -1,3 +1,4 @@
+using Bobcat;
 using System.Collections.Concurrent;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;

@@ -1,3 +1,4 @@
+using Bobcat;
 // The samples read as application code, which has no test cancellation token
 #pragma warning disable xUnit1051
 
@@ -139,8 +140,7 @@ public class cancelling_and_rescheduling_scheduled_messages : IAsyncLifetime
 
         (await bus.CancelScheduledGroupAsync($"booking/{bookingId}")).Cancelled.ShouldBe(1);
 
-        await Task.Delay(1.Seconds());
-        BookingReminderHandler.HasRun(bookingId).ShouldBeFalse();
+        (await SpecAssert.ContinuallyAsync(() => !BookingReminderHandler.HasRun(bookingId), 1.Seconds())).ShouldBeTrue("BookingReminderHandler.HasRun(bookingId) stays false for 1.Seconds()");
     }
 
     [Fact]

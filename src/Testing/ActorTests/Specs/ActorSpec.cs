@@ -69,6 +69,9 @@ public class ActorSpecHost : IAsyncLifetime
                 // The specifications move the application's clock themselves
                 opts.Services.ShareClock();
 
+                // GH-7069. What the application logs while a specification runs is written out when it fails
+                opts.Services.CaptureLogs();
+
                 Backend.PersistMessages(opts, Schema);
 
                 // Every document actor in this folder (namespace ActorTests.Specs) is part of the application

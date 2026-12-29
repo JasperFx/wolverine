@@ -1,3 +1,4 @@
+using Bobcat;
 using System.Collections.Concurrent;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
@@ -41,8 +42,7 @@ public class buffered_local_queue_shutdown_waits_for_in_flight_5254
         var stopping = host.StopAsync(TestContext.Current.CancellationToken);
 
         // The handler is still running on the local queue, so shutdown must not get past it
-        await Task.Delay(250.Milliseconds(), TestContext.Current.CancellationToken);
-        stopping.IsCompleted.ShouldBeFalse();
+        (await SpecAssert.ContinuallyAsync(() => !stopping.IsCompleted, 250.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("stopping.IsCompleted stays false for 250.Milliseconds()");
 
         gate.Release();
         await stopping.WaitAsync(10.Seconds(), TestContext.Current.CancellationToken);

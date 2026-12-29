@@ -407,6 +407,8 @@ internal class Executor : IExecutor
     {
         var envelope = new Envelope(message)
         {
+            // GH-7064. Stamped from the application's clock
+            SentAt = bus.Runtime.DurabilitySettings.Clock.GetUtcNow(),
             ResponseType = typeof(IAsyncEnumerable<T>),
             TenantId = options?.TenantId ?? bus.TenantId,
             DoNotCascadeResponse = true
