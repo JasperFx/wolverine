@@ -1,3 +1,4 @@
+using Bobcat;
 using IntegrationTests;
 using JasperFx;
 using JasperFx.Core;
@@ -82,9 +83,7 @@ public class solo_mode_honors_paused_agents_4672 : IAsyncLifetime
         runtime.Agents.AllRunningAgentUris().ShouldNotContain(paused);
 
         // Several assignment periods, so a restart would certainly have happened by now
-        await Task.Delay(1.Seconds(), TestContext.Current.CancellationToken);
-
-        runtime.Agents.AllRunningAgentUris().ShouldNotContain(paused);
+        (await SpecAssert.ContinuallyAsync(() => !runtime.Agents.AllRunningAgentUris().Contains(paused), 1.Seconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("the paused agent stays stopped for 1.Seconds()");
 
         // ...and the pause is scoped to the one agent: its siblings keep being started as before, which
         // is what makes this different from "the loop stopped working".
@@ -105,8 +104,7 @@ public class solo_mode_honors_paused_agents_4672 : IAsyncLifetime
         await runtime.Agents.ApplyRestrictionsAsync(pause, CancellationToken.None);
         await runtime.Agents.StopLocallyAsync(uri);
 
-        await Task.Delay(500.Milliseconds(), TestContext.Current.CancellationToken);
-        runtime.Agents.AllRunningAgentUris().ShouldNotContain(uri);
+        (await SpecAssert.ContinuallyAsync(() => !runtime.Agents.AllRunningAgentUris().Contains(uri), 500.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("the paused agent stays stopped for 500.Milliseconds()");
 
         // Unpausing has to be enough on its own -- the Solo loop is what brings the agent back, so if it
         // read the restrictions once and cached them, this is where that would show.

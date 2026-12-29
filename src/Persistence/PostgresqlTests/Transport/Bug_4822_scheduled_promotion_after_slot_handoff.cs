@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using Microsoft.Extensions.Hosting;
@@ -183,8 +184,10 @@ public class Bug_4822_scheduled_promotion_after_slot_handoff : IAsyncLifetime
         await waitForAsync(() => HandoffStepHandler.Received.Any(x => x.Id == forLostSlot.GroupId),
             async () => describeInbox(await _runtime.Storage.Admin.AllIncomingAsync()));
 
-        await Task.Delay(1.Seconds(), TestContext.Current.CancellationToken);
-        HandoffStepHandler.Received.Count(x => x.Id == forLostSlot.GroupId).ShouldBe(1);
+        (await SpecAssert.ContinuallyAsync("HandoffStepHandler.Received.Count(x => x.Id == forLostSlot.GroupId)",
+                () => HandoffStepHandler.Received.Count(x => x.Id == forLostSlot.GroupId), 1, 1.Seconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("HandoffStepHandler.Received.Count(x => x.Id == forLostSlot.GroupId) stays 1 for 1.Seconds()");
         HandoffStepHandler.Received.Single(x => x.Id == forLostSlot.GroupId).Destination.ShouldBe(lost.Uri);
     }
 

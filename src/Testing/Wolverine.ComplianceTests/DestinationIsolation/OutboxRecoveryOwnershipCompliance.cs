@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Bobcat;
 using JasperFx.Core;
 using JasperFx.Resources;
 using Microsoft.Extensions.DependencyInjection;
@@ -230,9 +231,8 @@ public abstract class OutboxRecoveryOwnershipCompliance : IAsyncLifetime
             Token, runtime);
 
         // Long enough for the sending agent's in-memory retries to give up on anything it was handed
-        await Task.Delay(1.Seconds(), Token);
-
-        destination.Sent.ShouldBeEmpty();
+        (await SpecAssert.ContinuallyAsync(() => destination.Sent.IsEmpty, 1.Seconds(), cancellation: Token))
+            .ShouldBeTrue("destination.Sent stays empty for 1.Seconds()");
         foreach (var row in rows)
         {
             var stored = await outboxRowAsync(row.Id);

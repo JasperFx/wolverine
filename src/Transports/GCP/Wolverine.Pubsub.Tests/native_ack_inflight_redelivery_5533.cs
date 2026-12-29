@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -172,9 +173,10 @@ public class native_ack_inflight_redelivery_5533 : IAsyncLifetime
 
         // Anything left unacknowledged (or nacked by the stop) would come back to this node well inside this window
         using var secondHost = await startHostAsync(topic, "leftovers");
-        await Task.Delay(15.Seconds(), TestContext.Current.CancellationToken);
-
-        PubsubInFlightTracking.StartedOn("leftovers", batch).ShouldBe(0);
+        (await SpecAssert.ContinuallyAsync("PubsubInFlightTracking.StartedOn(\"leftovers\", batch)",
+                () => PubsubInFlightTracking.StartedOn("leftovers", batch), 0, 15.Seconds(),
+                interval: 250.Milliseconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("nothing starts on the leftovers node for 15.Seconds()");
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using Marten;
@@ -193,8 +194,8 @@ public class paused_sends_6708 : WolverineSpec, IAsyncLifetime
 
         // Latched again with no timer of its own: had the short pause's timer survived, it would have unlatched it by now
         await agent.LatchAndDrainAsync();
-        await Task.Delay(1.Seconds(), TestContext.Current.CancellationToken);
-        agent.Latched.ShouldBeTrue();
+        (await SpecAssert.ContinuallyAsync(() => agent.Latched, 1.Seconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("agent.Latched stays true for 1.Seconds()");
 
         await _app.Host.ResumeSendingAsync();
         agent.Latched.ShouldBeFalse();

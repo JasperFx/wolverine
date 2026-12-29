@@ -268,6 +268,7 @@ public abstract class HungOwnerSpec(TwoNodeSpecHost app) : TwoNodeActorSpec(app)
 
 // GH-6945. Each specification below has a cluster of its own: a node hangs in every one of them
 [BobcatFeature("A hung owner of an actor slot")]
+[BobcatRule("With the fence on, an actor is never in memory on two nodes, even when the old owner never hears its slot moved")]
 public class a_hung_owner_with_the_fence_on : HungOwnerSpec, IClassFixture<TwoNodeSpecHost>
 {
     private readonly Guid theBeacon;
@@ -277,7 +278,7 @@ public class a_hung_owner_with_the_fence_on : HungOwnerSpec, IClassFixture<TwoNo
         theBeacon = IdOfABeaconOwnedBy("two");
     }
 
-    [BobcatSpec(Rule = "With the fence on, an actor is never in memory on two nodes, even when the old owner never hears its slot moved")]
+    [BobcatSpec]
     public async Task the_new_owner_waits_while_the_old_owner_still_holds_the_slot()
     {
         await GivenTheLeader("one");
@@ -298,6 +299,7 @@ public class a_hung_owner_with_the_fence_on : HungOwnerSpec, IClassFixture<TwoNo
 }
 
 [BobcatFeature("A hung owner of an actor slot")]
+[BobcatRule("With the fence on, an actor is never in memory on two nodes, even when the old owner never hears its slot moved")]
 public class a_hung_owner_that_shuts_down : HungOwnerSpec, IClassFixture<TwoNodeSpecHost>
 {
     private readonly Guid theBeacon;
@@ -307,7 +309,7 @@ public class a_hung_owner_that_shuts_down : HungOwnerSpec, IClassFixture<TwoNode
         theBeacon = IdOfABeaconOwnedBy("two");
     }
 
-    [BobcatSpec(Rule = "With the fence on, an actor is never in memory on two nodes, even when the old owner never hears its slot moved")]
+    [BobcatSpec]
     public async Task the_new_owner_takes_over_when_the_old_owners_session_ends()
     {
         await GivenTheLeader("one");
@@ -332,6 +334,7 @@ public class a_hung_owner_that_shuts_down : HungOwnerSpec, IClassFixture<TwoNode
 // What an application that turns the fence off risks. GH-7056: the fence is on by default for an actor slot on
 // database queues in Balanced mode, and turning it off logs a warning at startup
 [BobcatFeature("A hung owner of an actor slot")]
+[BobcatRule("With the fence off, the version check still keeps an actor's state right, but both nodes' handlers run")]
 public class a_hung_owner_with_the_fence_off : HungOwnerSpec, IClassFixture<UnfencedTwoNodeSpecHost>
 {
     private readonly Guid theBeacon;
@@ -341,7 +344,7 @@ public class a_hung_owner_with_the_fence_off : HungOwnerSpec, IClassFixture<Unfe
         theBeacon = IdOfABeaconOwnedBy("two");
     }
 
-    [BobcatSpec(Rule = "With the fence off, the version check still keeps an actor's state right, but both nodes' handlers run")]
+    [BobcatSpec]
     public async Task two_owners_without_the_fence_keep_the_state_right_at_the_cost_of_running_twice()
     {
         await GivenTheLeader("one");
@@ -358,6 +361,7 @@ public class a_hung_owner_with_the_fence_off : HungOwnerSpec, IClassFixture<Unfe
 }
 
 [BobcatFeature("A hung owner of an actor slot")]
+[BobcatRule("A frozen owner keeps its lock, so its slot stands still but is never read twice")]
 public class a_frozen_owner : HungOwnerSpec, IClassFixture<TwoNodeSpecHost>
 {
     private readonly Guid theBeacon;
@@ -367,7 +371,7 @@ public class a_frozen_owner : HungOwnerSpec, IClassFixture<TwoNodeSpecHost>
         theBeacon = IdOfABeaconOwnedBy("two");
     }
 
-    [BobcatSpec(Rule = "A frozen owner keeps its lock, so its slot stands still but is never read twice")]
+    [BobcatSpec]
     public async Task the_new_owner_waits_for_a_frozen_owner_and_says_who_holds_the_lock()
     {
         await GivenTheLeader("one");
@@ -385,6 +389,7 @@ public class a_frozen_owner : HungOwnerSpec, IClassFixture<TwoNodeSpecHost>
 }
 
 [BobcatFeature("A hung owner of an actor slot")]
+[BobcatRule("A frozen owner keeps its lock, so its slot stands still but is never read twice")]
 public class a_frozen_owner_that_is_killed : HungOwnerSpec, IClassFixture<TwoNodeSpecHost>
 {
     private readonly Guid theBeacon;
@@ -394,7 +399,7 @@ public class a_frozen_owner_that_is_killed : HungOwnerSpec, IClassFixture<TwoNod
         theBeacon = IdOfABeaconOwnedBy("two");
     }
 
-    [BobcatSpec(Rule = "A frozen owner keeps its lock, so its slot stands still but is never read twice")]
+    [BobcatSpec]
     public async Task the_new_owner_takes_the_slot_when_the_frozen_owner_dies()
     {
         await GivenTheLeader("one");

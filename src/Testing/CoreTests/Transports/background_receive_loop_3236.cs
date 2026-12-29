@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
@@ -92,8 +93,7 @@ public class background_receive_loop_3236
 
         // While the iteration is hung, the heartbeat stops advancing — this is exactly the "Accepting but not
         // consuming" signal an external monitor reads.
-        await Task.Delay(100, TestContext.Current.CancellationToken);
-        theLoop.LastReceiveLoopActivityAt.ShouldBe(frozen);
+        (await SpecAssert.ContinuallyAsync(() => theLoop.LastReceiveLoopActivityAt == frozen, TimeSpan.FromMilliseconds(100), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("theLoop.LastReceiveLoopActivityAt stays frozen for 100ms");
 
         // Cancellation unblocks the hung Task.Delay; the loop observes the OCE and stops cleanly.
         await theLoop.DisposeAsync();

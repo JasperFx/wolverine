@@ -1,3 +1,4 @@
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -95,7 +96,6 @@ public class durability_agent_stops_in_flight_passes_5760 : IAsyncLifetime
         Volatile.Write(ref _stopped, true);
 
         // Two polling intervals and more: no pass is left running to touch the database
-        await Task.Delay(500.Milliseconds(), TestContext.Current.CancellationToken);
-        Volatile.Read(ref _requestsAfterStop).ShouldBe(0);
+        (await SpecAssert.ContinuallyAsync("Volatile.Read(ref _requestsAfterStop)", () => Volatile.Read(ref _requestsAfterStop), 0, 500.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("Volatile.Read(ref _requestsAfterStop) stays 0 for 500.Milliseconds()");
     }
 }

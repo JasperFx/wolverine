@@ -241,7 +241,7 @@ using var host = await Host.CreateDefaultBuilder()
             .ScopeReplyTopicToApplication();
     }).StartAsync();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/MQTT/Wolverine.MQTT.Tests/mqtt_reply_topic_per_application_6793.cs#L199-L212' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_mqtt_reply_topic_with_service_name' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/MQTT/Wolverine.MQTT.Tests/mqtt_reply_topic_per_application_6793.cs#L201-L214' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_mqtt_reply_topic_with_service_name' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 The reply topic becomes `wolverine/response/{service name}/{node}`, still under `ReplyTopicPrefix()` when one is set.

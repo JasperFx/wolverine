@@ -1,3 +1,4 @@
+using Bobcat;
 using JasperFx.Core;
 using JasperFx.Core.Reflection;
 using Microsoft.Extensions.Hosting;
@@ -101,13 +102,12 @@ public class tenants_sharing_a_database_5817 : SqliteContext, IAsyncLifetime
         var sender = new SqliteQueueSender(queue, dataSource, red.Name);
         await sender.SendAsync(envelope, TestContext.Current.CancellationToken);
 
-        // Twenty polling intervals of the listener that used to leak
-        await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
-
         try
         {
-            (await countAsync(dataSource, queueTable)).ShouldBe(1,
-                "A queue listener on the shared tenant database is still polling after the host was stopped");
+            // Twenty polling intervals of the listener that used to leak
+            (await SpecAssert.ContinuallyAsync("countAsync(dataSource, queueTable)", () => countAsync(dataSource, queueTable), 1L,
+                    2.Seconds(), interval: 250.Milliseconds(), cancellation: TestContext.Current.CancellationToken))
+                .ShouldBeTrue("A queue listener on the shared tenant database is still polling after the host was stopped");
         }
         finally
         {

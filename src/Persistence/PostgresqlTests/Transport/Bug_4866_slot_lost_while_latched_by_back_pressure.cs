@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
@@ -177,11 +178,10 @@ public class Bug_4866_slot_lost_while_latched_by_back_pressure : IAsyncLifetime
             "A slot that has been given up is Stopped, whatever state back pressure had left it in");
 
         // Several handler durations. Before the fix the companion queue kept draining straight through here.
-        await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
-
-        BusySlotHandler.Handled.Count.ShouldBe(atStop,
-            $"A node that has given up the slot must not execute any more of its messages. Handled {atStop} " +
-            $"at the stop and {BusySlotHandler.Handled.Count} two seconds later");
+        (await SpecAssert.ContinuallyAsync("BusySlotHandler.Handled.Count", () => BusySlotHandler.Handled.Count, atStop,
+                2.Seconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue($"A node that has given up the slot must not execute any more of its messages. Handled {atStop} " +
+                          $"at the stop and {BusySlotHandler.Handled.Count} two seconds later");
 
         var dormant = await _store.LoadPageOfGloballyOwnedIncomingAsync(companion, total * 2);
         dormant.Count.ShouldBeGreaterThan(0, "The un-executed backlog has to be released, not dropped");
@@ -209,10 +209,9 @@ public class Bug_4866_slot_lost_while_latched_by_back_pressure : IAsyncLifetime
 
         // Three sweeps at the 2 second interval. Before the fix the companion queue finished the backlog in
         // about three seconds, the queue count fell under Restart, and the next sweep restarted the listener.
-        await Task.Delay(7.Seconds(), TestContext.Current.CancellationToken);
-
-        agent.Status.ShouldBe(ListeningStatus.Stopped,
-            "Back pressure lifting must not restart a slot this node no longer owns");
+        (await SpecAssert.ContinuallyAsync(() => agent.Status == ListeningStatus.Stopped, 7.Seconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("Back pressure lifting must not restart a slot this node no longer owns");
         ((ListeningAgent)agent).Listener.ShouldBeNull();
     }
 
@@ -256,13 +255,12 @@ public class Bug_4866_slot_lost_while_latched_by_back_pressure : IAsyncLifetime
         var atStop = BusySlotHandler.Handled.Count;
         atStop.ShouldBeLessThan(total, "Precondition: a backlog has to be left over");
 
-        await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
-
-        agent.Status.ShouldBe(ListeningStatus.Stopped);
+        (await SpecAssert.ContinuallyAsync(
+                () => agent.Status == ListeningStatus.Stopped && BusySlotHandler.Handled.Count == atStop,
+                2.Seconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue($"The slot stays Stopped, and a node that has given up the slot must not execute any more of its messages. " +
+                          $"Status {agent.Status}; handled {atStop} at the stop and {BusySlotHandler.Handled.Count} two seconds later");
         agent.Listener.ShouldBeNull("A sweep during the stop must not build the slot a new listener");
-        BusySlotHandler.Handled.Count.ShouldBe(atStop,
-            $"A node that has given up the slot must not execute any more of its messages. Handled {atStop} " +
-            $"at the stop and {BusySlotHandler.Handled.Count} two seconds later");
 
         var dormant = await _store.LoadPageOfGloballyOwnedIncomingAsync(companion, total * 2);
         (atStop + dormant.Count).ShouldBeGreaterThanOrEqualTo(total,

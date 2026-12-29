@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using Microsoft.Extensions.Hosting;
@@ -108,9 +109,9 @@ public class global_partition_catch_up_after_taking_a_mysql_slot_7046 : IAsyncLi
             30.Seconds());
 
         // Held for a while longer: an empty read of nothing (MaximumMessagesToReceive = 0) is not a read of the queue
-        await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
-        slot.GlobalPartitionCatchUp.IsCaughtUp.ShouldBeFalse();
-        startOrder(groupId).ShouldBeEmpty();
+        (await SpecAssert.ContinuallyAsync(() => !slot.GlobalPartitionCatchUp!.IsCaughtUp && startOrder(groupId).Length == 0,
+                2.Seconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("the slot stays behind, with nothing handled, for 2.Seconds()");
 
         // The switch-over: the listener reads everything that was waiting, the next read finds the queue empty, and the
         // node turns the shortcut on

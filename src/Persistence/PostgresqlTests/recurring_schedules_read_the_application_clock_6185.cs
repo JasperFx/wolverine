@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
@@ -74,8 +75,7 @@ public class recurring_schedules_read_the_application_clock_6185 : IAsyncLifetim
     public async Task the_occurrence_comes_due_when_the_application_clock_reaches_it()
     {
         // The occurrence is 13:00 on the application's clock. Before GH-6185 it was the next hour on the real clock
-        await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
-        Gh6185Handler.Handled.ShouldBeEmpty();
+        (await SpecAssert.ContinuallyAsync(() => Gh6185Handler.Handled.IsEmpty, 2.Seconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("Gh6185Handler.Handled stays empty for 2.Seconds()");
 
         _clock.Advance(46.Minutes());
 

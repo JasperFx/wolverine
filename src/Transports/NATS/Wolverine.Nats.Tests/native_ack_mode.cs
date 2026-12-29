@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -260,19 +261,19 @@ public class native_ack_mode : IAsyncLifetime
         // Let it reach the parked handler, then hold it there well past several AckWait windows
         await waitForAsync(() => queueDepth(host, topology) > 0 || NativeAckWorkTracking.CountOf(42) > 0,
             15.Seconds());
-        await Task.Delay(12.Seconds(), TestContext.Current.CancellationToken);
-
-        // Nothing has run yet -- the handler is still parked, and the lease has been renewed the whole time
-        NativeAckWorkTracking.CountOf(42).ShouldBe(0);
+        // Nothing runs -- the handler is still parked, and the lease is renewed the whole time
+        (await SpecAssert.ContinuallyAsync("NativeAckWorkTracking.CountOf(42)", () => NativeAckWorkTracking.CountOf(42), 0,
+                12.Seconds(), interval: 250.Milliseconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("NativeAckWorkTracking.CountOf(42) stays 0 for 12.Seconds()");
 
         NativeAckWorkTracking.Release("lease-host");
 
         await waitForAsync(() => NativeAckWorkTracking.CountOf(42) >= 1, 15.Seconds());
 
-        // Give any redelivery the server was going to make time to show up before asserting "exactly one"
-        await Task.Delay(5.Seconds(), TestContext.Current.CancellationToken);
-
-        NativeAckWorkTracking.CountOf(42).ShouldBe(1);
+        // Watch for any redelivery the server was going to make: exactly one, throughout
+        (await SpecAssert.ContinuallyAsync("NativeAckWorkTracking.CountOf(42)", () => NativeAckWorkTracking.CountOf(42), 1,
+                5.Seconds(), interval: 250.Milliseconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("NativeAckWorkTracking.CountOf(42) stays 1 for 5.Seconds()");
     }
 
     /// <summary>
@@ -417,8 +418,10 @@ public class native_ack_mode : IAsyncLifetime
         }
 
         (await consumerInfoAsync(topology)).NumAckPending.ShouldBe(0);
-        await Task.Delay(5.Seconds(), TestContext.Current.CancellationToken);
-        NativeAckWorkTracking.Handled.Count(x => x.Number >= 400 && x.Number < 403).ShouldBe(3);
+        (await SpecAssert.ContinuallyAsync("handled 400-402",
+                () => NativeAckWorkTracking.Handled.Count(x => x.Number >= 400 && x.Number < 403), 3, 5.Seconds(),
+                interval: 250.Milliseconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("messages 400-402 stay handled exactly once each for 5.Seconds()");
     }
 
     private async Task<ConsumerInfo> consumerInfoAsync(Topology topology)

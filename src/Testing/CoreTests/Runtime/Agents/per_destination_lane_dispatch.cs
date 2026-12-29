@@ -316,9 +316,8 @@ public class per_destination_lane_dispatch
         await disposal.WaitAsync(10.Seconds(), TestContext.Current.CancellationToken);
 
         // Generous, deliberately: the point is that "second" never runs, not that it is merely late.
-        await Task.Delay(500, TestContext.Current.CancellationToken);
+        (await SpecAssert.ContinuallyAsync(() => !log.Contains("enter:second"), TimeSpan.FromMilliseconds(500), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("\"second\" never runs: log stays without enter:second for 500ms");
         log.ShouldContain("exit:first");
-        log.ShouldNotContain("enter:second");
 
         // And nothing is left claimed, or a later leader would suppress re-issuing this work.
         dispatcher.InFlightAgents.ShouldBeEmpty();
@@ -425,8 +424,7 @@ public class per_destination_lane_dispatch
         dispatcher.LaneCount.ShouldBe(0);
 
         // What was queued behind the cancelled command never runs
-        await Task.Delay(200, TestContext.Current.CancellationToken);
-        log.ShouldNotContain($"enter:start:{agent("a3")}");
+        (await SpecAssert.ContinuallyAsync(() => !log.Contains($"enter:start:{agent("a3")}"), TimeSpan.FromMilliseconds(200), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("the start of a3 never runs: log stays without it for 200ms");
 
         // The node comes back under the same id: a fresh lane works its queue
         dispatcher.Enqueue(new AssignAgents(destination(NodeA), [agent("a4")]));
@@ -577,8 +575,7 @@ public class per_destination_lane_dispatch
 
         dispatcher.Enqueue(new ReassignAgent(agent("one"), destination(NodeA), destination(NodeB)));
 
-        await Task.Delay(100, TestContext.Current.CancellationToken);
-        executed.Count.ShouldBe(1, "the move waits for the start it has to stop");
+        (await SpecAssert.ContinuallyAsync("executed.Count", () => executed.Count, 1, TimeSpan.FromMilliseconds(100), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("the move waits for the start it has to stop: executed.Count stays 1 for 100ms");
 
         started.SetResult();
         await moved.Task.WaitAsync(10.Seconds(), TestContext.Current.CancellationToken);
@@ -647,8 +644,7 @@ public class per_destination_lane_dispatch
         dispatcher.TryFindPendingDestination(agent("one"), out var pendingOn).ShouldBeTrue();
         pendingOn.ShouldBe(NodeC);
 
-        await Task.Delay(100, TestContext.Current.CancellationToken);
-        executed.Where(x => x.DestinationNodeId == NodeC).ShouldBeEmpty("one was started on C while B was still starting it");
+        (await SpecAssert.ContinuallyAsync(() => !executed.Any(x => x.DestinationNodeId == NodeC), TimeSpan.FromMilliseconds(100), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("one was started on C while B was still starting it");
 
         holdB.SetResult();
         await moved.Task.WaitAsync(10.Seconds(), TestContext.Current.CancellationToken);
@@ -700,8 +696,7 @@ public class per_destination_lane_dispatch
         // Then the leader moves one to B. The re-drive is only queued, but one has run on A already.
         dispatcher.Enqueue(new ReassignAgent(agent("one"), destination(NodeA), destination(NodeB)));
 
-        await Task.Delay(100, TestContext.Current.CancellationToken);
-        executed.Where(x => x.DestinationNodeId == NodeB).ShouldBeEmpty("one was started on B while A may still be running it");
+        (await SpecAssert.ContinuallyAsync(() => !executed.Any(x => x.DestinationNodeId == NodeB), TimeSpan.FromMilliseconds(100), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("one was started on B while A may still be running it");
 
         holdA.SetResult();
         await moved.Task.WaitAsync(10.Seconds(), TestContext.Current.CancellationToken);

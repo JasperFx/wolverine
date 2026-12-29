@@ -1,3 +1,4 @@
+using Bobcat;
 using JasperFx.Core;
 using JasperFx.Resources;
 using Microsoft.Extensions.Hosting;
@@ -152,8 +153,9 @@ public class ancillary_store_scheduling_recovery_and_retries
     private static async Task restartAndAssertNoReplayAsync(Guid id, string step, params Type[] handlers)
     {
         using var host = await startHostAsync(handlers);
-        await Task.Delay(3.Seconds(), TestContext.Current.CancellationToken);
-        AncillaryStoreHarness.ExecutionsOf(id, step).ShouldBe(1, "a handled message was replayed after a restart");
+        (await SpecAssert.ContinuallyAsync("AncillaryStoreHarness.ExecutionsOf(id, step)", () => AncillaryStoreHarness.ExecutionsOf(id, step), 1,
+                3.Seconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("a handled message was replayed after a restart");
         await host.StopAsync(TestContext.Current.CancellationToken);
     }
 

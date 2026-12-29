@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
+using Bobcat;
 using JasperFx.Core;
 using NSubstitute;
 using Microsoft.Extensions.DependencyInjection;
@@ -91,8 +92,10 @@ public class refused_reply_queue_declaration_6802 : IAsyncLifetime
         await host.StopAsync(TestContext.Current.CancellationToken);
         host.Dispose();
         var afterDisposal = logs.Count("Unexpected channel shutdown");
-        await Task.Delay(3.Seconds(), TestContext.Current.CancellationToken);
-        logs.Count("Unexpected channel shutdown").ShouldBe(afterDisposal);
+        (await SpecAssert.ContinuallyAsync("logs.Count(\"Unexpected channel shutdown\")",
+                () => logs.Count("Unexpected channel shutdown"), afterDisposal, 3.Seconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("no channel shutdown is logged for 3.Seconds() once the host is gone");
     }
 
     [Fact]
@@ -122,8 +125,9 @@ public class refused_reply_queue_declaration_6802 : IAsyncLifetime
 
         // The reply listener alone keeps failing, on a back-off, and says so to the health checks
         var shutdownsBefore = logs.Count("Unexpected channel shutdown");
-        await Task.Delay(5.Seconds(), TestContext.Current.CancellationToken);
-        (logs.Count("Unexpected channel shutdown") - shutdownsBefore).ShouldBeLessThan(10);
+        (await SpecAssert.ContinuallyAsync(() => logs.Count("Unexpected channel shutdown") - shutdownsBefore < 10, 5.Seconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("fewer than 10 channel shutdowns are logged in 5.Seconds()");
 
         stateOf(runtime, reply.Uri).ShouldBe(TransportConnectionState.Disconnected);
         stateOf(runtime, orders.Uri).ShouldBe(TransportConnectionState.Connected);

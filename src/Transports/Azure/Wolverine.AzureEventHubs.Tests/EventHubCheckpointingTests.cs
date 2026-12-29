@@ -3,6 +3,7 @@ using Azure.Messaging.EventHubs.Consumer;
 using Azure.Messaging.EventHubs.Primitives;
 using Azure.Messaging.EventHubs.Processor;
 using Azure.Messaging.EventHubs.Producer;
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
@@ -91,8 +92,9 @@ public class EventHubCheckpointingTests
 
         await theStore.WaitForAsync(2);
         var writes = theStore.Saved.Count;
-        await Task.Delay(100, TestContext.Current.CancellationToken);
-        theStore.Saved.Count.ShouldBe(writes);
+        (await SpecAssert.ContinuallyAsync("theStore.Saved.Count", () => theStore.Saved.Count, writes, 100.Milliseconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("theStore.Saved.Count stays writes for 100.Milliseconds()");
     }
 
     [Fact]
@@ -201,8 +203,9 @@ public class EventHubCheckpointingTests
         theProblems.Current.ShouldBeEmpty();
 
         // And only until it worked
-        await Task.Delay(100, TestContext.Current.CancellationToken);
-        theStore.Saved.ShouldBe([1]);
+        (await SpecAssert.ContinuallyAsync(() => theStore.Saved.SequenceEqual(new long[] { 1 }), 100.Milliseconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("theStore.Saved stays [1] for 100.Milliseconds()");
     }
 
     [Fact]
@@ -213,8 +216,9 @@ public class EventHubCheckpointingTests
 
         foreach (var delivery in track(checkpointer, 1, 2)) await checkpointer.FinishAsync(delivery);
 
-        await Task.Delay(150, TestContext.Current.CancellationToken);
-        theStore.Saved.ShouldBeEmpty();
+        (await SpecAssert.ContinuallyAsync(() => !theStore.Saved.Any(), 150.Milliseconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("theStore.Saved stays empty for 150.Milliseconds()");
     }
 
     [Fact]

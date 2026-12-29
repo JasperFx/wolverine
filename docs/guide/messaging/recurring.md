@@ -163,7 +163,7 @@ scheduled-job poller cannot honour it. `UseScheduledMessages()` on such a schedu
 opts.Schedules.ScheduleRecurring(ScheduleName, "*/5 * * * * *",
     occurrence => new TimerOccurrence(occurrence));
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/PostgresqlTests/recurring_timer_agents_across_nodes.cs#L79-L87' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_short_cadence_recurring_schedule' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/PostgresqlTests/recurring_timer_agents_across_nodes.cs#L80-L88' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_short_cadence_recurring_schedule' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ### What changes on the timer path

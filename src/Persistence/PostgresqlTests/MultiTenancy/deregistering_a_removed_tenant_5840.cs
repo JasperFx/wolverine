@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using JasperFx.MultiTenancy;
@@ -156,9 +157,11 @@ public class deregistering_a_removed_tenant_5840 : PostgresqlContext, IAsyncLife
         // durability agent and the queue listener later, nothing has failed.
         theErrors.Clear();
         await dropDatabaseAsync(DatabaseA);
-        await Task.Delay(3.Seconds(), TestContext.Current.CancellationToken);
+        var quiet = await SpecAssert.ContinuallyAsync(() => theErrors.Errors.IsEmpty, 3.Seconds(),
+            cancellation: TestContext.Current.CancellationToken);
 
         foreach (var error in theErrors.Errors) _output.WriteLine(error);
+        quiet.ShouldBeTrue("theErrors.Errors stays empty for 3.Seconds()");
         theErrors.Errors.ShouldBeEmpty();
     }
 
@@ -204,8 +207,7 @@ public class deregistering_a_removed_tenant_5840 : PostgresqlContext, IAsyncLife
         await assertTheDroppedDatabaseIsNotPolledAsync();
 
         // Nothing restarts it either: the solo loop restarts every agent it knows about
-        await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
-        runtime.AllRunningAgentUris().ShouldNotContain(storeA.Uri);
+        (await SpecAssert.ContinuallyAsync(() => !runtime.AllRunningAgentUris().Contains(storeA.Uri), 2.Seconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("tenant A's agent stays stopped for 2.Seconds()");
     }
 
     [Fact]
@@ -252,11 +254,9 @@ public class deregistering_a_removed_tenant_5840 : PostgresqlContext, IAsyncLife
             "tenant A's agent to stop everywhere");
 
         // Several assignment evaluations later, it has not been put back anywhere
-        await Task.Delay(4.Seconds(), TestContext.Current.CancellationToken);
-        foreach (var host in hosts)
-        {
-            host.GetRuntime().AllRunningAgentUris().ShouldNotContain(storeA.Uri);
-        }
+        (await SpecAssert.ContinuallyAsync(() => hosts.All(h => !h.GetRuntime().AllRunningAgentUris().Contains(storeA.Uri)), 4.Seconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("tenant A's agent stays stopped on every node for 4.Seconds()");
 
         // And the leader telling itself again is harmless
         var leader = hosts.Single(h => h.GetRuntime().IsLeader());

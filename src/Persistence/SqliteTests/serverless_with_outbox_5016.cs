@@ -1,3 +1,4 @@
+using Bobcat;
 using JasperFx.Core;
 using JasperFx.Core.Reflection;
 using Microsoft.Data.Sqlite;
@@ -197,9 +198,9 @@ public class serverless_with_outbox_5016 : IAsyncLifetime
         try
         {
             // Well past the TTL, so an unrenewed row would be reaped here
-            await Task.Delay(7.Seconds(), Token);
-
-            (await theStore.TryAcquireDurabilityPassLockAsync(Token)).ShouldBeNull();
+            (await SpecAssert.ContinuallyAsync(async () => await theStore.TryAcquireDurabilityPassLockAsync(Token) == null,
+                    7.Seconds(), interval: 1.Seconds(), cancellation: Token))
+                .ShouldBeTrue("TryAcquireDurabilityPassLockAsync() stays refused for 7.Seconds()");
         }
         finally
         {

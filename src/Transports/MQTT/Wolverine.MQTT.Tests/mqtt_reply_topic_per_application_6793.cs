@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using JasperFx.Resources;
@@ -175,8 +176,9 @@ public class mqtt_reply_topic_per_application_6793 : IAsyncLifetime
             .ShouldBe("for the first application");
 
         // Long enough for a stray copy to have arrived, as it does within milliseconds without the option
-        await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
-        AppReplyResponse6793Handler.Received.ShouldNotContain("for the first application");
+        (await SpecAssert.ContinuallyAsync(() => !AppReplyResponse6793Handler.Received.Contains("for the first application"),
+                2.Seconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("no stray copy of the first application's reply arrives in 2.Seconds()");
     }
 
     [Fact]

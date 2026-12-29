@@ -1,3 +1,4 @@
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.Hosting;
 using Shouldly;
@@ -73,11 +74,12 @@ public class kafka_retry_tiers_are_not_routes_6225 : IAsyncLifetime
 
         await StickyRetryState.WaitUntilAsync(() => TierRouteState.Handled.Count >= 1, 30.Seconds());
 
-        // Past the 2s tier's delay, so a copy sent to either tier would have run by now
-        await Task.Delay(5.Seconds(), TestContext.Current.CancellationToken);
-
-        // Was once from the source topic and once from each tier
-        TierRouteState.Handled.ShouldBe([new Uri($"kafka://topic/{_topic}")]);
+        // Past the 2s tier's delay, so a copy sent to either tier would have run in this window. It was once from the
+        // source topic and once from each tier
+        var source = new Uri($"kafka://topic/{_topic}");
+        (await SpecAssert.ContinuallyAsync(() => TierRouteState.Handled.SequenceEqual(new[] { source }), 5.Seconds(),
+                interval: 250.Milliseconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue($"TierRouteState.Handled stays [{source}] for 5.Seconds()");
     }
 }
 

@@ -1,3 +1,4 @@
+using Bobcat;
 using IntegrationTests;
 using JasperFx;
 using JasperFx.Core;
@@ -189,11 +190,12 @@ public class resetting_under_managed_distribution(TallyHost app)
             }
 
             // Several passes of the Solo loop
-            await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
-
-            await using var query = store.QuerySession();
-            (await query.LoadAsync<Tally>(id, TestContext.Current.CancellationToken)).ShouldBeNull(
-                "the async view advanced while its coordinator was paused");
+            (await SpecAssert.ContinuallyAsync(async () =>
+                {
+                    await using var query = store.QuerySession();
+                    return await query.LoadAsync<Tally>(id, TestContext.Current.CancellationToken) == null;
+                }, 2.Seconds(), 250.Milliseconds(), cancellation: TestContext.Current.CancellationToken))
+                .ShouldBeTrue("the async view advanced while its coordinator was paused: the Tally stays unbuilt for 2.Seconds()");
         }
         finally
         {

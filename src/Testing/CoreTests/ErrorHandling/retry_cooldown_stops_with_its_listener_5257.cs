@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using System.Diagnostics;
 using JasperFx.Core;
 using Microsoft.Extensions.Hosting;
@@ -84,8 +85,7 @@ public class retry_cooldown_stops_with_its_listener_5257
         watch.Elapsed.ShouldBeLessThan(10.Seconds());
 
         // No retry after the stop
-        await Task.Delay(250.Milliseconds(), TestContext.Current.CancellationToken);
-        CooldownMessageHandler.AttemptsOf(id).ShouldBe(1);
+        (await SpecAssert.ContinuallyAsync("CooldownMessageHandler.AttemptsOf(id)", () => CooldownMessageHandler.AttemptsOf(id), 1, 250.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("CooldownMessageHandler.AttemptsOf(id) stays 1 for 250.Milliseconds()");
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -204,11 +205,10 @@ public class native_ack_inflight_duplicates_5533 : IAsyncLifetime
         await receiver.ReceivedAsync(redeliveryListener, ping("in-flight", original.Id));
 
         // Give a wrong settle every chance to land
-        await Task.Delay(250, TestContext.Current.CancellationToken);
-
-        redeliveryListener.Completed.ShouldBeEmpty();
-        redeliveryListener.Deferred.ShouldBeEmpty();
-        originalListener.Completed.ShouldBeEmpty();
+        (await SpecAssert.ContinuallyAsync(
+                () => !redeliveryListener.Completed.Any() && !redeliveryListener.Deferred.Any() && !originalListener.Completed.Any(),
+                TimeSpan.FromMilliseconds(250), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("neither listener completes or defers anything for 250ms");
         theGuard.HeldCount.ShouldBe(1);
 
         gate.SetResult();

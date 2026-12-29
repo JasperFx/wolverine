@@ -1,3 +1,4 @@
+using Bobcat;
 using JasperFx.Core;
 using MQTTnet;
 using MQTTnet.Extensions.ManagedClient;
@@ -98,14 +99,16 @@ public class managed_client_reconnect_backoff_6756
 
         Volatile.Write(ref _connected, false);
         await managed.EnqueueAsync("app/out", "payload");
-        await Task.Delay(300.Milliseconds(), cancellation);
-        Volatile.Read(ref _connects).ShouldBe(1);
+        (await SpecAssert.ContinuallyAsync("_connects", () => Volatile.Read(ref _connects), 1, 300.Milliseconds(),
+                cancellation: cancellation))
+            .ShouldBeTrue("_connects stays 1 for 300.Milliseconds()");
 
         _inner.DisconnectedAsync += Raise.Event<Func<MqttClientDisconnectedEventArgs, Task>>(
             new MqttClientDisconnectedEventArgs(true, null, MqttClientDisconnectReason.NormalDisconnection, null, null,
                 null));
-        await Task.Delay(300.Milliseconds(), cancellation);
-        Volatile.Read(ref _connects).ShouldBe(1);
+        (await SpecAssert.ContinuallyAsync("_connects", () => Volatile.Read(ref _connects), 1, 300.Milliseconds(),
+                cancellation: cancellation))
+            .ShouldBeTrue("_connects stays 1 for 300.Milliseconds() after the disconnect");
 
         var deadline = DateTimeOffset.UtcNow.AddSeconds(5);
         while (Volatile.Read(ref _connects) < 2 && DateTimeOffset.UtcNow < deadline)

@@ -1,3 +1,4 @@
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using JasperFx.Resources;
@@ -86,8 +87,7 @@ public class Bug_5120_scheduled_retry_of_a_durable_batch
         (await waitForMembersToSettleAsync()).ShouldBeEmpty();
 
         // Long enough for any further retry to have shown up
-        await Task.Delay(1.Seconds(), Token);
-        Bug5120ItemHandler.Executions.ShouldBe(4);
+        (await SpecAssert.ContinuallyAsync("Bug5120ItemHandler.Executions", () => Bug5120ItemHandler.Executions, 4, 1.Seconds(), cancellation: Token)).ShouldBeTrue("Bug5120ItemHandler.Executions stays 4 for 1.Seconds()");
     }
 
     private static async Task<IHost> startHostAsync()

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using JasperFx.CodeGeneration;
 using JasperFx.Core;
 using JasperFx.Resources;
@@ -171,10 +172,10 @@ public abstract class DurablePartitionedSlotExpansionCompliance : IAsyncLifetime
         await waitForHandledRowsAsync(host, [original.Id, ..copies.Select(x => x.Id)]);
 
         // Give a second run of anything the chance to show up
-        await Task.Delay(1.Seconds());
-
-        DurableSlotLog.For("crashed").OrderBy(x => x)
-            .ShouldBe(handlerOrder(host).Select(h => $"{h}:1").OrderBy(x => x).ToArray());
+        var expected = string.Join(", ", handlerOrder(host).Select(h => $"{h}:1").OrderBy(x => x));
+        (await SpecAssert.ContinuallyAsync("DurableSlotLog.For(\"crashed\")",
+                () => string.Join(", ", DurableSlotLog.For("crashed").OrderBy(x => x)), expected, 1.Seconds()))
+            .ShouldBeTrue($"DurableSlotLog.For(\"crashed\") stays [{expected}] for 1.Seconds()");
     }
 
     [Theory]
@@ -190,10 +191,11 @@ public abstract class DurablePartitionedSlotExpansionCompliance : IAsyncLifetime
 
         await waitForAsync(() => DurableSlotLog.For("partial").Length >= 2, "both copies ran");
         await waitForHandledRowsAsync(host, [original.Id, ..copies.Select(x => x.Id)]);
-        await Task.Delay(1.Seconds());
 
-        DurableSlotLog.For("partial").OrderBy(x => x)
-            .ShouldBe(handlerOrder(host).Select(h => $"{h}:1").OrderBy(x => x).ToArray());
+        var expected = string.Join(", ", handlerOrder(host).Select(h => $"{h}:1").OrderBy(x => x));
+        (await SpecAssert.ContinuallyAsync("DurableSlotLog.For(\"partial\")",
+                () => string.Join(", ", DurableSlotLog.For("partial").OrderBy(x => x)), expected, 1.Seconds()))
+            .ShouldBeTrue($"DurableSlotLog.For(\"partial\") stays [{expected}] for 1.Seconds()");
     }
 
     [Fact]

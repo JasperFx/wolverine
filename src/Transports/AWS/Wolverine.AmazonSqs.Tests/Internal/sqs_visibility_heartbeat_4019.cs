@@ -1,4 +1,5 @@
 using Amazon.SQS.Model;
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
@@ -108,9 +109,9 @@ public class sqs_visibility_heartbeat_4019 : IAsyncDisposable
     {
         start();
 
-        await Task.Delay(300, TestContext.Current.CancellationToken);
-
-        extensionCount().ShouldBe(0);
+        (await SpecAssert.ContinuallyAsync("extensionCount()", () => extensionCount(), 0, 300.Milliseconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("extensionCount() stays 0 for 300.Milliseconds()");
     }
 
     [Fact]
@@ -151,8 +152,9 @@ public class sqs_visibility_heartbeat_4019 : IAsyncDisposable
         // Let any in-progress tick finish, then nothing else lands
         await Task.Delay(150, TestContext.Current.CancellationToken);
         var count = extensionCount();
-        await Task.Delay(200, TestContext.Current.CancellationToken);
-        extensionCount().ShouldBe(count);
+        (await SpecAssert.ContinuallyAsync("extensionCount()", () => extensionCount(), count, 200.Milliseconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("extensionCount() stays count for 200.Milliseconds()");
     }
 
     [Fact]
@@ -189,8 +191,9 @@ public class sqs_visibility_heartbeat_4019 : IAsyncDisposable
 
         // And it stays dropped
         var count = extensionCount();
-        await Task.Delay(200, TestContext.Current.CancellationToken);
-        extensionCount().ShouldBe(count);
+        (await SpecAssert.ContinuallyAsync("extensionCount()", () => extensionCount(), count, 200.Milliseconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("extensionCount() stays count for 200.Milliseconds()");
     }
 
     [Fact]

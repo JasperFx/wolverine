@@ -1,4 +1,5 @@
 using System.Text;
+using Bobcat;
 using Microsoft.Extensions.Logging.Abstractions;
 using MQTTnet;
 using MQTTnet.Extensions.ManagedClient;
@@ -99,8 +100,9 @@ public class mqtt_backlog_held_until_listener_5790
         await _transport.SubscribeToTopicAsync("backlog/#", listener, wildcard, _client);
 
         await _receiver.WaitForReceivesAsync(1);
-        await Task.Delay(100, TestContext.Current.CancellationToken);
-        _receiver.Receives.ShouldBe(1, "only the matching message is this listener's");
+        (await SpecAssert.ContinuallyAsync("_receiver.Receives", () => _receiver.Receives, 1,
+                TimeSpan.FromMilliseconds(100), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("only the matching message is this listener's");
     }
 
     [Fact]
@@ -116,10 +118,11 @@ public class mqtt_backlog_held_until_listener_5790
         await _transport.SubscribeToTopicAsync(TopicName, _listener, _topic, _client);
 
         await _receiver.WaitForReceivesAsync(2);
-        await Task.Delay(100, TestContext.Current.CancellationToken);
 
         // The third stays in flight on the broker until the session resumes on a new connection
-        _receiver.Receives.ShouldBe(2);
+        (await SpecAssert.ContinuallyAsync("_receiver.Receives", () => _receiver.Receives, 2,
+                TimeSpan.FromMilliseconds(100), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("_receiver.Receives stays 2 for 100ms");
         Acks.ShouldBe(0);
     }
 
@@ -151,8 +154,9 @@ public class mqtt_backlog_held_until_listener_5790
                 new MqttTopic("nobody/5790", _transport, EndpointRole.Application), _receiver, _client),
             _topic, _client);
 
-        await Task.Delay(100, TestContext.Current.CancellationToken);
-        _receiver.Receives.ShouldBe(0);
+        (await SpecAssert.ContinuallyAsync("_receiver.Receives", () => _receiver.Receives, 0,
+                TimeSpan.FromMilliseconds(100), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("_receiver.Receives stays 0 for 100ms");
     }
 
     private static async Task waitForAsync(Func<bool> condition)

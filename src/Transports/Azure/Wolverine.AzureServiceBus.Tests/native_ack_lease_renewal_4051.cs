@@ -1,5 +1,6 @@
 using Azure.Messaging.ServiceBus;
 using Azure.Messaging.ServiceBus.Administration;
+using Bobcat;
 using IntegrationTests;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -65,10 +66,10 @@ public class native_ack_lease_renewal_4051
 
             // Park across three full lock durations. Nothing here is probabilistic: an un-renewed lock expires on
             // the tenth second and the broker redelivers immediately.
-            await Task.Delay(TimeSpan.FromSeconds(31), TestContext.Current.CancellationToken);
-
-            AsbNativeAckTracking.EnteredCount(300)
-                .ShouldBe(1, "the delivery was redelivered while it was still being handled, so its lock was not renewed");
+            (await SpecAssert.ContinuallyAsync("AsbNativeAckTracking.EnteredCount(300)",
+                    () => AsbNativeAckTracking.EnteredCount(300), 1, TimeSpan.FromSeconds(31),
+                    interval: TimeSpan.FromMilliseconds(250), cancellation: TestContext.Current.CancellationToken))
+                .ShouldBeTrue("the delivery was redelivered while it was still being handled, so its lock was not renewed");
 
             // ...and it still settles cleanly on the lock it has been holding all along
             AsbNativeAckTracking.Block!.TrySetResult();

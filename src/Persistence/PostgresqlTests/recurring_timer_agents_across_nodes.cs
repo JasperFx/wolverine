@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using JasperFx.Resources;
@@ -174,8 +175,8 @@ public class recurring_timer_agents_across_nodes : IAsyncLifetime
         await Should.ThrowAsync<RecurringSchedulePausedException>(() => control.TriggerAsync(ScheduleName, TestContext.Current.CancellationToken));
 
         TimerOccurrenceHandler.Reset();
-        await Task.Delay(7.Seconds(), TestContext.Current.CancellationToken);
-        TimerOccurrenceHandler.Snapshot().ShouldBeEmpty("a paused timer schedule still fired");
+        (await SpecAssert.ContinuallyAsync(() => TimerOccurrenceHandler.Snapshot().Length == 0, 7.Seconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("a paused timer schedule still fired");
 
         // Resume from the other node, and the schedule fires again
         await owner.Services.GetRequiredService<IRecurringScheduleControl>().ResumeAsync(ScheduleName, TestContext.Current.CancellationToken);
@@ -245,9 +246,10 @@ public class recurring_timer_agents_across_nodes : IAsyncLifetime
 
         // Several Solo assignment periods: the paused agent must not be restarted
         TimerOccurrenceHandler.Reset();
-        await Task.Delay(6.Seconds(), TestContext.Current.CancellationToken);
-        runtime.Agents.AllRunningAgentUris().ShouldNotContain(AgentUri);
-        TimerOccurrenceHandler.Snapshot().ShouldBeEmpty();
+        (await SpecAssert.ContinuallyAsync(
+                () => !runtime.Agents.AllRunningAgentUris().Contains(AgentUri) && TimerOccurrenceHandler.Snapshot().Length == 0,
+                6.Seconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("the paused agent stays stopped, and nothing fires, for 6.Seconds()");
 
         await control.ResumeAsync(ScheduleName, TestContext.Current.CancellationToken);
         runtime.Agents.AllRunningAgentUris().ShouldContain(AgentUri);

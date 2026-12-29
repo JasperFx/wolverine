@@ -116,7 +116,7 @@
     "Skipped": 0
   },
   "Wolverine.Bobcat.EventModel.Tests.net10.0": {
-    "Discovered": 328,
+    "Discovered": 329,
     "Skipped": 1
   },
   "Wolverine.Bobcat.Http.Tests.net10.0": {
@@ -124,7 +124,7 @@
     "Skipped": 0
   },
   "Wolverine.Bobcat.Tests.net10.0": {
-    "Discovered": 510,
+    "Discovered": 539,
     "Skipped": 19
   },
   "Wolverine.ClaimCheck.GoogleCloudStorage.Tests.net10.0": {

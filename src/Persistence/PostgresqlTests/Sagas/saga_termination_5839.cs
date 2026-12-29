@@ -1,3 +1,4 @@
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using Microsoft.Extensions.Hosting;
@@ -68,8 +69,7 @@ public class saga_termination_concurrency_5839 : IAsyncLifetime
             typeof(TerminableSaga).FullName!, id, "stuck", TestContext.Current.CancellationToken));
 
         // The completion reads the committed (old) version, then waits on the row this transaction holds
-        await Task.Delay(1.Seconds(), TestContext.Current.CancellationToken);
-        completion.IsCompleted.ShouldBeFalse();
+        (await SpecAssert.ContinuallyAsync(() => !completion.IsCompleted, 1.Seconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("completion.IsCompleted stays false for 1.Seconds()");
 
         await tx.CommitAsync(TestContext.Current.CancellationToken);
 

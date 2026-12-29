@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using JasperFx.Resources;
@@ -337,8 +338,8 @@ public class serverless_with_outbox_local_messages_5046 : IAsyncDisposable
     {
         // Keep the function alive past the due time without a pass: anything delivered now came from an in-memory
         // timer, which a frozen serverless function would never run
-        await Task.Delay(2.Seconds(), Token);
-        Gh5046ReceiverHandler.Received.ContainsKey(id).ShouldBeFalse("Delivered without any durability pass");
+        (await SpecAssert.ContinuallyAsync(() => !Gh5046ReceiverHandler.Received.ContainsKey(id), 2.Seconds(), cancellation: Token))
+            .ShouldBeTrue("Delivered without any durability pass");
 
         var report = await theFunction!.RunDurabilityPassAsync(token: Token);
         report.ScheduledReleased.ShouldBe(1);
@@ -348,8 +349,7 @@ public class serverless_with_outbox_local_messages_5046 : IAsyncDisposable
         var again = await theFunction!.RunDurabilityPassAsync(token: Token);
         again.ScheduledReleased.ShouldBe(0);
 
-        await Task.Delay(500, Token);
-        Gh5046ReceiverHandler.Received[id].ShouldBe(1);
+        (await SpecAssert.ContinuallyAsync("Gh5046ReceiverHandler.Received[id]", () => Gh5046ReceiverHandler.Received[id], 1, 500.Milliseconds(), cancellation: Token)).ShouldBeTrue("Gh5046ReceiverHandler.Received[id] stays 1 for 500.Milliseconds()");
         (await inboxAsync()).ShouldBeEmpty();
         (await outboxCountAsync()).ShouldBe(0);
     }

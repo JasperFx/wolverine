@@ -20,9 +20,10 @@ public class FencedSpecHost : ActorSpecHost
 // These applications run in Solo mode, where the fence is off unless turned on. GH-7056: in Balanced mode it is on by
 // default, see "The database queue fence of a Balanced actor cluster"
 [BobcatFeature("The hung-owner fence of a database queue slot")]
+[BobcatRule("A Solo node shares its slots with no one, and holds no database lock for them unless the fence is turned on")]
 public class the_hung_owner_fence_is_off_for_a_solo_node(ActorSpecHost app) : ActorSpec(app), IClassFixture<ActorSpecHost>
 {
-    [BobcatSpec(Rule = "A Solo node shares its slots with no one, and holds no database lock for them unless the fence is turned on")]
+    [BobcatSpec]
     public async Task a_solo_slots_owner_holds_no_database_lock()
     {
         await ThenSlotsOwnedWithFence(2, ListenerFenceStatus.NotFenced);

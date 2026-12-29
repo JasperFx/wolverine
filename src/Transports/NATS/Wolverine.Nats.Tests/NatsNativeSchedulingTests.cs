@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
@@ -60,9 +61,11 @@ public class NatsNativeSchedulingTests
 
         using var restarted = await startReceiverAsync(names, EndpointMode.BufferedInMemory);
         await waitForAsync(names.RunId, 2, 15.Seconds());
-        await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
 
-        NativeScheduledPingHandler.NamesFor(names.RunId).Order().ShouldBe(["A", "B"]);
+        (await SpecAssert.ContinuallyAsync(
+                () => NativeScheduledPingHandler.NamesFor(names.RunId).Order().SequenceEqual(new[] { "A", "B" }), 2.Seconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("A and B stay handled once each for 2.Seconds()");
     }
 
     [Theory]
@@ -85,7 +88,10 @@ public class NatsNativeSchedulingTests
 
         // Long enough for the second handling a listener consuming the control message used to produce at the
         // due time
-        await Task.Delay(3.Seconds(), TestContext.Current.CancellationToken);
+        (await SpecAssert.ContinuallyAsync("NativeScheduledPingHandler.For(names.RunId).Length",
+                () => NativeScheduledPingHandler.For(names.RunId).Length, 1, 3.Seconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("the ping stays handled once for 3.Seconds()");
 
         var handled = NativeScheduledPingHandler.For(names.RunId);
         handled.Length.ShouldBe(1);
@@ -107,7 +113,10 @@ public class NatsNativeSchedulingTests
         await sender.MessageBus().ScheduleAsync(new NativeScheduledPing(names.RunId, "A"), Delay);
 
         await waitForAsync(names.RunId, 1, Delay + 15.Seconds());
-        await Task.Delay(3.Seconds(), TestContext.Current.CancellationToken);
+        (await SpecAssert.ContinuallyAsync("NativeScheduledPingHandler.For(names.RunId).Length",
+                () => NativeScheduledPingHandler.For(names.RunId).Length, 1, 3.Seconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("the ping stays handled once for 3.Seconds()");
 
         var handled = NativeScheduledPingHandler.For(names.RunId);
         handled.Length.ShouldBe(1);
@@ -138,9 +147,9 @@ public class NatsNativeSchedulingTests
 
         await sender.MessageBus().ScheduleAsync(new NativeScheduledPing(names.RunId, "A"), Delay);
 
-        await Task.Delay(Delay + 3.Seconds(), TestContext.Current.CancellationToken);
-
-        NativeScheduledPingHandler.For(names.RunId).ShouldBeEmpty();
+        (await SpecAssert.ContinuallyAsync(() => NativeScheduledPingHandler.For(names.RunId).Length == 0, Delay + 3.Seconds(),
+                interval: 250.Milliseconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("nothing is handled for Delay + 3.Seconds()");
     }
 
     [Fact]

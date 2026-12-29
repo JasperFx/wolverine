@@ -286,7 +286,7 @@ public class actor_step_reporting
 
         // ...and the latest of them is published once the window closes, with nothing else reported
         await Poll.UntilAsync(() => observer.Seen.Any(x => x.Transition == ActorProgressTransition.Progressed), 5.Seconds());
-        await Task.Delay(ActorStep.Throttle * 2, TestContext.Current.CancellationToken);
+        (await SpecAssert.ContinuallyAsync("observer.Seen.Count(x => x.Transition == ActorProgressTransition.Progressed)", () => observer.Seen.Count(x => x.Transition == ActorProgressTransition.Progressed), 1, ActorStep.Throttle * 2, cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("observer.Seen.Count(x => x.Transition == ActorProgressTransition.Progressed) stays 1 for ActorStep.Throttle * 2");
 
         var progressed = observer.Seen.Where(x => x.Transition == ActorProgressTransition.Progressed).ToArray();
         progressed.Length.ShouldBe(1);
@@ -308,9 +308,8 @@ public class actor_step_reporting
         step.Report(5);
         step.End(true, null);
 
-        await Task.Delay(ActorStep.Throttle * 2, TestContext.Current.CancellationToken);
+        (await SpecAssert.ContinuallyAsync("observer.Seen.Count(x => x.Transition == ActorProgressTransition.Progressed)", () => observer.Seen.Count(x => x.Transition == ActorProgressTransition.Progressed), 0, ActorStep.Throttle * 2, cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("observer.Seen.Count(x => x.Transition == ActorProgressTransition.Progressed) stays 0 for ActorStep.Throttle * 2");
         observer.Seen.Last().Transition.ShouldBe(ActorProgressTransition.Completed);
-        observer.Seen.Count(x => x.Transition == ActorProgressTransition.Progressed).ShouldBe(0);
         await host.StopAsync(TestContext.Current.CancellationToken);
     }
 

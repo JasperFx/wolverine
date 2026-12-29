@@ -180,10 +180,8 @@ public class queued_rows_released_when_the_drain_times_out_6431 : IAsyncLifetime
         _finishRunning.TrySetResult();
         await advanceUntilAsync(() => receiver.ExecutionFinished, "The drained receiver never finished");
         receiver.WaitingToStartCount.ShouldBe(0);
-        await Task.Delay(100.Milliseconds(), TestContext.Current.CancellationToken);
 
-        _invoked.ContainsKey(queued1.Id).ShouldBeFalse();
-        _invoked.ContainsKey(queued2.Id).ShouldBeFalse();
+        (await SpecAssert.ContinuallyAsync(() => !_invoked.ContainsKey(queued1.Id) && !_invoked.ContainsKey(queued2.Id), 100.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("neither released envelope runs for 100.Milliseconds()");
         _invoked[theRunningEnvelope.Id].ShouldBe(1);
 
         // Each row handed back exactly once
@@ -306,8 +304,7 @@ public class queued_rows_released_when_the_drain_times_out_6431 : IAsyncLifetime
         // A receiver starting at the address meanwhile must not claim anything under the release still to come
         var next = buildReceiver();
         var activation = next.ActivateAsync();
-        await Task.Delay(200.Milliseconds(), TestContext.Current.CancellationToken);
-        activation.IsCompleted.ShouldBeFalse(
+        (await SpecAssert.ContinuallyAsync(() => !activation.IsCompleted, 200.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue(
             "A receiver activated at the address before the release it waits for had landed");
 
         Volatile.Write(ref databaseDown, false);

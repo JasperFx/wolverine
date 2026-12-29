@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
@@ -89,12 +90,10 @@ public class durable_scheduling_reads_the_application_clock_6181 : IAsyncLifetim
 
         // An hour from now on the application's clock is long gone on the real clock, and the poller used to read
         // the real clock
-        await Task.Delay(SeveralPolls, TestContext.Current.CancellationToken);
-        Gh6181Handler.AttemptsFor(message.Id).ShouldBe(0);
+        (await SpecAssert.ContinuallyAsync("Gh6181Handler.AttemptsFor(message.Id)", () => Gh6181Handler.AttemptsFor(message.Id), 0, SeveralPolls, cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("Gh6181Handler.AttemptsFor(message.Id) stays 0 for SeveralPolls");
 
         _clock.Advance(59.Minutes());
-        await Task.Delay(SeveralPolls, TestContext.Current.CancellationToken);
-        Gh6181Handler.AttemptsFor(message.Id).ShouldBe(0);
+        (await SpecAssert.ContinuallyAsync("Gh6181Handler.AttemptsFor(message.Id)", () => Gh6181Handler.AttemptsFor(message.Id), 0, SeveralPolls, cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("Gh6181Handler.AttemptsFor(message.Id) stays 0 for SeveralPolls");
 
         _clock.Advance(1.Minutes());
         await Gh6181Handler.WaitForAttemptsAsync(message.Id, 1);
@@ -121,8 +120,7 @@ public class durable_scheduling_reads_the_application_clock_6181 : IAsyncLifetim
         await Gh6181Handler.WaitForScheduledAsync(host, 1);
 
         _clock.Advance(59.Minutes());
-        await Task.Delay(SeveralPolls, TestContext.Current.CancellationToken);
-        Gh6181Handler.AttemptsFor(message.Id).ShouldBe(1);
+        (await SpecAssert.ContinuallyAsync("Gh6181Handler.AttemptsFor(message.Id)", () => Gh6181Handler.AttemptsFor(message.Id), 1, SeveralPolls, cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("Gh6181Handler.AttemptsFor(message.Id) stays 1 for SeveralPolls");
 
         // The retry was timed from the real clock, so it never came due on a clock the test moves
         _clock.Advance(1.Minutes());
@@ -146,8 +144,7 @@ public class durable_scheduling_reads_the_application_clock_6181 : IAsyncLifetim
         await host.MessageBus().ScheduleAsync(message, _clock.GetUtcNow().AddHours(1));
 
         // The queue's scheduled table was compared with the database's now()
-        await Task.Delay(SeveralPolls, TestContext.Current.CancellationToken);
-        Gh6181Handler.AttemptsFor(message.Id).ShouldBe(0);
+        (await SpecAssert.ContinuallyAsync("Gh6181Handler.AttemptsFor(message.Id)", () => Gh6181Handler.AttemptsFor(message.Id), 0, SeveralPolls, cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("Gh6181Handler.AttemptsFor(message.Id) stays 0 for SeveralPolls");
 
         _clock.Advance(1.Hours());
         await Gh6181Handler.WaitForAttemptsAsync(message.Id, 1);

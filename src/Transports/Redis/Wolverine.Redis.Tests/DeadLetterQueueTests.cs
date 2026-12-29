@@ -1,3 +1,4 @@
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -247,12 +248,10 @@ public class DeadLetterQueueTests
         await _poller.WaitForAsync("the failing handler to run", () => tracker.Attempts.Count > 0);
         tracker.Attempts.Count.ShouldBeGreaterThan(0, "The message never reached the handler, so nothing failed");
 
-        // Give the retries the same window the enabled siblings need to land their dead letter write
-        await Task.Delay(5000, TestContext.Current.CancellationToken);
-
-        // Redis's answer, not Wolverine's
-        (await database.KeyExistsAsync(deadLetterKey))
-            .ShouldBeFalse($"Redis has a dead letter stream at {deadLetterKey} despite DisableNativeDeadLetterQueue()");
+        // Watch for the same window the enabled siblings need to land their dead letter write. Redis's answer, not Wolverine's
+        (await SpecAssert.ContinuallyAsync(async () => !await database.KeyExistsAsync(deadLetterKey), 5.Seconds(),
+                interval: 250.Milliseconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue($"Redis has a dead letter stream at {deadLetterKey} despite DisableNativeDeadLetterQueue()");
 
         _output.WriteLine($"✓ No dead letter stream at {deadLetterKey} after {tracker.Attempts.Count} failed attempts");
     }

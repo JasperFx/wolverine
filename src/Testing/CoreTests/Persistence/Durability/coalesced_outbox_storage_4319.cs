@@ -1,3 +1,4 @@
+using Bobcat;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Shouldly;
@@ -139,8 +140,8 @@ public class coalesced_outbox_storage_4319 : IAsyncDisposable
         var first = theAgent.StoreAndForwardAsync(envelope()).AsTask();
         await started.Task;
 
-        await Task.Delay(100, TestContext.Current.CancellationToken);
-        await _sender.DidNotReceive().SendAsync(Arg.Any<Envelope>());
+        (await SpecAssert.ContinuallyAsync(async () => await _sender.DidNotReceive().SendAsync(Arg.Any<Envelope>()),
+            TimeSpan.FromMilliseconds(100), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("nothing reaches the sender for 100ms");
 
         gate.SetResult();
         await first.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);

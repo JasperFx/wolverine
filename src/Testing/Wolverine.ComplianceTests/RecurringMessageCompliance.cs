@@ -1,3 +1,4 @@
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -419,9 +420,9 @@ public abstract class RecurringMessageCompliance : IAsyncLifetime
         var store = second.Services.GetRequiredService<IMessageStore>();
 
         // Let several would-be occurrences pass.
-        await Task.Delay(12.Seconds(), TestContext.Current.CancellationToken);
-
-        RecurringComplianceMessageHandler.Received.ShouldBeEmpty();
+        (await SpecAssert.ContinuallyAsync(() => RecurringComplianceMessageHandler.Received.Count == 0, 12.Seconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("RecurringComplianceMessageHandler.Received stays empty for 12.Seconds()");
         var row = await store.RecurringMessages.LoadAsync("restartable-compliance",
             TestContext.Current.CancellationToken);
         row!.Paused.ShouldBeTrue("the pause did not survive the restart");

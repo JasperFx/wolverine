@@ -1,3 +1,4 @@
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -134,10 +135,9 @@ public class claim_check_sweeper
         });
 
         // Give the sweeper time to wake, notice the backend cannot be swept, log, and carry on.
-        await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
+        (await SpecAssert.ContinuallyAsync("unsupported.DeleteCount", () => Volatile.Read(ref unsupported.DeleteCount), 0, 2.Seconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("unsupported.DeleteCount stays 0 for 2.Seconds()");
 
         host.Services.GetServices<IHostedService>().OfType<ClaimCheckSweeper>().ShouldHaveSingleItem();
-        unsupported.DeleteCount.ShouldBe(0);
 
         await host.StopAsync(TestContext.Current.CancellationToken);
     }

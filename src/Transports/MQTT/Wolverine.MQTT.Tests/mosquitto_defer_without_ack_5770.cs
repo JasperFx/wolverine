@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text;
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.Hosting;
 using MQTTnet;
@@ -62,8 +63,9 @@ public class mosquitto_defer_without_ack_5770
         await waitForAsync(() => received.Count == 1);
 
         // Never acknowledged, and the connection stays up: nothing comes back
-        await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
-        received.Count.ShouldBe(1);
+        (await SpecAssert.ContinuallyAsync("received.Count", () => received.Count, 1, 2.Seconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("received.Count stays 1 for 2.Seconds()");
 
         // The session resumes on a new connection: the broker redelivers it
         await subscriber.DisconnectAsync(cancellationToken: TestContext.Current.CancellationToken);
@@ -124,8 +126,9 @@ public class mosquitto_defer_without_ack_5770
         {
             await host.StartAsync(TestContext.Current.CancellationToken);
 
-            await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
-            MqttRequeue5770Handler.Attempts(id).ShouldBe(2, "an acknowledged message must not come back");
+            (await SpecAssert.ContinuallyAsync("MqttRequeue5770Handler.Attempts(id)", () => MqttRequeue5770Handler.Attempts(id), 2,
+                    2.Seconds(), cancellation: TestContext.Current.CancellationToken))
+                .ShouldBeTrue("an acknowledged message must not come back");
 
             await host.StopAsync(TestContext.Current.CancellationToken);
         }

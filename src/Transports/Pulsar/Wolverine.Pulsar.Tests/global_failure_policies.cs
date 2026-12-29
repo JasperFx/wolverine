@@ -1,3 +1,4 @@
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -161,11 +162,11 @@ public class global_failure_policies
         var counter = listener.Services.GetRequiredService<AttemptCounter>();
         await waitForAsync(() => counter.Count >= 1);
 
-        // Give any retry that the global policy would have driven time to show up before asserting a
-        // negative -- an inline RetryTimes(3) would be finished long before this.
-        await Task.Delay(5.Seconds(), TestContext.Current.CancellationToken);
-
-        counter.Count.ShouldBe(1);
+        // Watch for any retry that the global policy would have driven -- an inline RetryTimes(3) would be finished
+        // long before the window closes.
+        (await SpecAssert.ContinuallyAsync("counter.Count", () => counter.Count, 1, 5.Seconds(),
+                interval: 250.Milliseconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("counter.Count stays 1 for 5.Seconds()");
     }
 
     private static async Task waitForAsync(Func<bool> condition, int timeoutMs = 30000)

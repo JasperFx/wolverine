@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Amazon.SQS;
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -364,8 +365,9 @@ public class native_ack_mode : IAsyncLifetime
         using var secondHost = await startHostAsync(_inFlightSettleQueue, "leftovers", idempotency: true, visibilityTimeoutSeconds: 2);
         try
         {
-            await Task.Delay(8.Seconds(), TestContext.Current.CancellationToken);
-            NativeAckSqsTracking.Started.Count(x => x.Node == "leftovers").ShouldBe(0);
+            (await SpecAssert.ContinuallyAsync(() => NativeAckSqsTracking.Started.All(x => x.Node != "leftovers"), 8.Seconds(),
+                    interval: 250.Milliseconds(), cancellation: TestContext.Current.CancellationToken))
+                .ShouldBeTrue("nothing starts on the leftovers node for 8.Seconds()");
         }
         finally
         {

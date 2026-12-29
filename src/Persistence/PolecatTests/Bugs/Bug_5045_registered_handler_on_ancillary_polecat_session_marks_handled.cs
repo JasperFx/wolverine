@@ -1,3 +1,4 @@
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Resources;
 using Polecat;
@@ -204,7 +205,9 @@ public class Bug_5045_registered_handler_on_ancillary_polecat_session_marks_hand
 
         using (var host = await startAsync())
         {
-            await Task.Delay(3.Seconds(), TestContext.Current.CancellationToken);
+            (await SpecAssert.ContinuallyAsync("PolecatDiscoveredReplayHandler.Count", () => PolecatDiscoveredReplayHandler.Count, 1,
+                    3.Seconds(), cancellation: TestContext.Current.CancellationToken))
+                .ShouldBeTrue("PolecatDiscoveredReplayHandler.Count stays 1 for 3.Seconds() after the restart");
             await host.StopAsync(TestContext.Current.CancellationToken);
         }
 
@@ -266,7 +269,9 @@ public class Bug_5045_registered_handler_on_ancillary_polecat_session_marks_hand
 
         using (var host = await startAsync())
         {
-            await Task.Delay(3.Seconds(), TestContext.Current.CancellationToken);
+            (await SpecAssert.ContinuallyAsync("PolecatRegisteredNoSessionReplayHandler.Count", () => PolecatRegisteredNoSessionReplayHandler.Count, 1,
+                    3.Seconds(), cancellation: TestContext.Current.CancellationToken))
+                .ShouldBeTrue("PolecatRegisteredNoSessionReplayHandler.Count stays 1 for 3.Seconds() after the restart");
             await host.StopAsync(TestContext.Current.CancellationToken);
         }
 

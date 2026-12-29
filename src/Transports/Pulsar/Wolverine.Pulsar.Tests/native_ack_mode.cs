@@ -1,3 +1,4 @@
+using Bobcat;
 using JasperFx.Core;
 using System.Collections.Concurrent;
 using DotPulsar;
@@ -468,9 +469,10 @@ public class native_ack_mode : IAsyncLifetime
         var listener = agent.Listener.ShouldBeOfType<PulsarListener>();
         await listener.RedeliverUnacknowledgedMessagesAsync();
 
-        // Give the redeliveries time to arrive and be (wrongly) handled or settled
-        await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
-        PulsarNativeAckTracking.HandledInOrder(batch).ShouldBeEmpty();
+        // Watch while the redeliveries arrive: none is (wrongly) handled
+        (await SpecAssert.ContinuallyAsync(() => !PulsarNativeAckTracking.HandledInOrder(batch).Any(), 2.Seconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("nothing in the batch is handled for 2.Seconds()");
         PulsarNativeAckTracking.Started(batch).Count.ShouldBe(5);
 
         gate.SetResult();
@@ -482,9 +484,10 @@ public class native_ack_mode : IAsyncLifetime
         // A second consumer on the same subscription finds nothing left: every delivery, original and held
         // redelivery alike, was settled
         using var secondHost = await startHostAsync(topic, subscription, c => c.WithInMemoryIdempotency());
-        await Task.Delay(3.Seconds(), TestContext.Current.CancellationToken);
-
-        PulsarNativeAckTracking.Handled(batch).Count.ShouldBe(5);
+        (await SpecAssert.ContinuallyAsync("PulsarNativeAckTracking.Handled(batch).Count",
+                () => PulsarNativeAckTracking.Handled(batch).Count, 5, 3.Seconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("the batch stays handled exactly 5 times for 3.Seconds()");
         PulsarNativeAckTracking.Started(batch).Count.ShouldBe(5);
     }
 

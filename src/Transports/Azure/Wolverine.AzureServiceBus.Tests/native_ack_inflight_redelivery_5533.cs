@@ -1,3 +1,4 @@
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
@@ -136,8 +137,8 @@ public class native_ack_inflight_redelivery_5533 : IAsyncLifetime
 
         // Anything left unsettled would come back to this node within one lock duration
         using var secondHost = await startHostAsync(queueName, "leftovers");
-        await Task.Delay(10.Seconds(), TestContext.Current.CancellationToken);
-
-        AsbNativeAckTracking.Entered.Count(x => x.Node == "leftovers").ShouldBe(0);
+        (await SpecAssert.ContinuallyAsync(() => AsbNativeAckTracking.Entered.All(x => x.Node != "leftovers"), 10.Seconds(),
+                interval: 250.Milliseconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("nothing enters a handler on the leftovers node for 10.Seconds()");
     }
 }

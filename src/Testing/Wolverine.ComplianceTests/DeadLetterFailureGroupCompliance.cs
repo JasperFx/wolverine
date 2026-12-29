@@ -1,4 +1,5 @@
 using System.Data.Common;
+using Bobcat;
 using FailureGroupSamples;
 using JasperFx.Core;
 using JasperFx.Resources;
@@ -744,8 +745,8 @@ public abstract class RelationalDeadLetterFailureGroupCompliance : DeadLetterFai
         {
             // The move copies the replayable dead letters (none yet) to the inbox, then stops on the history table
             moving = moveReplayableDeadLettersAsync();
-            await Task.Delay(1.Seconds());
-            moving.IsCompleted.ShouldBeFalse("The move should be waiting on the history table lock");
+            (await SpecAssert.ContinuallyAsync(() => !moving.IsCompleted, 1.Seconds()))
+                .ShouldBeTrue("The move should be waiting on the history table lock: moving.IsCompleted stays false for 1.Seconds()");
 
             // Marked after the copy and before the delete. Some databases block this until the move commits,
             // so give it a moment and carry on

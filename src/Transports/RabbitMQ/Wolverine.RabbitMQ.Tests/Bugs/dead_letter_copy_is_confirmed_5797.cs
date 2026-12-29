@@ -1,3 +1,4 @@
+using Bobcat;
 using JasperFx.Core;
 using System.Text;
 using Microsoft.Extensions.Hosting;
@@ -120,8 +121,9 @@ public class dead_letter_copy_is_confirmed_5797
             deadLettered.ShouldBe(1u);
 
             // Settled: neither redelivered nor left on the queue
-            await Task.Delay(1.Seconds(), Token);
-            DeadLetterCopyHandler.Redelivered.Task.IsCompleted.ShouldBeFalse();
+            (await SpecAssert.ContinuallyAsync(() => !DeadLetterCopyHandler.Redelivered.Task.IsCompleted, 1.Seconds(),
+                    cancellation: Token))
+                .ShouldBeTrue("DeadLetterCopyHandler.Redelivered.Task.IsCompleted stays false for 1.Seconds()");
 
             await host.StopAsync(Token);
 

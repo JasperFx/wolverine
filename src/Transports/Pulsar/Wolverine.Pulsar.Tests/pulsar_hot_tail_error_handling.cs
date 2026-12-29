@@ -1,4 +1,5 @@
 using System.Buffers;
+using Bobcat;
 using DotPulsar;
 using DotPulsar.Abstractions;
 using DotPulsar.Extensions;
@@ -147,9 +148,10 @@ public class pulsar_hot_tail_error_handling
         await publisher.MessageBus().SendAsync(new HotTailFailingMessage { Id = "requeue-me" });
 
         await waitForAsync(() => sink.Attempts >= 1);
-        await Task.Delay(5.Seconds(), TestContext.Current.CancellationToken);
+        (await SpecAssert.ContinuallyAsync("sink.Attempts", () => sink.Attempts, 1, 5.Seconds(),
+                interval: 250.Milliseconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("sink.Attempts stays 1 for 5.Seconds()");
 
-        sink.Attempts.ShouldBe(1);
         sink.Successes.ShouldBeEmpty();
     }
 

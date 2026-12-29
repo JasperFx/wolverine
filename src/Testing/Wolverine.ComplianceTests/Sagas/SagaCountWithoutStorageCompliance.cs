@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -96,9 +97,9 @@ public abstract class SagaCountWithoutStorageCompliance : IAsyncLifetime
         published.TenantId.ShouldBeNull();
 
         // Let a few more sweeps count it
-        await Task.Delay(1.Seconds(), TestContext.Current.CancellationToken);
-
-        (await SagaStorageExistsAsync()).ShouldBeFalse("counting the saga created its storage");
+        (await SpecAssert.ContinuallyAsync(async () => !await SagaStorageExistsAsync(), 1.Seconds(), 250.Milliseconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("counting the saga created its storage: SagaStorageExistsAsync() stays false for 1.Seconds()");
 
         _errors.Entries.Where(x => x.Contains(nameof(NeverStartedCountedSaga), StringComparison.OrdinalIgnoreCase))
             .ShouldBeEmpty();

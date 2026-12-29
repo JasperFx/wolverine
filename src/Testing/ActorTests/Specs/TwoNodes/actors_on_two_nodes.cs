@@ -88,6 +88,7 @@ public class actors_on_two_nodes : TwoNodeActorSpec, IClassFixture<TwoNodeSpecHo
 // Node two is the one that stops, so each specification here has a cluster of its own. The nodes judge each other's
 // health on the application's clock, so the clock is only moved once node two is gone
 [BobcatFeature("A node of the cluster stops")]
+[BobcatRule("When a node stops, its slots start on a surviving node, and its actors and their reminders carry on there")]
 public class a_node_of_the_cluster_stops : TwoNodeActorSpec, IClassFixture<TwoNodeSpecHost>
 {
     private readonly Guid theBeacon;
@@ -97,7 +98,7 @@ public class a_node_of_the_cluster_stops : TwoNodeActorSpec, IClassFixture<TwoNo
         theBeacon = IdOfABeaconOwnedBy("two");
     }
 
-    [BobcatSpec(Rule = "When a node stops, its slots start on a surviving node, and its actors and their reminders carry on there")]
+    [BobcatSpec]
     public async Task a_stopped_nodes_actors_and_reminders_carry_on_on_the_surviving_node()
     {
         GivenOwnedBy("two", theBeacon);

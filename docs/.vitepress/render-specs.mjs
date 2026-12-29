@@ -73,10 +73,64 @@ function renderText(step) {
   return rendered + escape(text.slice(at));
 }
 
+// A long values cell, one line per member, as Bobcat's own ValueLines breaks it (bobcat#979): only past 60 characters,
+// and only at a ", " outside quotes and brackets where a member's name and a colon follow, or before a trailing "tagged"
+function valueLines(text) {
+  if (!text || text.length <= 60) return [text ?? ''];
+
+  const opensMember = at => /^[A-Za-z_][A-Za-z0-9_.]*: /.test(text.slice(at));
+  const lines = [];
+  let start = 0;
+  let depth = 0;
+  let quoted = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === '\\') i++;
+      else if (c === '"') quoted = false;
+      continue;
+    }
+
+    if (c === '"') { quoted = true; continue; }
+    if ('([{'.includes(c)) { depth++; continue; }
+    if (')]}'.includes(c)) { depth--; continue; }
+    if (depth !== 0) continue;
+
+    if (c === ',' && text[i + 1] === ' ' && opensMember(i + 2)) {
+      lines.push(text.slice(start, i + 1));
+      start = i + 2;
+      i++;
+    } else if (c === ' ' && text.startsWith(' tagged ', i) && i > start) {
+      lines.push(text.slice(start, i));
+      start = i + 1;
+    }
+  }
+
+  lines.push(text.slice(start));
+  return lines.length < 2 ? [text] : lines;
+}
+
+const cell = value => valueLines(value).map(x => escape(x).replace(/\|/g, '\\|')).join('<br>');
+
+// Bobcat 1.6 (bobcat#979) moves an object argument too long for the step's sentence into a grid under the step. Drawn
+// as a Markdown table under its list item, as `bobcat preview --docs` draws it
+function renderGrid(grid, indent) {
+  return [
+    '',
+    `${indent}| ${grid.columns.map(cell).join(' | ')} |`,
+    `${indent}| ${grid.columns.map(() => '---').join(' | ')} |`,
+    ...grid.rows.map(row => `${indent}| ${row.map(cell).join(' | ')} |`),
+    ''
+  ];
+}
+
 function renderSpec(spec) {
   const lines = [`*${escape(spec.scenario)}*${spec.pending ? ' (planned, not built yet)' : ''}`, ''];
   for (const step of spec.steps) {
-    lines.push(`${'  '.repeat(step.depth ?? 0)}- **${step.keyword}** ${renderText(step)}`);
+    const indent = '  '.repeat(step.depth ?? 0);
+    lines.push(`${indent}- **${step.keyword}** ${renderText(step)}`);
+    if (step.grid?.columns?.length) lines.push(...renderGrid(step.grid, indent + '  '));
   }
 
   return lines.join('\n');

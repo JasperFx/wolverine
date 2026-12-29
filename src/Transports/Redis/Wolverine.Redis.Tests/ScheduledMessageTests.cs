@@ -1,3 +1,4 @@
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -70,8 +71,9 @@ public class ScheduledMessageTests(ITestOutputHelper output)
         await bus.ScheduleAsync(command, scheduledTime);
         
         // Wait a bit less than scheduled time - should not be processed yet
-        await Task.Delay(1500, TestContext.Current.CancellationToken);
-        tracker.ReceivedMessages.ShouldNotContain(command.Id);
+        (await SpecAssert.ContinuallyAsync(() => !tracker.ReceivedMessages.Contains(command.Id), 1500.Milliseconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("tracker.ReceivedMessages stays without the command for 1500.Milliseconds()");
         
         // Wait for the message to be processed after the scheduled time
         await _poller.WaitForAsync($"scheduled message {command.Id} to be received",

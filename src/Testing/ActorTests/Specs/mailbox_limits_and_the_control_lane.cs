@@ -113,6 +113,7 @@ public class ParkingMailboxSpecHost : ActorSpecHost
 }
 
 [BobcatFeature("Mailbox limits: dead-letter what does not fit")]
+[BobcatRule("A message that arrives at a full mailbox is dead-lettered with the reason, when that is the policy")]
 public class a_full_mailbox_dead_letters(DeadLetteringMailboxSpecHost app)
     : ActorSpec(app), IClassFixture<DeadLetteringMailboxSpecHost>, IAsyncDisposable
 {
@@ -120,7 +121,7 @@ public class a_full_mailbox_dead_letters(DeadLetteringMailboxSpecHost app)
 
     public ValueTask DisposeAsync() => CleanUpLongRunningWorkAsync();
 
-    [BobcatSpec(Rule = "A message that arrives at a full mailbox is dead-lettered with the reason, when that is the policy")]
+    [BobcatSpec]
     public async Task a_reading_that_does_not_fit_is_dead_lettered()
     {
         DeadLettersFailTheAct = false;
@@ -137,6 +138,7 @@ public class a_full_mailbox_dead_letters(DeadLetteringMailboxSpecHost app)
 }
 
 [BobcatFeature("Mailbox limits: discard what does not fit")]
+[BobcatRule("A message that arrives at a full mailbox is dropped, logged and counted, when that is the policy")]
 public class a_full_mailbox_discards(DiscardingMailboxSpecHost app)
     : ActorSpec(app), IClassFixture<DiscardingMailboxSpecHost>, IAsyncDisposable
 {
@@ -144,7 +146,7 @@ public class a_full_mailbox_discards(DiscardingMailboxSpecHost app)
 
     public ValueTask DisposeAsync() => CleanUpLongRunningWorkAsync();
 
-    [BobcatSpec(Rule = "A message that arrives at a full mailbox is dropped, logged and counted, when that is the policy")]
+    [BobcatSpec]
     public async Task a_reading_that_does_not_fit_is_discarded()
     {
         await GivenPump(thePump);
@@ -160,6 +162,7 @@ public class a_full_mailbox_discards(DiscardingMailboxSpecHost app)
 }
 
 [BobcatFeature("Mailbox limits: park the actor when its mailbox is full")]
+[BobcatRule("A full mailbox parks its actor, when that is the policy")]
 public class a_full_mailbox_parks(ParkingMailboxSpecHost app)
     : ActorSpec(app), IClassFixture<ParkingMailboxSpecHost>, IAsyncDisposable
 {
@@ -167,7 +170,7 @@ public class a_full_mailbox_parks(ParkingMailboxSpecHost app)
 
     public ValueTask DisposeAsync() => CleanUpLongRunningWorkAsync();
 
-    [BobcatSpec(Rule = "A full mailbox parks its actor, when that is the policy")]
+    [BobcatSpec]
     public async Task a_reading_that_does_not_fit_parks_the_pump_and_is_held()
     {
         await GivenPump(thePump);
@@ -182,7 +185,7 @@ public class a_full_mailbox_parks(ParkingMailboxSpecHost app)
         await ThenPumpReadings(thePump, "20");
     }
 
-    [BobcatSpec(Rule = "A full mailbox parks its actor, when that is the policy")]
+    [BobcatSpec]
     public async Task a_parked_pump_handles_what_it_held_in_order_once_resumed()
     {
         await GivenPump(thePump);

@@ -1,3 +1,4 @@
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using JasperFx.Resources;
@@ -199,9 +200,10 @@ public class multi_node_tenant_database_connections : PostgresqlContext, IAsyncL
         handled.ShouldBeTrue($"Scheduled message {messageId} for tenant 'red' was never executed");
 
         // Give the losing node's poller every chance to run it a second time before counting.
-        await Task.Delay(5.Seconds(), TestContext.Current.CancellationToken);
-
-        theTracker.Received.Count(r => r.Id == messageId).ShouldBe(1);
+        (await SpecAssert.ContinuallyAsync("theTracker.Received.Count(r => r.Id == messageId)",
+                () => theTracker.Received.Count(r => r.Id == messageId), 1, 5.Seconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("theTracker.Received.Count(r => r.Id == messageId) stays 1 for 5.Seconds()");
     }
 
     private static async Task<bool> Poll(TimeSpan timeout, Func<bool> condition)

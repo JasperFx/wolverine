@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using JasperFx.Resources;
@@ -154,9 +155,9 @@ public class mqtt_system_reply_topic_6756 : IAsyncLifetime
 
         // Before #6756 the client reconnected the moment the broker closed the connection, several times a second for
         // as long as it ran. Now it waits 1s, then 2s, then 4s
-        await Task.Delay(4.Seconds(), TestContext.Current.CancellationToken);
-
-        Volatile.Read(ref _connections).ShouldBeLessThanOrEqualTo(4);
+        (await SpecAssert.ContinuallyAsync(() => Volatile.Read(ref _connections) <= 4, 4.Seconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("no more than 4 connections are made in 4.Seconds()");
 
         _logs.Warnings.ShouldContain(x => x.Contains("refused the subscription") && x.Contains("wolverine/response/") &&
                                           x.Contains("NotAuthorized"));

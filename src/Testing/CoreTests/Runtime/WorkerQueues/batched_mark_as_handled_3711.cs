@@ -1,3 +1,4 @@
+using Bobcat;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
 using Shouldly;
@@ -113,8 +114,7 @@ public class batched_mark_as_handled_3711 : IAsyncDisposable
         var completion = receiver.CompleteAsync(envelope()).AsTask();
         await firstCallStarted.Task;
 
-        await Task.Delay(100, TestContext.Current.CancellationToken);
-        completion.IsCompleted.ShouldBeFalse("CompleteAsync returned before the inbox UPDATE finished");
+        (await SpecAssert.ContinuallyAsync(() => !completion.IsCompleted, TimeSpan.FromMilliseconds(100), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("CompleteAsync returned before the inbox UPDATE finished");
 
         gate.SetResult();
         await completion.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);

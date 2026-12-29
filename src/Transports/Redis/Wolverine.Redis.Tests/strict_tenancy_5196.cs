@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Threading.Tasks;
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.Hosting;
 using Shouldly;
@@ -56,9 +57,11 @@ public class strict_tenancy_5196 : IClassFixture<SecondRedisServerFixture>
                 new DeliveryOptions { TenantId = "tenantZ" }));
         ex.TenantId.ShouldBe("tenantZ");
 
-        // Give a wrongly sent message time to show up before asserting it never did
-        await Task.Delay(1.Seconds(), TestContext.Current.CancellationToken);
-        (await RedisMultiBrokerHelpers.ReadStreamAsync(_serverAConn, streamKey)).ShouldBeEmpty();
+        // Watch for a wrongly sent message to show up, and assert it never did
+        (await SpecAssert.ContinuallyAsync(
+                async () => (await RedisMultiBrokerHelpers.ReadStreamAsync(_serverAConn, streamKey)).Length == 0,
+                1.Seconds(), interval: 250.Milliseconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("server A's stream stays empty for 1.Seconds()");
         (await RedisMultiBrokerHelpers.ReadStreamAsync(_serverBConn, streamKey)).ShouldBeEmpty();
     }
 

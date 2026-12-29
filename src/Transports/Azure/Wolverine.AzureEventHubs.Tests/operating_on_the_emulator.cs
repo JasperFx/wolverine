@@ -2,6 +2,7 @@ using Azure.Messaging.EventHubs;
 using Azure.Messaging.EventHubs.Primitives;
 using Azure.Messaging.EventHubs.Processor;
 using Azure.Storage.Blobs;
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using JasperFx.Resources;
@@ -106,8 +107,9 @@ public class operating_on_the_emulator : IAsyncLifetime
 
         for (var i = 0; i < 3; i++) (await hub.CheckAsync()).ShouldBeTrue();
 
-        await Task.Delay(1.Seconds(), TestContext.Current.CancellationToken);
-        listener.Checkpointer.ProgressFor("0").ShouldBeSameAs(progress);
+        (await SpecAssert.ContinuallyAsync(() => ReferenceEquals(listener.Checkpointer.ProgressFor("0"), progress), 1.Seconds(),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("listener.Checkpointer.ProgressFor(\"0\") stays the same progress for 1.Seconds()");
         listener.Problems.Current.ShouldBeEmpty();
         await host.StopAsync(TestContext.Current.CancellationToken);
     }

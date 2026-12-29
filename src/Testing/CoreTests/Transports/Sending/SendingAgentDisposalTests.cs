@@ -1,3 +1,4 @@
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
@@ -29,11 +30,10 @@ public class SendingAgentDisposalTests
         // window below and cause a spurious failure.
         await Task.Delay(200.Milliseconds(), TestContext.Current.CancellationToken);
         var countAtDispose = circuit.CallCount;
-        await Task.Delay(200.Milliseconds(), TestContext.Current.CancellationToken);
 
         // Before the fix, Dispose() only released the Task wrapper -- pingUntilConnectedAsync kept
         // running against the caller's (still live) token, so this count kept climbing forever.
-        circuit.CallCount.ShouldBe(countAtDispose);
+        (await SpecAssert.ContinuallyAsync("circuit.CallCount", () => circuit.CallCount, countAtDispose, 200.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("circuit.CallCount stays countAtDispose for 200.Milliseconds()");
     }
 
     [Fact]
@@ -64,12 +64,11 @@ public class SendingAgentDisposalTests
         // so an already-in-flight ping can't tick over during the assertion window below.
         await Task.Delay(200.Milliseconds(), TestContext.Current.CancellationToken);
         var pingCountAtDispose = sender.PingCount;
-        await Task.Delay(200.Milliseconds(), TestContext.Current.CancellationToken);
 
         // Before the fix, SendingAgent.DisposeAsync() never touched the CircuitWatcher, so a sender
         // pointed at a permanently unreachable destination (e.g. Kafka against a dead broker) kept
         // pinging forever in the background -- keeping the owning process alive indefinitely.
-        sender.PingCount.ShouldBe(pingCountAtDispose);
+        (await SpecAssert.ContinuallyAsync("sender.PingCount", () => sender.PingCount, pingCountAtDispose, 200.Milliseconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("sender.PingCount stays pingCountAtDispose for 200.Milliseconds()");
     }
 
     private static async Task waitUntilAsync(Func<bool> condition)

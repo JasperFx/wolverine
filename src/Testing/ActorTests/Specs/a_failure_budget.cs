@@ -155,11 +155,12 @@ public class a_failure_budget(FailureBudgetSpecHost app) : ActorSpec(app), IClas
 }
 
 [BobcatFeature("A failure budget is only for actor types that have one")]
+[BobcatRule("No actor is parked unless its type has a failure budget")]
 public class no_failure_budget(ActorSpecHost app) : ActorSpec(app), IClassFixture<ActorSpecHost>
 {
     private readonly Guid thePump = Guid.NewGuid();
 
-    [BobcatSpec(Rule = "No actor is parked unless its type has a failure budget")]
+    [BobcatSpec]
     public async Task a_pump_with_no_budget_is_never_parked()
     {
         await GivenPump(thePump);

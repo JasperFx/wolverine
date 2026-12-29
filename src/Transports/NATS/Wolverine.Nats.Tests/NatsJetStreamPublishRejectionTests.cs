@@ -1,3 +1,4 @@
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
@@ -167,10 +168,11 @@ public class NatsJetStreamPublishRejectionTests
 
         await host.MessageBus().PublishAsync(new OrderPlaced("rejected-at-first"));
 
-        // The stream refuses the publish, so the outbox row must survive the send attempts
-        await Task.Delay(3.Seconds(), TestContext.Current.CancellationToken);
+        // The stream refuses the publish throughout, so the outbox row must survive the send attempts
+        (await SpecAssert.ContinuallyAsync(async () => await countAsync(js, stream) == 1, 3.Seconds(),
+                interval: 250.Milliseconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("the stream holds only the other producer's message for 3.Seconds()");
         (await store.Admin.AllOutgoingAsync()).Count.ShouldBe(1);
-        (await countAsync(js, stream)).ShouldBe(1);
 
         // Once the stream has room again the outbox delivers the message and only then lets go of it
         await js.PurgeStreamAsync(stream, new StreamPurgeRequest(), TestContext.Current.CancellationToken);

@@ -1,3 +1,4 @@
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.Hosting;
 using Shouldly;
@@ -50,9 +51,9 @@ public class scheduled_retry_settlement : IAsyncLifetime
 
         // Now wait out the queue's lock duration. If MoveToScheduledUntilAsync left the original
         // delivery unsettled, Azure Service Bus redelivers it here and the handler runs a third time.
-        await Task.Delay(12.Seconds(), TestContext.Current.CancellationToken);
-
-        AsbScheduledRetryHandler.Attempts.ShouldBe(2);
+        (await SpecAssert.ContinuallyAsync("AsbScheduledRetryHandler.Attempts", () => AsbScheduledRetryHandler.Attempts, 2,
+                12.Seconds(), interval: 250.Milliseconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("AsbScheduledRetryHandler.Attempts stays 2 for 12.Seconds()");
 
         await host.StopAsync(TestContext.Current.CancellationToken);
     }

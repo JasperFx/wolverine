@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
@@ -245,10 +246,9 @@ public class exclusive_queue_fence_6331 : IAsyncLifetime
 
         // Another session holds the lock, so nothing is polled, however long the listener waits
         await sendStepsAsync(host, 1, 5);
-        await Task.Delay(1500.Milliseconds(), TestContext.Current.CancellationToken);
-
-        FencedStepHandler.Handled.ShouldBeEmpty();
-        fenceOf(host).ShouldBe(ListenerFenceStatus.Lost);
+        (await SpecAssert.ContinuallyAsync(() => FencedStepHandler.Handled.IsEmpty && fenceOf(host) == ListenerFenceStatus.Lost,
+                1500.Milliseconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("nothing is handled, and the fence stays Lost, for 1500.Milliseconds()");
         (await host.GetRuntime().Options.Transports.GetOrCreate<PostgresqlTransport>().Queues[QueueName]
             .CountAsync()).ShouldBe(5);
 
@@ -317,9 +317,9 @@ public class exclusive_queue_fence_6331 : IAsyncLifetime
 
         // Work arrives while the owner is hung. Without the fence the new owner would take it now.
         await sendStepsAsync(leader, 1, 10);
-        await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
-        FencedStepHandler.Handled.ShouldBeEmpty();
-        fenceOf(spare).ShouldBe(ListenerFenceStatus.Waiting);
+        (await SpecAssert.ContinuallyAsync(() => FencedStepHandler.Handled.IsEmpty && fenceOf(spare) == ListenerFenceStatus.Waiting,
+                2.Seconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("nothing is handled, and the new owner's fence stays Waiting, for 2.Seconds()");
 
         // The hung node resumes, still holding the lock, and is the only one that polls
         resume.SetResult();
@@ -332,9 +332,9 @@ public class exclusive_queue_fence_6331 : IAsyncLifetime
             () => $"handled {FencedStepHandler.Handled.Count} of 10");
 
         // A moment longer for any second reader to show itself
-        await Task.Delay(1.Seconds(), TestContext.Current.CancellationToken);
-        FencedStepHandler.Handled.Count.ShouldBe(10,
-            $"owner {ownerName}; handled: {string.Join(", ", FencedStepHandler.Handled.Select(x => $"{x.Node}#{x.Sequence}"))}");
+        (await SpecAssert.ContinuallyAsync("FencedStepHandler.Handled.Count", () => FencedStepHandler.Handled.Count, 10,
+                1.Seconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue($"owner {ownerName}; handled: {string.Join(", ", FencedStepHandler.Handled.Select(x => $"{x.Node}#{x.Sequence}"))}");
         FencedStepHandler.Handled.ShouldAllBe(x => x.Node == ownerName);
         FencedStepHandler.Handled.Select(x => x.Sequence).ShouldBe(Enumerable.Range(1, 10));
         fenceOf(spare).ShouldBe(ListenerFenceStatus.Waiting);
@@ -351,7 +351,9 @@ public class exclusive_queue_fence_6331 : IAsyncLifetime
         await waitForAsync(() => FencedStepHandler.Handled.Count >= 15, 20.Seconds(),
             () => $"handled {FencedStepHandler.Handled.Count} of 15");
 
-        await Task.Delay(1.Seconds(), TestContext.Current.CancellationToken);
+        (await SpecAssert.ContinuallyAsync("FencedStepHandler.Handled.Count", () => FencedStepHandler.Handled.Count, 15,
+                1.Seconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("FencedStepHandler.Handled.Count stays 15 for 1.Seconds()");
         FencedStepHandler.Handled.Select(x => x.Sequence).ShouldBe(Enumerable.Range(1, 15));
         FencedStepHandler.Handled.Skip(10).ShouldAllBe(x => x.Node != ownerName);
     }
@@ -411,10 +413,10 @@ public class exclusive_queue_fence_6331 : IAsyncLifetime
         // Long enough for a second copy queued behind the first ten to run, and for another sweep and recovery
         await waitForAsync(() => listeningAgentOf(owner)!.QueueCount == 0, 20.Seconds(),
             () => "the owner never worked through its queue");
-        await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
 
-        FencedStepHandler.Handled.Count.ShouldBe(10,
-            $"owner {ownerName}; recovered {recoveryLog.Recovered}, skipped {recoveryLog.Skipped}; handled: {string.Join(", ", FencedStepHandler.Handled.Select(x => $"{x.Node}#{x.Sequence}"))}");
+        (await SpecAssert.ContinuallyAsync("FencedStepHandler.Handled.Count", () => FencedStepHandler.Handled.Count, 10,
+                2.Seconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue($"owner {ownerName}; recovered {recoveryLog.Recovered}, skipped {recoveryLog.Skipped}; handled: {string.Join(", ", FencedStepHandler.Handled.Select(x => $"{x.Node}#{x.Sequence}"))}");
         FencedStepHandler.Handled.ShouldAllBe(x => x.Node == ownerName);
         FencedStepHandler.Handled.Select(x => x.Sequence).ShouldBe(Enumerable.Range(1, 10));
         recoveryLog.Recovered.ShouldBe(0);

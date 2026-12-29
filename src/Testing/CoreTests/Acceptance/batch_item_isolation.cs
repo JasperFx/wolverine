@@ -1,3 +1,4 @@
+using Bobcat;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -128,11 +129,14 @@ public class batch_item_isolation : IAsyncLifetime
 
         // Wait for the poison item to be dead-lettered, then confirm no replay happened.
         await _deadLetters.Signal.Task.WaitAsync(10.Seconds(), TestContext.Current.CancellationToken);
-        await Task.Delay(500.Milliseconds(), TestContext.Current.CancellationToken);
-
-        _deadLetters.DeadLettered.OfType<IsoItem>().Select(x => x.Id).ShouldBe(new[] { "bad" });
 
         // AckAll -> survivors acked as-is, handler NOT re-invoked, so no successful run recorded.
+        (await SpecAssert.ContinuallyAsync(
+                () => IsoItemBatchHandler.SuccessfulRuns.Count == 0 && Volatile.Read(ref IsoItemBatchHandler.Invocations) == 1,
+                500.Milliseconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("no replay: no successful run and one invocation for 500.Milliseconds()");
+
+        _deadLetters.DeadLettered.OfType<IsoItem>().Select(x => x.Id).ShouldBe(new[] { "bad" });
         IsoItemBatchHandler.SuccessfulRuns.ShouldBeEmpty();
         IsoItemBatchHandler.Invocations.ShouldBe(1);
     }

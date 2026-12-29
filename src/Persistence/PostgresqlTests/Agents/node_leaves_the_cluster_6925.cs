@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using Bobcat;
 using IntegrationTests;
 using JasperFx;
 using JasperFx.Core;
@@ -392,8 +393,7 @@ public class node_leaves_the_cluster_6925 : IAsyncLifetime
         // It is still up, and stays empty
         (await leaving.MessageBus().InvokeAsync<StillServed>(new StillServing(), TestContext.Current.CancellationToken))
             .ShouldNotBeNull();
-        await Task.Delay(3.Seconds(), TestContext.Current.CancellationToken);
-        agentsOn(leaving).ShouldBe(0);
+        (await SpecAssert.ContinuallyAsync("agentsOn(leaving)", () => agentsOn(leaving), 0, 3.Seconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("agentsOn(leaving) stays 0 for 3.Seconds()");
 
         (await stopAsync(leaving)).ShouldBeLessThan(10.Seconds());
         _ledger.TwoCopiesOf.ShouldBeEmpty();
@@ -449,8 +449,7 @@ public class node_leaves_the_cluster_6925 : IAsyncLifetime
         var nodes = await staying.GetRuntime().Storage.Nodes.LoadAllNodesAsync(TestContext.Current.CancellationToken);
         nodes.Single(x => x.NodeId == host.GetRuntime().Options.UniqueNodeId).IsLeaving.ShouldBeTrue();
 
-        await Task.Delay(3.Seconds(), TestContext.Current.CancellationToken);
-        agentsOn(staying).ShouldBe(agents.Length);
+        (await SpecAssert.ContinuallyAsync("agentsOn(staying)", () => agentsOn(staying), agents.Length, 3.Seconds(), cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("agentsOn(staying) stays agents.Length for 3.Seconds()");
 
         await host.StopAsync(TestContext.Current.CancellationToken);
         host.Dispose();

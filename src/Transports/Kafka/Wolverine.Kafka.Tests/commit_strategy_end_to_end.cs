@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using Dekaf.Consumer;
 using Microsoft.Extensions.Hosting;
 using Shouldly;
@@ -69,11 +70,10 @@ public class commit_strategy_end_to_end
 
         await waitForCountAsync(secondBatch, 3);
 
-        // Give any (incorrect) redelivery of the first batch a chance to show up before asserting.
-        await Task.Delay(1000, TestContext.Current.CancellationToken);
-
-        secondBatch.ShouldNotContain(x => x.StartsWith("first-"),
-            "The second consumer reprocessed already-committed messages — offsets were not committed/flushed");
+        // Watch for any (incorrect) redelivery of the first batch
+        (await SpecAssert.ContinuallyAsync(() => !secondBatch.Any(x => x.StartsWith("first-")), TimeSpan.FromSeconds(1),
+                cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("The second consumer reprocessed already-committed messages — offsets were not committed/flushed");
         secondBatch.Count(x => x.StartsWith("second-")).ShouldBe(3);
     }
 

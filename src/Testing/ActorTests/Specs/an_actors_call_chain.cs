@@ -42,12 +42,13 @@ public class RabbitMqSlotsSpecHost : ActorSpecHost
 }
 
 [BobcatFeature("The call chain an actor's message carries, on RabbitMQ slots")]
+[BobcatRule("On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged")]
 public class an_actors_call_chain_on_rabbitmq_slots(RabbitMqSlotsSpecHost app)
     : ActorSpec(app), IClassFixture<RabbitMqSlotsSpecHost>
 {
     private readonly Guid theSwitchboard = Guid.NewGuid();
 
-    [BobcatSpec(Rule = "On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged")]
+    [BobcatSpec]
     public async Task the_call_chain_survives_rabbitmq_slots()
     {
         await WhenCallSentThroughTheSlotQueue(theSwitchboard, "actor://order/41 actor://customer/7");
@@ -65,12 +66,13 @@ public class SqlServerSlotsSpecHost : ActorSpecHost
 }
 
 [BobcatFeature("The call chain an actor's message carries, on SQL Server slots")]
+[BobcatRule("On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged")]
 public class an_actors_call_chain_on_sql_server_slots(SqlServerSlotsSpecHost app)
     : ActorSpec(app), IClassFixture<SqlServerSlotsSpecHost>
 {
     private readonly Guid theSwitchboard = Guid.NewGuid();
 
-    [BobcatSpec(Rule = "On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged")]
+    [BobcatSpec]
     public async Task the_call_chain_survives_sql_server_slots()
     {
         await WhenCallSentThroughTheSlotQueue(theSwitchboard, "actor://order/41 actor://customer/7");

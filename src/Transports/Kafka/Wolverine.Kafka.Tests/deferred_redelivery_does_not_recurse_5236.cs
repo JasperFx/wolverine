@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Bobcat;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Shouldly;
@@ -66,8 +67,9 @@ public class deferred_redelivery_does_not_recurse_5236 : IDisposable
         await Task.Delay(100, TestContext.Current.CancellationToken);
         var receives = _receiver.Receives;
 
-        await Task.Delay(200, TestContext.Current.CancellationToken);
-        _receiver.Receives.ShouldBe(receives);
+        (await SpecAssert.ContinuallyAsync("_receiver.Receives", () => _receiver.Receives, receives,
+                TimeSpan.FromMilliseconds(200), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("_receiver.Receives stays receives for 200ms");
     }
 
     public class AlwaysDefersReceiver : IReceiver

@@ -1092,7 +1092,7 @@ opts.UseNats(_url)
     // inside the app.> namespace this account may subscribe to
     .ReplySubjectPrefix("app");
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/NATS/Wolverine.Nats.Tests/nats_system_reply_subject_6796.cs#L166-L173' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_nats_reply_subject_prefix' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/NATS/Wolverine.Nats.Tests/nats_system_reply_subject_6796.cs#L168-L175' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_nats_reply_subject_prefix' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 To drop the reply subject altogether:
@@ -1109,7 +1109,7 @@ opts.UseNats(_url)
 // Replies come back here instead. Use a subject only this node subscribes to
 opts.ListenToNatsSubject(replies).UseForReplies();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/NATS/Wolverine.Nats.Tests/nats_system_reply_subject_6796.cs#L206-L215' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_disable_nats_system_reply_subject' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/NATS/Wolverine.Nats.Tests/nats_system_reply_subject_6796.cs#L208-L217' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_disable_nats_system_reply_subject' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Without the reply subject, replies go to the listener marked `UseForReplies()`, or else the first NATS listener, as with

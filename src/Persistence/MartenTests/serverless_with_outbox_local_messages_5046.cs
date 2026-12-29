@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
 using JasperFx.Resources;
@@ -191,8 +192,7 @@ public class serverless_with_outbox_local_messages_5046 : PostgresqlContext, IAs
         early.ScheduledReleased.ShouldBe(0);
 
         // Nothing in memory delivers it while the function is still alive
-        await Task.Delay(2.Seconds(), Token);
-        MartenGh5046Receiver.Received.ContainsKey(id).ShouldBeFalse();
+        (await SpecAssert.ContinuallyAsync(() => !MartenGh5046Receiver.Received.ContainsKey(id), 2.Seconds(), cancellation: Token)).ShouldBeTrue("MartenGh5046Receiver.Received.ContainsKey(id) stays false for 2.Seconds()");
 
         var due = await theHost.RunDurabilityPassAsync(30.Seconds(), Token);
         due.ScheduledReleased.ShouldBe(1);
@@ -207,8 +207,7 @@ public class serverless_with_outbox_local_messages_5046 : PostgresqlContext, IAs
         var again = await theHost.RunDurabilityPassAsync(30.Seconds(), Token);
         again.ScheduledReleased.ShouldBe(0);
 
-        await Task.Delay(500, Token);
-        MartenGh5046Receiver.Received[id].ShouldBe(1);
+        (await SpecAssert.ContinuallyAsync("MartenGh5046Receiver.Received[id]", () => MartenGh5046Receiver.Received[id], 1, 500.Milliseconds(), cancellation: Token)).ShouldBeTrue("MartenGh5046Receiver.Received[id] stays 1 for 500.Milliseconds()");
         (await waitingInboxRowsAsync()).ShouldBeEmpty();
         (await outboxCountAsync()).ShouldBe(0);
     }
