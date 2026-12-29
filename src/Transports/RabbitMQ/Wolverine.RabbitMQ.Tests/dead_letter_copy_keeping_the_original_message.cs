@@ -61,14 +61,14 @@ public class dead_letter_copy_keeping_the_original_message : IAsyncDisposable
 
     private static async Task publishAsync(string queueName, BasicProperties properties, byte[]? body = null)
     {
-        await using var connection = await new ConnectionFactory { HostName = "localhost" }.CreateConnectionAsync(Token);
+        await using var connection = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort }.CreateConnectionAsync(Token);
         await using var channel = await connection.CreateChannelAsync(cancellationToken: Token);
         await channel.BasicPublishAsync("", queueName, true, properties, body ?? MessageFromAnotherSystem.Body, Token);
     }
 
     private static async Task<BasicGetResult> nextMessageAsync(string queueName)
     {
-        await using var connection = await new ConnectionFactory { HostName = "localhost" }.CreateConnectionAsync(Token);
+        await using var connection = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort }.CreateConnectionAsync(Token);
         await using var channel = await connection.CreateChannelAsync(cancellationToken: Token);
 
         var deadline = DateTimeOffset.UtcNow.Add(30.Seconds());
@@ -84,14 +84,14 @@ public class dead_letter_copy_keeping_the_original_message : IAsyncDisposable
 
     private static async Task<uint> countAsync(string queueName)
     {
-        await using var connection = await new ConnectionFactory { HostName = "localhost" }.CreateConnectionAsync(Token);
+        await using var connection = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort }.CreateConnectionAsync(Token);
         await using var channel = await connection.CreateChannelAsync(cancellationToken: Token);
         return (await channel.QueueDeclarePassiveAsync(queueName, Token)).MessageCount;
     }
 
     private static async Task deleteQueueAsync(string queueName)
     {
-        await using var connection = await new ConnectionFactory { HostName = "localhost" }.CreateConnectionAsync(Token);
+        await using var connection = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort }.CreateConnectionAsync(Token);
         await using var channel = await connection.CreateChannelAsync(cancellationToken: Token);
         await channel.QueueDeleteAsync(queueName, cancellationToken: Token);
     }

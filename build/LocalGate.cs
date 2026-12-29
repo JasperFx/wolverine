@@ -167,6 +167,8 @@ partial class Build
         /// GH-5958: brokers each lane gets a container of its own of (build/GateLaneServers.cs), by kind, and the
         /// environment variables that tell a worker its lane's address. For a suite that reaches its broker through
         /// an address it reads from the environment and uses fixed names on it, so its lanes cannot share one.
+        /// A variable written <c>NAME:part</c> gets that part of the address instead of the connection string
+        /// (GH-7076: <c>:management</c>, a RabbitMQ lane broker's management API).
         /// </summary>
         public Dictionary<string, string[]> LaneBrokers { get; init; } = new();
 
@@ -352,9 +354,18 @@ partial class Build
         },
 
         // ─── Transports ───
+        // GH-7076: three lanes, each on a RabbitMQ broker of its own (its classes use literal queue and exchange names,
+        // purge and delete them, and add virtual hosts and users through the management API) and a Postgres and SQL
+        // Server database of its own. RabbitTesting.Lanes.cs points every host and every raw client of the project at
+        // the lane's broker. No compose broker and no rabbitmq track: 883 s on one lane, 312 s on three (GH-7065).
+        // CI keeps its two shards on the compose broker.
         new("src/Transports/RabbitMQ/Wolverine.RabbitMQ.Tests/Wolverine.RabbitMQ.Tests.csproj", "CIRabbitMQ, CIRabbitMQCluster")
         {
-            Services = ["rabbitmq"], Postgres = ServerUse.OwnDatabase, SqlServer = ServerUse.OwnDatabase
+            Postgres = ServerUse.DatabasePerLane, SqlServer = ServerUse.DatabasePerLane, Workers = 3,
+            LaneBrokers = new()
+            {
+                [RabbitMqLaneServer] = ["WOLVERINE_RABBITMQ_LANE", $"WOLVERINE_RABBITMQ_LANE_MANAGEMENT:{ManagementAddressPart}"]
+            }
         },
         // GH-5958: each class listens on a queue named after itself and the time (CircuitBreakerIntegrationContext), so
         // it shares the broker with Wolverine.RabbitMQ.Tests instead of waiting 13 minutes for its track
@@ -678,12 +689,14 @@ partial class Build
                     Func<WorkerLaunchContext, IReadOnlyDictionary<string, string>> brokersFor = null;
                     if (suite.LaneBrokers.Count > 0)
                     {
+                        // "NAME" gets the lane server's connection string, "NAME:part" that part of its address
                         var brokers = suite.LaneBrokers
-                            .SelectMany(pair => pair.Value.Select(variable =>
-                                (Variable: variable, Servers: laneServers[laneServerKey(unit.Name, pair.Key)])))
+                            .SelectMany(pair => pair.Value.Select(variable => variable.Split(':', 2)).Select(split =>
+                                (Variable: split[0], Part: split.Length > 1 ? split[1] : null,
+                                    Servers: laneServers[laneServerKey(unit.Name, pair.Key)])))
                             .ToArray();
                         brokersFor = context => brokers.ToDictionary(b => b.Variable,
-                            b => b.Servers[context.Lane].ConnectionString);
+                            b => b.Servers[context.Lane].AddressFor(b.Part));
                     }
 
                     // GH-6983: a run guard's waiting and finished lines reach the gate's log (build/RunGuardLog.cs)

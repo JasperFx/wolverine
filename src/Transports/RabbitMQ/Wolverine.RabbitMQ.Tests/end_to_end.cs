@@ -21,7 +21,8 @@ using Wolverine.Transports;
 using Xunit;
 namespace Wolverine.RabbitMQ.Tests;
 
-public static class RabbitTesting
+// The lane's broker address (LanePort, LaneManagementPort) is in RabbitTesting.Lanes.cs (GH-7076)
+public static partial class RabbitTesting
 {
     /// <summary>
     /// Unique per process. A bare counter is not: it restarts at zero in every process, and Bobcat

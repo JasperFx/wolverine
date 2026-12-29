@@ -135,6 +135,7 @@ public class Bug_6927_start_agent_sent_before_the_control_queue_exists : IAsyncL
                 var rabbit = opts.UseRabbitMq(factory =>
                 {
                     factory.HostName = "localhost";
+                    factory.Port = RabbitTesting.LanePort;
 
                     // Holds each of this node's broker connections back, the way a slow broker or a long network
                     // round trip does

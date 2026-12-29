@@ -85,6 +85,11 @@ the .NET 10 SDK, so `dotnet test` runs in the platform's own mode:
   opt-in: a default run skips it, so add `--gate-with AzureServiceBus` when a change touches `src/Transports/Azure/Wolverine.AzureServiceBus*`
   (or run it alone with `--gate-only AzureServiceBus`). The list is `build/LocalGate.cs`;
   a new test project must go in its table or its `NotGated` list, or `./build.sh ci` fails.
+- **Broker lanes:** Wolverine.RabbitMQ.Tests runs on three LocalGate lanes, each on a RabbitMQ broker of its own
+  (GH-7076). In that project, any test that talks to the broker without a Wolverine host takes its port from
+  `RabbitTesting.LanePort` / `RabbitTesting.LaneManagementPort`, never a literal 5672 / 15672; the guard test
+  `lane_brokers_are_used_everywhere` fails otherwise. Hosts follow the lane by themselves. Details in
+  `.claude/docs/test_gates.md`, "Broker lanes".
 - **Only what a change reaches:** `./build.sh LocalGate --affected` runs just the suites and extras that
   dotnet-affected (pinned in `.config/dotnet-tools.json`) says the change since the merge base with `origin/main`
   can reach, uncommitted work included; `--affected-from <ref>` picks another base, and `./build.sh LocalGatePlan

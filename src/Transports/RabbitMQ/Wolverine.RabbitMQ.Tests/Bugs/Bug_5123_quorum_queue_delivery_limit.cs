@@ -46,7 +46,7 @@ public class Bug_5123_quorum_queue_delivery_limit
     {
         var queue = $"bug-5123-{Guid.NewGuid():N}";
 
-        await using var connection = await new ConnectionFactory { HostName = "localhost" }.CreateConnectionAsync(Token);
+        await using var connection = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort }.CreateConnectionAsync(Token);
         await using var channel = await connection.CreateChannelAsync(cancellationToken: Token);
 
         await channel.QueueDeclareAsync(queue, durable: true, exclusive: false, autoDelete: false,

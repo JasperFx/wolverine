@@ -199,7 +199,7 @@ public static class DeadLetterCopyHandler
     // Publishes one message straight to the queue and waits for the broker to confirm it is there
     private static async Task fillAsync(string queueName)
     {
-        await using var connection = await new ConnectionFactory { HostName = "localhost" }.CreateConnectionAsync();
+        await using var connection = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort }.CreateConnectionAsync();
         await using var channel = await connection.CreateChannelAsync(new CreateChannelOptions(true, true));
 
         var props = new BasicProperties
@@ -221,14 +221,14 @@ public static class DeadLetterCopyHandler
     {
         await Task.Delay(250);
 
-        await using var connection = await new ConnectionFactory { HostName = "localhost" }.CreateConnectionAsync();
+        await using var connection = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort }.CreateConnectionAsync();
         await using var channel = await connection.CreateChannelAsync();
         return (await channel.QueueDeclarePassiveAsync(queueName)).MessageCount;
     }
 
     public static async Task DeleteQueueAsync(string queueName)
     {
-        await using var connection = await new ConnectionFactory { HostName = "localhost" }.CreateConnectionAsync();
+        await using var connection = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort }.CreateConnectionAsync();
         await using var channel = await connection.CreateChannelAsync();
         await channel.QueueDeleteAsync(queueName, false, false);
     }

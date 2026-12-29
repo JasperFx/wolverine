@@ -25,6 +25,11 @@ using Serilog;
 // (GateSuite.LaneBrokers). The Pub/Sub emulator: each lane's topics and subscriptions are on its own emulator, so
 // the suite's fixed names ("orders", "sr", "colors", ...) cannot cross lanes.
 //
+// GH-7076, RabbitMQ: a broker per lane for Wolverine.RabbitMQ.Tests, which uses literal queue and exchange names
+// (`incoming`, `one`, `two`, ...), purges and deletes them, kills connections by client name and adds virtual hosts
+// and users through the management API. A virtual host per lane on one broker was measured and broke 43 tests
+// (GH-7065); a broker per lane changed none.
+//
 // The containers are this run's alone: named after the compose project, the unit and the lane, published on a
 // port Docker picks (so two worktrees' gates never collide on a port), recreated empty at the start of the run
 // and removed at the end of it, red or green.
@@ -36,14 +41,38 @@ partial class Build
     /// <summary>The image docker-compose.yml's gcp-pubsub service runs.</summary>
     const string LaneServerPubsubImage = "gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators";
 
+    /// <summary>The image docker-compose.yml's rabbitmq service runs, management plugin included.</summary>
+    const string LaneServerRabbitMqImage = "rabbitmq:4-management";
+
     /// <summary>The kinds of lane server the gate can start.</summary>
     const string PostgresLaneServer = "postgres";
     const string PubsubLaneServer = "pubsub";
+    const string RabbitMqLaneServer = "rabbitmq";
+
+    /// <summary>
+    /// The address part a <see cref="GateSuite.LaneBrokers"/> variable written <c>NAME:management</c> gets: a
+    /// RabbitMQ lane broker's management API, where a bare <c>NAME</c> gets its AMQP address.
+    /// </summary>
+    const string ManagementAddressPart = "management";
 
     /// <summary>One lane's server: the container, and the whole connection string its workers get.</summary>
     sealed record GateLaneServer(string Kind, string Container, int Lane)
     {
         public int Port { get; set; }
+
+        /// <summary>A RabbitMQ lane broker's management API port. Unused by the other kinds.</summary>
+        public int ManagementPort { get; set; }
+
+        /// <summary>
+        /// What a lane's worker is told for one part of the server's address: the connection string, or a part
+        /// named after a colon in the variable (<see cref="ManagementAddressPart"/>).
+        /// </summary>
+        public string AddressFor(string part) => part switch
+        {
+            null or "" => ConnectionString,
+            ManagementAddressPart when Kind == RabbitMqLaneServer => $"localhost:{ManagementPort}",
+            _ => throw new ArgumentOutOfRangeException(nameof(part), part, $"A {Kind} lane server has no '{part}' address.")
+        };
 
         public string ConnectionString => Kind switch
         {
@@ -53,6 +82,9 @@ partial class Build
 
             // PUBSUB_EMULATOR_HOST's form
             PubsubLaneServer => $"localhost:{Port}",
+
+            // The AMQP listener, as Wolverine.RabbitMQ.Tests' RabbitTesting.LanePort reads it
+            RabbitMqLaneServer => $"localhost:{Port}",
             _ => throw new ArgumentOutOfRangeException(nameof(Kind), Kind, null)
         };
     }
@@ -105,6 +137,14 @@ partial class Build
                     server.Port = laneServerPort(server.Container, 8085);
                     break;
 
+                case RabbitMqLaneServer:
+                    // As the compose service runs it: guest/guest, the default virtual host, the management plugin.
+                    // About 250 MB idle and ready in ~3 s (GH-7065).
+                    docker($"run -d --name {server.Container} {label} -p 5672 -p 15672 {LaneServerRabbitMqImage}");
+                    server.Port = laneServerPort(server.Container, 5672);
+                    server.ManagementPort = laneServerPort(server.Container, 15672);
+                    break;
+
                 default:
                     throw new ArgumentOutOfRangeException(nameof(server.Kind), server.Kind, null);
             }
@@ -134,6 +174,20 @@ partial class Build
                         // The emulator answers "Ok" on its root once it serves the API
                         using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(5) };
                         http.GetStringAsync($"http://{server.ConnectionString}/").GetAwaiter().GetResult();
+                        return;
+                    }
+
+                    if (server.Kind == RabbitMqLaneServer)
+                    {
+                        // The management API answers once the broker has booted its plugins, and its port-listener
+                        // health check is a 200 only once the AMQP listener accepts connections
+                        using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+                        http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue(
+                            "Basic", Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("guest:guest")));
+                        using var response = http
+                            .GetAsync($"http://{server.AddressFor(ManagementAddressPart)}/api/health/checks/port-listener/5672")
+                            .GetAwaiter().GetResult();
+                        response.EnsureSuccessStatusCode();
                         return;
                     }
 

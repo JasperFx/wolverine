@@ -168,7 +168,7 @@ public class pause_processing_from_error_policy_5964 : IAsyncLifetime
     /// <summary>The number of consumers the broker sees on the queue, read over a connection of its own.</summary>
     private async Task<uint> consumerCountAsync()
     {
-        var factory = new ConnectionFactory { HostName = "localhost" };
+        var factory = new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort };
         await using var connection = await factory.CreateConnectionAsync();
         await using var channel = await connection.CreateChannelAsync();
         var result = await channel.QueueDeclarePassiveAsync(_queueName);

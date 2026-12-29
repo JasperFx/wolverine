@@ -82,7 +82,7 @@ public class Bug_6049_dead_letter_recovery_per_broker : IAsyncLifetime
             _host.Dispose();
         }
 
-        await using var conn = await new ConnectionFactory { HostName = "localhost" }.CreateConnectionAsync();
+        await using var conn = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort }.CreateConnectionAsync();
         await using var channel = await conn.CreateChannelAsync();
         await channel.QueueDeleteAsync(_ordersQueue);
         await channel.QueueDeleteAsync(OrdersDeadLetterQueue);
@@ -145,7 +145,7 @@ public class Bug_6049_dead_letter_recovery_per_broker : IAsyncLifetime
     {
         // Acks land a moment after the database write
         var deadline = DateTimeOffset.UtcNow.Add(10.Seconds());
-        await using var conn = await new ConnectionFactory { HostName = "localhost", VirtualHost = virtualHost }
+        await using var conn = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort, VirtualHost = virtualHost }
             .CreateConnectionAsync();
         await using var channel = await conn.CreateChannelAsync();
 
@@ -204,7 +204,7 @@ public class Bug_6049_a_failing_dead_letter_queue_does_not_stop_the_others : IAs
             _host.Dispose();
         }
 
-        await using var conn = await new ConnectionFactory { HostName = "localhost" }.CreateConnectionAsync();
+        await using var conn = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort }.CreateConnectionAsync();
         await using var channel = await conn.CreateChannelAsync();
         await channel.QueueDeleteAsync(_queueName);
         await channel.QueueDeleteAsync(DeadLetterQueueName);
@@ -223,7 +223,7 @@ public class Bug_6049_a_failing_dead_letter_queue_does_not_stop_the_others : IAs
         (await waitForDeadLettersAsync(messageStore, 1, token)).ShouldBe(1);
 
         // The missing queue was retried rather than abandoned: once it exists, its consumer arrives
-        await using var conn = await new ConnectionFactory { HostName = "localhost" }.CreateConnectionAsync(token);
+        await using var conn = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort }.CreateConnectionAsync(token);
         await using var channel = await conn.CreateChannelAsync(cancellationToken: token);
         await channel.QueueDeclareAsync(_missingQueue, durable: true, exclusive: false, autoDelete: false,
             cancellationToken: token);
@@ -364,6 +364,6 @@ internal static class RabbitVirtualHosts
     private static HttpClient managementClient()
     {
         var handler = new HttpClientHandler { Credentials = new NetworkCredential("guest", "guest") };
-        return new HttpClient(handler) { BaseAddress = new Uri("http://localhost:15672/") };
+        return new HttpClient(handler) { BaseAddress = new Uri("http://localhost:" + RabbitTesting.LaneManagementPort + "/") };
     }
 }

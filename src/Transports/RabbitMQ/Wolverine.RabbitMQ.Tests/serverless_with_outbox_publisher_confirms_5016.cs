@@ -64,7 +64,7 @@ public class serverless_with_outbox_publisher_confirms_5016
 
     private static async Task<IConnection> rawConnectionAsync()
     {
-        return await new ConnectionFactory { HostName = "localhost" }.CreateConnectionAsync(Token);
+        return await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort }.CreateConnectionAsync(Token);
     }
 
     private static async Task<uint> messageCountAsync(IConnection connection, string queueName)

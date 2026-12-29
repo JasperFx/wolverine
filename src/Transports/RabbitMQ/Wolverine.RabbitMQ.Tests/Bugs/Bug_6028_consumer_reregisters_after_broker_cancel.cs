@@ -100,7 +100,7 @@ public class Bug_6028_consumer_reregisters_after_broker_cancel : IAsyncLifetime
         var listener = findListener();
         var originalChannel = listener.Channel!;
 
-        var factory = new ConnectionFactory { HostName = "localhost" };
+        var factory = new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort };
         await using var connection = await factory.CreateConnectionAsync(TestContext.Current.CancellationToken);
 
         (await consumerCountAsync(connection)).ShouldBe(1u);

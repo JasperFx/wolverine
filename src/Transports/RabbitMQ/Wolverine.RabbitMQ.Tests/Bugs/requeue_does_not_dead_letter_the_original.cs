@@ -141,7 +141,7 @@ public static class RequeueHandler
     {
         await Task.Delay(500);
 
-        await using var connection = await new ConnectionFactory { HostName = "localhost" }.CreateConnectionAsync();
+        await using var connection = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort }.CreateConnectionAsync();
         await using var channel = await connection.CreateChannelAsync();
         return (await channel.QueueDeclarePassiveAsync(queueName)).MessageCount;
     }

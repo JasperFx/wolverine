@@ -68,7 +68,7 @@ public class Bug_6933_paused_listener_strands_scheduled_retries : IAsyncLifetime
             _host.Dispose();
         }
 
-        await using var conn = await new ConnectionFactory { HostName = "localhost" }.CreateConnectionAsync();
+        await using var conn = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort }.CreateConnectionAsync();
         await using var channel = await conn.CreateChannelAsync();
         await channel.QueueDeleteAsync(_queueName);
     }

@@ -93,10 +93,9 @@ How the suites share the box (the tracks; a track is held by one unit at a time)
 
 A broker a suite uses only under queue names of its own is listed in its `SharesServices`: the service is
 started for it, but the suite holds no track on it. PostgresqlTests, PersistenceTests, EfCoreTests,
-CircuitBreakingTests, TracingTests and MessageRoutingTests share `rabbitmq` that way, so they run beside
-Wolverine.RabbitMQ.Tests; that suite alone holds the track. It stays on one lane: its classes use literal queue
-names (`incoming`, `one`, `two`, ...) on the one broker, and `UseRabbitMq()` always connects to `localhost:5672`, so a
-broker per lane would need every test changed.
+CircuitBreakingTests, TracingTests and MessageRoutingTests share `rabbitmq` that way. Wolverine.RabbitMQ.Tests
+no longer uses the compose broker in the gate at all: each of its three lanes gets a RabbitMQ broker of its own
+(GH-7076, "Broker lanes" below), so nothing holds the `rabbitmq` track.
 
 ### The lane modes (GH-5958)
 
@@ -105,7 +104,7 @@ broker per lane would need every test changed.
 | `OwnDatabase` | one database, `wolverine_gate_<project>`, on the compose server, shared by the suite's lanes | none | most suites that touch Postgres or SQL Server |
 | `Shared` | the compose server's default database, as CI runs it | `postgresql` / `sqlserver` | none since GH-5958; kept for a suite that cannot run anywhere else |
 | `Lanes` | `wolverine_w<lane>` on the compose SQL Server; siblings named through `LaneDatabases` | none | SqlServerTests (4 lanes) |
-| `DatabasePerLane` | a database of its own per lane on the compose server, `wolverine_gate_<project>_w<lane>`, recreated as the unit starts | none | Wolverine.Redis.Tests (2 lanes), Wolverine.Pubsub.Tests (2) |
+| `DatabasePerLane` | a database of its own per lane on the compose server, `wolverine_gate_<project>_w<lane>`, recreated as the unit starts | none | Wolverine.Redis.Tests (2 lanes), Wolverine.Pubsub.Tests (2), Wolverine.RabbitMQ.Tests (3, Postgres and SQL Server) |
 | `LaneServers` | a Postgres **server** of its own per lane: a `postgres:17` container the gate starts before the build (`<compose project>-gate-<unit>-w<lane>`, a port Docker picks, `fsync=off`), waits on after it, and removes when the suites finish, red or green | none | MartenTests (4 lanes), PostgresqlTests (3), PersistenceTests, EfCoreTests, EfCoreTests.MultiTenancy |
 
 `LaneServers` exists because those suites create sibling databases under fixed, server-wide names
@@ -125,8 +124,27 @@ topic and queue names:
 |---|---|---|
 | Wolverine.Redis.Tests | 2 | already: every worker process starts its own Redis through Testcontainers (`RedisContainerFixture`) |
 | Wolverine.Pubsub.Tests | 2 | an emulator container per lane (`GateSuite.LaneBrokers`, `build/GateLaneServers.cs`), its address handed to the lane's workers as `WOLVERINE_PUBSUB_EMULATOR` (read by `TestingExtensions.EmulatorHost`) and `PUBSUB_EMULATOR_HOST` |
+| Wolverine.RabbitMQ.Tests | 3 | a `rabbitmq:4-management` container per lane (the compose image, ports Docker picks, ready when its management API's port-listener check passes), its AMQP address handed over as `WOLVERINE_RABBITMQ_LANE` and its management API as `WOLVERINE_RABBITMQ_LANE_MANAGEMENT` (a `LaneBrokers` variable written `NAME:management`), plus a Postgres and SQL Server database per lane (`DatabasePerLane`). GH-7076 |
 
-The rest stay on one lane. Wolverine.RabbitMQ.Tests: see above. Pulsar's fixture would take a broker per lane through
+How Wolverine.RabbitMQ.Tests follows its lane, without the transport reading anything (all of it is in
+`RabbitTesting.Lanes.cs` in the test project):
+
+- `RabbitTesting.LanePort` / `RabbitTesting.LaneManagementPort` read the two variables and fall back to the compose
+  broker's 5672 / 15672, so CI (`CIRabbitMQ` / `CIRabbitMQCluster`, unchanged), an IDE and a one-lane run behave
+  as before. Every raw `ConnectionFactory`, connection string, cluster node and management API address in the
+  project uses them, and so does `RabbitManagementProbe`.
+- Hosts need nothing: `[assembly: WolverineModule<RabbitLaneExtension>]` registers, on a lane only, an extension
+  that runs after the host's own configuration and moves every RabbitMQ factory, cluster node, tenant and named
+  broker on localhost's default port to the lane's port. That covers the ~300 bare `UseRabbitMq()` calls.
+- `lane_brokers_are_used_everywhere` fails when a source file in the project names `localhost:5672`, `15672`,
+  `5672` beside `localhost`, or builds a `ConnectionFactory` on localhost without `RabbitTesting.LanePort`:
+  such a test passes in CI and then quietly shares the compose broker across lanes.
+
+Measured in GH-7065 (net11.0, this box, the whole project): 883 s on one lane, 312 s on three, 816 tests green with
+no retries. In the gate itself (GH-7076): 6m12s on three lanes, and 4m48s once GH-7077 took out the fixed waits. A virtual host per lane on one broker broke 43 tests; a queue-name prefix per lane would have touched
+114 literal URIs. Lanes past four buy nothing: the floor is `leader_election` (~159 s).
+
+The rest stay on one lane. Pulsar's fixture would take a broker per lane through
 `WOLVERINE_PULSAR`, but a standalone Pulsar is about 2.7 GB, and at 9-10 minutes the suite is under what the
 worker budget makes the floor. Amazon SQS, Kafka and NATS are shorter still.
 

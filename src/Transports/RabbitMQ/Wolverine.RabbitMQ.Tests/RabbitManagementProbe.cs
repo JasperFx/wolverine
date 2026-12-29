@@ -27,8 +27,9 @@ internal sealed class RabbitManagementProbe : IDisposable
 {
     private readonly HttpClient _client;
 
-    public RabbitManagementProbe(string host = "localhost", int managementPort = 15672)
+    public RabbitManagementProbe(string host = "localhost", int managementPort = -1)
     {
+        if (managementPort < 0) managementPort = RabbitTesting.LaneManagementPort;
         _client = new HttpClient { BaseAddress = new Uri($"http://{host}:{managementPort}/") };
         _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Basic",
             Convert.ToBase64String(Encoding.UTF8.GetBytes("guest:guest")));
@@ -50,7 +51,7 @@ internal sealed class RabbitManagementProbe : IDisposable
 
         probe.Dispose();
         throw new InvalidOperationException(
-            "The RabbitMQ management API is not reachable on localhost:15672, so the broker cannot be asked what it actually has.");
+            $"The RabbitMQ management API is not reachable on localhost:{RabbitTesting.LaneManagementPort}, so the broker cannot be asked what it actually has.");
     }
 
     public async Task<bool> IsAvailableAsync(CancellationToken token = default)

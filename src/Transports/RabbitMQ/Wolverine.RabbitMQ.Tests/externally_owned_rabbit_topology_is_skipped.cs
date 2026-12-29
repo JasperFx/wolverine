@@ -30,7 +30,7 @@ public class externally_owned_rabbit_topology_is_skipped : IAsyncLifetime
     {
         try
         {
-            await using var conn = await new ConnectionFactory { HostName = "localhost" }.CreateConnectionAsync();
+            await using var conn = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort }.CreateConnectionAsync();
             await using var channel = await conn.CreateChannelAsync();
             foreach (var q in new[] { _externalQueue, _ownedQueue, _deadLetterQueue })
             {
@@ -51,7 +51,7 @@ public class externally_owned_rabbit_topology_is_skipped : IAsyncLifetime
 
     private static async Task<QueueDeclareOk?> PassiveDeclareQueueAsync(string name)
     {
-        await using var conn = await new ConnectionFactory { HostName = "localhost" }.CreateConnectionAsync();
+        await using var conn = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort }.CreateConnectionAsync();
         await using var channel = await conn.CreateChannelAsync();
         try { return await channel.QueueDeclarePassiveAsync(name); }
         catch { return null; } // passive declare on a missing queue closes the channel with a 404
@@ -61,7 +61,7 @@ public class externally_owned_rabbit_topology_is_skipped : IAsyncLifetime
 
     private static async Task<bool> ExchangeExistsAsync(string name)
     {
-        await using var conn = await new ConnectionFactory { HostName = "localhost" }.CreateConnectionAsync();
+        await using var conn = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort }.CreateConnectionAsync();
         await using var channel = await conn.CreateChannelAsync();
         try { await channel.ExchangeDeclarePassiveAsync(name); return true; }
         catch { return false; }
@@ -69,21 +69,21 @@ public class externally_owned_rabbit_topology_is_skipped : IAsyncLifetime
 
     private static async Task PreCreateQueueAsync(string name)
     {
-        await using var conn = await new ConnectionFactory { HostName = "localhost" }.CreateConnectionAsync();
+        await using var conn = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort }.CreateConnectionAsync();
         await using var channel = await conn.CreateChannelAsync();
         await channel.QueueDeclareAsync(name, durable: true, exclusive: false, autoDelete: false);
     }
 
     private static async Task PreCreateExchangeAsync(string name)
     {
-        await using var conn = await new ConnectionFactory { HostName = "localhost" }.CreateConnectionAsync();
+        await using var conn = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort }.CreateConnectionAsync();
         await using var channel = await conn.CreateChannelAsync();
         await channel.ExchangeDeclareAsync(name, type: "fanout", durable: true, autoDelete: false);
     }
 
     private static async Task PreCreateQueueOwnedByAnotherSystemAsync(string name, bool autoDelete = false)
     {
-        await using var conn = await new ConnectionFactory { HostName = "localhost" }.CreateConnectionAsync();
+        await using var conn = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort }.CreateConnectionAsync();
         await using var channel = await conn.CreateChannelAsync();
         await channel.QueueDeclareAsync(name, durable: true, exclusive: false, autoDelete: autoDelete,
             arguments: new Dictionary<string, object?> { ["x-dead-letter-exchange"] = "someone-elses-dlx" });
@@ -91,7 +91,7 @@ public class externally_owned_rabbit_topology_is_skipped : IAsyncLifetime
 
     private static async Task DeleteQueueAsync(string name)
     {
-        await using var conn = await new ConnectionFactory { HostName = "localhost" }.CreateConnectionAsync();
+        await using var conn = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort }.CreateConnectionAsync();
         await using var channel = await conn.CreateChannelAsync();
         await channel.QueueDeleteAsync(name, false, false);
     }
@@ -170,7 +170,7 @@ public class externally_owned_rabbit_topology_is_skipped : IAsyncLifetime
             .WaitForMessageToBeReceivedAt<ExtMessage>(host)
             .ExecuteAndWaitAsync(async Task (_) =>
             {
-                await using var conn = await new ConnectionFactory { HostName = "localhost" }.CreateConnectionAsync();
+                await using var conn = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort }.CreateConnectionAsync();
                 await using var channel = await conn.CreateChannelAsync();
                 await channel.BasicPublishAsync(string.Empty, _externalQueue, true, new BasicProperties(),
                     "{\"Name\":\"sent by another system\"}"u8.ToArray());

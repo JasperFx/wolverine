@@ -75,7 +75,7 @@ public class Bug_6072_dead_letter_recovery_per_tenant : IAsyncLifetime
             _host.Dispose();
         }
 
-        await using var conn = await new ConnectionFactory { HostName = "localhost" }.CreateConnectionAsync();
+        await using var conn = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort }.CreateConnectionAsync();
         await using var channel = await conn.CreateChannelAsync();
         await channel.QueueDeleteAsync(_queueName);
         await channel.QueueDeleteAsync(DeadLetterQueueName);
@@ -141,7 +141,7 @@ public class Bug_6072_dead_letter_recovery_per_tenant : IAsyncLifetime
     {
         // Acks land a moment after the database write
         var deadline = DateTimeOffset.UtcNow.Add(10.Seconds());
-        await using var conn = await new ConnectionFactory { HostName = "localhost", VirtualHost = virtualHost }
+        await using var conn = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort, VirtualHost = virtualHost }
             .CreateConnectionAsync();
         await using var channel = await conn.CreateChannelAsync();
 

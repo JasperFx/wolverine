@@ -58,6 +58,7 @@ public class refused_reply_queue_declaration_6802 : IAsyncLifetime
                 var rabbit = opts.UseRabbitMq(f =>
                 {
                     f.HostName = "localhost";
+                    f.Port = RabbitTesting.LanePort;
                     f.VirtualHost = theVirtualHost;
                     f.UserName = theUser;
                     f.Password = thePassword;
@@ -188,7 +189,7 @@ internal static class RabbitMqManagement
     private static HttpClient client()
     {
         var handler = new HttpClientHandler { Credentials = new NetworkCredential("guest", "guest") };
-        return new HttpClient(handler) { BaseAddress = new Uri("http://localhost:15672/api/") };
+        return new HttpClient(handler) { BaseAddress = new Uri("http://localhost:" + RabbitTesting.LaneManagementPort + "/api/") };
     }
 
     public static async Task PutAsync(string path, object body)

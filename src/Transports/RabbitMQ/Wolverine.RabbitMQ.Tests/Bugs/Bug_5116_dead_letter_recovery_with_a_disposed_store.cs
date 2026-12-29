@@ -62,7 +62,7 @@ public class Bug_5116_dead_letter_recovery_with_a_disposed_store : IAsyncLifetim
         }
 
         // Not TeardownResources(), which would need the store this test disposed
-        await using var conn = await new ConnectionFactory { HostName = "localhost" }.CreateConnectionAsync();
+        await using var conn = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort }.CreateConnectionAsync();
         await using var channel = await conn.CreateChannelAsync();
         await channel.QueueDeleteAsync(_queueName);
         await channel.QueueDeleteAsync(DeadLetterQueueName);
@@ -83,7 +83,7 @@ public class Bug_5116_dead_letter_recovery_with_a_disposed_store : IAsyncLifetim
         var token = TestContext.Current.CancellationToken;
         await _host.StopAsync(token);
 
-        await using var conn = await new ConnectionFactory { HostName = "localhost" }.CreateConnectionAsync(token);
+        await using var conn = await new ConnectionFactory { HostName = "localhost", Port = RabbitTesting.LanePort }.CreateConnectionAsync(token);
         await using var channel = await conn.CreateChannelAsync(cancellationToken: token);
         (await channel.QueueDeclarePassiveAsync(DeadLetterQueueName, token)).MessageCount.ShouldBe(1u);
     }
