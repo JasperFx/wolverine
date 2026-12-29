@@ -464,6 +464,8 @@ partial class Build
             Services = ["rabbitmq"], SharesServices = ["rabbitmq"]
         },
         new("src/Wolverine.Grpc.Tests/Wolverine.Grpc.Tests.csproj", "CIGrpc"),
+        // Hosts its own hubs on Kestrel and stores envelopes in SQLite, so no service and no track
+        new("src/Transports/SignalR/Wolverine.SignalR.Tests/Wolverine.SignalR.Tests.csproj", "CISignalR"),
         // Starts the AspireWith* sample AppHosts through Aspire.Hosting.Testing: Pulsar, LocalStack and the gcloud
         // Pub/Sub emulator each run in a container of Aspire's own, on random host ports, so no compose service
         // and no track. They are heavy, so the suite runs its classes one at a time (NoParallelization.cs).
@@ -554,7 +556,6 @@ partial class Build
         ["SqlServerTests.LeaderElection"] = "in no workflow",
         ["MySqlTests.LeaderElection"] = "in no workflow",
         ["OracleTests.LeaderElection"] = "in no workflow",
-        ["Wolverine.SignalR.Tests"] = "in no workflow",
         ["Wolverine.HealthChecks.Tests"] = "in no workflow",
         ["BackPressureTests"] = "in no workflow",
         ["MetricsTests"] = "in no workflow",

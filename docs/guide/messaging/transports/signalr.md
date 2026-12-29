@@ -221,7 +221,7 @@ The actual JSON serialization in the SignalR transport is isolated from the rest
 JsonOptions = new(JsonSerializerOptions.Web) { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 JsonOptions.Converters.Add(new JsonStringEnumConverter());
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/SignalR/Wolverine.SignalR/Internals/SignalRTransport.cs#L37-L41' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_signalr_default_json_configuration' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/SignalR/Wolverine.SignalR/Internals/SignalRTransport.cs#L39-L43' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_signalr_default_json_configuration' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 But of course, if you needed to override the JSON serialization for whatever reason, you can just push in a 
@@ -475,6 +475,74 @@ In the code above:
 * `AddConnectionToGroup` and `RemoveConnectionToGroup` are both examples of Wolverine ["side effects"](/guide/handlers/side-effects.html) that are specific to adding or removing the
   current SignalR connection (whichever connection originated the message and where the SignalR transport received the message)
 * `ToWebSocketGroup(group name)` is an extension method in Wolverine.SignalR that restricts the message being sent to SignalR to only being sent to connections in that named group
+
+To check who is asking before adding the connection to a group, see the next section.
+
+## Reading the Caller <Badge type="tip" text="7.5" />
+
+A handler can find out which connection and which user sent a message over SignalR by taking a `SignalRCaller?` parameter.
+Middleware methods such as `Validate()` and `Before()` can take it too. This handler only lets a connection follow an account
+that its user has a claim for:
+
+<!-- snippet: sample_checking_the_signalr_caller -->
+<a id='snippet-sample_checking_the_signalr_caller'></a>
+```cs
+public record WatchAccount(string AccountId) : WebSocketMessage;
+
+public static class WatchAccountHandler
+{
+    // Runs before Handle(). Any message returned here is logged,
+    // and Handle() is never called
+    public static IEnumerable<string> Validate(WatchAccount command, SignalRCaller? caller)
+    {
+        // The caller is null if this message didn't come straight from a
+        // SignalR connection, and that has to be refused too
+        if (caller?.User?.HasClaim("account", command.AccountId) != true)
+        {
+            yield return $"The caller may not watch account {command.AccountId}";
+        }
+    }
+
+    // Only reached for a caller who may see the account
+    public static AddConnectionToGroup Handle(WatchAccount command)
+        => new($"account:{command.AccountId}");
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/SignalR/Wolverine.SignalR.Tests/reading_the_signalr_caller.cs#L330-L353' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_checking_the_signalr_caller' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+`SignalRCaller` has these members:
+
+| Member | Value |
+|--------|-------|
+| `ConnectionId` | The id of the SignalR connection that sent the message |
+| `User` | The connection's `ClaimsPrincipal`, from `HubCallerContext.User` |
+| `UserIdentifier` | The connection's `HubCallerContext.UserIdentifier`. This is the `ClaimTypes.NameIdentifier` claim unless you registered your own `IUserIdProvider` |
+| `IsAuthenticated` | `true` if the connection authenticated |
+
+In code that only has the `Envelope` or the `IMessageContext`, call `envelope.GetSignalRCaller()` or
+`context.GetSignalRCaller()`. Both return the same thing as the parameter.
+
+The caller belongs to the live SignalR connection. Wolverine never writes it to the message store and never copies it to
+another message, so what you get depends on how the message reached the handler:
+
+| The message being handled | `SignalRCaller?` |
+|---------------------------|------------------|
+| Received from an authenticated connection | The caller, and `IsAuthenticated` is `true` |
+| Received from an anonymous connection | The caller, with `IsAuthenticated` `false`. SignalR supplies an empty, unauthenticated `User` here, not `null` |
+| Retried in memory, which includes a scheduled retry on a SignalR endpoint in its default buffered mode | The same caller as the first attempt |
+| Stored and read back: a scheduled retry on a SignalR endpoint that uses `ProcessInline()` with a message store, or a replayed dead letter | `null` |
+| Cascaded or published from the handler of a SignalR message, or relayed to a local queue, such as with separated handlers | `null` |
+| Not received over SignalR at all | `null` |
+
+::: warning
+Declare the parameter as nullable and refuse a `null` caller wherever you make an authorization decision. If a later message
+needs to know who asked, check the caller in the first handler and put what you need, such as the user id, in the message
+you publish.
+:::
+
+`User` is the principal from when the connection was made. Claims that change afterward are not seen until the client
+reconnects. The parameter is available in applications that call `UseSignalR()` or `UseAzureSignalR()`.
 
 ## SignalR Client Transport
 

@@ -279,6 +279,7 @@ own projects.
 | `CIHttpCompat` | Wolverine.Http.Compat.Tests | none | runs net10.0 and net11.0 itself (GH-5147) |
 | `CITutorialSamples` | TutorialSamples (the code in `docs/tutorials`) | postgresql, sqlserver, rabbitmq | net10.0 in CI; the local gate follows `--framework` |
 | `CIGrpc` | Wolverine.Grpc.Tests | none | |
+| `CISignalR` | Wolverine.SignalR.Tests | none | hosts its own hubs on free ports, envelopes in SQLite; net10.0 |
 | `CIAspireHosting` | Wolverine.Aspire.Hosting.Tests | none from compose | starts the AspireWith* sample AppHosts through Aspire.Hosting.Testing, which run their own Pulsar / LocalStack / Pub/Sub emulator containers on random ports; net10.0 |
 | `CIOtel` | TracingTests | rabbitmq | |
 | `CIBobcat` | Wolverine.Bobcat.Tests, Wolverine.Bobcat.Http.Tests, IncidentService.Tests, ProcessManagerViaHandlers.Tests | postgresql, sqlserver | Bobcat.Xunit spec projects |
@@ -431,7 +432,7 @@ For Stoat's resource declarations (JasperFx/stoat#101):
 - **The per-lane databases are shared too.** `CISqlServer` runs four workers against `wolverine_w0..3`
   on SQL Server (the Postgres equivalent, `postgresDatabasePerLane`, is not used by any target today),
   so two runs that use lanes collide on those names.
-- **Suites with no service** (`CoreTests`, `CISqlite`, `CIFisher`, `CIGrpc`,
+- **Suites with no service** (`CoreTests`, `CISqlite`, `CIFisher`, `CIGrpc`, `CISignalR`,
   `CIHttpAspVersioning`, `CIHttpCompat`, `CIExtensions`) only compete for CPU and memory. `CICosmosDb` starts its own
   emulator on dynamic ports, so it does not collide either, but the emulator is heavy. `CIAspireHosting` is the
   same: Aspire starts each broker and emulator itself, on random host ports.

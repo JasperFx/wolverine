@@ -194,5 +194,9 @@
   "Wolverine.Redis.Tests.net10.0": {
     "Discovered": 340,
     "Skipped": 0
+  },
+  "Wolverine.SignalR.Tests.net10.0": {
+    "Discovered": 52,
+    "Skipped": 0
   }
 }
