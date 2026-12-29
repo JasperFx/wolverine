@@ -68,6 +68,9 @@ public static class Flags
     public const int Delayed = 2;
     public const int Local = 4;
     public const int Poison = 8;
+
+    /// <summary>GH-6937. The actor workload: the message's actor sends a numbered message on to another actor</summary>
+    public const int Hop = 16;
 }
 
 /// <summary>
@@ -311,6 +314,27 @@ public static class Node
     }
 
     public static string Name => Environment.GetEnvironmentVariable("CHAOS_NODE") ?? "node";
+
+    /// <summary>
+    /// GH-6937. This process, as opposed to the one that ran under the same name before the driver killed or stopped
+    /// it: "w2.3" is the third process started as w2. The actor ledger records it, so a slot that moves from a killed
+    /// worker to the worker started in its place is a move like any other
+    /// </summary>
+    public static string Incarnation => $"{Name}.{Environment.GetEnvironmentVariable("CHAOS_INCARNATION") ?? "1"}";
+
+    /// <summary>
+    /// GH-6937. CHAOS_TIMINGS=default leaves Wolverine's own cluster timings in place (a node is stale after a minute,
+    /// health is checked every ten seconds), for measuring how long a slot really goes without an owner. Otherwise the
+    /// rig's short timings apply, as they always have
+    /// </summary>
+    public static bool DefaultTimings => Environment.GetEnvironmentVariable("CHAOS_TIMINGS") == "default";
+
+    private static readonly Lazy<DurabilitySettings> _defaults = new(() => new DurabilitySettings());
+
+    /// <summary>What the nodes of this run use, for the driver and the report as much as for the nodes</summary>
+    public static TimeSpan StaleNodeTimeout => DefaultTimings ? _defaults.Value.StaleNodeTimeout : 10.Seconds();
+
+    public static TimeSpan HealthCheckPollingTime => DefaultTimings ? _defaults.Value.HealthCheckPollingTime : 2.Seconds();
     public static string Dir => Environment.GetEnvironmentVariable("CHAOS_DIR") ?? ".";
     public static string PoisonFixedFile => Path.Combine(Dir, "poison-fixed");
 
@@ -357,11 +381,21 @@ public static class Node
                 opts.Durability.Mode = Environment.GetEnvironmentVariable("CHAOS_DURABILITY") == "solo"
                     ? DurabilityMode.Solo
                     : DurabilityMode.Balanced;
-                opts.Durability.FirstHealthCheckExecution = 1.Seconds();
-                opts.Durability.HealthCheckPollingTime = 2.Seconds();
-                opts.Durability.StaleNodeTimeout = 10.Seconds();
-                opts.Durability.CheckAssignmentPeriod = 5.Seconds();
-                opts.Durability.NodeReassignmentPollingTime = 2.Seconds();
+                if (!DefaultTimings)
+                {
+                    opts.Durability.FirstHealthCheckExecution = 1.Seconds();
+                    opts.Durability.HealthCheckPollingTime = HealthCheckPollingTime;
+                    opts.Durability.StaleNodeTimeout = StaleNodeTimeout;
+                    opts.Durability.CheckAssignmentPeriod = 5.Seconds();
+                    opts.Durability.NodeReassignmentPollingTime = 2.Seconds();
+                }
+
+                // GH-6937. CHAOS_DRAIN_SECONDS: how long a node that gives a slot up waits for running handlers
+                if (int.TryParse(Environment.GetEnvironmentVariable("CHAOS_DRAIN_SECONDS"), out var drain))
+                {
+                    opts.Durability.DrainTimeout = drain.Seconds();
+                }
+
                 opts.Durability.ScheduledJobFirstExecution =
                     int.TryParse(Environment.GetEnvironmentVariable("CHAOS_SCHEDULED_FIRST_MS"), out var firstPoll)
                         ? firstPoll.Milliseconds()
@@ -422,6 +456,7 @@ public static class Node
                             m.DatabaseSchemaName = Schema;
                             m.Schema.For<Processed>().Duplicate(x => x.MessageId).Duplicate(x => x.Stage);
                             m.Schema.For<Sent>().Duplicate(x => x.Flags);
+                            if (ChaosActors.Enabled) m.Schema.For<ActorEntry>();
                         })
                         .UseLightweightSessions()
                         .IntegrateWithWolverine(x =>
@@ -587,14 +622,22 @@ public static class Node
         // With tenancy, each batch goes to one tenant's database, alternating, and its messages carry that tenant
         if (Tenancy.Enabled) context.TenantId = Tenancy.Next();
         await using var session = factory.OpenSession(context);
+        // GH-6937. The actors that drive themselves are started with the first batch, and only once per run
+        if (ChaosActors.Enabled && !_kicked)
+        {
+            if (await ChaosActors.KickAsync(session, context, token)) Console.WriteLine("started the self-driving actors");
+        }
+
         foreach (var sent in batch)
         {
             if (ChaosActors.Enabled)
             {
-                // GH-6937. An actor's message has no follow-up steps: only the "work" stage is expected of it
-                sent.Flags = 0;
+                // GH-6937. An actor's message has no follow-up steps of the work queue's kind. A share of them make
+                // their actor send a numbered message on to another actor, which the "hop" stage is expected of
+                var hop = Random.Shared.NextDouble() < ChaosActors.HopShare;
+                sent.Flags = hop ? Flags.Hop : 0;
                 session.Store(sent);
-                await context.SendAsync(new ActorWork(ChaosActors.ActorFor(sent.Id), sent.Id));
+                await context.SendAsync(ChaosActors.WorkFor(sent.Id, hop));
                 continue;
             }
 
@@ -603,7 +646,10 @@ public static class Node
         }
 
         await session.SaveChangesAsync(token);
+        _kicked = true;
     }
+
+    private static bool _kicked;
 
     /// <summary>The documented outbox pattern on a plain connection: enlist, write, publish, commit, then flush</summary>
     private static async Task commitWithAdoAsync(IHost host, Sent[] batch, CancellationToken token)
@@ -656,7 +702,8 @@ public static class Ledger
         Id = Guid.NewGuid(),
         MessageId = messageId,
         Stage = stage,
-        Node = Node.Name,
+        // GH-6937. The actor ledger tells one process under a name from the next
+        Node = ChaosActors.Enabled ? Node.Incarnation : Node.Name,
         Attempts = envelope.Attempts,
         At = DateTimeOffset.UtcNow,
         EnvelopeId = envelope.Id.ToString("D")
