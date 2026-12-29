@@ -30,6 +30,11 @@ public record ReturnRefunded(decimal Amount);
 
 public record ReturnRefundAbandoned(string Reason);
 
+// Retrying cannot make the items arrive: refused at once
+[Wolverine.ErrorHandling.TerminalFailure]
+public class ReturnedItemsNotReceivedException(Guid returnRequestId)
+    : Exception($"Return request {returnRequestId} cannot be refunded before its items have arrived");
+
 #region sample_event_sourced_saga_with_evolve
 public class ReturnRequest : EventSourcedSaga
 {
@@ -44,9 +49,11 @@ public class ReturnRequest : EventSourcedSaga
 
     public ReturnedItemsReceived Handle(ReceiveReturnedItems received) => new();
 
-    // Refunding the return ends it
+    // Refunding the return ends it. A refund is refused until the items have arrived
     public IEnumerable<object> Handle(RefundReturn refund, PaymentLedger ledger)
     {
+        if (!ItemsReceived) throw new ReturnedItemsNotReceivedException(Id);
+
         ledger.Record(Id, Amount);
         return [new ReturnRefunded(Amount), new SagaCompleted()];
     }
