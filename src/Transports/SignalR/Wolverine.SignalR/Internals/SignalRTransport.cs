@@ -20,6 +20,7 @@ public class SignalRTransport : Endpoint, ITransport, IListener, ISender
 {
     private CloudEventsMapper? _mapper;
     private IMessageSerializer? _storageSerializer;
+    private LostMessageLog? _lost;
     public static readonly string ProtocolName = "signalr";
     public static readonly string DefaultOperation = "ReceiveMessage";
 
@@ -77,6 +78,7 @@ public class SignalRTransport : Endpoint, ITransport, IListener, ISender
         _storageSerializer ??= runtime.Options.FindSerializer(EnvelopeConstants.JsonContentType);
         _mapper ??= BuildCloudEventsMapper(runtime, JsonOptions);
         Logger ??= runtime.LoggerFactory.CreateLogger<SignalRTransport>();
+        _lost ??= new LostMessageLog(Logger, Uri);
 
         var hubContextType = typeof(IHubContext<>).MakeGenericType(HubType);
         HubContext ??= (IHubContext<Hub>)runtime.Services.GetRequiredService(hubContextType);
@@ -166,6 +168,8 @@ public class SignalRTransport : Endpoint, ITransport, IListener, ISender
 
     ValueTask IChannelCallback.DeferAsync(Envelope envelope)
     {
+        // A connection has nothing to put it back into. In buffered mode this only happens when the listener has stopped
+        if (Mode == EndpointMode.BufferedInMemory) _lost?.Add(envelope);
         return new ValueTask();
     }
 
@@ -177,6 +181,8 @@ public class SignalRTransport : Endpoint, ITransport, IListener, ISender
             await Coalescer.DisposeAsync();
             Coalescer = null;
         }
+
+        _lost?.Flush();
     }
 
     public Uri Address => Uri;

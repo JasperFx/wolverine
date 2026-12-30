@@ -20,6 +20,7 @@ public class SignalRClientEndpoint : Endpoint, IListener, ISender
     private HubConnection? _connection;
     private CloudEventsMapper? _mapper;
     private ILogger<SignalRClientEndpoint>? Logger;
+    private LostMessageLog? _lost;
 
     internal static Uri TranslateToWolverineUri(Uri uri)
     {
@@ -62,6 +63,7 @@ public class SignalRClientEndpoint : Endpoint, IListener, ISender
         _mapper ??= BuildCloudEventsMapper(runtime, JsonOptions);
 
         Logger = runtime.LoggerFactory.CreateLogger<SignalRClientEndpoint>();
+        _lost ??= new LostMessageLog(Logger, Uri);
 
         try
         {
@@ -179,6 +181,8 @@ public class SignalRClientEndpoint : Endpoint, IListener, ISender
 
     ValueTask IChannelCallback.DeferAsync(Envelope envelope)
     {
+        // A connection has nothing to put it back into. In buffered mode this only happens when the listener has stopped
+        if (Mode == EndpointMode.BufferedInMemory) _lost?.Add(envelope);
         return new ValueTask();
     }
 
@@ -191,6 +195,8 @@ public class SignalRClientEndpoint : Endpoint, IListener, ISender
         }
 
         _connection = null;
+
+        _lost?.Flush();
     }
 
     Uri IListener.Address => Uri;

@@ -29,7 +29,8 @@ public class GrpcEndpoint : Endpoint, IInlineRequestReplyEndpoint
 
     public override async ValueTask<IListener> BuildListenerAsync(IWolverineRuntime runtime, IReceiver receiver)
     {
-        var listener = new GrpcListener(Uri, Port, receiver, runtime, runtime.LoggerFactory.CreateLogger<GrpcListener>());
+        var listener = new GrpcListener(Uri, Port, receiver, runtime, runtime.LoggerFactory.CreateLogger<GrpcListener>(),
+            Mode == EndpointMode.BufferedInMemory);
         await listener.StartAsync();
         return listener;
     }
