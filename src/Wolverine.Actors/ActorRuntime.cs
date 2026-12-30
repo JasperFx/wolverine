@@ -651,11 +651,11 @@ internal sealed class ActorRuntime : IActorsRuntime
     /// </summary>
     internal async ValueTask RunOnPassivatingAsync(string identity, Saga? instance, CancellationToken token)
     {
-        if (instance is not IActorCopy { Activated: true } copy) return;
+        if (instance is not IActorCopy copy || !copy.IsActivated()) return;
         Saga actor = instance;
 
         // Whatever happens next, this copy is done
-        copy.Activated = false;
+        copy.MarkActivated(false);
 
         if (TypeFor(instance.GetType())?.Lifecycle is not { HasOnPassivating: true } lifecycle) return;
 

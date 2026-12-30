@@ -413,7 +413,7 @@ internal sealed class ActorSlot : IActorSlot
         var copies = _activations.Values
             .Where(x => actors.HasOnPassivating(x.Alias))
             .Select(x => (x.ActorUri, Instance: x.Take()))
-            .Where(x => x.Instance is IActorCopy { Activated: true })
+            .Where(x => x.Instance is IActorCopy copy && copy.IsActivated())
             .ToArray();
 
         if (copies.Length == 0) return;
@@ -1208,7 +1208,7 @@ internal sealed class ActorActivation : IActorActivation
             if (_dropped) return ActorPassivation.Dropped;
             if (_running || _mailbox.Count > 0 || _control.Count > 0 || _paused) return ActorPassivation.Busy;
 
-            if (_instance is not IActorCopy { Activated: true })
+            if (_instance is not IActorCopy copy || !copy.IsActivated())
             {
                 _dropped = true;
                 _instance = null;
