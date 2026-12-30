@@ -342,7 +342,7 @@ public class outgoing_messages_of_a_commit_that_reported_an_error_7098 : IAsyncL
     {
         await using var scope = theHost.Services.CreateAsyncScope();
         var dbContext = scope.ServiceProvider.GetRequiredService<LostReplyDbContext>();
-        return await dbContext.Documents.AnyAsync(x => x.Id == command.Id, TestContext.Current.CancellationToken);
+        return await dbContext.Documents.FindAsync([command.Id], TestContext.Current.CancellationToken) != null;
     }
 
     [Theory]
