@@ -813,6 +813,8 @@ internal sealed class ActorRegistry : IActorRegistry
                 "Resuming an actor needs the actor registry of a message store, which this application has none of");
         }
 
+        await actors.ParkRecordedAsync(identity, token);
+
         var record = await actors.Store.FindAsync(identity, token);
         if (record == null) return new ActorControlResult(actor, ActorControlOutcome.NotFound, $"No actor {identity} is registered");
         if (record.Status != ActorStatus.Paused)

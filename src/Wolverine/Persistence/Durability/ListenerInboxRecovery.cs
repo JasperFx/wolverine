@@ -382,7 +382,10 @@ internal class ListenerInboxRecoveryLoop : IDisposable
             {
                 var recovered = await _recovery.RecoverAsync(token);
 
-                if (recovered == 0 && _recovery.LastPassWasComplete && !_recovery.MayHaveMore)
+                // GH-7108. Not once this loop was stopped: the slot may have started again since, with messages handed back
+                // to it after this pass looked, and what the pass found says nothing about those
+                if (recovered == 0 && _recovery.LastPassWasComplete && !_recovery.MayHaveMore &&
+                    !token.IsCancellationRequested)
                 {
                     _foundNothing?.Invoke();
                 }
