@@ -246,6 +246,10 @@ internal class MySqlBackedPersistence : IMySqlBackedPersistence, IWolverineExten
             options.Services.AddSingleton(buildMainDatabaseSettings());
         }
 
+        // GH-7095. A lightweight saga's or an actor's generated handler names this package's DatabaseSagaSchema, and the
+        // application's own assemblies do not have to reference this one: a module or a test library may configure it
+        options.CodeGeneration.ReferenceAssembly(GetType().Assembly);
+
         options.CodeGeneration.AddPersistenceStrategy<LightweightSagaPersistenceFrameProvider>();
         options.CodeGeneration.Sources.Add(new DatabaseBackedPersistenceMarker());
         options.CodeGeneration.Sources.Add(new SagaStorageVariableSource());

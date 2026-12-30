@@ -11,6 +11,7 @@
     "EfCoreTests": 654,
     "EfCoreTests.MultiTenancy": 320,
     "ActorTests": 752,
+    "ActorTransportTests": 900,
     "SqlServerTests": 297,
     "PolecatTests": 473,
     "PolecatIncidentService.Tests": 5,

@@ -43,6 +43,54 @@ Most applications need no code change. Look at these before you upgrade:
   [When a Commit Reports an Error](/guide/durability/#commit-reports-an-error-but-went-through).
 * **RavenDB builds a new index** for the inbox at the first start. If your inbox is large, deploy the index ahead of the
   new version. See [The inbox ownership index](/guide/durability/ravendb#the-inbox-ownership-index).
+* **A listener that waits for its inbox database reports `Paused`.** Before 7.5 its `ListeningStatus` was `Stopped`. If you
+  have code, a dashboard or an alert that looks for `Stopped` to notice a database outage, look for `Paused` as well. The
+  [listener health check](/guide/health-checks#listener-status-mapping) reports a paused listener as `Degraded`, and
+  `Unhealthy` when every listener is paused or stopped. See
+  [the durable inbox](/guide/durability/) for what happens during the outage.
+  <!-- Jeremy to review -->
+* **Native-ack listeners on Amazon SQS, Redis Streams and Pulsar pause at 1,000 messages.** So do those on Azure Service
+  Bus with `PrefetchCount(0)`. These brokers don't limit how many unacknowledged messages a listener holds, and before
+  7.5 such a listener took up to 10,000 into memory. Now the endpoint's `BufferingLimits` apply: it stops receiving above
+  1,000 and goes on at 500. It keeps its connection, and still handles, acknowledges and renews the messages it holds, so
+  the pause redelivers nothing. If a listener needs more messages in memory to keep up its throughput, raise its
+  `BufferingLimits`. See
+  [What limits how many messages a listener holds](/guide/messaging/listeners#what-limits-how-many-messages-a-listener-holds).
+* **Inline and native-ack listeners limit how many messages wait in batches.** Messages batched with
+  `BatchMessagesOf<T>()` are acknowledged when they enter their batch, so the broker's own limit didn't see them, and
+  slow batches could fill the memory. Now the listener's `BufferingLimits` apply on every transport: with 1,000 messages
+  in batches, the next one waits, unacknowledged, until a batch is finished. Messages of other types behind it on the
+  same listener wait too. Raise `BufferingLimits` for large batches, or give the batched messages a listener of their
+  own. A crash still loses the messages that wait in a batch on these listeners, as before, so use the durable inbox
+  if you can't lose messages. See
+  [How many messages wait in batches](/guide/handlers/batching#how-many-messages-wait-in-batches).
+* **Batched messages from SignalR clients have a limit.** If you batch messages that arrive over the SignalR transport, at
+  most 1,000 of them can be in batches at once. Until now there was no limit. At the limit the next message waits, and in
+  the default buffered mode so do the other messages that clients send to the hub. Raise the limit with
+  `UseSignalR().BufferedInMemory(new BufferingLimits(5000, 2500))`, or use `ProcessInline()` so that only the connection
+  that sends the batched messages waits. See
+  [Batching Messages from Clients](/guide/messaging/transports/signalr#batching-messages-from-clients).
+* **MQTT connections have a Receive Maximum of 10,000.** So far Wolverine didn't name one, so an MQTT 5 broker could send
+  up to 65,535 messages that weren't acknowledged yet, and a paused listener kept them all in memory. Mosquitto allowed
+  only 20 for a client that named no number, and now follows the 10,000 too. If you have set `WithReceiveMaximum()`
+  yourself, nothing changes. The limit counts for the whole connection. A paused listener that
+  reaches it also holds up the other topics on that connection.
+* **A paused MQTT listener keeps a limited number of messages at quality of service 0.** That is its
+  `BufferingLimits.Maximum`, 1,000 by default. It drops newer ones and logs how many. See
+  [While a Listener Is Paused](/guide/messaging/transports/mqtt#while-a-listener-is-paused).
+* **Buffered Kafka listeners with a cluster per tenant pause instead of closing.** At its `BufferingLimits` such a
+  listener now keeps its consumers and their partitions, as one with a single cluster already did.
+* **A paused Pulsar listener keeps its subscription.** `UnsubscribeOnClose`, which is on by default, used to delete the
+  subscription at every pause, and the messages published during the pause were lost. Now only a shutdown of the
+  application deletes it. A listener that is paused at that moment leaves its subscription behind.
+* **Subscribers can get second copies when a buffered listener stops.** A buffered listener on Azure Service Bus now
+  puts the messages that still wait in its memory back when it is paused or shut down. Before 7.5 they were lost. For a
+  subscription without system queues the copy goes to the topic, so its other subscriptions get a message they already
+  had. The same goes for Pulsar, where such a pause used to lose the messages, and for core NATS listeners in a queue
+  group, whose other queue groups can get the copies. A copy keeps its envelope id. Make your
+  handlers idempotent, or let the [durable inbox](/guide/durability/idempotency) discard the copies. See
+  [When a Buffered Listener Stops](/guide/messaging/listeners#when-a-buffered-listener-stops), which also names the
+  transports that still lose these messages.
 
 These change by themselves, and you might notice them:
 
@@ -55,6 +103,28 @@ These change by themselves, and you might notice them:
   [sent within a few seconds](/guide/durability/#commit-reports-an-error-but-went-through), without waiting for the stale outbox check.
 * **Shutting down.** A stopping node [keeps its heartbeat](/guide/durability/leadership-and-troubleshooting#shutting-down-a-node)
   until it's done, so the other nodes don't take it for dead during a long drain and run its messages a second time.
+* **Buffered senders at a shutdown.** A normal shutdown now
+  [waits until buffered senders have sent what they hold](/guide/runtime#what-a-shutdown-does-with-waiting-outgoing-messages).
+  Before, those messages were lost without a word. With a slow broker the shutdown can take longer, by
+  `opts.Durability.DrainTimeout` at most, and the host's `HostOptions.ShutdownTimeout` always ends it. Raise that one,
+  30 seconds by default, when many messages can be waiting.
+  <!-- Jeremy to review -->
+* **Inline sending on MQTT.** A shutdown gives the MQTT client
+  [time to send what is still in its queue](/guide/messaging/transports/mqtt#sending-inline). If it isn't connected,
+  that's 5 seconds at most. What can't be sent is logged as a warning. It used to be lost without one.
+  <!-- Jeremy to review -->
+* **Idle sending agents.** Wolverine stops a sending agent that sent nothing for five minutes, unless its endpoint is
+  durable or part of your routing. It no longer does that while the agent still holds messages, for example because the
+  broker is down. Those messages used to be lost. A reply is different: it keeps the agent only until it has waited for
+  five minutes itself, because the node that asked may be gone. Then the reply is dropped with a warning.
+  <!-- Jeremy to review -->
+* **Pausing a sender.** The message whose failed send triggers a `PauseSending(...)` rule is
+  [sent after the pause](/guide/messaging/sending-error-handling#pausing-the-sender). It used to be dropped.
+  <!-- Jeremy to review -->
+* **Scheduling a retry of a failed send.** A `ScheduleRetry(...)` rule for sending failures now
+  [sends the message again at its time](/guide/messaging/sending-error-handling#scheduling-a-retry). A buffered or inline
+  endpoint used to drop it, and a durable endpoint tried it again right away.
+  <!-- Jeremy to review -->
 * **Sending.** A buffered endpoint [holds new messages while its sending circuit is open](/guide/messaging/sending-error-handling#sending-circuit-breaker).
   They used to go straight to the broker.
 * **Partitioned messages.** A message that Wolverine routes again to its slot

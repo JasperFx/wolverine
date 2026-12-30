@@ -210,13 +210,16 @@ public abstract class TwoNodeActorSpec(TwoNodeSpecHost app) : ActorVocabulary(ap
     // A message for a slot another node owns travels through the slot's queue, which that node polls
     private static readonly TimeSpan CrossesTheCluster = 30.Seconds();
 
+    /// <summary>What the last message sent from a node caused, on every running node</summary>
+    protected ITrackedSession? LastSession { get; private set; }
+
     // Waits for everything the message caused on any running node, and fails the step when handling it failed
     private async Task sendFromAsync(string node, object message)
     {
         var session = App.Node(node).TrackActivity().Timeout(CrossesTheCluster);
         foreach (var other in App.Running.Where(x => x != node)) session = session.AlsoTrack(App.Node(other));
 
-        await session.SendMessageAndWaitAsync(message);
+        LastSession = await session.SendMessageAndWaitAsync(message);
     }
 
     private IActorRegistry registryOn(string node) => App.Node(node).Services.GetRequiredService<IActorRegistry>();

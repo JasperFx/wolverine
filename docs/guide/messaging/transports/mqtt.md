@@ -594,6 +594,74 @@ left unacknowledged and not held, so the broker resends it the next time the ses
 held message whose topic still has no listener once the application has started is acknowledged and discarded with a
 warning, the same as a message for a topic nothing listens to.
 
+## While a Listener Is Paused <Badge type="tip" text="7.5" /> {#while-a-listener-is-paused}
+
+Back pressure, a circuit breaker, an error policy or a person can pause a listener. Wolverine stays subscribed to the
+topic then, because a broker doesn't keep messages for a topic that nobody is subscribed to. What happens to a message
+that arrives during the pause depends on its quality of service:
+
+| Quality of service | During the pause |
+|---|---|
+| 0 (`AtMostOnce`) | Wolverine keeps up to `BufferingLimits.Maximum` messages (1,000 by default) for the listener and drops newer ones. When the listener goes on, it logs a warning with the number of dropped messages |
+| 1 (`AtLeastOnce`, the default) and 2 (`ExactlyOnce`) | Wolverine keeps the messages unacknowledged until the listener goes on. The broker stops sending when it has reached the limit on unacknowledged messages, and keeps the rest itself |
+
+The limit for quality of service 1 and 2 is the MQTT 5 *Receive Maximum*. Wolverine asks for 10,000 when it connects.
+Brokers may use a lower limit of their own. To change what Wolverine asks for:
+
+```csharp
+opts.UseMqtt(mqtt => mqtt.WithClientOptions(client =>
+{
+    client.WithTcpServer("localhost");
+    client.WithReceiveMaximum(5000);
+}));
+```
+
+::: warning The limit counts for the whole connection
+Once 10,000 messages of a paused topic are waiting without an acknowledgement, the broker sends nothing more at quality
+of service 1 and 2 on that connection. That holds up the other topics, and the topic for replies too, so a request with
+`InvokeAsync<T>()` can time out. If a listener is paused often or for long, give it a connection of its own with
+[a named broker](#connecting-to-multiple-mqtt-brokers), even if it is the same broker.
+:::
+
+A broker doesn't keep an unlimited number of messages for a client either. Mosquitto, for example, queues 1,000
+messages plus the Receive Maximum, so 11,000 with Wolverine's default. The 1,000 is Mosquitto's own default
+(`max_queued_messages`). After that it drops new messages, at quality of service 1 and 2 as well, and writes "Outgoing
+messages are being dropped" to its log. For long pauses, raise the broker's limit.
+
+## Sending Inline <Badge type="tip" text="7.5" /> {#sending-inline}
+
+<!-- Jeremy to review -->
+
+On most transports `SendInline()` means that a send is finished when the broker has the message. On MQTT it doesn't.
+There the message goes into the MQTT client's queue in memory, and the client sends it from there. If the client is
+connected, it does that right away. If it isn't, the send still succeeds, and the message waits in the queue until the
+client is connected again.
+
+So on MQTT an inline send can't tell you that the broker is down:
+
+* `PublishAsync()` and `SendAsync()` don't throw, and your rules for
+  [sending errors](/guide/messaging/sending-error-handling) aren't used.
+* The messages aren't in the outbox. `SendInline()` and `UseDurableOutbox()` rule each other out.
+* The queue holds 10,000 messages. When it's full, sends fail. You can change the number with
+  `WithMaxPendingMessages()`.
+
+On a normal shutdown, the client gets time to send what is still in its queue. If it is connected, that's
+`opts.Durability.DrainTimeout`, which it shares with the other senders. If it isn't connected, it gets 5 seconds to
+connect and send. If messages are left after that, they are lost, and Wolverine logs one warning with their number and
+topics. If the process crashes, they are lost without a warning.
+
+Buffered and durable endpoints wait until the broker has confirmed each message. If you can't lose a message, use a
+durable endpoint, and don't add `SendInline()`:
+
+```csharp
+opts.PublishMessage<MeterReading>()
+    .ToMqttTopic("meters/readings")
+    .UseDurableOutbox();
+```
+
+That costs database work for each message, so choose it for the topics that need it. See
+[What a Shutdown Does with Waiting Outgoing Messages](/guide/runtime#what-a-shutdown-does-with-waiting-outgoing-messages).
+
 ## Clearing Out Retained Messages
 
 MQTT brokers allow you to publish retained messages to a topic, meaning that the last message will always be retained by the 

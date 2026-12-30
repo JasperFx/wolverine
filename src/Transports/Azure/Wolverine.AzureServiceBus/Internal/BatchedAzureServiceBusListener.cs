@@ -11,7 +11,7 @@ using Wolverine.Transports.Sending;
 namespace Wolverine.AzureServiceBus.Internal;
 
 public class BatchedAzureServiceBusListener : IListener, ISupportDeadLetterQueue, ISupportNativeScheduling,
-    IReportConnectionState, ISupportLeaseRenewal
+    IReportConnectionState, ISupportLeaseRenewal, IPausesForBackPressure
 {
     private readonly CancellationTokenSource _cancellation = new();
 
@@ -28,6 +28,7 @@ public class BatchedAzureServiceBusListener : IListener, ISupportDeadLetterQueue
     private readonly ISender _requeue;
     private readonly Task _task;
     private readonly IReceiver _wolverineReceiver;
+    private readonly ReceivePause _pause = new();
     private int _disposed;
 
     public BatchedAzureServiceBusListener(AzureServiceBusEndpoint endpoint, ILogger logger,
@@ -52,9 +53,11 @@ public class BatchedAzureServiceBusListener : IListener, ISupportDeadLetterQueue
         // does. Leaving it unsettled meant the message stayed locked until the lock expired and Azure Service Bus
         // redelivered it -- so every deferral produced a duplicate on top of the copy this block sends.
         // GH-5767: the copy is sent before the original is completed.
-        _defer = new RetryBlock<Envelope>(
-            (envelope, _) => AzureServiceBusRequeue.RequeueAsync(envelope, _requeue, _cancellation.Token), logger,
-            _cancellation.Token);
+        // Not tied to this listener's token: the messages still queued in a buffered receiver come back here after
+        // the listener has stopped. They were completed on receipt, so this copy is all that is left of them
+        var listening = _cancellation.Token;
+        _defer = new RetryBlock<Envelope>((envelope, _) => requeueAsync(envelope, listening), logger,
+            CancellationToken.None);
 
         _deadLetter =
             new RetryBlock<AzureServiceBusEnvelope>(
@@ -63,9 +66,45 @@ public class BatchedAzureServiceBusListener : IListener, ISupportDeadLetterQueue
                 _cancellation.Token);
     }
 
+    private Task requeueAsync(Envelope envelope, CancellationToken listening)
+    {
+        if (!listening.IsCancellationRequested)
+        {
+            return AzureServiceBusRequeue.RequeueAsync(envelope, _requeue, listening);
+        }
+
+        // Stopped. In the other modes the message is in the inbox, or Azure Service Bus delivers it again when its lock
+        // runs out, as it does for a message that could not be completed on receipt. A copy would be a duplicate
+        if (_endpoint.Mode != EndpointMode.BufferedInMemory ||
+            envelope is AzureServiceBusEnvelope { IsCompleted: false })
+        {
+            return Task.CompletedTask;
+        }
+
+        // GH-7140. A subscription without the retry queue sends it to the topic, so every subscription on it receives the
+        // copy. That is on purpose: a second copy keeps its envelope id and can be recognized, a lost message can't
+        return AzureServiceBusRequeue.RequeueAsync(envelope, _requeue, CancellationToken.None);
+    }
+
     public IHandlerPipeline? Pipeline => _wolverineReceiver.Pipeline;
 
     public TransportConnectionState ConnectionState => _connectionState;
+
+    // GH-7118. Only a native ack listener: it settles each message once it is handled, so stopping the listener would
+    // hand its backlog back to Azure Service Bus. The other modes settle on receipt and are stopped as before
+    bool IPausesForBackPressure.PausesForBackPressure => _endpoint.Mode == EndpointMode.NativeAck;
+
+    ValueTask IPausesForBackPressure.PauseForBackPressureAsync()
+    {
+        _pause.Pause();
+        return ValueTask.CompletedTask;
+    }
+
+    ValueTask IPausesForBackPressure.ResumeAfterBackPressureAsync()
+    {
+        _pause.Resume();
+        return ValueTask.CompletedTask;
+    }
 
     public ValueTask CompleteAsync(Envelope envelope)
     {
@@ -283,6 +322,8 @@ public class BatchedAzureServiceBusListener : IListener, ISupportDeadLetterQueue
         {
             try
             {
+                await _pause.WaitWhilePausedAsync(token);
+
                 var messages = await _receiver
                     .ReceiveMessagesAsync(_endpoint.MaximumMessagesToReceive,
                         _endpoint.MaximumWaitTime, token);

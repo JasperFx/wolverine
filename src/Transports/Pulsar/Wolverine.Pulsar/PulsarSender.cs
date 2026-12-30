@@ -135,6 +135,11 @@ public class PulsarSender : ISender, IAsyncDisposable
         return _producer.DisposeAsync();
     }
 
+    /// <summary>
+    ///     The producer has faulted or was closed, and never sends again
+    /// </summary>
+    internal bool IsFinished => _producer.State.IsFinalState();
+
     // GH-3470: scheduled/delayed sends are honored natively by stamping Pulsar's deliver-at
     // metadata in SendAsync. Can be turned off transport-wide (e.g. a broker with
     // delayedDeliveryEnabled=false) via DisableNativeScheduledSend(), which makes Wolverine

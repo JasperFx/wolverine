@@ -50,6 +50,7 @@ public class marten_reminders_of_an_actor_two_nodes_own : IAsyncLifetime
                     actors.ReminderPollingTime = 1.Hours();
                 });
 
+                opts.Services.AddSingleton<TimeProvider>(new LinuxClock());
                 opts.Services.AddResourceSetupOnStartup();
             }).StartAsync();
 
@@ -75,10 +76,24 @@ public class marten_reminders_of_an_actor_two_nodes_own : IAsyncLifetime
         return theActors.SlotFor(type, uri, tenant).Reminders;
     }
 
-    // Everything due by this time is delivered to its actor, and handled
+    // .NET reads the time in steps of 100 nanoseconds on Linux and of a microsecond on macOS, and PostgreSQL keeps
+    // microseconds. So on Linux a reminder read back from the database is due a little before the same one in memory, and
+    // this clock makes that so on every machine
+    private sealed class LinuxClock : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow()
+        {
+            var now = base.GetUtcNow();
+            return now.AddTicks(7 - now.Ticks % TimeSpan.TicksPerMicrosecond);
+        }
+    }
+
+    // Everything due by this time, as read from the database, is delivered to its actor, and handled
     private async Task fireRemindersDueByAsync(DateTimeOffset time)
     {
-        theActors.AllSlots().Select(x => x.Ownership).OfType<ActorSlotOwnership>().Sum(x => x.FireDueReminders(time))
+        // The one in memory is due up to a microsecond later
+        var now = time + 1.Milliseconds();
+        theActors.AllSlots().Select(x => x.Ownership).OfType<ActorSlotOwnership>().Sum(x => x.FireDueReminders(now))
             .ShouldBeGreaterThan(0);
         await Poll.UntilAsync(() => Task.FromResult(!theActors.HasRemindersInFlight()), 30.Seconds());
     }
@@ -120,7 +135,9 @@ public class marten_reminders_of_an_actor_two_nodes_own : IAsyncLifetime
 
         await fireRemindersDueByAsync(expires.NextDue);
 
-        // The delete of a completed document has no version check of its own
+        // This node tried the occurrence and was refused, so it knows the other node's by now
+        remindersInMemory(uri).Find(uri, "expires")!.NextDue.ShouldBe(expires.NextDue.AddDays(1), 1.Milliseconds());
+
         (await meterAsync()).ShouldNotBeNull();
         (await storedReminderAsync(uri, "expires")).NextDue.ShouldBe(expires.NextDue.AddDays(1), 1.Milliseconds());
     }
@@ -227,10 +244,10 @@ public class ParkingMeter : Actor, IRevisioned
     public int Ticks { get; set; }
     public int Coins { get; set; }
 
-    public static ParkingMeter Start(InstallMeter command)
+    public static ParkingMeter Start(InstallMeter command, DateTimeOffset now)
     {
         var meter = new ParkingMeter { Id = command.Id };
-        meter.ScheduleReminder("expires", new MeterExpired(), DateTimeOffset.UtcNow.AddHours(5));
+        meter.ScheduleReminder("expires", new MeterExpired(), now.AddHours(5));
         return meter;
     }
 

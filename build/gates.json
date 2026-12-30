@@ -104,13 +104,25 @@
     {
       "name": "ActorTests",
       "path": "src/Testing/ActorTests/ActorTests.csproj",
-      "ciTargets": "CIActors, CIActorFeatures, CIActorsKafka, CIActorsAmazonSqs, CIActorsNats, CIActorsRedis, CIActorsPulsar, CIActorsPubsub, CIActorsMySql, CIActorsOracle, CIActorsAzureServiceBus",
+      "ciTargets": "CIActors, CIActorFeatures",
       "workers": 3,
       "postgres": "DatabasePerLane",
       "sqlServer": "DatabasePerLane",
       "services": [
         "postgresql",
         "sqlserver",
+        "rabbitmq"
+      ],
+      "tracks": []
+    },
+    {
+      "name": "ActorTransportTests",
+      "path": "src/Testing/ActorTransportTests/ActorTransportTests.csproj",
+      "ciTargets": "CIActorsRabbitMQ, CIActorsKafka, CIActorsAmazonSqs, CIActorsNats, CIActorsRedis, CIActorsPulsar, CIActorsPubsub, CIActorsSqlite, CIActorsMySql, CIActorsOracle, CIActorsAzureServiceBus, CIActorsAzureServiceBusSteps",
+      "workers": 4,
+      "postgres": "DatabasePerLane",
+      "services": [
+        "postgresql",
         "rabbitmq",
         "kafka",
         "localstack",

@@ -231,5 +231,3 @@ public record StartUnpausable(Guid Id);
 public class pause_and_resume_actors_6339_on_postgresql : pause_and_resume_actors_6339<PostgresqlActors>;
 
 public class pause_and_resume_actors_6339_on_sqlserver : pause_and_resume_actors_6339<SqlServerActors>;
-
-public class pause_and_resume_actors_6339_on_rabbitmq : pause_and_resume_actors_6339<RabbitMqActors>;

@@ -886,6 +886,61 @@ queues, there is no catch-up: the new owner takes the shortcut as soon as it lis
 group's messages is **best effort** around the moment its slot moves. Use the PostgreSQL, SQL Server, MySQL or Oracle
 queues for the slots if a group must keep its order through a move.
 
+### When the Inbox Is Unavailable <Badge type="tip" text="7.5" />
+
+<!-- Jeremy to review -->
+A slot's messages are written to the inbox of the main message store before they run. If that store can't take them, the
+slot's listener [pauses](/guide/durability/#a-main-store-failure-pauses-the-listener), and the messages wait in the slot's
+queue. Wolverine probes the database, and the listener starts again by itself once the database answers. This holds for
+every slot listener, the listen-only slots included, and for every outage.
+
+During the pause:
+
+* The node still owns the slot. No other node starts listening to it because of the pause.
+* Messages that were already in the inbox keep running from the companion local queue.
+* What this node sends to the slot's groups goes through the slot's queue, because the listener isn't receiving.
+* If the slot moves to another node, the paused listener stops for good on the old node and the companion queue is
+  drained, as in any other move.
+
+What happens to the messages the listener had received but couldn't store depends on the transport:
+
+| Slots on | What happens |
+|----------|--------------|
+| RabbitMQ | They stay unacknowledged until the listener closes, and RabbitMQ puts them back in their old place in the queue. Each group keeps its order through the pause. |
+| Kafka | Their offsets aren't committed, so the listener reads them again, in order. |
+| Azure Service Bus, Amazon SQS, NATS, Pulsar, Redis, Google Cloud Pub/Sub | They are handed back to the broker the way that transport requeues any message, so the order within a group is best effort. |
+| Database queues | Nothing goes back and forth. Taking a message off the queue and writing it to the inbox is one transaction, so while the database is down the listener simply can't take anything. It doesn't pause, and tries again after a short delay. |
+
+After the pause, a message this node sends can take the shortcut to the companion local queue and run ahead of messages of
+the same group that waited in the broker's queue. The PostgreSQL, SQL Server, MySQL and Oracle queues don't have that
+problem, for the reason described in [When a Slot Moves](#when-a-slot-moves).
+
+::: tip
+A slot in `BufferedInMemory` mode has no inbox, so an unavailable database doesn't pause it.
+:::
+
+::: warning
+RabbitMQ counts each return to a quorum queue, and by default drops a message on its 21st. A pause costs each message that
+was in flight one return, however long the outage lasts. If the database answers the probe but keeps refusing the writes, Wolverine
+switches after three pauses in a row to sending copies to the end of the queue. No message reaches the limit that way,
+but the order within a group is then best effort.
+:::
+
+### When the Companion Queue Is Paused <Badge type="tip" text="7.5" />
+
+<!-- Jeremy to review -->
+A message sent on the node that owns its slot goes straight to the companion local queue. If it fails, and an error policy
+with a pause (`AndPauseProcessing()`, `PauseThenRequeue()`) or a circuit breaker on that local queue reacts, only the
+companion queue is paused. The slot's listener goes on receiving.
+
+What arrives through the listener during that pause is held in memory, and runs in the order it arrived once the pause is over:
+
+* A broker's messages stay unacknowledged meanwhile, so the broker stops at the listener's prefetch limit. If a broker
+  delivers a message again because the pause took longer than its lock or visibility timeout, the inbox discards the second copy.
+* A database queue's messages are in the inbox already. The held messages count toward the slot's
+  [buffering limits](/guide/messaging/listeners), so back pressure stops the listener if they pile up.
+* If the slot moves to another node, the held messages go with it, back to the broker or through the inbox.
+
 ### Configuration
 
 Global partitioning is configured through `MessagePartitioningRules.GlobalPartitioned()`. You need to:
@@ -1100,7 +1155,7 @@ Concretely you are trading:
 | Duplicates | suppressed by inbox dedup | possible; handlers must tolerate them |
 | Outbox atomicity with handler side effects | yes | no |
 | Recovery of stranded messages | inbox recovery | broker redelivery |
-| Back pressure | in-process listener circuit | the broker's prefetch window |
+| Back pressure | in-process listener circuit | the broker's prefetch window, or [`BufferingLimits`](/guide/messaging/listeners#what-limits-how-many-messages-a-listener-holds) where it has none |
 
 Because there is no inbox, there is also no inbox dedup and no outbox atomicity between a handler's database
 work and the messages it publishes. Handlers must be idempotent.

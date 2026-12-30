@@ -4,7 +4,7 @@ using System.Linq;
 using Bobcat.Supervisor;
 
 // GH-6938. Some tests of a gate suite run only when asked for, as an opt-in suite does (OptIn in build/LocalGate.cs):
-// ActorTests' Azure Service Bus slot classes, which need the emulator. Kept free of Nuke so BuildTests can test it.
+// ActorTransportTests' Azure Service Bus slot classes, which need the emulator. Kept free of Nuke so BuildTests can test it.
 
 /// <summary>
 /// Tests of a suite whose class carries the trait <paramref name="Trait"/> = <paramref name="Value"/>: left out of the

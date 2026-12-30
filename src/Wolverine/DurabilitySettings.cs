@@ -306,7 +306,8 @@ public class DurabilitySettings : IDescribeMyself
     /// <remarks>
     /// Defaults to 1 hour since 7.0 (GH-5519), and to 60 seconds under <see cref="DurabilityMode.ServerlessWithOutbox"/>.
     /// The outbox has no heartbeat, so this has to be longer than any time a live node legitimately holds an outgoing
-    /// row it owns -- a sender latched by its circuit breaker through a broker outage, say -- or the row is sent twice.
+    /// row it owns -- a sender latched by its circuit breaker through a broker outage, or all the delays of a ScheduleRetry() rule for
+    /// sending failures together, say -- or the row is sent twice.
     /// Orphaned rows of a node that died are recovered without it, so this is only a backstop for rows a live node
     /// owns and has lost track of. <see cref="WolverineOptions.RestoreV6Defaults"/> restores 6.x's null outside
     /// ServerlessWithOutbox. A value set explicitly always wins, and outside ServerlessWithOutbox an explicit null turns it off.
@@ -2051,7 +2052,9 @@ public class DurabilitySettings : IDescribeMyself
 
     /// <summary>
     /// Maximum time to wait for in-flight message handlers to complete during graceful
-    /// shutdown before proceeding with the shutdown sequence. Default is 30 seconds.
+    /// shutdown before proceeding with the shutdown sequence. Default is 30 seconds. After that, a
+    /// shutdown waits for the same time at most until the senders without an outbox have sent what
+    /// they still hold in memory, all of them together.
     /// </summary>
     public TimeSpan DrainTimeout { get; set; } = 30.Seconds();
 

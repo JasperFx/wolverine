@@ -98,5 +98,3 @@ public abstract class actor_slot_handover_chaos_6260<TBackend> : IAsyncLifetime 
 public class actor_slot_handover_chaos_6260_on_postgresql : actor_slot_handover_chaos_6260<PostgresqlActors>;
 
 public class actor_slot_handover_chaos_6260_on_sqlserver : actor_slot_handover_chaos_6260<SqlServerActors>;
-
-public class actor_slot_handover_chaos_6260_on_rabbitmq : actor_slot_handover_chaos_6260<RabbitMqActors>;

@@ -149,6 +149,15 @@ public class pulsar_dedup_producer_names_deterministic_5812
         {
         }
 
+        // GH-7147: both use the same producer
+        names.On(Primary).ShouldHaveSingleItem();
+
+        // Only one that can't send any more is replaced, under the same name
+        names.ProducersAreFinished = true;
+        await using (names.BuildListener(endpoint))
+        {
+        }
+
         names.On(Primary).Count.ShouldBe(2);
         names.On(Primary).Distinct().ShouldHaveSingleItem();
     }
@@ -208,6 +217,7 @@ public class pulsar_dedup_producer_names_deterministic_5812
 
                     var producer = Substitute.For<IProducer<ReadOnlySequence<byte>>>();
                     producer.Topic.Returns(options.Topic);
+                    producer.State.IsFinalState().Returns(_ => ProducersAreFinished);
                     producer.Send(Arg.Any<MessageMetadata>(), Arg.Any<ReadOnlySequence<byte>>(),
                             Arg.Any<CancellationToken>())
                         .Returns(new ValueTask<MessageId>(MessageId.Earliest));
@@ -232,6 +242,7 @@ public class pulsar_dedup_producer_names_deterministic_5812
             Runtime.Options.Returns(new WolverineOptions { ServiceName = "dedupnames5812" });
         }
 
+        public bool ProducersAreFinished { get; set; }
         public PulsarTransport Transport { get; } = new();
         public IWolverineRuntime Runtime { get; }
 

@@ -232,8 +232,8 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         get
         {
             // GH-4186. The change-detection heuristic has exactly one writer, and that writer is
-            // BackPressureAgent -- which deliberately does not run for Inline or NativeAck endpoints. For those
-            // two the fallback below would return the construction timestamp forever, so prefer whatever the
+            // BackPressureAgent -- which does not run for Inline endpoints, nor for most NativeAck ones. For those
+            // the fallback below would return the construction timestamp forever, so prefer whatever the
             // receiver stamped on receipt when it is the more recent of the two.
             if (_receiver is IHasQueueDepth { LastReceivedAt: { } received } && received > _lastQueueCountChangeAt)
             {
@@ -393,10 +393,19 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         // and a resume that was already starting the listener is waited out first, so the stop then finds the
         // listener it built and stops that too.
         Task? resuming;
+        Task[] pausing = [];
         lock (_backPressureGate)
         {
             _stopsInProgress++;
             resuming = _backPressureResume;
+
+            // GH-7102. A real stop gives this listener up. From here on no pause may mark it paused, and nothing a pause
+            // left behind to restart it may do so, until it is started again explicitly
+            if (drainCompanionQueue)
+            {
+                _givenUp = true;
+                pausing = _pausing.ToArray();
+            }
         }
 
         try
@@ -407,6 +416,10 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
                 await resuming;
 #pragma warning restore VSTHRD003
             }
+
+            if (pausing.Length > 0) await waitForPausesAsync(pausing);
+
+            if (!drainCompanionQueue) _companionLeftRunning = true;
 
             await stopAndDrainAsync(latchBeforeDrain, drainCompanionQueue, detachFromCaller);
         }
@@ -421,6 +434,15 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
 
     private async ValueTask stopAndDrainAsync(bool latchBeforeDrain, bool drainCompanionQueue, bool detachFromCaller)
     {
+        // GH-7129. Read together with the count: a start under way either sees the count and undoes itself, or was over
+        // before, and then there is a listener to stop here
+        bool notRunning;
+        lock (_backPressureGate)
+        {
+            notRunning = Status is ListeningStatus.Stopped or ListeningStatus.GloballyLatched or ListeningStatus.Paused;
+            if (drainCompanionQueue && Status != ListeningStatus.Accepting) _stopsBeforeAccepting++;
+        }
+
         // GH-3590. Always tear the loop down first -- StartAsync() rebuilds it when this listener becomes
         // the active one again.
         stopInboxRecovery();
@@ -436,13 +458,40 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
             Volatile.Write(ref _pausedForStoreOutage, 0);
         }
 
+        if (drainCompanionQueue)
+        {
+            _restarter?.SafeDispose();
+            _restarter = null;
+
+            // GH-7102. The pause has already stopped the listener, but it left the slot's companion queue working because
+            // this node still owned the slot. It does not any more, so the queue has to be drained like in any other
+            // stop, or this node runs its backlog beside the slot's next owner (GH-4777). Stopped is a pause this stop
+            // overtook while it was still taking the listener out of service
+            if (Status == ListeningStatus.Paused || (Status == ListeningStatus.Stopped && _companionLeftRunning))
+            {
+                _companionLeftRunning = false;
+                await drainCompanionQueueAsync();
+
+                Status = ListeningStatus.Stopped;
+                _runtime.Tracker.Publish(new ListenerState(Uri, Endpoint.EndpointName, Status));
+                _logger.LogInformation("Stopped the paused message listener at {Uri}", Uri);
+                return;
+            }
+        }
+
         if (Status is ListeningStatus.Stopped or ListeningStatus.GloballyLatched or ListeningStatus.Paused)
         {
             return;
         }
 
+        // GH-7129. The start under way undoes itself. It does not for a pause, which has to stop whatever came up meanwhile
+        if (notRunning && drainCompanionQueue) return;
+
         var listener = Listener;
         var receiver = _receiver;
+
+        // GH-7118. Before the listener stops, for every kind of stop: some listeners wait for the messages they handed out
+        await _pipeline.StopWaitingForBatchesAsync();
 
         // GH-5926. A listener back pressure paused in place is still Listener, so a real stop stops and disposes it
         // like any other. Only a listener back pressure stopped outright is missing, as GH-4866 below describes
@@ -558,6 +607,81 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         _runtime.Tracker.Publish(new ListenerState(Uri, Endpoint.EndpointName, Status));
 
         _logger.LogInformation("Stopped message listener at {Uri}", Uri);
+    }
+
+    // GH-7102. Under _backPressureGate. True from the start of a real stop until the next explicit start: another node
+    // may own this listener's queue by now, so a pause's own restart must not bring it back here
+    private bool _givenUp;
+
+    // GH-7102. A pause stopped the listener and left the slot's companion queue working, and no start or stop has followed
+    private volatile bool _companionLeftRunning;
+
+    // GH-7102. Under _backPressureGate. The pauses that are taking this listener out of service right now
+    private readonly List<Task> _pausing = [];
+
+    /// <summary>
+    /// GH-7102. Called before a pause touches the listener. False once a real stop has begun: there is nothing left to
+    /// pause. A real stop that arrives while the pause is under way waits for it, so the two never take the same listener
+    /// apart side by side.
+    /// </summary>
+    private bool tryBeginPause(out TaskCompletionSource pausing)
+    {
+        pausing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_backPressureGate)
+        {
+            if (_givenUp) return false;
+            _pausing.Add(pausing.Task);
+            return true;
+        }
+    }
+
+    private void endPause(TaskCompletionSource pausing)
+    {
+        lock (_backPressureGate)
+        {
+            _pausing.Remove(pausing.Task);
+        }
+
+        pausing.TrySetResult();
+    }
+
+    /// <summary>
+    /// GH-7102. The listener is out of service, so report it as paused and leave <paramref name="restarter" /> in charge
+    /// of bringing it back. Unless a real stop arrived in the meantime: then the listener stays stopped.
+    /// </summary>
+    private bool tryMarkAsPaused(Func<IDisposable>? restarter)
+    {
+        lock (_backPressureGate)
+        {
+            if (_givenUp) return false;
+
+            Status = ListeningStatus.Paused;
+
+            // GH-5213. A circuit breaker can pause again before the previous pause is over -- failures still in flight
+            // when the listener stopped are reported afterwards. Left running, every earlier Restarter fires too, the
+            // restarts race in StartAsync, and all but the last set of listeners they build are never stopped: their
+            // consumers stay on the broker. The latest pause owns the restart.
+            _restarter?.SafeDispose();
+            _restarter = restarter?.Invoke();
+        }
+
+        _runtime.Tracker.Publish(new ListenerState(Uri, Endpoint.EndpointName, ListeningStatus.Paused));
+        return true;
+    }
+
+    private async Task waitForPausesAsync(Task[] pausing)
+    {
+        try
+        {
+            // Bounded, because a pause raised from inside a handler can itself be waiting for that handler
+            await Task.WhenAll(pausing).WaitAsync(_runtime.DurabilitySettings.DrainTimeout);
+        }
+        catch (TimeoutException)
+        {
+            _logger.LogWarning(
+                "A pause of the listener at {Uri} had not finished within the drain timeout of {DrainTimeout}; stopping the listener anyway",
+                Uri, _runtime.DurabilitySettings.DrainTimeout);
+        }
     }
 
     // GH-5964. The stop of the last listener an error policy pause let go of, until a start or a real stop sees it end
@@ -724,7 +848,12 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         return startAsync(CircuitBreakerResetReason.ExplicitStart);
     }
 
-    private async ValueTask startAsync(CircuitBreakerResetReason reason)
+    /// <param name="resumingFromPause">
+    /// GH-7102. True when this start is the end of a pause rather than somebody asking for the listener. It does nothing
+    /// once a real stop has given the listener up, and a real stop that arrives while it runs waits for it and then stops
+    /// the listener it built. Without that, a slot that moved to another node during a pause came back to life here too.
+    /// </param>
+    private async ValueTask startAsync(CircuitBreakerResetReason reason, bool resumingFromPause = false)
     {
         if (Status == ListeningStatus.Accepting)
         {
@@ -739,6 +868,7 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         // to the queue with nothing that would ever stop them. No caller holds _semaphore when it calls this, and
         // nothing under startListenerAsync() calls back into this agent's locked methods.
         await _semaphore.WaitAsync();
+        TaskCompletionSource? resuming = null;
         try
         {
             if (Status == ListeningStatus.Accepting)
@@ -746,10 +876,35 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
                 return;
             }
 
+            lock (_backPressureGate)
+            {
+                if (resumingFromPause)
+                {
+                    if (_givenUp) return;
+
+                    resuming = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    _backPressureResume = resuming.Task;
+                }
+                else
+                {
+                    _givenUp = false;
+                }
+            }
+
             await startListenerAsync();
         }
         finally
         {
+            if (resuming != null)
+            {
+                lock (_backPressureGate)
+                {
+                    _backPressureResume = null;
+                }
+
+                resuming.SetResult();
+            }
+
             _semaphore.Release();
         }
 
@@ -772,7 +927,8 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
     }
 
     // GH-4866. Guards _stopsInProgress and _backPressureResume, so a stop and a back pressure resume each see the
-    // other: see StopAndDrainCoreAsync and ResumeFromBackPressureAsync.
+    // other: see StopAndDrainCoreAsync and ResumeFromBackPressureAsync. GH-7102: the same for a stop and the resume that
+    // ends a pause, and for a stop and a pause, through _givenUp and _pausing.
     private readonly object _backPressureGate = new();
     private int _stopsInProgress;
     private Task? _backPressureResume;
@@ -837,6 +993,8 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
 
     // GH-5926. The listener back pressure paused in place, still held as Listener, until it is resumed or stopped
     private IPausesForBackPressure? _pausedInPlace;
+
+    internal bool IsPausedInPlace => _pausedInPlace != null;
 
     // Called with _semaphore held
     private async ValueTask<bool> tryPauseInPlaceAsync(IListener listener)
@@ -907,7 +1065,120 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         return false;
     }
 
+    // GH-7129. Under _backPressureGate. The stops that found no listener to stop, because it was not running yet
+    private int _stopsBeforeAccepting;
+
+    /// <summary>
+    /// GH-7129. Called with _semaphore held. Most listeners receive as soon as they are built, before their start is over,
+    /// so a start that fails after that point has to stop what it built: nobody else knows about it, and the retry builds
+    /// another one. The same goes for a start that ends after this listener was stopped, or disposed, or its host stopped.
+    /// </summary>
     private async ValueTask startListenerAsync()
+    {
+        var before = Status;
+        var kept = _receiver;
+        int stops;
+        lock (_backPressureGate)
+        {
+            stops = _stopsBeforeAccepting;
+        }
+
+        try
+        {
+            await buildAndStartListenerAsync();
+        }
+        catch (Exception)
+        {
+            bool overtaken;
+            lock (_backPressureGate)
+            {
+                overtaken = isOvertaken(stops);
+
+                // Without a stop meanwhile, whoever paused this listener finds it paused as before
+                if (Status == ListeningStatus.Accepting) Status = overtaken ? ListeningStatus.Stopped : before;
+            }
+
+            // A slot whose listener is only paused is still this node's, and its companion queue goes on working. Not after
+            // a real stop: that one drained the queue, and this start may have started it again
+            await undoStartAsync(overtaken ? null : kept,
+                givesUpSlot: overtaken || before is not (ListeningStatus.Paused or ListeningStatus.TooBusy));
+            throw;
+        }
+
+        if (Status != ListeningStatus.Accepting) return;
+
+        lock (_backPressureGate)
+        {
+            if (!isOvertaken(stops)) return;
+
+            Status = ListeningStatus.Stopped;
+        }
+
+        _logger.LogInformation("Listener at {Uri} was stopped while it was starting, so it does not start", Uri);
+        await undoStartAsync(null, givesUpSlot: true);
+        _runtime.Tracker.Publish(new ListenerState(Uri, Endpoint.EndpointName, Status));
+    }
+
+    // Called with _backPressureGate held
+    private bool isOvertaken(int stopsBefore) =>
+        stopsBefore != _stopsBeforeAccepting || _disposed || _runtime.Stopping.IsCancellationRequested;
+
+    /// <summary>
+    /// GH-7129. Stop what a start built, in the order of a normal stop, so whatever the listener has taken meanwhile is
+    /// finished or handed back. Deliberately not StopAndDrainAsync(): that one can wait for the very resume this runs in.
+    /// </summary>
+    /// <param name="kept">The receiver from before the start, with a backlog of its own. It stays for the next start</param>
+    /// <param name="givesUpSlot">Whether a global partition slot's companion queue is drained too</param>
+    private async Task undoStartAsync(IReceiver? kept, bool givesUpSlot)
+    {
+        // GH-7118. Before the listener stops, as in stopAndDrainAsync(): it may wait for the messages it handed out
+        await tryUndoAsync(async () => await _pipeline.StopWaitingForBatchesAsync());
+
+        stopInboxRecovery();
+
+        var listener = Listener;
+        var receiver = ReferenceEquals(_receiver, kept) ? null : _receiver;
+        Listener = null;
+        _pausedInPlace = null;
+
+        // GH-5257. Before the listener stops, as in a real stop: some listeners wait for the messages they handed out, and a
+        // retry cooldown would hold that up. A receiver that stays has its own messages, which go on
+        if (receiver != null) await tryUndoAsync(async () => await _pipeline.SignalStoppingAsync());
+
+        if (listener != null) await tryUndoAsync(() => listener.StopAsync());
+
+        if (receiver != null)
+        {
+            LatchReceiver();
+            _receiver = null;
+            await tryUndoAsync(() => receiver.DrainAsync());
+        }
+
+        if (givesUpSlot) await drainCompanionQueueAsync();
+
+        // Bounded, because _semaphore is held: a listener that never finishes would keep every later start waiting
+        if (listener != null)
+        {
+            await tryUndoAsync(async () =>
+                await listener.DisposeAsync().AsTask().WaitAsync(_runtime.DurabilitySettings.DrainTimeout));
+        }
+
+        receiver?.Dispose();
+    }
+
+    private async Task tryUndoAsync(Func<ValueTask> action)
+    {
+        try
+        {
+            await action();
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e, "Error stopping the listener for {Uri} after a start that did not finish", Uri);
+        }
+    }
+
+    private async ValueTask buildAndStartListenerAsync()
     {
         // GH-5926. Back pressure paused this listener in place, so pick it back up rather than build another beside it
         if (await tryResumeInPlaceAsync()) return;
@@ -917,6 +1188,8 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
 
         // GH-5257. A restarted listener's retries must not see the last stop's signal
         _pipeline.ResetStopping();
+
+        _companionLeftRunning = false;
 
         if (_runtime.DurabilitySettings.Mode == DurabilityMode.Balanced
             && _runtime.Restrictions.IsPaused(Uri))
@@ -1042,13 +1315,19 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         if (Endpoint.ListenerCount > 1)
         {
             var listeners = new List<IListener>(Endpoint.ListenerCount);
-            for (var i = 0; i < Endpoint.ListenerCount; i++)
+            try
             {
-                var listener = await Endpoint.BuildListenerAsync(_runtime, _receiver);
-                listeners.Add(listener);
+                for (var i = 0; i < Endpoint.ListenerCount; i++)
+                {
+                    var listener = await Endpoint.BuildListenerAsync(_runtime, _receiver);
+                    listeners.Add(listener);
+                }
             }
-
-            Listener = new ParallelListener(Uri, listeners);
+            finally
+            {
+                // GH-7129. Those that were built before one failed are receiving, and have to be stopped
+                Listener = new ParallelListener(Uri, listeners);
+            }
         }
         else
         {
@@ -1389,56 +1668,97 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
 
     private async ValueTask PauseCoreAsync(TimeSpan pauseTime, bool latchBeforeDrain, bool detachFromCaller = false)
     {
-        try
+        if (!tryBeginPause(out var pausing))
         {
-            await StopAndDrainCoreAsync(latchBeforeDrain, detachFromCaller: detachFromCaller);
-        }
-        catch (Exception e)
-        {
-            _logger.LogError(e, "Unable to drain outstanding messages in the listener for {Uri}", Uri);
-        }
-
-        _circuitBreaker?.Reset();
-
-        // GH-3832 — a deliberate pause is not the same state as merely stopped, and not the same
-        // as a back-pressure TooBusy latch. Both recover on their own, but on different triggers:
-        // this one on the Restarter installed below, TooBusy only once the queue drains. Keeping
-        // them distinct is what lets BackPressureAgent leave a paused listener alone.
-        Status = ListeningStatus.Paused;
-
-        _logger.LogInformation("Pausing message listening at {Uri}", Uri);
-        _runtime.Tracker.Publish(new ListenerState(Uri, Endpoint.EndpointName, ListeningStatus.Paused));
-
-        // GH-5213. A circuit breaker can pause again before the previous pause is over -- failures still in flight
-        // when the listener stopped are reported afterwards. Left running, every earlier Restarter fires too, the
-        // restarts race in StartAsync, and all but the last set of listeners they build are never stopped: their
-        // consumers stay on the broker. The latest pause owns the restart, as in PauseForInboxRecoveryAsync.
-        _restarter?.SafeDispose();
-        _restarter = new Restarter(() => startAsync(CircuitBreakerResetReason.PauseTimeElapsed), pauseTime);
-    }
-
-    private readonly SemaphoreSlim _semaphore = new(1, 1);
-
-    public async ValueTask PauseForInboxRecoveryAsync()
-    {
-        if (Status != ListeningStatus.Accepting || Listener == null) return;
-
-        await _semaphore.WaitAsync();
-        if (Status != ListeningStatus.Accepting || Listener == null)
-        {
-            _semaphore.Release();
+            // GH-7102. A failure still in flight when this listener was stopped for good is reported afterwards
+            _circuitBreaker?.Reset();
             return;
         }
 
         try
         {
-            await StopAndDrainAsync();
-            _circuitBreaker?.Reset();
-            _logger.LogWarning("Paused listener at {Uri} — inbox database unavailable", Uri);
-            _runtime.Tracker.Publish(new ListenerState(Uri, Endpoint.EndpointName, ListeningStatus.Stopped));
+            try
+            {
+                await StopAndDrainCoreAsync(latchBeforeDrain, detachFromCaller: detachFromCaller);
+            }
+            catch (Exception e)
+            {
+                _logger.LogError(e, "Unable to drain outstanding messages in the listener for {Uri}", Uri);
+            }
 
-            _restarter?.SafeDispose();
-            _restarter = new InboxHealthRestarter(this, _runtime, _logger);
+            _circuitBreaker?.Reset();
+
+            // GH-3832 — a deliberate pause is not the same state as merely stopped, and not the same
+            // as a back-pressure TooBusy latch. Both recover on their own, but on different triggers:
+            // this one on the Restarter installed here, TooBusy only once the queue drains. Keeping
+            // them distinct is what lets BackPressureAgent leave a paused listener alone.
+            if (tryMarkAsPaused(() => restarterFor(pauseTime, CircuitBreakerResetReason.PauseTimeElapsed)))
+            {
+                _logger.LogInformation("Pausing message listening at {Uri}", Uri);
+            }
+        }
+        finally
+        {
+            endPause(pausing);
+        }
+    }
+
+    private Restarter restarterFor(TimeSpan pauseTime, CircuitBreakerResetReason reason) => new(
+        () => startAsync(reason, resumingFromPause: true), pauseTime,
+        () => Status == ListeningStatus.Paused && !_disposed, Uri, _logger, _runtime.Stopping);
+
+    private readonly SemaphoreSlim _semaphore = new(1, 1);
+
+    public async ValueTask PauseForInboxRecoveryAsync()
+    {
+        await TryPauseForInboxRecoveryAsync();
+    }
+
+    /// <summary>
+    /// Stop receiving until a probe finds the main message store's inbox answering again. For a global partition slot the
+    /// companion local queue keeps running: this node still owns the slot, and draining the queue would hand its backlog
+    /// back to the inbox and out of order with what the listener receives once it is back (GH-7102).
+    /// </summary>
+    /// <returns>
+    /// Is the listener that was running when this was called out of service, whoever stopped it? A broker takes back what
+    /// such a listener had not settled. False leaves that to the caller.
+    /// </returns>
+    internal async Task<bool> TryPauseForInboxRecoveryAsync()
+    {
+        if (_disposed) return true;
+
+        // The status is only read with the semaphore held. A listener that is just being built already receives, and still
+        // reads as paused or stopped until its start is over, so a check out here would pause nothing
+        await _semaphore.WaitAsync();
+        try
+        {
+            if (Status == ListeningStatus.Accepting && Listener != null && tryBeginPause(out var pausing))
+            {
+                try
+                {
+                    await StopAndDrainCoreAsync(latchBeforeDrain: true);
+                    _circuitBreaker?.Reset();
+
+                    // GH-7102. Paused, like every other pause that ends by itself. It used to read as Stopped, which is
+                    // also what a global partition slot this node does not own reads as
+                    if (tryMarkAsPaused(() => new InboxHealthRestarter(this, _runtime, _logger,
+                            () => startAsync(CircuitBreakerResetReason.ExplicitStart, resumingFromPause: true))))
+                    {
+                        _logger.LogWarning("Paused listener at {Uri} — inbox database unavailable", Uri);
+                    }
+                }
+                finally
+                {
+                    endPause(pausing);
+                }
+            }
+
+            if (Status != ListeningStatus.Accepting) return true;
+
+            lock (_backPressureGate)
+            {
+                return _givenUp;
+            }
         }
         finally
         {
@@ -1495,23 +1815,36 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
             "Pausing the listener at {Uri} because the message store is unavailable and cannot store the retries or dead letters of failed messages. Those messages are handed back to the broker, and the listener starts again once the store answers",
             Uri);
 
+        if (!tryBeginPause(out var pausing))
+        {
+            Volatile.Write(ref _pausedForStoreOutage, 0);
+            return;
+        }
+
         try
         {
-            await StopAndDrainCoreAsync(latchBeforeDrain: false, detachFromCaller: true);
+            try
+            {
+                await StopAndDrainCoreAsync(latchBeforeDrain: false, detachFromCaller: true);
+            }
+            catch (Exception e)
+            {
+                _logger.LogError(e, "Unable to drain outstanding messages in the listener for {Uri}", Uri);
+            }
+
+            _circuitBreaker?.Reset();
+
+            // The store's recovery is what ends this pause, not a timer
+            if (!tryMarkAsPaused(null))
+            {
+                Volatile.Write(ref _pausedForStoreOutage, 0);
+                return;
+            }
         }
-        catch (Exception e)
+        finally
         {
-            _logger.LogError(e, "Unable to drain outstanding messages in the listener for {Uri}", Uri);
+            endPause(pausing);
         }
-
-        _circuitBreaker?.Reset();
-
-        Status = ListeningStatus.Paused;
-        _runtime.Tracker.Publish(new ListenerState(Uri, Endpoint.EndpointName, ListeningStatus.Paused));
-
-        // The store's recovery is what ends this pause, not a timer
-        _restarter?.SafeDispose();
-        _restarter = null;
 
         ensureStoreRecoveryProbe(store);
 
@@ -1562,9 +1895,13 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
 
         await releaseUnreleasedAsync();
 
-        if (IsPausedForStoreOutage && Status == ListeningStatus.Paused && !_disposed)
+        lock (_backPressureGate)
         {
-            await startAsync(CircuitBreakerResetReason.ExplicitStart);
+            if (!IsPausedForStoreOutage || Status != ListeningStatus.Paused || _disposed || _givenUp) return;
+
+            // GH-7148. Starts it at once, and keeps trying when that fails
+            _restarter?.SafeDispose();
+            _restarter = restarterFor(TimeSpan.Zero, CircuitBreakerResetReason.ExplicitStart);
         }
     }
 
@@ -1722,25 +2059,73 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
 
 internal class Restarter : IDisposable
 {
-    private readonly CancellationTokenSource _cancellation;
-    private readonly Task<Task> _task;
+    internal static readonly TimeSpan FirstRetry = TimeSpan.FromSeconds(2);
+    internal static readonly TimeSpan MaximumRetry = TimeSpan.FromSeconds(30);
 
-    // GH-5446. A callback rather than the circuit's StartAsync, so the circuit can tell the start a pause's own timer
-    // makes (a breaker recovering after PauseTime) from an explicit one
-    public Restarter(Func<ValueTask> restart, TimeSpan timeSpan)
+    private readonly CancellationTokenSource _cancellation;
+    private readonly Task _task;
+
+    /// <param name="restart">
+    /// GH-5446. A callback rather than the circuit's StartAsync, so the circuit can tell the start a pause's own timer
+    /// makes (a breaker recovering after PauseTime) from an explicit one
+    /// </param>
+    /// <param name="pauseTime">How long to wait before the first try</param>
+    /// <param name="stillPaused">
+    /// GH-7148. Asked after a start that failed, and before the next try: somebody may have started or stopped it since
+    /// </param>
+    /// <param name="uri">What is paused, for the log</param>
+    /// <param name="logger"></param>
+    /// <param name="stopping">Cancelled when the application stops</param>
+    public Restarter(Func<ValueTask> restart, TimeSpan pauseTime, Func<bool> stillPaused, Uri uri, ILogger logger,
+        CancellationToken stopping)
     {
-        _cancellation = new CancellationTokenSource();
-        _task = Task.Delay(timeSpan, _cancellation.Token)
-            .ContinueWith(async _ =>
+        _cancellation = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+        var token = _cancellation.Token;
+        _task = DetachedTask.Run(() => restartAsync(restart, pauseTime, stillPaused, uri, logger, token));
+    }
+
+    // GH-7148. One failed start used to be the end of it, without a word in the log: a broker out of reach at the moment the
+    // pause was over left the listener paused until somebody restarted it
+    private static async Task restartAsync(Func<ValueTask> restart, TimeSpan pauseTime, Func<bool> stillPaused, Uri uri,
+        ILogger logger, CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(pauseTime, token);
+
+            for (var retry = FirstRetry; !token.IsCancellationRequested; retry = longer(retry))
             {
-                if (_cancellation.IsCancellationRequested)
+                try
                 {
+                    await restart();
                     return;
                 }
+                catch (Exception e)
+                {
+                    if (token.IsCancellationRequested) return;
 
-                await restart();
-            }, TaskScheduler.Default);
+                    if (!stillPaused())
+                    {
+                        logger.LogError(e, "Error while ending the pause of {Uri}", uri);
+                        return;
+                    }
+
+                    logger.LogWarning(e, "The pause of {Uri} is over, but it could not start again. Trying again in {Delay}",
+                        uri, retry);
+                }
+
+                await Task.Delay(retry, token);
+                if (!stillPaused()) return;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Started or stopped by somebody else, or paused anew
+        }
     }
+
+    private static TimeSpan longer(TimeSpan retry) =>
+        TimeSpan.FromMilliseconds(Math.Min(retry.TotalMilliseconds * 1.5, MaximumRetry.TotalMilliseconds));
 
     public void Dispose()
     {
@@ -1755,15 +2140,18 @@ internal class InboxHealthRestarter : IDisposable
     private readonly CancellationTokenSource _cancellation = new();
     private readonly Task _task;
 
-    public InboxHealthRestarter(IListenerCircuit parent, IWolverineRuntime runtime, ILogger logger)
+    // GH-7102. restart, as for Restarter: the listener has to be able to tell the end of its own pause from an explicit
+    // start, which also brings back a listener that was given up during the pause
+    public InboxHealthRestarter(IListenerCircuit parent, IWolverineRuntime runtime, ILogger logger,
+        Func<ValueTask>? restart = null)
     {
         // GH-4650. Detached, so the probe's store calls and the listener it restarts do not land under
         // whatever activity the retry-block worker that paused the listener happened to carry.
-        _task = DetachedTask.Run(() => ProbeLoopAsync(parent, runtime, logger, _cancellation.Token));
+        _task = DetachedTask.Run(() => ProbeLoopAsync(parent, runtime, logger, restart ?? parent.StartAsync, _cancellation.Token));
     }
 
     private static async Task ProbeLoopAsync(
-        IListenerCircuit parent, IWolverineRuntime runtime, ILogger logger, CancellationToken ct)
+        IListenerCircuit parent, IWolverineRuntime runtime, ILogger logger, Func<ValueTask> restart, CancellationToken ct)
     {
         var delay = TimeSpan.FromSeconds(2);
         var maxDelay = TimeSpan.FromSeconds(30);
@@ -1801,7 +2189,7 @@ internal class InboxHealthRestarter : IDisposable
                 await inbox.ReleaseIncomingAsync(0, new Uri("wolverine://inbox-health-probe"));
 
                 logger.LogInformation("Inbox available again for {Uri}. Restarting listener.", parent.Endpoint.Uri);
-                await parent.StartAsync();
+                await restart();
                 return;
             }
             catch (Exception e)

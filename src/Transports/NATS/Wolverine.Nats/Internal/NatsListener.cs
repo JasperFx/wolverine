@@ -16,10 +16,13 @@ public class NatsListener : IListener, ISupportDeadLetterQueue, IReportConnectio
     private readonly IReceiver _receiver;
     private readonly ILogger<NatsEndpoint> _logger;
     private readonly CancellationTokenSource _cancellation;
+    private readonly CancellationToken _hostCancellation;
     private readonly RetryBlock<NatsEnvelope> _complete;
     private readonly RetryBlock<NatsEnvelope> _defer;
     private readonly INatsSubscriber _subscriber;
     private readonly ISender _deadLetterSender;
+    private int _lostCount;
+    private volatile bool _stopped;
 
     public IHandlerPipeline? Pipeline { get; private set; }
 
@@ -47,6 +50,7 @@ public class NatsListener : IListener, ISupportDeadLetterQueue, IReportConnectio
         _receiver = receiver;
         _logger = logger;
         _deadLetterSender = deadLetterSender;
+        _hostCancellation = parentCancellation;
         _cancellation = CancellationTokenSource.CreateLinkedTokenSource(parentCancellation);
         Address = endpoint.Uri;
 
@@ -58,30 +62,39 @@ public class NatsListener : IListener, ISupportDeadLetterQueue, IReportConnectio
                     await envelope.JetStreamMsg.AckAsync(
                         cancellationToken: _cancellation.Token
                     );
+                    envelope.Acknowledged = true;
                 }
             },
             logger,
             _cancellation.Token
         );
 
+        // GH-7141. Not the listener's token: the receiver hands its queued messages back after StopAsync, and after
+        // DisposeAsync when a handler asked for the pause. The connection belongs to the transport and is still open
         _defer = new RetryBlock<NatsEnvelope>(
-            async (envelope, _) =>
+            async (envelope, token) =>
             {
                 if (envelope.JetStreamMsg != null)
                 {
                     // JetStream supports native NAK which will redeliver the message
-                    await envelope.JetStreamMsg.NakAsync(
-                        cancellationToken: _cancellation.Token
-                    );
+                    await envelope.JetStreamMsg.NakAsync(cancellationToken: token);
                 }
                 else
                 {
                     // Core NATS doesn't have native requeue - republish the message to the subject
-                    await _subscriber.RepublishAsync(envelope, _cancellation.Token);
+                    await _subscriber.RepublishAsync(envelope, token);
+
+                    // Core NATS drops a message nobody is subscribed to, and does not say so
+                    if (_stopped)
+                    {
+                        _logger.LogWarning(
+                            "Message {MessageId} ({MessageType}) was published again to subject {Subject} because its listener stopped before handling it. It is lost if no other listener is subscribed",
+                            envelope.Id, envelope.MessageType, _endpoint.Subject);
+                    }
                 }
             },
             logger,
-            _cancellation.Token
+            parentCancellation
         );
     }
 
@@ -215,10 +228,32 @@ public class NatsListener : IListener, ISupportDeadLetterQueue, IReportConnectio
 
     public async ValueTask DeferAsync(Envelope envelope)
     {
-        if (envelope is NatsEnvelope natsEnvelope)
+        if (envelope is not NatsEnvelope natsEnvelope) return;
+
+        if (_endpoint.Mode == EndpointMode.BufferedInMemory)
         {
-            await _defer.PostAsync(natsEnvelope);
+            if (isLost(natsEnvelope))
+            {
+                _logger.LogWarning(
+                    "Message {MessageId} ({MessageType}) is lost: the buffered listener on subject {Subject} stopped before handling it and cannot give it back to NATS ({LostCount} lost by this listener so far)",
+                    envelope.Id, envelope.MessageType, _endpoint.Subject, Interlocked.Increment(ref _lostCount));
+                return;
+            }
+
+            // A buffered receiver only hands back messages it has not handled, so this is not a failed attempt
+            natsEnvelope.RequeueAttemptCounted = true;
         }
+
+        await _defer.PostAsync(natsEnvelope);
+    }
+
+    private bool isLost(NatsEnvelope envelope)
+    {
+        if (envelope.JetStreamMsg != null) return envelope.Acknowledged;
+
+        // Without a queue group every other subscriber already has its own copy
+        return _hostCancellation.IsCancellationRequested ||
+               (_stopped && string.IsNullOrEmpty(_endpoint.EffectiveQueueGroup));
     }
 
     /// <summary>
@@ -348,6 +383,8 @@ public class NatsListener : IListener, ISupportDeadLetterQueue, IReportConnectio
 
     public async ValueTask StopAsync()
     {
+        _stopped = true;
+
         // Stop new deliveries FIRST -- disposing the subscriber ends the consume loop and flushes the
         // durable batching window into the inbox -- while this listener's cancellation token is still
         // live, so the acks for everything just persisted still go out. Cancelling first made the

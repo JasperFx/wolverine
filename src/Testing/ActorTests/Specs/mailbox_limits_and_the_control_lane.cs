@@ -4,6 +4,8 @@ using JasperFx.Core;
 using JasperFx.Resources;
 using Wolverine;
 using Wolverine.Actors;
+using Wolverine.Transports;
+using Wolverine.Configuration;
 
 namespace ActorTests.Specs;
 
@@ -16,7 +18,7 @@ namespace ActorTests.Specs;
 // - Defer was decided out of the first version (5.1)
 // - the control lane is opt-in (ActorOptions.ControlLane) in this version, so a control stays ordered with the actor's
 //   own messages unless an application turns the lane on
-// - the two-node, flooding and metric specifications stay Pending below
+// - the two-node specification is in TwoNodes/several_actors_on_two_nodes.cs
 // - CHANGED 12/29 (Jeremy): Wolverine's own controls get past a full mailbox whether or not the control lane is on.
 //   Until then only the lane kept them out of the limit's way, and with it off a control was dead-lettered, discarded
 //   or the cause of a parking like any message. With the lane off a control still waits its turn in the mailbox: it is
@@ -77,28 +79,6 @@ public abstract class mailbox_limits(ActorSpecHost app) : ActorSpec(app), IAsync
             await WhenDeepestAskedFor(2);
 
             ThenDeepest("pump A with 5, pump B with 2");
-        }
-
-        [BobcatSpec(Pending = true)]
-        public void the_deepest_mailboxes_across_two_nodes()
-        {
-            // Given two nodes that share the slots between them
-            // And pump A on the first node has 900 messages waiting, pump B on the second node has 400
-            // When the 2 deepest mailboxes are asked for on the first node
-            // Then the answer is pump A with 900 and pump B with 400, in that order
-        }
-    }
-
-    [BobcatRule("A flooded actor with a mailbox limit does not stop the other actors in its slot")]
-    public class a_flooded_actor(ActorSpecHost app) : mailbox_limits(app)
-    {
-        [BobcatSpec(Pending = true)]
-        public void a_flooded_actor_with_a_limit_does_not_pause_its_slots_listener()
-        {
-            // Given pumps whose mailboxes hold at most 500 messages, in a slot whose listener is paused at 1,000 in flight
-            // And pump A is slow, and is sent 5,000 readings
-            // When pump B, in the same slot, receives a reading
-            // Then pump B handles it as promptly as it does when the slot is quiet, and the listener was never paused
         }
     }
 }
@@ -402,12 +382,66 @@ public abstract class the_control_lane(ControlLaneSpecHost app) : ActorSpec(app)
     [BobcatRule("A control message waits for the message that is running, not for the backlog")]
     public class ahead_of_the_backlog(ControlLaneSpecHost app) : the_control_lane(app)
     {
-        [BobcatSpec(Pending = true)]
-        public void a_stop_is_handled_ahead_of_a_thousand_waiting_messages()
+        [BobcatSpec]
+        public async Task a_stop_is_handled_ahead_of_a_hundred_waiting_messages()
         {
-            // Given a pump in the middle of a reading, with 1,000 more readings waiting in its mailbox
-            // When the pump is stopped through the registry
-            // Then the pump finishes the reading it was handling, and the stop is handled next
+            await GivenPump(thePump);
+            await GivenPumpBusy(thePump, 20.0);
+            await GivenMorePumpReadingsWaiting(100, thePump);
+            await GivenPumpStopAsked(thePump);
+
+            await WhenPumpLetThroughWithoutWaiting(thePump);
+
+            await ThenPumpCompleted(thePump);
+            ThenPumpTook(thePump, 1);
         }
+    }
+}
+
+/// <summary>
+///     Pumps whose mailboxes hold at most 10 messages, on slots whose listener stops taking in messages at 100 waiting
+/// </summary>
+public class FloodedPumpSpecHost : ActorSpecHost
+{
+    protected override string Schema => "actor_specs_flooded";
+
+    protected override void ConfigureActors(WolverineOptions opts, ActorOptions actors) =>
+        actors.ForActor<Pump>(x => x.MailboxLimit(10));
+
+    protected override void Configure(WolverineOptions opts) =>
+        opts.Policies.Add(new LambdaEndpointPolicy<Endpoint>((e, _) =>
+        {
+            if (e.Uri.Scheme != "local" && e.IsListener) e.BufferingLimits = new BufferingLimits(100, 50);
+        }));
+}
+
+// Without a limit the same flood stops the whole slot: "One hot actor and its slot"
+[BobcatFeature("Mailbox limits: a flooded actor and its slot")]
+[BobcatRule("A flooded actor with a mailbox limit does not stop the other actors in its slot")]
+public class a_flooded_actor_with_a_mailbox_limit : ActorSpec, IClassFixture<FloodedPumpSpecHost>, IAsyncDisposable
+{
+    private readonly Guid pumpA = Guid.NewGuid();
+    private readonly Guid pumpB;
+
+    public a_flooded_actor_with_a_mailbox_limit(FloodedPumpSpecHost app) : base(app)
+    {
+        pumpB = IdInTheSameSlotAs(typeof(Pump), pumpA);
+    }
+
+    public ValueTask DisposeAsync() => CleanUpLongRunningWorkAsync();
+
+    [BobcatSpec]
+    public async Task a_flooded_actor_with_a_limit_does_not_pause_its_slots_listener()
+    {
+        await GivenPump(pumpA);
+        await GivenPump(pumpB);
+        await GivenPumpBusy(pumpA, 1.0);
+        await GivenPumpFloodedInWaves(300, 50, pumpA);
+
+        await WhenReceived(new PumpReading(pumpB, 20.5));
+
+        await ThenPumpReadings(pumpB, "20.5");
+        await ThenPumpQueue(10, pumpA);
+        ThenPumpsListenerNeverPaused(pumpA);
     }
 }

@@ -31,10 +31,122 @@ public class LoadedLimitSpecHost : ActorSpecHost
     }
 }
 
+/// <summary>The steps of the specifications about a limit, on an application whose actors share one slot</summary>
+public abstract class LoadedLimitSpec(LoadedLimitSpecHost app) : ActorSpec(app), IAsyncLifetime
+{
+    // There is one slot, so any actor's will do
+    private readonly Guid anyDevice = Guid.NewGuid();
+
+    // Every specification here counts the actors of the one slot, so each one starts with none
+    public async ValueTask InitializeAsync()
+    {
+        await App.Host.ResetResourceState();
+
+        // A slot that starts again forgets what it held, and loads nothing from the emptied registry
+        await restartTheSlotListenerAsync(anyDevice);
+        await theSlot.Loaded;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _restoreEagerLoad?.Invoke();
+        theRuntime.ActorRuntime()!.Options.MaxLoadedActorsPerSlot = LoadedLimitSpecHost.Limit;
+        await CleanUpLongRunningWorkAsync();
+    }
+
+    // The slot saves a dropped actor's status after it has dropped the copy in memory, and both happen in the background
+    protected override Task checkStatusAsync(Uri actor, string expected) =>
+        SpecAssert.EventuallyAsync("status", () => statusOfAsync(actor), expected, timeout: Timeout);
+
+    private protected ActorSlot theSlot => mailboxSlotOf(typeof(Device), anyDevice);
+
+    // ---- steps -----------------------------------------------------------------------------
+
+    [Given("the devices {ids} each handled the reading 20.5, one minute apart, in that order")]
+    public Task GivenDevicesHandledAReadingAMinuteApart(params Guid[] ids) => readingsAMinuteApartAsync(ids);
+
+    [When("the devices {ids} each handle the reading 20.5, one minute apart, in that order")]
+    public Task WhenDevicesHandledAReadingAMinuteApart(params Guid[] ids) => readingsAMinuteApartAsync(ids);
+
+    private async Task readingsAMinuteApartAsync(Guid[] ids)
+    {
+        var clock = BobcatClock.Controllable();
+        foreach (var id in ids)
+        {
+            clock.SetUtcNow(clock.GetUtcNow().AddMinutes(1));
+            await GivenReceived(new RegisterDevice(id));
+            await GivenReceived(new DeviceReading(id, 20.5));
+        }
+    }
+
+    [Given("the reading {value} is waiting in the device {id}'s mailbox")]
+    public async Task GivenDeviceReadingWaiting(double value, Guid id)
+    {
+        await App.Host.MessageBus().SendAsync(new DeviceReading(id, value));
+        await SpecAssert.EventuallyAsync("waiting in the mailbox", () => queueOf(typeof(Device), id), 1, timeout: Timeout);
+    }
+
+    // A slot that runs one actor at a time loads no other actor while one is waiting, so the limit comes down instead
+    [When("the slot may keep {limit} actors in memory from now on, and looks at its limit")]
+    public void WhenTheLimitComesDownTo(int limit)
+    {
+        theRuntime.ActorRuntime()!.Options.MaxLoadedActorsPerSlot = limit;
+        theSlot.RequestLimitCheck();
+    }
+
+    [Given("the application's actors are not loaded as their slot starts (EagerLoad = false)")]
+    public void GivenTheEagerLoadIsTurnedOff()
+    {
+        var options = theRuntime.ActorRuntime()!.Options;
+        options.EagerLoad = false;
+        _restoreEagerLoad = () => options.EagerLoad = true;
+    }
+
+    private Action? _restoreEagerLoad;
+
+    [Given("the device {id} was dropped from memory by the limit")]
+    public Task GivenNoLongerHeldInMemory(Guid id) => ThenNoLongerHeldInMemory(id);
+
+    [Given("the devices {ids} are registered as active, last active in that order")]
+    public async Task GivenRegisteredActiveInThisOrderOfActivity(params Guid[] ids)
+    {
+        var store = theRuntime.Storage.Actors;
+        var at = Elapsed.At("10:00");
+        foreach (var id in ids)
+        {
+            at = at.AddMinutes(1);
+            await store.SetStatusAsync(UriOf(typeof(Device), id).ToString(), ActorStatus.Active, at, CancellationToken.None);
+        }
+    }
+
+    [Given("the listener of the device {id}'s slot was stopped, and started again")]
+    public Task GivenTheSlotRestarted(Guid id) => WhenTheSlotListenerStopsAndStarts(id);
+
+    // The slot drops actors in the background, right after the one that put it over its limit came into memory
+    [Then("the device {id} is no longer held in memory")]
+    public async Task ThenNoLongerHeldInMemory(Guid id) =>
+        await SpecAssert.EventuallyAsync("held in memory", () => isInMemory(typeof(Device), id), false, timeout: Timeout);
+
+    [Then("the devices held in memory are {ids}, and no others")]
+    public async Task ThenOnlyTheseAreHeldInMemory(params Guid[] ids)
+    {
+        string loaded() => theSlot.Activations.Where(x => x.IsLoaded).Select(x => x.ActorUri).Order().Join(", ");
+        var expected = ids.Select(id => UriOf(typeof(Device), id).ToString()).Order().Join(", ");
+
+        // The eager load, and the drops, run in the background
+        await theSlot.Loaded;
+        await SpecAssert.EventuallyAsync("held in memory", loaded, expected, timeout: Timeout);
+    }
+
+    [Then("the passivation is counted with the reason {reason}")]
+    public async Task ThenPassivationCountedAs(PassivationReasons passivations, string reason) =>
+        await SpecAssert.EventuallyAsync("passivation reasons", () => passivations.Reasons.Contains(reason), true,
+            timeout: Timeout);
+}
+
 [BobcatFeature("A limit on the actors a slot keeps in memory")]
 [Collection<HostOf<a_limit_on_loaded_actors, LoadedLimitSpecHost>>]
-public abstract class a_limit_on_loaded_actors(LoadedLimitSpecHost app)
-    : ActorSpec(app), IAsyncLifetime
+public abstract class a_limit_on_loaded_actors(LoadedLimitSpecHost app) : LoadedLimitSpec(app)
 {
     private const string TheLongestIdleIsDropped =
         "A slot at its limit drops the actor that has been idle the longest";
@@ -48,28 +160,6 @@ public abstract class a_limit_on_loaded_actors(LoadedLimitSpecHost app)
     private readonly Guid deviceD = Guid.NewGuid();
     private readonly Guid deviceE = Guid.NewGuid();
     private readonly Guid theReindex = Guid.NewGuid();
-
-    // Every specification here counts the actors of the one slot, so each one starts with none
-    public async ValueTask InitializeAsync()
-    {
-        await App.Host.ResetResourceState();
-
-        // A slot that starts again forgets what it held, and loads nothing from the emptied registry
-        await restartTheSlotListenerAsync(deviceA);
-        await theSlot.Loaded;
-    }
-
-    public ValueTask DisposeAsync()
-    {
-        _restoreEagerLoad?.Invoke();
-        return ValueTask.CompletedTask;
-    }
-
-    // The slot saves a dropped actor's status after it has dropped the copy in memory, and both happen in the background
-    protected override Task checkStatusAsync(Uri actor, string expected) =>
-        SpecAssert.EventuallyAsync("status", () => statusOfAsync(actor), expected, timeout: Timeout);
-
-    private protected ActorSlot theSlot => mailboxSlotOf(typeof(Device), deviceA);
 
     [BobcatRule(TheLongestIdleIsDropped)]
     public class the_longest_idle_is_dropped(LoadedLimitSpecHost app) : a_limit_on_loaded_actors(app)
@@ -222,104 +312,6 @@ public abstract class a_limit_on_loaded_actors(LoadedLimitSpecHost app)
             await ThenDeviceHandledReadings(deviceA, "20.5, 21");
         }
     }
-
-    [BobcatRule(ABusyOrPausedActorIsKept)]
-    public class a_busy_actor_is_kept_planned(LoadedLimitSpecHost app) : a_limit_on_loaded_actors(app)
-    {
-        // Not built yet
-        [BobcatSpec(Pending = true)]
-        public void an_actor_with_messages_waiting_is_not_dropped()
-        {
-            // Given a slot that may keep at most 3 actors in memory, and runs one actor at a time
-            // And devices A, B and C are in memory, A handled its last message first
-            // And a reading for device A is waiting in its mailbox
-            // When device D, in the same slot, receives a reading
-            // Then device A is still held in memory
-            // And device B is not held in memory
-        }
-    }
-
-    [BobcatRule(TheLongestIdleIsDropped)]
-    public class the_longest_idle_is_dropped_planned(LoadedLimitSpecHost app) : a_limit_on_loaded_actors(app)
-    {
-        [BobcatSpec(Pending = true)]
-        public void event_sourced_actors_count_toward_the_limit()
-        {
-            // Given a slot that may keep at most 3 actors in memory
-            // And event-sourced flights A, B and C are in memory, A handled its last message first
-            // When event-sourced flight D, in the same slot, receives a message
-            // Then flight D is held in memory
-            // And flight A is not held in memory
-        }
-    }
-
-    // ---- steps -----------------------------------------------------------------------------
-
-    [Given("the devices {ids} each handled the reading 20.5, one minute apart, in that order")]
-    public Task GivenDevicesHandledAReadingAMinuteApart(params Guid[] ids) => readingsAMinuteApartAsync(ids);
-
-    [When("the devices {ids} each handle the reading 20.5, one minute apart, in that order")]
-    public Task WhenDevicesHandledAReadingAMinuteApart(params Guid[] ids) => readingsAMinuteApartAsync(ids);
-
-    private async Task readingsAMinuteApartAsync(Guid[] ids)
-    {
-        var clock = BobcatClock.Controllable();
-        foreach (var id in ids)
-        {
-            clock.SetUtcNow(clock.GetUtcNow().AddMinutes(1));
-            await GivenReceived(new RegisterDevice(id));
-            await GivenReceived(new DeviceReading(id, 20.5));
-        }
-    }
-
-    [Given("the application's actors are not loaded as their slot starts (EagerLoad = false)")]
-    public void GivenTheEagerLoadIsTurnedOff()
-    {
-        var options = theRuntime.ActorRuntime()!.Options;
-        options.EagerLoad = false;
-        _restoreEagerLoad = () => options.EagerLoad = true;
-    }
-
-    private Action? _restoreEagerLoad;
-
-    [Given("the device {id} was dropped from memory by the limit")]
-    public Task GivenNoLongerHeldInMemory(Guid id) => ThenNoLongerHeldInMemory(id);
-
-    [Given("the devices {ids} are registered as active, last active in that order")]
-    public async Task GivenRegisteredActiveInThisOrderOfActivity(params Guid[] ids)
-    {
-        var store = theRuntime.Storage.Actors;
-        var at = Elapsed.At("10:00");
-        foreach (var id in ids)
-        {
-            at = at.AddMinutes(1);
-            await store.SetStatusAsync(UriOf(typeof(Device), id).ToString(), ActorStatus.Active, at, CancellationToken.None);
-        }
-    }
-
-    [Given("the listener of the device {id}'s slot was stopped, and started again")]
-    public Task GivenTheSlotRestarted(Guid id) => WhenTheSlotListenerStopsAndStarts(id);
-
-    // The slot drops actors in the background, right after the one that put it over its limit came into memory
-    [Then("the device {id} is no longer held in memory")]
-    public async Task ThenNoLongerHeldInMemory(Guid id) =>
-        await SpecAssert.EventuallyAsync("held in memory", () => isInMemory(typeof(Device), id), false, timeout: Timeout);
-
-    [Then("the devices held in memory are {ids}, and no others")]
-    public async Task ThenOnlyTheseAreHeldInMemory(params Guid[] ids)
-    {
-        string loaded() => theSlot.Activations.Where(x => x.IsLoaded).Select(x => x.ActorUri).Order().Join(", ");
-        var expected = ids.Select(id => UriOf(typeof(Device), id).ToString()).Order().Join(", ");
-
-        // The eager load, and the drops, run in the background
-        await theSlot.Loaded;
-        await SpecAssert.EventuallyAsync("held in memory", loaded, expected, timeout: Timeout);
-    }
-
-    [Then("the passivation is counted with the reason {reason}")]
-    public async Task ThenPassivationCountedAs(PassivationReasons passivations, string reason) =>
-        await SpecAssert.EventuallyAsync("passivation reasons", () => passivations.Reasons.Contains(reason), true,
-            timeout: Timeout);
 }
 
 /// <summary>The reasons of the actor passivations counted while it listens</summary>
@@ -354,4 +346,42 @@ public sealed class PassivationReasons : IDisposable
     public IReadOnlyCollection<string> Reasons => _reasons.ToArray();
 
     public void Dispose() => _listener.Dispose();
+}
+
+/// <summary>The application of <see cref="LoadedLimitSpecHost" />, whose one slot runs one actor at a time</summary>
+public class OneActorAtATimeSpecHost : LoadedLimitSpecHost
+{
+    protected override string Schema => "actor_specs_limit_waiting";
+
+    protected override void ConfigureActors(WolverineOptions opts, ActorOptions actors)
+    {
+        base.ConfigureActors(opts, actors);
+        actors.MaxConcurrentActorsPerSlot = 1;
+    }
+}
+
+[BobcatFeature("A limit on the actors a slot keeps in memory, and an actor with messages waiting")]
+[BobcatRule("An actor that has messages waiting is never dropped by the limit, however long it has been idle")]
+[Collection<HostOf<an_actor_with_messages_waiting, OneActorAtATimeSpecHost>>]
+public class an_actor_with_messages_waiting(OneActorAtATimeSpecHost app) : LoadedLimitSpec(app)
+{
+    private readonly Guid theWaitingDevice = Guid.NewGuid();
+    private readonly Guid theIdleDevice = Guid.NewGuid();
+    private readonly Guid theBusyPump = Guid.NewGuid();
+
+    [BobcatSpec]
+    public async Task an_actor_with_messages_waiting_is_not_dropped()
+    {
+        // The waiting device handled its last message first, so it would be the first to go
+        await GivenDevicesHandledAReadingAMinuteApart(theWaitingDevice, theIdleDevice);
+        await GivenPump(theBusyPump);
+        await GivenPumpBusy(theBusyPump, 1.0);
+        await GivenDeviceReadingWaiting(21.0, theWaitingDevice);
+
+        // A busy actor's copy is with its handler and does not count, so the two devices are one too many
+        WhenTheLimitComesDownTo(1);
+
+        await ThenNoLongerHeldInMemory(theIdleDevice);
+        ThenInMemory(typeof(Device), theWaitingDevice);
+    }
 }

@@ -48,6 +48,10 @@ That means a message can be lost. If the sending process is killed after its han
 went out, nothing brings the message back after a restart. If you need the outbox guarantee between two services, use
 a message broker or one of the database backed transports.
 
+A buffered listener also loses the messages that wait in its memory
+[when it stops](/guide/messaging/listeners#when-a-buffered-listener-stops), and logs how many. With `ProcessInline()` none
+wait there.
+
 ### Inline sending gives up quickly
 
 With `SendInline()`, a send that fails is retried three times, after 50, 100 and 250 milliseconds, and then the message

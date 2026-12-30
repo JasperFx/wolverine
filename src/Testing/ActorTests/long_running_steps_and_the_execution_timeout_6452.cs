@@ -35,6 +35,10 @@ public abstract class long_running_steps_and_the_execution_timeout_6452<TBackend
     {
         TimedStepActor.Reset();
 
+        // A step interrupted by the test before this one is left for the slot's next owner (GH-6454). That is this host,
+        // which can take it before ResetResourceState() below deletes it, and then runs its 30 seconds in this test
+        await Backend.DropSchemasAsync(Schema, $"{Schema}_queues");
+
         _host = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {

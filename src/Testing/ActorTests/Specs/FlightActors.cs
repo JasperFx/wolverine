@@ -1,4 +1,6 @@
 using Bobcat;
+using Bobcat.Engine;
+using Bobcat.Runtime;
 using Marten;
 using Wolverine;
 using Wolverine.Actors;
@@ -147,6 +149,39 @@ public abstract class FlightSpec(FlightSpecHost app) : MartenActorSpec(app)
         await using var session = theStore.QuerySession();
         return await session.LoadAsync<Flight>(id);
     }
+
+    private ActorSlot slotOfFlight(Guid id)
+    {
+        var actors = theRuntime.ActorRuntime()!;
+        return actors.SlotFor(actors.TypeFor(typeof(Flight))!, UriOf(typeof(Flight), id).ToString(), null);
+    }
+
+    protected Guid flightInTheSameSlotAs(Guid id)
+    {
+        var slot = slotOfFlight(id);
+        while (true)
+        {
+            var candidate = Guid.NewGuid();
+            if (slotOfFlight(candidate) == slot) return candidate;
+        }
+    }
+
+    // A flight stays in memory from its second message on: the first one starts its stream
+    [Given("the flights {ids}, all in one slot, each boarded a passenger, one minute apart, in that order")]
+    public async Task GivenFlightsBoardedAMinuteApart(params Guid[] ids)
+    {
+        var clock = BobcatClock.Controllable();
+        foreach (var id in ids)
+        {
+            await GivenReceived(new ScheduleFlight(id, "Oslo"));
+            await GivenReceived(new BoardPassenger(id, "Ann"));
+            clock.SetUtcNow(clock.GetUtcNow().AddMinutes(1));
+        }
+    }
+
+    [Then("the flight {id} is no longer held in memory")]
+    public Task ThenFlightNoLongerInMemory(Guid id) =>
+        SpecAssert.EventuallyAsync("held in memory", () => isInMemory(typeof(Flight), id), false, timeout: Timeout);
 
     [Given("{appended} was appended to the stream of flight {id} from outside the actor")]
     public async Task GivenAppendedFromOutside(object appended, Guid id)

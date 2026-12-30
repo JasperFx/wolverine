@@ -14,10 +14,10 @@ internal sealed class ActorSlotReminders
     private readonly Dictionary<(string Uri, string Name), Entry> _entries = new();
     private readonly Func<DateTimeOffset> _now;
 
-    /// <param name="now">The application's clock, the system's when there is none</param>
-    public ActorSlotReminders(Func<DateTimeOffset>? now = null)
+    /// <param name="now">The application's clock</param>
+    public ActorSlotReminders(Func<DateTimeOffset> now)
     {
-        _now = now ?? (static () => DateTimeOffset.UtcNow);
+        _now = now;
     }
 
     private sealed class Entry

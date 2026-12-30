@@ -289,8 +289,8 @@ public class reminders_and_a_failing_message_store : IAsyncLifetime
     public async Task a_store_that_does_not_answer_cannot_keep_it_in_flight_for_good()
     {
         var never = new TaskCompletionSource();
-        var reminders = new ActorSlotReminders();
         var time = new FakeTimeProvider(Nine);
+        var reminders = new ActorSlotReminders(() => time.GetUtcNow());
         reminders.Load([(await theActors.Store.RemindersForAsync(theUri, theToken)).Single()]);
         var due = reminders.TakeDue(Nine.AddHours(1)).Single();
         reminders.ReplaceSkipped(due, null, true).ShouldBeTrue();

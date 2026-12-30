@@ -21,6 +21,8 @@ public sealed class BackgroundReceiveLoop : IAsyncDisposable, IReportReceiveLoop
     private readonly Uri _uri;
     private readonly CancellationTokenSource _cancellation;
     private readonly SemaphoreSlim _wakeSignal = new(0, 1);
+    private readonly ReceivePause _pause = new();
+    private static readonly TimeSpan PausedHeartbeatInterval = 1.Seconds();
 
     private Task? _task;
     private volatile int _consecutiveFailures;
@@ -97,6 +99,15 @@ public sealed class BackgroundReceiveLoop : IAsyncDisposable, IReportReceiveLoop
     public CancellationToken Token => _cancellation.Token;
 
     public int ConsecutiveFailures => _consecutiveFailures;
+
+    /// <summary>
+    /// GH-7118. Start no more iterations until <see cref="Resume"/>. An iteration that is already running finishes, so a
+    /// receive that is under way can still bring in one more batch
+    /// </summary>
+    internal void Pause() => _pause.Pause();
+
+    /// <summary>GH-7118. Carry on after <see cref="Pause"/></summary>
+    internal void Resume() => _pause.Resume();
 
     /// <summary>
     ///     Wake an idle polling loop so it can check for work immediately. Multiple wakeups are
@@ -192,11 +203,16 @@ public sealed class BackgroundReceiveLoop : IAsyncDisposable, IReportReceiveLoop
     private async Task<bool> runOnceAsync()
     {
         // Heartbeat: bump before each iteration so a hung iteration shows a stale timestamp.
-        // wall clock: liveness of real I/O, read by health monitoring and idle-sender cleanup on the real clock
-        Interlocked.Exchange(ref _lastActivityTicks, DateTimeOffset.UtcNow.Ticks);
+        stampActivity();
 
         try
         {
+            if (_pause.IsPaused)
+            {
+                await _pause.WaitWhilePausedAsync(stampActivity, PausedHeartbeatInterval, _cancellation.Token)
+                    .ConfigureAwait(false);
+            }
+
             var didWork = await _iteration(_cancellation.Token).ConfigureAwait(false);
             _consecutiveFailures = 0;
 
@@ -291,6 +307,9 @@ public sealed class BackgroundReceiveLoop : IAsyncDisposable, IReportReceiveLoop
 
         return true;
     }
+
+    // wall clock: liveness of real I/O, read by health monitoring and idle-sender cleanup on the real clock
+    private void stampActivity() => Interlocked.Exchange(ref _lastActivityTicks, DateTimeOffset.UtcNow.Ticks);
 
     private int _notAuthorizedFailures;
 

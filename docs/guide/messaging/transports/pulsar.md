@@ -597,8 +597,10 @@ opts.ListenToPulsarTopic("persistent://public/default/webhooks")
 
 Note what this does and does not bound. Pulsar replenishes flow-control permits as the receive loop
 drains the client-side queue, *not* as messages are acknowledged, so the receiver queue is not an
-unacked-message ceiling the way RabbitMQ's prefetch is. What actually applies back pressure is the
-execution block's own bounded capacity throttling the receive loop. What the receiver queue bounds is
+unacked-message ceiling the way RabbitMQ's prefetch is. What applies back pressure is the listener's
+`BufferingLimits` <Badge type="tip" text="7.5" />: above 1,000 messages it stops receiving, and at 500 it goes on, while
+it still handles and acknowledges the messages it holds. See
+[What limits how many messages a listener holds](/guide/messaging/listeners#what-limits-how-many-messages-a-listener-holds). What the receiver queue bounds is
 the buffer of prefetched-but-unstarted deliveries -- which under this mode is pure redelivery cost
 when a node dies, and DotPulsar's default of 1000 makes that cost far larger than it needs to be.
 
@@ -651,8 +653,13 @@ you cannot use the Wolverine "Requeue" error handling policy.
 
 ### Subscription behavior when closing connection
 
-By default, the Pulsar transport will automatically close the subscription when the endpoints is being stopped.
-If the subscription is created for you, and should be kept after application shut down, you can change this behavior.
+By default, Wolverine deletes the subscription when the application shuts down. Pulsar then keeps nothing for it: the
+messages published while the application is down are lost, and so are those that still
+[wait in a buffered listener's memory](/guide/messaging/listeners#when-a-buffered-listener-stops). Disable it, as below or
+with `UnsubscribeOnClose(false)` on one listener, if you can't lose them.
+
+A listener that is only paused, or that moves to another node, keeps its subscription and gets the messages published
+meanwhile afterwards. <Badge type="tip" text="7.5" /> Before 7.5 a pause deleted the subscription too.
 
 <!-- snippet: sample_pulsar_unsubscribe_on_close -->
 <a id='snippet-sample_pulsar_unsubscribe_on_close'></a>

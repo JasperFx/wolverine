@@ -89,7 +89,10 @@ internal sealed partial class SoakFailureCapture : ISoakCapture
             {
                 var file = new CaptureFile(new
                 {
-                    specification = context.Identity ?? context.Test, capturedAt = DateTimeOffset.UtcNow, includesData = section.IncludeData
+                    specification = context.Identity ?? context.Test,
+                    // wall clock: read beside the logs of the test run, which carry real times whatever the hosts' clocks say
+                    capturedAt = DateTimeOffset.UtcNow,
+                    includesData = section.IncludeData
                 });
                 if (!await section.WriteAsync(file).ConfigureAwait(false)) continue;
 

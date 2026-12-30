@@ -18,7 +18,7 @@ namespace ActorTests.Specs;
 // - "an ask to a paused actor waits out its timeout" was decided against (2.3)
 // - "IF DECIDED" was decided yes (2.4)
 // - "an ask from another node is answered by the owner" is in TwoNodes/actors_on_two_nodes.cs
-// - the cycle across two nodes and "an ask against a stale copy is run once more" stay Pending below
+// - the cycle across two nodes is in TwoNodes/several_actors_on_two_nodes.cs
 // - "an inline invoke still runs outside the mailbox" is invoking_an_actors_message.cs, unchanged
 [BobcatFeature("Asking an actor through its mailbox")]
 [Collection<HostOf<ask_through_the_mailbox, AskSpecHost>>]
@@ -254,30 +254,19 @@ public abstract class ask_through_the_mailbox(AskSpecHost app) : ActorSpec(app),
         }
     }
 
-    [BobcatRule(ACircleIsRefused)]
-    public class a_circle_across_nodes(AskSpecHost app) : ask_through_the_mailbox(app)
-    {
-        // Not built yet
-        [BobcatSpec(Pending = true)]
-        public void a_cycle_is_caught_when_the_actors_are_on_different_nodes()
-        {
-            // Given two nodes that share the slots between them
-            // And a relay on the first node that asks a relay on the second node, which asks the first one back
-            // When the first relay's message is handled
-            // Then the second relay's ask is refused at once as a cycle, on the second node
-        }
-    }
-
     [BobcatRule(AFailedAskIsTheCallers)]
-    public class a_failed_ask_planned(AskSpecHost app) : ask_through_the_mailbox(app)
+    public class an_ask_and_a_stale_copy(AskSpecHost app) : ask_through_the_mailbox(app)
     {
-        [BobcatSpec(Pending = true)]
-        public void an_ask_against_a_stale_copy_is_run_once_more_against_a_fresh_load()
+        [BobcatSpec]
+        public async Task an_ask_against_a_stale_copy_is_run_once_more_against_a_fresh_load()
         {
-            // Given a thermostat held in memory with the reading 20.5
-            // And something outside its mailbox has since saved the reading 21.0 to it
-            // When a caller asks the thermostat for its readings
-            // Then the ask is run once more against the thermostat loaded from storage, and answered with 20.5 and 21
+            await GivenThermostat(theThermostat, "20.5");
+            await GivenRecordedOutsideTheMailbox(theThermostat, 21.0);
+
+            await WhenAsked(new TakeTemperature(theThermostat, 21.5));
+
+            ThenAnsweredWithReadings("20.5, 21, 21.5");
+            await ThenThermostatReadings(theThermostat, "20.5, 21, 21.5");
         }
     }
 }

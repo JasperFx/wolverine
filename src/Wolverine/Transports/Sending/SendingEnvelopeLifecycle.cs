@@ -51,20 +51,22 @@ internal class SendingEnvelopeLifecycle : IEnvelopeLifecycle
     }
 
     /// <summary>
-    /// Schedule the envelope for later retry via the outbox.
+    /// GH-7145. Send the envelope again at this time. The sending agent keeps it in memory until then. A durable
+    /// envelope already has its outbox row, which stays as it is. The envelope's own ScheduledTime is left alone: that
+    /// is when its receiver should handle it.
     /// </summary>
     public async Task ReScheduleAsync(DateTimeOffset scheduledTime)
     {
-        if (Envelope != null)
-        {
-            Envelope.ScheduledTime = scheduledTime;
-            Envelope.Status = EnvelopeStatus.Scheduled;
+        if (Envelope == null) return;
 
-            if (_outbox != null)
-            {
-                await Envelope.SerializeAheadAsync();
-                await _outbox.StoreOutgoingAsync(Envelope, Envelope.OwnerId);
-            }
+        if (_agent is IRetriesSendsLater agent)
+        {
+            agent.RetryAt(Envelope, scheduledTime);
+        }
+        else
+        {
+            // An agent that cannot wait sends it again now rather than never
+            await DeferAsync();
         }
     }
 
