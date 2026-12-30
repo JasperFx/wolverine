@@ -980,6 +980,10 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         Listener = null;
         _pausedInPlace = null;
 
+        // GH-5257. Before the listener stops, as in a real stop: some listeners wait for the messages they handed out, and a
+        // retry cooldown would hold that up. A receiver that stays has its own messages, which go on
+        if (receiver != null) await tryUndoAsync(async () => await _pipeline.SignalStoppingAsync());
+
         if (listener != null) await tryUndoAsync(() => listener.StopAsync());
 
         if (receiver != null)
@@ -991,7 +995,13 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
 
         if (givesUpSlot) await drainCompanionQueueAsync();
 
-        if (listener != null) await tryUndoAsync(() => listener.DisposeAsync());
+        // Bounded, because _semaphore is held: a listener that never finishes would keep every later start waiting
+        if (listener != null)
+        {
+            await tryUndoAsync(async () =>
+                await listener.DisposeAsync().AsTask().WaitAsync(_runtime.DurabilitySettings.DrainTimeout));
+        }
+
         receiver?.Dispose();
     }
 

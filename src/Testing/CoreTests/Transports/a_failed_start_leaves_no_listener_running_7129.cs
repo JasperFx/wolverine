@@ -151,6 +151,47 @@ public class a_failed_start_leaves_no_listener_running_7129 : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_retry_cooldown_does_not_hold_up_a_failed_start()
+    {
+        var endpoint = endpointFor("failed-start-8", listeners: 2);
+        endpoint.FailBuild = 2;
+
+        HandlerPipeline? pipeline = null;
+        endpoint.OnBuilt = (_, receiver) =>
+        {
+            pipeline = (HandlerPipeline)receiver.Pipeline;
+            return Task.CompletedTask;
+        };
+
+        await Should.ThrowAsync<DivideByZeroException>(() => startAsync(endpoint));
+
+        // What a retry cooldown waits on
+        pipeline.ShouldNotBeNull().Stopping.IsCancellationRequested.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task a_listener_that_never_finishes_disposing_does_not_keep_the_next_start_waiting()
+    {
+        theRuntime.DurabilitySettings.DrainTimeout = 250.Milliseconds();
+
+        var endpoint = endpointFor("failed-start-9", listeners: 2);
+        endpoint.FailBuild = 2;
+        endpoint.HangOnDispose = true;
+        endpoint.Compile(theRuntime);
+
+        var agent = new ListeningAgent(endpoint, theRuntime);
+        await Should.ThrowAsync<DivideByZeroException>(() =>
+            agent.StartAsync().AsTask().WaitAsync(10.Seconds(), TestContext.Current.CancellationToken));
+
+        endpoint.HangOnDispose = false;
+        await agent.StartAsync().AsTask().WaitAsync(10.Seconds(), TestContext.Current.CancellationToken);
+        agent.Status.ShouldBe(ListeningStatus.Accepting);
+        endpoint.Built.Count(x => x.IsReceiving).ShouldBe(2);
+
+        await agent.DisposeAsync();
+    }
+
+    [Fact]
     public async Task a_resume_from_back_pressure_that_fails_is_tried_again()
     {
         var endpoint = endpointFor("failed-start-5", listeners: 2);
@@ -245,6 +286,7 @@ public class a_failed_start_leaves_no_listener_running_7129 : IAsyncLifetime
 
         // Which call of BuildListenerAsync throws, counted from one
         public int FailBuild { get; set; }
+        public bool HangOnDispose { get; set; }
         public Func<RecordingListener, IReceiver, Task>? OnBuilt { get; set; }
         public TaskCompletionSource Building { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -263,14 +305,14 @@ public class a_failed_start_leaves_no_listener_running_7129 : IAsyncLifetime
             Building.TrySetResult();
             if (_gate != null) await _gate.Task;
 
-            var listener = new RecordingListener(Uri);
+            var listener = new RecordingListener(Uri, HangOnDispose);
             _built.Add(listener);
             if (OnBuilt != null) await OnBuilt(listener, receiver);
             return listener;
         }
     }
 
-    private class RecordingListener(Uri address) : IListener
+    private class RecordingListener(Uri address, bool hangOnDispose) : IListener
     {
         public ConcurrentQueue<string> Log { get; } = new();
 
@@ -284,7 +326,12 @@ public class a_failed_start_leaves_no_listener_running_7129 : IAsyncLifetime
         public ValueTask CompleteAsync(Envelope envelope) => record("complete");
         public ValueTask DeferAsync(Envelope envelope) => record("defer");
         public ValueTask StopAsync() => record("stop");
-        public ValueTask DisposeAsync() => record("dispose");
+
+        public async ValueTask DisposeAsync()
+        {
+            await record("dispose");
+            if (hangOnDispose) await Task.Delay(Timeout.Infinite);
+        }
 
         private ValueTask record(string what)
         {
