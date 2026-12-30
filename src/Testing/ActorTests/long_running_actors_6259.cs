@@ -498,5 +498,3 @@ public record RunBackfill(Guid Id, int Pages);
 public class long_running_actors_6259_on_postgresql : long_running_actors_6259<PostgresqlActors>;
 
 public class long_running_actors_6259_on_sqlserver : long_running_actors_6259<SqlServerActors>;
-
-public class long_running_actors_6259_on_rabbitmq : long_running_actors_6259<RabbitMqActors>;

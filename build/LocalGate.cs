@@ -263,24 +263,31 @@ partial class Build
         {
             Postgres = ServerUse.LaneServers, SqlServer = ServerUse.OwnDatabase
         },
-        // GH-6260: actor state in the database each connection string names, slot queues named per schema on the broker.
-        // GH-6938: the same on six more brokers' slots, each named per schema too, so it shares every broker it uses.
-        // GH-6983: every name it uses outside its own database (sibling databases, MySQL databases, broker names) is
-        // derived from its PostgreSQL database (ActorTests.RunScope) and its run guard is per database, so its lanes run
-        // side by side, each on databases of its own
-        // GH-6954: its Oracle classes use the one WOLVERINE schema OracleTests uses, whose compliance tests empty the actor
-        // tables, so it holds Oracle's track
+        // GH-6260: actor state in the database each connection string names, slot queues named per schema on the broker, which
+        // it shares.
+        // GH-6983: every name it uses outside its own database (sibling databases, broker names) is derived from its
+        // PostgreSQL database (ActorTests.RunScope) and its run guard is per database, so its lanes run side by side, each
+        // on databases of its own
         // 12/28: no Frameworks pin, so `--framework net11.0` runs it on net11.0 (CI's targets pin net10.0 themselves). The
-        // same for PolecatTests, FisherTests, Wolverine.Http.Tests and TutorialSamples, the other suites ActorGate runs,
-        // which target net10.0;net11.0 for it
-        // GH-6938: its Azure Service Bus slot classes are opt-in, like the Azure Service Bus suite: they run only with
-        // --gate-with AzureServiceBus, and then the unit holds the emulator's track, because the emulator caps a namespace
-        // at 50 entities and those classes empty it as they start
-        new("src/Testing/ActorTests/ActorTests.csproj",
-            "CIActors, CIActorFeatures, CIActorsKafka, CIActorsAmazonSqs, CIActorsNats, CIActorsRedis, CIActorsPulsar, CIActorsPubsub, CIActorsMySql, CIActorsOracle, " +
-            "CIActorsAzureServiceBus")
+        // same for ActorTransportTests, PolecatTests, FisherTests, Wolverine.Http.Tests and TutorialSamples, the other suites
+        // ActorGate runs, which target net10.0;net11.0 for it
+        new("src/Testing/ActorTests/ActorTests.csproj", "CIActors, CIActorFeatures")
         {
             Postgres = ServerUse.DatabasePerLane, SqlServer = ServerUse.DatabasePerLane, Workers = 3,
+            Services = ["rabbitmq"], SharesServices = ["rabbitmq"]
+        },
+        // GH-7095: the backend-neutral actor tests on every other slot transport. Its names on every broker and database
+        // server follow from its PostgreSQL database (RunScope), as ActorTests' do, so it shares all but one of them
+        // GH-6954: a few of its Oracle classes use the one WOLVERINE schema OracleTests uses, whose compliance tests empty the
+        // actor tables, so it holds Oracle's track
+        // GH-6938: its Azure Service Bus classes are opt-in, like the Azure Service Bus suite: they run only with
+        // --gate-with AzureServiceBus, and then the unit holds the emulator's track, because the emulator caps a namespace
+        // at 50 entities and those classes empty it as they start
+        new("src/Testing/ActorTransportTests/ActorTransportTests.csproj",
+            "CIActorsRabbitMQ, CIActorsKafka, CIActorsAmazonSqs, CIActorsNats, CIActorsRedis, CIActorsPulsar, CIActorsPubsub, CIActorsSqlite, " +
+            "CIActorsMySql, CIActorsOracle, CIActorsAzureServiceBus, CIActorsAzureServiceBusSteps")
+        {
+            Postgres = ServerUse.DatabasePerLane, Workers = 4,
             Services = ["rabbitmq", "kafka", "localstack", "nats", "redis-server", "pulsar", "gcp-pubsub", "mysql", "oracle"],
             SharesServices = ["rabbitmq", "kafka", "localstack", "nats", "redis-server", "pulsar", "gcp-pubsub", "mysql"],
             OptInTests = [new OptInTestGroup("ActorBackend", "AzureServiceBus", "AzureServiceBus", ["asb-emulator"])]

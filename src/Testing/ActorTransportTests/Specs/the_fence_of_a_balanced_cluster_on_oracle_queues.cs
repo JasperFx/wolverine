@@ -1,4 +1,3 @@
-using ActorTests.Backends;
 using Bobcat;
 using Bobcat.Xunit;
 using IntegrationTests;
@@ -15,14 +14,14 @@ using Wolverine.Runtime;
 using Wolverine.Tracking;
 using Wolverine.Transports;
 
-namespace ActorTests.Specs;
+namespace ActorTransportTests.Specs;
 
 // GH-7056 (7.5). The Oracle part of "The database queue fence of a Balanced actor cluster": with UseShardedOracleQueues
 // an actor slot can be on an Oracle queue, and in Balanced mode it is fenced by default. The Oracle fence holds a
 // DBMS_LOCK lock, which needs EXECUTE on SYS.DBMS_LOCK, so a node whose database user lacks the grant is refused at
 // startup instead of starting with slots that never read their queues. The container's own user has the grant
 // (docker/oracle/init-wolverine-permissions.sql); the refusal runs as a user of this feature's own without it
-[Trait(ActorBackends.Trait, ActorBackends.Oracle)] // CIActors starts no Oracle; CIActorsOracle runs this class
+[Trait(ActorBackends.Trait, ActorBackends.Oracle)]
 [BobcatFeature("The database queue fence of a Balanced actor cluster on Oracle queues")]
 public class the_fence_of_a_balanced_cluster_on_oracle_queues : IAsyncDisposable
 {

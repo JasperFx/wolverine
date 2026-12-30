@@ -381,5 +381,3 @@ internal static class Poll
 public class actor_slots_and_mailboxes_6255_on_postgresql : actor_slots_and_mailboxes_6255<PostgresqlActors>;
 
 public class actor_slots_and_mailboxes_6255_on_sqlserver : actor_slots_and_mailboxes_6255<SqlServerActors>;
-
-public class actor_slots_and_mailboxes_6255_on_rabbitmq : actor_slots_and_mailboxes_6255<RabbitMqActors>;

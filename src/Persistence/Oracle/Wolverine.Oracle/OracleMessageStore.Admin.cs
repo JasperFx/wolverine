@@ -155,7 +155,7 @@ internal partial class OracleMessageStore
         return counts;
     }
 
-    // GH-5671. Grouped in the database, so only distinct type names travel back. Oracle keeps no actor reminders
+    // GH-5671. Grouped in the database, so only distinct type names travel back
     public async Task<IReadOnlyList<StoredMessageTypeCount>?> FetchStoredMessageTypesAsync(CancellationToken token)
     {
         var counts = new List<StoredMessageTypeCount>();
@@ -191,6 +191,20 @@ internal partial class OracleMessageStore
                     if (await reader.IsDBNullAsync(0, token)) continue;
 
                     counts.Add(new StoredMessageTypeCount(reader.GetString(0), StoredMessageLocation.DeadLetter,
+                        Convert.ToInt64(reader.GetValue(1))));
+                }
+            }
+
+            // GH-7095. Oracle has kept actor reminders since GH-6954
+            if (Actors.Enabled)
+            {
+                await using var reminders = conn.CreateCommand(
+                    $"SELECT {DatabaseConstants.ReminderMessageType}, COUNT(*) FROM {SchemaName}.{DatabaseConstants.ActorRemindersTableName} " +
+                    $"GROUP BY {DatabaseConstants.ReminderMessageType}");
+                await using var reader = await reminders.ExecuteReaderAsync(token);
+                while (await reader.ReadAsync(token))
+                {
+                    counts.Add(new StoredMessageTypeCount(reader.GetString(0), StoredMessageLocation.ActorReminder,
                         Convert.ToInt64(reader.GetValue(1))));
                 }
             }

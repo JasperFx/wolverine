@@ -4,7 +4,7 @@ using Wolverine;
 using Wolverine.AzureServiceBus;
 using Wolverine.Runtime.Partitioning;
 
-namespace ActorTests.Backends;
+namespace ActorTransportTests.Backends;
 
 // GH-6938. Actors in PostgreSQL, with the actor topology's slots on Azure Service Bus queues in the emulator of
 // docker-compose.yml (asb-emulator). Opt-in like Wolverine.AzureServiceBus.Tests: CIActorsAzureServiceBus runs these

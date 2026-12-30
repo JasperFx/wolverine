@@ -4,7 +4,7 @@ using Xunit;
 
 namespace BuildTests;
 
-// GH-6938. ActorTests' Azure Service Bus slot classes are opt-in in LocalGate and ActorGate, like the Azure Service Bus
+// GH-6938. ActorTransportTests' Azure Service Bus slot classes are opt-in in LocalGate and ActorGate, like the Azure Service Bus
 // suite: left out unless --gate-with (or --gate-only) names AzureServiceBus, and bringing the emulator when named
 // (build/GateOptIn.cs)
 public class gate_opt_in_tests

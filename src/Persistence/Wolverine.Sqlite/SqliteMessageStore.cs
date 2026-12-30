@@ -987,6 +987,18 @@ internal partial class SqliteMessageStore : MessageDatabase<SqliteConnection>, I
             typeof(RelationalSagaStorage));
     }
 
+    // GH-7117. A SQLite file has one writer, and Microsoft.Data.Sqlite begins a transaction by taking its write lock
+    internal override bool HasSingleWriter => true;
+
+    internal override async ValueTask<DbTransaction> BeginLoadingActorAsync(DbConnection connection,
+        IDatabaseSagaSchema schema, CancellationToken token)
+    {
+        // The first load of an actor type may have to create its table
+        return schema is ISqliteSagaSchema { MayChangeTheTable: false }
+            ? ((SqliteConnection)connection).BeginTransaction(deferred: true)
+            : await connection.BeginTransactionAsync(token).ConfigureAwait(false);
+    }
+
     public override DatabaseSagaSchema<T, TId> SagaSchemaFor<T, TId>()
     {
         if (_sagaStorage.TryFind(typeof(T), out var raw))

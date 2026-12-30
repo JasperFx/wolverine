@@ -1,4 +1,3 @@
-using ActorTests.Backends;
 using Bobcat;
 using Bobcat.Xunit;
 using JasperFx.Core;
@@ -12,7 +11,7 @@ using Wolverine.Postgresql;
 using Wolverine.RDBMS;
 using Wolverine.Tracking;
 
-namespace ActorTests.Specs.KafkaSlots;
+namespace ActorTransportTests.Specs;
 
 /// <summary>
 ///     GH-6945 (8.4). Two nodes that both believe they own every slot of one actor topology on Kafka topics: each runs
@@ -72,7 +71,6 @@ public class TwoReadersOfOneKafkaSlotHost : IAsyncLifetime
 
 // GH-6945 (8.4). On Kafka the consumer group keeps a second reader off a slot topic with one partition: Kafka gives a
 // partition to one member of the group at a time
-// Run by CIActorsKafka, which starts Kafka, rather than CIActors, which does not
 [Trait(ActorBackends.Trait, ActorBackends.Kafka)]
 [BobcatFeature("A Kafka slot read by two nodes")]
 [BobcatRule("On Kafka the consumer group keeps a second node off a slot topic with one partition")]

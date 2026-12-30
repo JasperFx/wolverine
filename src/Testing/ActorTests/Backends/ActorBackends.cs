@@ -14,8 +14,9 @@ namespace ActorTests.Backends;
 /// <summary>
 ///     Where an actor specification runs: the message store that keeps actor state (for document actors), the
 ///     registry and reminders, and the transport of the actor topology's slots. Every specification is an abstract
-///     class generic over its backend, with one small concrete class per backend it runs on. A new backend (CosmosDb,
-///     another transport) is one more implementation and one more concrete class per specification.
+///     class generic over its backend, with one small concrete class per backend it runs on: PostgreSQL and SQL Server
+///     here, every other slot transport in ActorTransportTests (GH-7095). A new backend (CosmosDb, another transport) is
+///     one more implementation and one more concrete class per specification.
 /// </summary>
 public interface IActorBackend
 {
@@ -36,6 +37,17 @@ public interface IActorBackend
     Task<DbConnection> OpenConnectionAsync();
 
     Task DropSchemasAsync(params string[] schemas);
+
+    /// <summary>
+    ///     Put a command of <see cref="ActorDatabase" />, whose parameters are written as <c>@name</c>, in the words of
+    ///     this backend's database. Npgsql, SqlClient and MySqlConnector take it as it is
+    /// </summary>
+    void Translate(DbCommand command)
+    {
+    }
+
+    /// <summary>A parameter's value as this backend's database keeps it. Most ADO.NET providers take it as it is</summary>
+    object ParameterValue(object value) => value;
 }
 
 /// <summary>Actors in PostgreSQL, with their slots on PostgreSQL queues</summary>
@@ -145,21 +157,21 @@ public class SqlServerActors : IActorBackend
 
 /// <summary>
 ///     Store-neutral reads and writes for the specifications that look at the database directly. Parameters are
-///     written as <c>@name</c>, which Npgsql, SqlClient and MySqlConnector accept; on Oracle they become <c>:name</c>
+///     written as <c>@name</c>; a database that wants something else says so in <see cref="IActorBackend.Translate" />
 /// </summary>
 public static class ActorDatabase
 {
     public static async Task<int> ExecuteAsync(this IActorBackend backend, string sql, params (string Name, object Value)[] parameters)
     {
         await using var conn = await backend.OpenConnectionAsync();
-        await using var cmd = command(conn, sql, parameters);
+        await using var cmd = command(backend, conn, sql, parameters);
         return await cmd.ExecuteNonQueryAsync();
     }
 
     public static async Task<object?> ScalarAsync(this IActorBackend backend, string sql, params (string Name, object Value)[] parameters)
     {
         await using var conn = await backend.OpenConnectionAsync();
-        await using var cmd = command(conn, sql, parameters);
+        await using var cmd = command(backend, conn, sql, parameters);
         var value = await cmd.ExecuteScalarAsync();
         return value is DBNull ? null : value;
     }
@@ -178,23 +190,20 @@ public static class ActorDatabase
         return document.RootElement.GetProperty(member).GetInt32();
     }
 
-    private static DbCommand command(DbConnection conn, string sql, (string Name, object Value)[] parameters)
+    private static DbCommand command(IActorBackend backend, DbConnection conn, string sql,
+        (string Name, object Value)[] parameters)
     {
         var cmd = conn.CreateCommand();
-
-        // GH-7056. Oracle binds :name, by position unless told otherwise, and keeps a Guid as RAW(16)
-        var oracle = conn is Oracle.ManagedDataAccess.Client.OracleConnection;
-        if (oracle) ((Oracle.ManagedDataAccess.Client.OracleCommand)cmd).BindByName = true;
-
-        cmd.CommandText = oracle ? System.Text.RegularExpressions.Regex.Replace(sql, @"@(\w+)", ":$1") : sql;
+        cmd.CommandText = sql;
         foreach (var (name, value) in parameters)
         {
             var parameter = cmd.CreateParameter();
             parameter.ParameterName = name;
-            parameter.Value = oracle && value is Guid guid ? guid.ToByteArray() : value;
+            parameter.Value = backend.ParameterValue(value);
             cmd.Parameters.Add(parameter);
         }
 
+        backend.Translate(cmd);
         return cmd;
     }
 }

@@ -110,5 +110,3 @@ public abstract class completed_actor_retention_5632<TBackend> : IAsyncLifetime 
 public class completed_actor_retention_5632_on_postgresql : completed_actor_retention_5632<PostgresqlActors>;
 
 public class completed_actor_retention_5632_on_sqlserver : completed_actor_retention_5632<SqlServerActors>;
-
-public class completed_actor_retention_5632_on_rabbitmq : completed_actor_retention_5632<RabbitMqActors>;

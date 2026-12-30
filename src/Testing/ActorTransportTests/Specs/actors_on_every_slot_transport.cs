@@ -1,5 +1,4 @@
 using JasperFx.Core;
-using ActorTests.Backends;
 using Bobcat;
 using Bobcat.Xunit;
 using Wolverine;
@@ -7,12 +6,11 @@ using Wolverine.Actors;
 using Wolverine.Bobcat;
 using Wolverine.Transports;
 
-namespace ActorTests.Specs;
+namespace ActorTransportTests.Specs;
 
-// GH-6938. The application of ActorSpecHost with its slots on each broker that had no actor test. These specifications
-// say what holds on every one of them; the backend tests in slot_transports_6938.cs prove the rest of the actor
-// behaviour on each (slots and mailboxes, the registry, reminders, failover, handover, completed retention, long-running
-// work, pause and resume). Each class carries its transport's trait, so only that transport's gate runs it
+// GH-6938. The application of ActorSpecHost (ActorTests) with its slots on each slot transport. These specifications say
+// what holds on every one of them; the backend tests in Slots/ prove the rest of the actor behaviour on each (GH-7095).
+// Each class carries its transport's trait, so only that transport's gate runs it
 
 /// <summary>The application of <see cref="ActorSpecHost" />, with its slots on Kafka topics</summary>
 public class KafkaSlotsSpecHost : ActorSpecHost
