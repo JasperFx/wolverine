@@ -90,6 +90,20 @@ public class queued_rows_released_when_the_drain_times_out_6431 : IAsyncLifetime
 
                 return Task.CompletedTask;
             });
+
+        // GH-7105. Handing back checks the owner, so it is a call of its own
+        store.ReleaseClaimedIncomingAsync(theRuntime.DurabilitySettings.AssignedNodeNumber, Arg.Any<IReadOnlyList<Envelope>>())
+            .Returns(call =>
+            {
+                if (fails != null && fails()) throw new TimeoutException("The database is down");
+
+                foreach (var envelope in call.Arg<IReadOnlyList<Envelope>>())
+                {
+                    _reassigned.Add((envelope.Id, TransportConstants.AnyNode));
+                }
+
+                return Task.CompletedTask;
+            });
     }
 
     private DurableReceiver buildReceiver()

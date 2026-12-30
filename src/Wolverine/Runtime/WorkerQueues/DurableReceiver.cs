@@ -1621,12 +1621,16 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
 
         var succeeded = true;
 
-        // ReassignIncomingAsync on a multi-tenanted store takes one tenant at a time
+        // GH-7105. Only what this node still owns. When its peers took it for gone, they handed these rows back already, and
+        // another node may be running them
+        var owner = _settings.AssignedNodeNumber;
+
+        // Reassigning by id on a multi-tenanted store takes one tenant at a time
         foreach (var group in abandoned.DistinctBy(x => x.Id).GroupBy(x => (Store: x.Store ?? _runtime.Storage, x.TenantId)))
         {
             var envelopes = group.ToArray();
             if (await executeWithRetriesAsync(() =>
-                    group.Key.Store.ReassignIncomingAsync(TransportConstants.AnyNode, envelopes), attempts)
+                    group.Key.Store.ReleaseClaimedIncomingAsync(owner, envelopes), attempts)
                 .ConfigureAwait(false))
             {
                 continue;

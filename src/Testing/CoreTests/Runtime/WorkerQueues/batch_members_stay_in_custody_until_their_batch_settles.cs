@@ -148,7 +148,7 @@ public class batch_members_stay_in_custody_until_their_batch_settles : IAsyncLif
 
         await theRuntime.Storage.Inbox.DidNotReceive().ReleaseIncomingAsync(Arg.Any<int>(), Arg.Any<Uri>());
         await theRuntime.Storage.DidNotReceive()
-            .ReassignIncomingAsync(Arg.Any<int>(), Arg.Is<IReadOnlyList<Envelope>>(x => x.Any(members.Contains)));
+            .ReleaseClaimedIncomingAsync(Arg.Any<int>(), Arg.Is<IReadOnlyList<Envelope>>(x => x.Any(members.Contains)));
 
         // The batch still settles them afterwards
         await theBatchReceiver.CompleteAsync(aCarrierFor(members));
@@ -167,7 +167,7 @@ public class batch_members_stay_in_custody_until_their_batch_settles : IAsyncLif
         await theBatchReceiver.DrainAsync();
 
         // Released by id at the address each member arrived on, so recovery runs them again
-        await theRuntime.Storage.Received().ReassignIncomingAsync(TransportConstants.AnyNode,
+        await theRuntime.Storage.Received().ReleaseClaimedIncomingAsync(theRuntime.DurabilitySettings.AssignedNodeNumber,
             Arg.Is<IReadOnlyList<Envelope>>(x => members.All(x.Contains)));
 
         theItemReceiver.HeldBatchMemberCount.ShouldBe(0);
@@ -209,7 +209,7 @@ public class batch_members_stay_in_custody_until_their_batch_settles : IAsyncLif
 
         await theRuntime.Storage.Inbox.DidNotReceive().ReleaseIncomingAsync(Arg.Any<int>(), Arg.Any<Uri>());
         await theRuntime.Storage.DidNotReceive()
-            .ReassignIncomingAsync(Arg.Any<int>(), Arg.Is<IReadOnlyList<Envelope>>(x => x.Any(members.Contains)));
+            .ReleaseClaimedIncomingAsync(Arg.Any<int>(), Arg.Is<IReadOnlyList<Envelope>>(x => x.Any(members.Contains)));
         theItemReceiver.HeldBatchMemberCount.ShouldBe(3);
 
         // The queue resumes with a new receiver, and the held carrier runs there
@@ -238,7 +238,7 @@ public class batch_members_stay_in_custody_until_their_batch_settles : IAsyncLif
         await theItemReceiver.EnqueueAsync(late);
 
         await waitForAsync(() => theRuntime.Storage.ReceivedCalls().Any(x =>
-                x.GetMethodInfo().Name == nameof(IMessageStore.ReassignIncomingAsync) &&
+                x.GetMethodInfo().Name == nameof(IMessageStore.ReleaseClaimedIncomingAsync) &&
                 ((IReadOnlyList<Envelope>)x.GetArguments()[1]!).Contains(late)),
             "The envelope posted after the drain was dropped and its row never handed back");
     }
