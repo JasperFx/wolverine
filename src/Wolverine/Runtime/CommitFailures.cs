@@ -29,6 +29,17 @@ public static class CommitFailures
     }
 
     /// <summary>
+    ///     GH-7098. The commit of an HTTP endpoint, or of an outbox the application enrolled itself, reported an error. It
+    ///     may have applied all the same, and its outgoing messages are then in the message store, owned by this node,
+    ///     with nothing left to send them. Has the store asked for them in the background, and changes nothing else: the
+    ///     caller lets the exception go on
+    /// </summary>
+    public static void RememberUnconfirmedMessages(MessageContext context)
+    {
+        context.RememberUnconfirmedOutgoing();
+    }
+
+    /// <summary>
     ///     A message handler's <c>OnCommitFailed</c> runs once, on the final attempt: true unless the handler's error
     ///     policies will try the message again (an inline retry, a requeue or a scheduled retry)
     /// </summary>

@@ -466,7 +466,11 @@ public partial class HttpChain
             ResetResponse = resetHttpAwareAfterFailedCommit()
         };
 
-        foreach (var frame in Wolverine.Middleware.CommitFailureFrame.Wrap(this, Postprocessors, rules, commitFailures))
+        // GH-7098. Innermost, so the messages are remembered before an OnCommitFailed method's outbox reset. A copy of the
+        // list, because the chain's own postprocessors are read again elsewhere
+        var postprocessors = Wolverine.Middleware.UnconfirmedCommitFrame.Wrap(Middleware, Postprocessors);
+
+        foreach (var frame in Wolverine.Middleware.CommitFailureFrame.Wrap(this, postprocessors, rules, commitFailures))
         {
             yield return frame;
         }

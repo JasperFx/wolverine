@@ -22,7 +22,17 @@ public class RavenDbOutbox : MessageContext, IRavenDbOutbox
     /// <param name="cancellation"></param>
     public async Task SaveChangesAsync(CancellationToken cancellation = default)
     {
-        await Session.SaveChangesAsync(cancellation);
+        try
+        {
+            await Session.SaveChangesAsync(cancellation);
+        }
+        catch (Exception)
+        {
+            // GH-7098: the session may have been saved all the same, with its outgoing messages. If so, they are recovered
+            CommitFailures.RememberUnconfirmedMessages(this);
+            throw;
+        }
+
         // An explicit flush from user code, so MultiFlushMode governs it (GH-5886)
         await FlushOutgoingMessagesAsync();
     }

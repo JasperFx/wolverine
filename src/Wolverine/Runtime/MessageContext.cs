@@ -654,6 +654,9 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
             await AssertAnyRequiredResponseWasGenerated().ConfigureAwait(false);
         }
 
+        // GH-7098: only after a commit of this same outbox reported an error
+        if (_unconfirmed != null) takeBackUnconfirmedOutgoing();
+
         // Snapshot under lock so concurrent publishes from a Marten projection
         // (Block parallelism = 10 in AggregationRunner) cannot corrupt the list
         // while we're iterating it. GH-2529.
@@ -1562,13 +1565,41 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
         foreach (var envelope in Scheduled) await other.PersistIncomingAsync(envelope).ConfigureAwait(false);
     }
 
+    // GH-7098. The messages this context still holds after their commit reported an error, while the store is asked
+    // whether it applied. Null everywhere else
+    private IReadOnlyList<UnconfirmedOutgoing.Item>? _unconfirmed;
+
+    /// <summary>
+    ///     GH-7098. This context decides about its messages again, so the check must not release them any more. One it
+    ///     has released already is the recovery's to send, and is dropped here
+    /// </summary>
+    private void takeBackUnconfirmedOutgoing()
+    {
+        var unconfirmed = _unconfirmed;
+        _unconfirmed = null;
+        if (unconfirmed == null || Runtime is not WolverineRuntime runtime) return;
+
+        var released = runtime.UnconfirmedOutgoing.Withdraw(unconfirmed);
+        if (released == null) return;
+
+        using (_outstandingLock.EnterScope())
+        {
+            _outstanding.RemoveAll(x => released.Contains(x.Id));
+        }
+    }
+
     /// <summary>
     ///     GH-7091. Messages about to be discarded that were never flushed, and that a transaction of the handler's own
-    ///     stored. Its commit may have applied even though it failed on the client, so the store is asked later
+    ///     stored. Its commit may have applied even though it failed on the client, so the store is asked later.
+    ///     GH-7098: also called on its own when a commit reported an error and the context keeps its messages, because the
+    ///     application may try the same outbox again. What it then flushes is taken back from the check first
     /// </summary>
-    private void rememberUnconfirmedOutgoing()
+    internal void RememberUnconfirmedOutgoing()
     {
         if (!IsInExternalTransaction || Runtime is not WolverineRuntime runtime) return;
+
+        // Never the same message twice
+        takeBackUnconfirmedOutgoing();
 
         Envelope[] unconfirmed;
         using (_outstandingLock.EnterScope())
@@ -1577,7 +1608,7 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
             unconfirmed = _outstanding.ToArray();
         }
 
-        runtime.UnconfirmedOutgoing.Track(unconfirmed, Storage);
+        _unconfirmed = runtime.UnconfirmedOutgoing.Track(unconfirmed, Storage);
     }
 
     /// <summary>
@@ -1587,7 +1618,10 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
     {
         Scheduled.Clear();
         _scheduledChangesAfterCommit = null;
-        rememberUnconfirmedOutgoing();
+        RememberUnconfirmedOutgoing();
+
+        // Discarded below, so there is nothing left here to take back
+        _unconfirmed = null;
 
         // System.Threading.Lock's scope is a ref struct, which C# 12 refuses in an async method
         _outstandingLock.Enter();
@@ -1867,7 +1901,8 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
     internal void ClearState()
     {
         // An inline invocation that failed for good comes straight here
-        rememberUnconfirmedOutgoing();
+        RememberUnconfirmedOutgoing();
+        _unconfirmed = null;
 
         if (Transaction is IDisposable d)
         {
