@@ -110,7 +110,6 @@ transports. The pattern that works well in Kubernetes is:
   liveness failure restarts the pod, which causes more slot moves.
 
 ```csharp
-<!-- TODO: replace with snippet from sample code -->
 builder.Services.AddHealthChecks()
     .AddWolverine(tags: new[] { "live", "ready" })
     .AddWolverineListeners(tags: new[] { "ready" });
@@ -200,7 +199,6 @@ before a deploy reaches it — `LeaveClusterAsync()` does the same leave on dema
 with or without the hand-over opt-in:
 
 ```csharp
-<!-- TODO: snippet from docs/guide/durability/marten/distribution.md example -->
 app.MapPost("/internal/leave", (IWolverineRuntime runtime, CancellationToken cancellation)
     => runtime.Agents.LeaveClusterAsync(cancellation));
 ```
