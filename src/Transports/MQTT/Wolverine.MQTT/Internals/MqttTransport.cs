@@ -649,6 +649,12 @@ public class MqttTransport : TransportBase<MqttTopic>, IAsyncDisposable, IDescri
                 refresher.Stop();
             }
 
+            // GH-7119. A listener that is still paused has nobody to take over from it
+            foreach (var listener in _clientGroups.Enumerate().SelectMany(x => x.Value.Listeners))
+            {
+                listener.ReportDroppedMessages();
+            }
+
             if (Client is not null)
                 await Client.StopAsync();
 
