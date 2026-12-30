@@ -149,6 +149,9 @@ public abstract partial class ActorSpec(ActorSpecHost app) : ActorVocabulary(app
         var result = await theRegistry.PassivateAsync(UriOf(actorType, id));
         SpecAssert.Check("outcome", result.Outcome, ActorControlOutcome.Accepted);
         await SpecAssert.EventuallyAsync("held in memory", () => isInMemory(actorType, id), false);
+
+        // The status is saved after the copy in memory is dropped, and the step is over when both are done
+        await SpecAssert.EventuallyAsync("status", () => statusOfAsync(UriOf(actorType, id)), nameof(ActorStatus.Passivated));
     }
 
     [When("{message} is sent, and nobody waits for it to be handled")]
