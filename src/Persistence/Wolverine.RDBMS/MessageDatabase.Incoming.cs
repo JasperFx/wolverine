@@ -16,11 +16,22 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage, IHan
 
     public abstract Task<IReadOnlyList<Envelope>> LoadPageOfGloballyOwnedIncomingAsync(Uri listenerAddress, int limit);
 
-    // Three parameters per envelope: 1,500 a command, well under SQL Server's 2,100-parameter ceiling, the tightest of
+    // At most four parameters per envelope: 2,000 a command, under SQL Server's 2,100-parameter ceiling, the tightest of
     // the supported databases
     private const int ReassignChunkSize = 500;
 
-    public async Task ReassignIncomingAsync(int ownerId, IReadOnlyList<Envelope> incoming)
+    public Task ReassignIncomingAsync(int ownerId, IReadOnlyList<Envelope> incoming)
+    {
+        return reassignIncomingAsync(ownerId, incoming, null);
+    }
+
+    public Task ReleaseClaimedIncomingAsync(int ownerId, IReadOnlyList<Envelope> incoming)
+    {
+        return reassignIncomingAsync(TransportConstants.AnyNode, incoming, ownerId);
+    }
+
+    // With onlyFrom, only the envelopes that node still owns
+    private async Task reassignIncomingAsync(int ownerId, IReadOnlyList<Envelope> incoming, int? onlyFrom)
     {
         if (incoming.Count == 0) return;
 
@@ -29,7 +40,7 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage, IHan
 
         if (incoming.Count <= ReassignChunkSize)
         {
-            await executeCommandBatch(buildReassignment(ownerId, restartClock, incoming), _cancellation)
+            await executeCommandBatch(buildReassignment(ownerId, restartClock, incoming, onlyFrom), _cancellation)
                 .ConfigureAwait(false);
             return;
         }
@@ -42,7 +53,7 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage, IHan
             await using var tx = await conn.BeginTransactionAsync(_cancellation);
             foreach (var chunk in incoming.Chunk(ReassignChunkSize))
             {
-                await using var cmd = buildReassignment(ownerId, restartClock, chunk).Compile();
+                await using var cmd = buildReassignment(ownerId, restartClock, chunk, onlyFrom).Compile();
                 cmd.Connection = conn;
                 cmd.Transaction = tx;
                 await cmd.ExecuteNonQueryAsync(_cancellation).ConfigureAwait(false);
@@ -56,7 +67,8 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage, IHan
         }
     }
 
-    private DbCommandBuilder buildReassignment(int ownerId, string restartClock, IEnumerable<Envelope> envelopes)
+    private DbCommandBuilder buildReassignment(int ownerId, string restartClock, IEnumerable<Envelope> envelopes,
+        int? onlyFrom)
     {
         var builder = ToCommandBuilder();
         foreach (var envelope in envelopes)
@@ -68,6 +80,12 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage, IHan
             builder.AppendParameter(envelope.Id);
             builder.Append($" and {DatabaseConstants.ReceivedAt} = ");
             builder.AppendParameter(envelope.Destination!.ToString(), AddressParameterType);
+            if (onlyFrom.HasValue)
+            {
+                builder.Append($" and {DatabaseConstants.OwnerId} = ");
+                builder.AppendParameter(onlyFrom.Value);
+            }
+
             builder.Append(";");
         }
 

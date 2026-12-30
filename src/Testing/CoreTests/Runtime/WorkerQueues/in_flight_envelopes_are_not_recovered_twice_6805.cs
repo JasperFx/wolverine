@@ -430,6 +430,7 @@ public class in_flight_envelopes_are_not_recovered_twice_6805 : IAsyncLifetime
 
         // Nothing is released back to any node either: the copies in memory finish them
         await store.DidNotReceive().ReassignIncomingAsync(Arg.Any<int>(), Arg.Any<IReadOnlyList<Envelope>>());
+        await store.DidNotReceive().ReleaseClaimedIncomingAsync(Arg.Any<int>(), Arg.Any<IReadOnlyList<Envelope>>());
 
         release.SetResult();
     }

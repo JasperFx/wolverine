@@ -167,6 +167,20 @@ public partial class JsonFileMessageStore : IMessageInbox
             }
         });
     }
+
+    // Hands back what this node claimed and could not use, but only what it still owns: another node may have claimed a
+    // message since. There is a default implementation of this method too, and it does not check the owner
+    public Task ReleaseClaimedIncomingAsync(int ownerId, IReadOnlyList<Envelope> incoming)
+    {
+        return _database.TransactAsync(data =>
+        {
+            var keys = incoming.Select(keyFor).ToHashSet();
+            foreach (var row in data.Incoming.Where(x => keys.Contains(x.Key) && x.OwnerId == ownerId))
+            {
+                row.OwnerId = TransportConstants.AnyNode;
+            }
+        });
+    }
 }
 
 #endregion
