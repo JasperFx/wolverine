@@ -229,9 +229,9 @@ public class EndpointCollection : IEndpointCollection
                 LastQueueActivityAt: listener.LastQueueActivityAt,
                 LastMessageSentAt: null,
                 SenderLatched: false,
-                // GH-4199: only report the buffering ceiling on the modes that actually enforce it. Inline and
-                // NativeAck build no BackPressureAgent, so filling this in there hands an operator headroom
-                // that does not exist -- invisible until GH-4186 made QueueCount real for those two modes.
+                // GH-4199: only report the buffering ceiling where it is actually enforced. Inline, and NativeAck
+                // on a broker with a limit of its own, build no BackPressureAgent, so filling this in there hands
+                // an operator headroom that does not exist -- invisible until GH-4186 made QueueCount real for those two modes.
                 BufferLimit: listener.Endpoint.ShouldEnforceBackPressure()
                     ? listener.Endpoint.BufferingLimits?.Maximum
                     : null,
@@ -426,6 +426,19 @@ public class EndpointCollection : IEndpointCollection
     public IListeningAgent? FindListeningAgent(Uri uri)
     {
         return _listeners.TryFind(uri, out var agent) ? agent : null;
+    }
+
+    /// <summary>
+    /// GH-7102. The agent that owns the listener a delivery came in through, by that listener's own address. A listener for
+    /// one tenant's database or broker reports an address of its own, which is not the one its agent is registered under.
+    /// </summary>
+    internal IListeningAgent? FindListeningAgentForDelivery(Uri listenerAddress)
+    {
+        var agent = FindListeningAgent(listenerAddress);
+        if (agent != null) return agent;
+
+        var registered = resolveListenerAddress(listenerAddress);
+        return registered == null ? null : FindListeningAgent(registered);
     }
 
     public IListeningAgent? FindListeningAgent(string endpointName)
@@ -743,9 +756,7 @@ public class EndpointCollection : IEndpointCollection
         }
 
         endpoint.Compile(_runtime);
-        agent = new ListeningAgent(endpoint, _runtime);
-        await agent.StartAsync().ConfigureAwait(false);
-        await registerListenerAsync(agent);
+        await startAndRegisterAsync(new ListeningAgent(endpoint, _runtime));
     }
 
     public async Task StartListenerAsync(Endpoint endpoint, IListener listener, CancellationToken cancellationToken)
@@ -760,9 +771,7 @@ public class EndpointCollection : IEndpointCollection
         }
 
         endpoint.Compile(_runtime);
-        agent = new ListeningAgent(endpoint, _runtime);
-        await agent.StartAsync().ConfigureAwait(false);
-        await registerListenerAsync(agent);
+        await startAndRegisterAsync(new ListeningAgent(endpoint, _runtime));
     }
 
     /// <summary>
@@ -781,6 +790,22 @@ public class EndpointCollection : IEndpointCollection
         throw new InvalidOperationException(
             $"Cannot start a listener for {endpoint.Uri}: this process disables all external listeners " +
             $"({nameof(WolverineOptions)}.{nameof(WolverineOptions.DisableAllExternalListeners)}).");
+    }
+
+    // GH-7129. An agent whose start failed is never registered, so nobody else would dispose it. A retry builds a new one
+    private async Task startAndRegisterAsync(ListeningAgent agent)
+    {
+        try
+        {
+            await agent.StartAsync().ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            await agent.DisposeAsync();
+            throw;
+        }
+
+        await registerListenerAsync(agent);
     }
 
     // The check-then-start above cannot be held under _listenerLock without serializing every agent

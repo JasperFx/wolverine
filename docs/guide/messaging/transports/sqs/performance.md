@@ -126,7 +126,9 @@ opts.ListenToSqsQueue("fast-work")
   time -- and that queue time is unbounded by design. Renewal there is therefore **mandatory and
   does not consult `ExtendVisibilityWhileHandling()`**, so neither `DoNotExtendVisibilityWhileHandling()`
   nor `RestoreV6Defaults()` can turn it off for the one mode that cannot survive it being off. `MaximumVisibilityExtension`
-  is still the ceiling, and idle lanes still cost nothing. See
+  is still the ceiling, and idle lanes still cost nothing. The endpoint's `BufferingLimits` (1,000 / 500) limit how
+  many messages it holds <Badge type="tip" text="7.5" />; see
+  [What limits how many messages a listener holds](/guide/messaging/listeners#what-limits-how-many-messages-a-listener-holds). See
   [Native Ack Endpoints](/guide/messaging/listeners#native-ack-endpoints) for what happens when a
   visibility timeout is lost anyway.
 

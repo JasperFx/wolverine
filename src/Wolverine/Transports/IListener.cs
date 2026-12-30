@@ -17,13 +17,16 @@ public interface IListener : IChannelCallback, IAsyncDisposable
     ValueTask StopAsync();
 }
 
-public class CompoundListener : IListener
+public class CompoundListener : IListener, IPausesForBackPressure
 {
     public readonly List<IListener> Inner = new();
 
     // GH-6227. Guards Inner against TryReplace once the listener is stopping
     private readonly object _lock = new();
     private bool _stopped;
+
+    // GH-7118. Set while back pressure has the inner listeners paused in place
+    private bool _paused;
 
     public CompoundListener(Uri address)
     {
@@ -46,8 +49,56 @@ public class CompoundListener : IListener
             var index = Inner.IndexOf(current);
             if (index < 0) return false;
 
+            // GH-7118. The replacement must not receive while the others are paused. Its resume comes with theirs
+            if (_paused && replacement is IPausesForBackPressure pausable)
+            {
+#pragma warning disable VSTHRD002 // a pause only sets a flag, so this never blocks
+                pausable.PauseForBackPressureAsync().AsTask().GetAwaiter().GetResult();
+#pragma warning restore VSTHRD002
+            }
+
             Inner[index] = replacement;
             return true;
+        }
+    }
+
+    /// <summary>
+    ///     GH-7118. With a listener per tenant's broker, back pressure pauses them all in place when every one of them can.
+    ///     Stopping them would hand the messages they still hold back to their brokers
+    /// </summary>
+    bool IPausesForBackPressure.PausesForBackPressure
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return Inner.Count > 0 && Inner.All(x => x is IPausesForBackPressure { PausesForBackPressure: true });
+            }
+        }
+    }
+
+    async ValueTask IPausesForBackPressure.PauseForBackPressureAsync()
+    {
+        foreach (var listener in setPausedAndTakeInner(true))
+        {
+            await listener.PauseForBackPressureAsync();
+        }
+    }
+
+    async ValueTask IPausesForBackPressure.ResumeAfterBackPressureAsync()
+    {
+        foreach (var listener in setPausedAndTakeInner(false))
+        {
+            await listener.ResumeAfterBackPressureAsync();
+        }
+    }
+
+    private IPausesForBackPressure[] setPausedAndTakeInner(bool paused)
+    {
+        lock (_lock)
+        {
+            _paused = paused;
+            return Inner.OfType<IPausesForBackPressure>().ToArray();
         }
     }
 

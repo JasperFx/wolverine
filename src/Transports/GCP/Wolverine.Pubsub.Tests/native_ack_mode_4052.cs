@@ -59,6 +59,20 @@ public class native_ack_mode_4052
         }
     }
 
+    [Theory]
+    [InlineData(EndpointMode.NativeAck, 250)]
+    [InlineData(EndpointMode.Inline, 250)]
+    [InlineData(EndpointMode.BufferedInMemory, null)] // acknowledged on receipt, so nothing is outstanding
+    [InlineData(EndpointMode.Durable, null)]
+    public void the_most_outstanding_messages_are_reported_as_the_in_flight_limit_7118(EndpointMode mode, int? expected)
+    {
+        var endpoint = endpointFor();
+        endpoint.Mode = mode;
+        endpoint.Client.MaxOutstandingMessages = 250;
+
+        endpoint.InFlightLimit.ShouldBe(expected);
+    }
+
     [Fact]
     public async Task a_single_envelope_delivery_acks_when_its_envelope_succeeds()
     {

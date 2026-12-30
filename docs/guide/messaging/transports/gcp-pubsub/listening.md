@@ -259,6 +259,10 @@ serialisation is the binding one, because the second message never arrives to be
 `NativeAck` listener (`ProcessInParallelWithNativeAcks()`), whose lanes are described in
 [Native Ack Endpoints](/guide/messaging/listeners#native-ack-endpoints). <!-- Jeremy to review -->
 
+`MaxOutstandingMessages` and `MaxOutstandingByteCount` limit how many messages a `NativeAck` listener holds, whichever
+comes first. Its `BufferingLimits` are not used. See
+[What limits how many messages a listener holds](/guide/messaging/listeners#what-limits-how-many-messages-a-listener-holds).
+
 ## Requeueing a message
 
 Pub/Sub has no way to put one message back, so outside `EndpointMode.NativeAck` an error policy's

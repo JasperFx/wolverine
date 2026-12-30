@@ -52,10 +52,11 @@ internal static class ListenerConfigurationValidator
     /// policies above, it is not the endpoint's to know, and is computed once by the caller.
     /// </param>
     internal static void AssertValid(IEnumerable<Endpoint> endpoints, ILogger? logger,
-        bool requeuePoliciesConfigured = false, bool pausePoliciesConfigured = false, bool hasMessageStore = true)
+        bool requeuePoliciesConfigured = false, bool pausePoliciesConfigured = false, bool hasMessageStore = true,
+        bool batchesMessages = false)
     {
         endpoints = endpoints.ToArray();
-        var problems = endpoints.SelectMany(x => Validate(x, requeuePoliciesConfigured, hasMessageStore)).ToArray();
+        var problems = endpoints.SelectMany(x => Validate(x, requeuePoliciesConfigured, hasMessageStore, batchesMessages)).ToArray();
 
         if (pausePoliciesConfigured)
         {
@@ -108,7 +109,7 @@ internal static class ListenerConfigurationValidator
     }
 
     internal static IEnumerable<ListenerConfigurationProblem> Validate(Endpoint endpoint,
-        bool requeuePoliciesConfigured = false, bool hasMessageStore = true)
+        bool requeuePoliciesConfigured = false, bool hasMessageStore = true, bool batchesMessages = false)
     {
         if (!endpoint.IsListener && endpoint is not LocalQueue)
         {
@@ -229,6 +230,18 @@ internal static class ListenerConfigurationValidator
                 "publishing and listening sides onto separate endpoints if they genuinely need different modes.");
         }
 
+        // GH-7118. The broker stops delivering at its own limit, so nothing reads these. Unless the application batches
+        // messages: then they limit how many of them wait in batches
+        if (endpoint.Mode == EndpointMode.NativeAck && endpoint.BufferingLimitsAreExplicit && !batchesMessages &&
+            !endpoint.ShouldEnforceBackPressure())
+        {
+            yield return new ListenerConfigurationProblem(endpoint, ListenerConfigurationSeverity.Warning,
+                $"Ignored listener configuration for {describe(endpoint)}: BufferingLimits were configured on an endpoint that uses " +
+                "ProcessInParallelWithNativeAcks(), and its broker limits the unacknowledged messages itself, so these limits do nothing. " +
+                "Set the broker's limit instead: PreFetchCount on RabbitMQ, PrefetchCount on Azure Service Bus, MaxAckPending on NATS " +
+                "JetStream, MaxOutstandingMessages on Google Cloud Pub/Sub.");
+        }
+
         if (endpoint.Mode != EndpointMode.Inline)
         {
             yield break;
@@ -295,7 +308,8 @@ internal static class ListenerConfigurationValidator
                 "ConsumerDispatchConcurrency). Use BufferedInMemory() or UseDurableInbox() if you want Wolverine to govern the parallelism.");
         }
 
-        if (endpoint.BufferingLimitsAreExplicit)
+        // GH-7118: on an Inline endpoint they still limit how many messages wait in batches
+        if (endpoint.BufferingLimitsAreExplicit && !batchesMessages)
         {
             yield return new ListenerConfigurationProblem(endpoint, ListenerConfigurationSeverity.Warning,
                 $"Ignored listener configuration for {name}: BufferingLimits were configured on an Inline endpoint. Back pressure is applied " +

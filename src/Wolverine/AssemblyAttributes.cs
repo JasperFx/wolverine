@@ -81,6 +81,7 @@ using Wolverine.Attributes;
 [assembly: InternalsVisibleTo("Wolverine.Redis")]
 [assembly: InternalsVisibleTo("Wolverine.Redis.Tests")]
 [assembly: InternalsVisibleTo("Wolverine.SignalR")]
+[assembly: InternalsVisibleTo("Wolverine.SignalR.Tests")]
 [assembly: InternalsVisibleTo("Wolverine.Pubsub")]
 [assembly: InternalsVisibleTo("MetricsTests")]
 [assembly: InternalsVisibleTo("Wolverine.MySql")]
