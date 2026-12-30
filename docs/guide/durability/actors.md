@@ -5760,7 +5760,8 @@ A caller can tell the four outcomes apart:
   seconds, so the shorter wait could run out with the answer already on its way. A timeout you pass yourself is never
   changed
 * An ask that has expired by the time it reaches the front of the mailbox is thrown away, not run. One that is running
-  when the caller's time is up has its `CancellationToken` cancelled
+  when the caller's time is up has its `CancellationToken` cancelled, and the caller gets the `ActorAskTimeoutException`,
+  not the cancelled handler's failure
 * An ask to a paused actor is refused at once, by the node that owns it, so the caller doesn't wait out its timeout. It
   isn't kept either, so it doesn't run after the actor is resumed. Ordinary messages sent to a paused actor are still held
   and run on resume

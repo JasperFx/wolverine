@@ -173,6 +173,12 @@ public partial class Envelope
     internal Actors.ActorAskRefusalNotice? ActorAskRefusal { get; set; }
 
     /// <summary>
+    ///     Set by the executor on an actor ask whose handler failed after it was told to stop at the caller's deadline. The
+    ///     caller is not sent that failure: it stops waiting at the same time, and reports the timeout itself
+    /// </summary>
+    internal bool ActorAskDeadlinePassed { get; set; }
+
+    /// <summary>
     ///     GH-6942. Set by an actor's mailbox on a message that arrived when the actor's mailbox was full: the executor
     ///     dead-letters it, or discards it when <see cref="ActorMailboxOverflowDiscards" />, instead of running it
     /// </summary>
@@ -884,6 +890,7 @@ public partial class Envelope
         ActorActivation = null;
         ActorReminderTick = null;
         ActorAskRefusal = null;
+        ActorAskDeadlinePassed = false;
         ActorMailboxOverflow = null;
         ActorMailboxOverflowDiscards = false;
         ActorFinalFailure = null;
