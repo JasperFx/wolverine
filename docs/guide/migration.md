@@ -98,6 +98,10 @@ These change by themselves, and you might notice them:
   `opts.Durability.DrainTimeout` at most, and the host's `HostOptions.ShutdownTimeout` always ends it. Raise that one,
   30 seconds by default, when many messages can be waiting.
   <!-- Jeremy to review -->
+* **Inline sending on MQTT.** A shutdown gives the MQTT client
+  [time to send what is still in its queue](/guide/messaging/transports/mqtt#sending-inline). If it isn't connected,
+  that's 5 seconds at most. What can't be sent is logged as a warning. It used to be lost without one.
+  <!-- Jeremy to review -->
 * **Idle sending agents.** Wolverine stops a sending agent that sent nothing for five minutes, unless its endpoint is
   durable or part of your routing. It no longer does that while the agent still holds messages, for example because the
   broker is down. Those messages used to be lost.

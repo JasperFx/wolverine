@@ -275,6 +275,9 @@ In the first two cases Wolverine logs one warning for each endpoint, with the nu
 first ids. A message that was on its way when the time ran out is in that warning too, although it may have arrived.
 Nothing can log the last case.
 
+MQTT endpoints with `SendInline()` are a special case, because they have a queue of their own in memory. See
+[Sending Inline](/guide/messaging/transports/mqtt#sending-inline).
+
 If you can't afford to lose these messages, a [durable endpoint](#durable-endpoints) is the way to go. It writes each
 message to the outbox in your database before it sends it, and what wasn't sent is sent after the restart. That costs
 you database work for every message, so it's your choice for each endpoint. It isn't the default.

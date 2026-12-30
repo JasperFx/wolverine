@@ -7,7 +7,8 @@ namespace Wolverine.Transports.Sending;
 
 /// <summary>
 ///     A sending agent without an outbox behind it: what it still holds in memory when the application stops is lost, so
-///     an orderly shutdown waits for it, for a limited time, and warns about what could not be sent
+///     an orderly shutdown waits for it, for a limited time, and warns about what could not be sent. A transport that
+///     queues messages in memory itself can be one too
 /// </summary>
 internal interface IDrainsAtShutdown
 {
