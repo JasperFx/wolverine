@@ -84,6 +84,22 @@ public abstract class a_failure_budget(FailureBudgetSpecHost app) : ActorSpec(ap
         }
 
         [BobcatSpec]
+        public async Task a_pump_parked_before_it_was_installed_can_be_resumed()
+        {
+            GivenTheClockReads("09:00");
+            await GivenPumpFailures(5, thePump);
+            await ThenPumpParked(thePump, "Parked after 5 failure(s)");
+            await GivenSentWithoutWaiting(new InstallPump(thePump));
+            await ThenHolding(typeof(Pump), thePump, 1);
+
+            await WhenResumed(typeof(Pump), thePump);
+
+            await ThenPumpNotParked(thePump);
+            await WhenReceived(new PumpReading(thePump, 20.5));
+            await ThenPumpReadings(thePump, "20.5");
+        }
+
+        [BobcatSpec]
         public async Task another_pump_in_the_same_slot_carries_on()
         {
             GivenTheClockReads("09:00");

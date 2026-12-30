@@ -176,6 +176,7 @@ public class expanded_copies_are_in_flight_6867 : IAsyncLifetime
         listener.Received.Select(x => x.Id).ShouldBe([orphan.Id]);
 
         await store.DidNotReceive().ReassignIncomingAsync(Arg.Any<int>(), Arg.Any<IReadOnlyList<Envelope>>());
+        await store.DidNotReceive().ReleaseClaimedIncomingAsync(Arg.Any<int>(), Arg.Any<IReadOnlyList<Envelope>>());
 
         receiver.LeaveExpandedCopy(copy);
     }
