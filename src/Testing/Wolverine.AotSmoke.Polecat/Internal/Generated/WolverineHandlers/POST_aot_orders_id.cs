@@ -57,9 +57,18 @@ namespace Internal.Generated.WolverineHandlers
                     startStream.Execute(documentSession);
                 }
 
-                
-                // Save all pending changes to this Polecat session
-                await documentSession.SaveChangesAsync(httpContext.RequestAborted).ConfigureAwait(false);
+                try
+                {
+                    
+                    // Save all pending changes to this Polecat session
+                    await documentSession.SaveChangesAsync(httpContext.RequestAborted).ConfigureAwait(false);
+                }
+                catch (System.Exception)
+                {
+                    // GH-7098. The commit may have applied. If it did, its outgoing messages are recovered
+                    Wolverine.Runtime.CommitFailures.RememberUnconfirmedMessages(messageContext);
+                    throw;
+                }
 
                 await result.ExecuteAsync(httpContext).ConfigureAwait(false);
                 
