@@ -65,9 +65,12 @@ public interface IEventSubscriptionAgent : IAgent
     /// Why the store refuses to start this shard, while it does. Not a failure: the shard is registered and nothing is
     /// broken, but it must not run until somebody acts on its projection. The reasons are
     /// <see cref="ShardStartFailureReason.RebuildIncomplete" />, a rebuild by identity that was interrupted or abandoned,
-    /// until the rebuild is resumed and finished or the projection is rebuilt, and
+    /// until the rebuild is resumed and finished or the projection is rebuilt,
     /// <see cref="ShardStartFailureReason.DefinitionChanged" />, a projection that changed without a new version, until it
-    /// is rebuilt or the changed definition is accepted.
+    /// is rebuilt or the changed definition is accepted, and
+    /// <see cref="ShardStartFailureReason.ShardCountChanged" />, a projection whose number of shards changed without a new
+    /// version, until it is rebuilt. A reason that a later version of the store adds is treated in the same way, unless
+    /// the store says that a retry can change it.
     ///
     /// <para>An agent in this state counts as started, reads <see cref="JasperFx.AgentStatus.Paused" /> and keeps its
     /// assignment, because starting the shard on another node is no answer. <see cref="NodeAgentController" /> calls
