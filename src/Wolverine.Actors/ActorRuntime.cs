@@ -250,10 +250,7 @@ internal sealed class ActorRuntime : IActorsRuntime
         }
 
         // GH-6947. Once every actor type is known, since an actor type may be placed with another
-        foreach (var type in types.Values)
-        {
-            if (actorOptions.OptionsFor(type.Type).Placement is { } placement) type.UsePlacement(placement, types);
-        }
+        ActorType.UsePlacements(types, type => actorOptions.OptionsFor(type).Placement);
 
         foreach (var type in types.Values)
         {

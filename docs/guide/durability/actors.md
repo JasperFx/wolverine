@@ -1090,6 +1090,18 @@ Preferring the newest nodes during a rolling deploy isn't offered yet.
 - **When** a service starts in which order lines have slots of their own, and are placed with their orders
 - **Then** the service is refused at startup because the type it is placed with `is on another topology`
 
+**Rule: An actor type can only be placed with an actor type that is not itself placed with another one**
+
+*a shipment placed with an order line that is placed with its order is refused at startup*
+
+- **When** a service starts `with Shipment placed with OrderLine, and OrderLine placed with PurchaseOrder`
+- **Then** the service refuses to start: `which is itself placed with another actor type`
+
+*an order line placed with a shipment that is placed with its order is refused at startup*
+
+- **When** a service starts `with OrderLine placed with Shipment, and Shipment placed with PurchaseOrder`
+- **Then** the service refuses to start: `which is itself placed with another actor type`
+
 **Rule: A message between actors that share a slot never leaves the node**
 
 *an order line reaches its order without leaving the node* (planned, not built yet)
