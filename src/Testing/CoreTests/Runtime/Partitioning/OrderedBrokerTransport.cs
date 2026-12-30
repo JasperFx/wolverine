@@ -59,6 +59,7 @@ internal class OrderedBrokerQueue : Endpoint
     private readonly SortedList<long, BrokerMessage> _waiting = new();
     private long _tail;
     private int _deliveries;
+    private int _refused;
 
     public OrderedBrokerQueue(string name) : base(new Uri($"{OrderedBrokerTransport.ProtocolName}://{name}"),
         EndpointRole.Application)
@@ -71,6 +72,15 @@ internal class OrderedBrokerQueue : Endpoint
 
     /// <summary>Can this transport's deliveries stay unsettled for a while, as RabbitMQ's can?</summary>
     public bool KeepsUnsettledDeliveries { get; set; } = true;
+
+    /// <summary>
+    /// Deliver like a durable database queue: taking a message off the queue also writes it to the inbox, so there is nothing
+    /// left to settle, and nothing to deliver again
+    /// </summary>
+    public bool DeliversFromInbox { get; set; }
+
+    /// <summary>How many deliveries the receiver threw on. Each goes back to the queue, as RabbitMQ's consumer does it</summary>
+    public int Refused => Volatile.Read(ref _refused);
 
     /// <summary>Holds the listener's StopAsync until it is completed</summary>
     public TaskCompletionSource? StopGate { get; set; }
@@ -117,6 +127,8 @@ internal class OrderedBrokerQueue : Endpoint
             return true;
         }
     }
+
+    internal void NoteRefused() => Interlocked.Increment(ref _refused);
 
     internal void PutBack(IEnumerable<KeyValuePair<long, BrokerMessage>> unsettled)
     {
@@ -177,11 +189,12 @@ internal class OrderedBrokerListener : IListener
             {
                 if (!_closed && _unsettled.Count < _queue.PreFetch && _queue.TryTake(out var position, out var message))
                 {
-                    _unsettled.Add(position, message);
+                    if (!_queue.DeliversFromInbox) _unsettled.Add(position, message);
                     envelope = new OrderedBrokerEnvelope
                     {
                         Id = message.Id, Message = message.Body, GroupId = message.GroupId, Position = position,
-                        MessageType = message.Body.GetType().ToMessageTypeName()
+                        MessageType = message.Body.GetType().ToMessageTypeName(),
+                        WasPersistedInInbox = _queue.DeliversFromInbox
                     };
                 }
             }
@@ -192,7 +205,18 @@ internal class OrderedBrokerListener : IListener
                 continue;
             }
 
-            await _receiver.ReceivedAsync(this, [envelope]);
+            try
+            {
+                await _receiver.ReceivedAsync(this, [envelope]);
+            }
+            catch (Exception)
+            {
+                _queue.NoteRefused();
+                if (trySettle(envelope, out var message))
+                {
+                    _queue.PutBack([new(((OrderedBrokerEnvelope)envelope).Position, message)]);
+                }
+            }
         }
     }
 

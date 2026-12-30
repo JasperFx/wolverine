@@ -1271,6 +1271,18 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
 
     public async ValueTask ReceivedAsync(IListener listener, Envelope envelope)
     {
+        if (!await TryReceiveAsync(listener, envelope).ConfigureAwait(false) && envelope.Listener != null)
+        {
+            await _deferBlock.PostAsync(envelope).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// <see cref="ReceivedAsync(IListener, Envelope)" />, except that a latched receiver answers false and leaves the
+    /// envelope alone. A paused companion queue still has a use for it (GH-7102)
+    /// </summary>
+    internal async ValueTask<bool> TryReceiveAsync(IListener listener, Envelope envelope)
+    {
         if (listener == null)
         {
             throw new ArgumentNullException(nameof(listener));
@@ -1283,15 +1295,7 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
 
         if (!_activated) await ActivateAsync().ConfigureAwait(false);
 
-        if (_latched && !envelope.IsFromLocalDurableQueue())
-        {
-            if (envelope.Listener != null)
-            {
-                await _deferBlock.PostAsync(envelope).ConfigureAwait(false);
-            }
-
-            return;
-        }
+        if (_latched && !envelope.IsFromLocalDurableQueue()) return false;
 
         if (envelope.IsExpired())
         {
@@ -1300,7 +1304,7 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
                 await _completeBlock.PostAsync(envelope).ConfigureAwait(false);
             }
 
-            return;
+            return true;
         }
 
         using var activity = _endpoint.TelemetryEnabled ? WolverineTracing.StartReceiving(envelope) : null;
@@ -1311,6 +1315,7 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
             envelope.MarkReceived(listener, now, _settings, _endpoint.WireTap);
 
             await _receivingOne.PostAsync(envelope).ConfigureAwait(false);
+            return true;
         }
         finally
         {
@@ -1582,6 +1587,11 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
             _ = releaseAbandonedInBackgroundAsync();
         }
     }
+
+    /// <summary>
+    /// GH-7102. Hand back the row of an envelope that was delivered to this receiver's queue and never got in here
+    /// </summary>
+    internal void HandBackRow(Envelope envelope) => abandon(envelope);
 
     private async Task releaseAbandonedInBackgroundAsync()
     {
