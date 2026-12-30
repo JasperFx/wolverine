@@ -8,8 +8,10 @@ namespace Wolverine.Configuration;
 /// <param name="BufferLimit">
 /// The local buffering ceiling, and <b>only</b> populated when the endpoint actually enforces it. GH-4199:
 /// this used to be filled in for every listener regardless of mode, but
-/// <see cref="Endpoint.ShouldEnforceBackPressure"/> is false on <see cref="EndpointMode.Inline"/> and
-/// <see cref="EndpointMode.NativeAck"/>, so no BackPressureAgent is built and nothing ever reads it there.
+/// <see cref="Endpoint.ShouldEnforceBackPressure"/> is false on <see cref="EndpointMode.Inline"/> and, where the
+/// broker limits the unsettled deliveries itself, on <see cref="EndpointMode.NativeAck"/>, so no BackPressureAgent is
+/// built and nothing ever reads it there. GH-7118: a NativeAck listener on a broker without such a limit (Amazon SQS,
+/// Redis Streams, Pulsar) does enforce it, and reports it.
 /// Once GH-4186 made <see cref="QueueCount"/> real for those two modes the pair started rendering as
 /// "234 of 1,000" and offering headroom that does not exist. Null now means "this endpoint has no local
 /// buffering ceiling", and a consumer should look to <see cref="InFlightLimit"/> instead of reimplementing

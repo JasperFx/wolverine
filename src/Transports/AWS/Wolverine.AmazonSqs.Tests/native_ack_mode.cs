@@ -168,10 +168,10 @@ public class native_ack_mode : IAsyncLifetime
 
             endpoint.Mode.ShouldBe(EndpointMode.NativeAck);
 
-            // Back pressure is the broker's delivery window, so no BackPressureAgent is created
-            endpoint.ShouldEnforceBackPressure().ShouldBeFalse();
+            // GH-7118: SQS does not limit how many messages a consumer holds, so the BufferingLimits do
+            endpoint.ShouldEnforceBackPressure().ShouldBeTrue();
 
-            // ... which makes the receive batch size the whole of the back pressure story on SQS
+            // The receive batch size follows the lanes. It limits one receive, not what the listener holds
             var queue = endpoint.ShouldBeOfType<AmazonSqsQueue>();
             queue.MaxDegreeOfParallelism.ShouldBe(3);
             queue.MaxNumberOfMessages.ShouldBe(6);

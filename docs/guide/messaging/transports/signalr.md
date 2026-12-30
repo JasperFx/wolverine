@@ -544,6 +544,36 @@ you publish.
 `User` is the principal from when the connection was made. Claims that change afterward are not seen until the client
 reconnects. The parameter is available in applications that call `UseSignalR()` or `UseAzureSignalR()`.
 
+## Batching Messages from Clients <Badge type="tip" text="7.5" /> {#batching-messages-from-clients}
+
+If you [batch messages](/guide/handlers/batching) that clients send to the hub, at most 1,000 of them can be in batches
+at once. The next one waits in front of its batch until a batch is finished. Before 7.5 there was no limit, and slow
+batches could fill the memory. Change the limit with `BufferingLimits`:
+
+```csharp
+opts.UseSignalR()
+    .BufferedInMemory(new BufferingLimits(5000, 2500));
+```
+
+At the limit, a client sees this:
+
+- **Its connection stays open.** The keep-alive goes on, and everything the server sends still arrives.
+- **In buffered mode, which is the default, the other messages that clients send wait too.** The hub is one listener for
+  all its connections, and the messages that wait take up its handlers. `send()` and `invoke()` don't notice this until
+  the listener's queue of 10,000 messages is full. After that they wait as well.
+- **With `ProcessInline()`, only the connection that sends the batched messages waits.** SignalR runs one call per
+  connection at a time, so the later calls of that client wait behind it, and its `invoke()` returns once the message is
+  in its batch. Other clients aren't held up. Use it if other messages have to get through.
+
+`BufferingLimits` don't limit how many messages the hub holds in total: in buffered mode up to 10,000 more can be in the
+listener's queue.
+
+::: warning
+SignalR can't deliver a message a second time. When the server stops, the messages that wait for a batch, or are in a
+batch that hasn't finished, are lost. If a client has to be sure, answer it from the batch handler and let it send again
+when no answer comes.
+:::
+
 ## SignalR Client Transport
 
 ::: tip

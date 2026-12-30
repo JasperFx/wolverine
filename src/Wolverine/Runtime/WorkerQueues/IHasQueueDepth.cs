@@ -26,7 +26,7 @@ public interface IHasQueueDepth
     /// GH-4186. Approximate timestamp of the last delivery this receiver accepted, stamped on receipt rather than
     /// inferred from a depth change. Null for receivers that do not stamp it, in which case
     /// <c>ListeningAgent.LastQueueActivityAt</c> falls back to the <c>BackPressureAgent</c>-driven change-detection
-    /// heuristic. The modes that have no <c>BackPressureAgent</c> at all -- <c>Inline</c> and <c>NativeAck</c>,
+    /// heuristic. The modes that run without a <c>BackPressureAgent</c> -- <c>Inline</c>, and <c>NativeAck</c> on most brokers,
     /// see <see cref="Wolverine.Configuration.Endpoint.ShouldEnforceBackPressure"/> -- stamp it, because for them
     /// nothing else ever would.
     /// </summary>

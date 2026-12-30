@@ -195,6 +195,9 @@ public class SignalRTransport : Endpoint, ITransport, IListener, ISender
     }
     
     public override bool ShouldEnforceBackPressure() => false;
+
+    // GH-7118. In every mode: without back pressure, nothing else limits the messages that wait in batches
+    internal override bool LimitsMessagesInBatches => true;
     
     public bool SupportsNativeScheduledSend => false;
     public Uri Destination => Uri;

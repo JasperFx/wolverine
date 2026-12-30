@@ -232,8 +232,8 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         get
         {
             // GH-4186. The change-detection heuristic has exactly one writer, and that writer is
-            // BackPressureAgent -- which deliberately does not run for Inline or NativeAck endpoints. For those
-            // two the fallback below would return the construction timestamp forever, so prefer whatever the
+            // BackPressureAgent -- which does not run for Inline endpoints, nor for most NativeAck ones. For those
+            // the fallback below would return the construction timestamp forever, so prefer whatever the
             // receiver stamped on receipt when it is the more recent of the two.
             if (_receiver is IHasQueueDepth { LastReceivedAt: { } received } && received > _lastQueueCountChangeAt)
             {
@@ -488,6 +488,9 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
 
         var listener = Listener;
         var receiver = _receiver;
+
+        // GH-7118. Before the listener stops, for every kind of stop: some listeners wait for the messages they handed out
+        await _pipeline.StopWaitingForBatchesAsync();
 
         // GH-5926. A listener back pressure paused in place is still Listener, so a real stop stops and disposes it
         // like any other. Only a listener back pressure stopped outright is missing, as GH-4866 below describes
@@ -990,6 +993,8 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
     // GH-5926. The listener back pressure paused in place, still held as Listener, until it is resumed or stopped
     private IPausesForBackPressure? _pausedInPlace;
 
+    internal bool IsPausedInPlace => _pausedInPlace != null;
+
     // Called with _semaphore held
     private async ValueTask<bool> tryPauseInPlaceAsync(IListener listener)
     {
@@ -1114,6 +1119,9 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
     /// <param name="givesUpSlot">Whether a global partition slot's companion queue is drained too</param>
     private async Task undoStartAsync(IReceiver? kept, bool givesUpSlot)
     {
+        // GH-7118. Before the listener stops, as in stopAndDrainAsync(): it may wait for the messages it handed out
+        await tryUndoAsync(async () => await _pipeline.StopWaitingForBatchesAsync());
+
         stopInboxRecovery();
 
         var listener = Listener;

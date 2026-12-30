@@ -31,16 +31,16 @@ public class native_ack_mode_4050
     }
 
     /// <summary>
-    ///     The mode's back pressure is the broker's delivery window, not a BackPressureAgent counting queued
-    ///     messages -- which for SQS means the receive batch size below is the only lever there is.
+    ///     GH-7118. SQS does not limit how many messages a consumer holds, and the receive batch size below only limits
+    ///     one receive. So the listener's BufferingLimits apply.
     /// </summary>
     [Fact]
-    public void native_ack_endpoints_do_not_enforce_in_process_back_pressure()
+    public void native_ack_endpoints_are_under_buffering_limits()
     {
         var endpoint = queue();
         endpoint.Mode = EndpointMode.NativeAck;
 
-        endpoint.ShouldEnforceBackPressure().ShouldBeFalse();
+        endpoint.ShouldEnforceBackPressure().ShouldBeTrue();
     }
 
     [Fact]

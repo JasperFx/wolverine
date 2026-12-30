@@ -467,6 +467,12 @@ position, across restarts. The derived name is the same on every node and in eve
 that subject on that stream without a consumer name, so they share one consumer and split its messages between
 them; give each application a consumer name of its own when every one of them should receive all messages.
 
+::: warning Core NATS loses messages while a listener is paused
+A listener that reaches its `BufferingLimits`, or is paused for another reason, unsubscribes. Core NATS keeps nothing for
+it, so the messages published meanwhile are lost, unless another member of the same queue group receives them. Use
+JetStream if you can't lose messages.
+:::
+
 A durable inbox or outbox needs JetStream: `UseDurableInbox()` and `UseDurableOutbox()` are only allowed on a
 JetStream endpoint. The policies `UseDurableInboxOnAllListeners()` and `UseDurableOutboxOnAllSendingEndpoints()`
 make every JetStream listener and publishing endpoint durable and leave core NATS endpoints as they are. A durable
@@ -541,7 +547,8 @@ opts.ListenToNatsSubject("webhooks")
 transport's prefetch equivalent, and in this mode it *is* the back pressure. Wolverine defaults it to **twice the
 number of lanes that can be busy at once**: the `PartitionProcessingByGroupId()` slot count when the endpoint is
 partitioned, otherwise `MaximumParallelMessages()`. Every other endpoint mode leaves the NATS server default of
-1,000 alone.
+1,000 alone. `MaxAckPending(-1)` switches the limit off, and Wolverine doesn't replace it with `BufferingLimits`, so the
+listener then takes up to 10,000 messages into memory.
 
 Sizing it below the lane count makes the consumer **stall itself** -- the server stops delivering while lanes sit
 idle waiting for work. Override it only if you know why:
