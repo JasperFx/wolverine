@@ -335,11 +335,22 @@ internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth, IFe
 
         var popped = await popAsync(token);
 
+        // GH-6331: another session holds the queue's lock, so nothing was read. Tried again after the polling interval
+        if (popped == null) return false;
+
         // GH-6777: a batch of nothing but discarded duplicates is not an idle queue, so it does not wait the
         // polling interval
         if (popped.RowCount == 0)
         {
-            return false;
+            if (CatchUp is not { IsCaughtUp: false } || _pollingInterval <= GlobalPartitionCatchUp.ReadAgainAfter)
+            {
+                return false;
+            }
+
+            // GH-7108: a slot still catching up is sent its messages through the queue, so it reads again soon after an
+            // empty read
+            await _loop!.WaitForWakeupOrTimeoutAsync(GlobalPartitionCatchUp.ReadAgainAfter, token);
+            return true;
         }
 
         if (popped.Envelopes.Count > 0)
@@ -350,7 +361,8 @@ internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth, IFe
         return true;
     }
 
-    private async Task<PoppedBatch> popAsync(CancellationToken token)
+    // Null when nothing was read because this node does not hold the queue's lock
+    private async Task<PoppedBatch?> popAsync(CancellationToken token)
     {
         if (_fence == null)
         {
@@ -362,7 +374,7 @@ internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth, IFe
         // GH-6331. No lock, no poll: another session holds it, most likely the node that owned this listener
         // before, and it may still be reading the queue. The loop's idle delay paces the next attempt.
         var connection = await _fence.EnterAsync(token);
-        if (connection == null) return PoppedBatch.Empty;
+        if (connection == null) return null;
 
         Exception? failure = null;
         try

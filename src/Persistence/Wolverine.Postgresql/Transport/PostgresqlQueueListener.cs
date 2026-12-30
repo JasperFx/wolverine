@@ -384,9 +384,17 @@ SELECT count(*) FROM moved");
 
         var popped = await popAsync(token);
 
+        // GH-6331: another session holds the queue's lock, so nothing was read. Tried again after the polling interval
+        if (popped == null) return false;
+
         if (popped.RowCount == 0)
         {
-            return false;
+            if (CatchUp is not { IsCaughtUp: false }) return false;
+
+            // GH-7108: a slot still catching up is sent its messages through the queue, so an empty read is followed by
+            // the next one just as soon as a read that took messages is
+            await waitForNextReadAsync(token);
+            return true;
         }
 
         if (popped.Envelopes.Count > 0)
@@ -406,17 +414,23 @@ SELECT count(*) FROM moved");
             // GH-7020: a slot catching up reads again soon, so it finds the queue empty, and switches to the shortcut, as
             // soon as it has read what waited. Waiting a polling interval after every message would also slow a stream of
             // messages the slot's own handlers send it, which go through the queue until then, to one per interval
-            var catchingUp = CatchUp is { IsCaughtUp: false };
-            await _loop!.WaitForWakeupOrTimeoutAsync(
-                catchingUp && _pollingInterval > GlobalPartitionCatchUp.ReadAgainAfter
-                    ? GlobalPartitionCatchUp.ReadAgainAfter
-                    : _pollingInterval, token);
+            await waitForNextReadAsync(token);
         }
 
         return true;
     }
 
-    private async Task<PoppedBatch> popAsync(CancellationToken token)
+    private Task waitForNextReadAsync(CancellationToken token)
+    {
+        var catchingUp = CatchUp is { IsCaughtUp: false };
+        return _loop!.WaitForWakeupOrTimeoutAsync(
+            catchingUp && _pollingInterval > GlobalPartitionCatchUp.ReadAgainAfter
+                ? GlobalPartitionCatchUp.ReadAgainAfter
+                : _pollingInterval, token);
+    }
+
+    // Null when nothing was read because this node does not hold the queue's lock
+    private async Task<PoppedBatch?> popAsync(CancellationToken token)
     {
         if (_fence == null)
         {
@@ -428,7 +442,7 @@ SELECT count(*) FROM moved");
         // GH-6331. No lock, no poll: another session holds it, most likely the node that owned this listener
         // before, and it may still be reading the queue. The loop's idle delay paces the next attempt.
         var connection = await _fence.EnterAsync(token);
-        if (connection == null) return new PoppedBatch([], 0);
+        if (connection == null) return null;
 
         Exception? failure = null;
         try
