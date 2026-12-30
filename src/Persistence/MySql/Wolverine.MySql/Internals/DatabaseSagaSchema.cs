@@ -40,6 +40,10 @@ public class DatabaseSagaSchema<T, TId> : IDatabaseSagaSchema<TId, T> where T : 
     private readonly string _deleteSql;
     private readonly string _loadSql;
 
+    // GH-7110. An actor kept in memory can have been changed by another node since. Completing it from such a copy is
+    // refused, like an update from one. Any other saga was loaded by the message that completes it
+    private readonly bool _deleteChecksVersion;
+
     public DatabaseSagaSchema(SagaTableDefinition definition, DatabaseSettings settings)
     {
         _settings = settings;
@@ -53,6 +57,8 @@ public class DatabaseSagaSchema<T, TId> : IDatabaseSagaSchema<TId, T> where T : 
             $"SELECT body, version, last_modified FROM {settings.SchemaName}.{definition.TableName} WHERE {DatabaseConstants.Id} = @id";
 
         _deleteSql = $"DELETE FROM {settings.SchemaName}.{definition.TableName} WHERE id = @id";
+        _deleteChecksVersion = Wolverine.Actors.ActorTypes.IsActorType(typeof(T));
+        if (_deleteChecksVersion) _deleteSql += $" AND {DatabaseConstants.Version} = @version";
 
         var table = new Table(new DbObjectName(settings.SchemaName!, definition.TableName));
         table.AddColumn<TId>("id").AsPrimaryKey();
@@ -157,8 +163,14 @@ public class DatabaseSagaSchema<T, TId> : IDatabaseSagaSchema<TId, T> where T : 
         var cmd = (MySqlCommand)transaction.Connection!.CreateCommand();
         cmd.Transaction = (MySqlTransaction)transaction;
         cmd.CommandText = _deleteSql;
-        cmd.Parameters.AddWithValue("@id", IdSource(saga));
-        await cmd.ExecuteNonQueryAsync(cancellationToken);
+        var id = IdSource(saga);
+        cmd.Parameters.AddWithValue("@id", id);
+        if (_deleteChecksVersion) cmd.Parameters.AddWithValue("@version", saga.Version);
+
+        var count = await cmd.ExecuteNonQueryAsync(cancellationToken);
+        if (_deleteChecksVersion && count == 0)
+            throw new SagaConcurrencyException(
+                $"Actor of type {saga.GetType().FullNameInCode()} and id {id} cannot be completed because it was changed or completed since this copy of it was loaded");
     }
 
     public async Task<T?> LoadAsync(TId id, DbTransaction tx, CancellationToken cancellationToken)

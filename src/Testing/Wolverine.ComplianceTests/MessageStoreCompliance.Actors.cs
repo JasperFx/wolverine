@@ -659,6 +659,25 @@ public abstract partial class MessageStoreCompliance
         (await theActors.RemindersForAsync(record.Uri, CancellationToken.None)).ShouldBe([movedOn]);
     }
 
+    // What a slot holds is compared with what the store reads back, so a store has to say how much it rounds
+    [Fact]
+    public async Task actors_a_due_time_is_read_back_within_the_stores_own_tolerance()
+    {
+        var record = actorRecord(newAlias("device"), "a", hash: 3);
+        DateTimeOffset[] due = [Nine.AddTicks(4_321_987), Nine.AddTicks(5_000_000), Nine.AddTicks(9_999_999)];
+        await theActors.ApplyReminderChangesAsync(
+            due.Select((x, i) => ActorReminderChange.Replace(reminderFor(record, $"poll-{i}", x))).ToArray(),
+            CancellationToken.None);
+
+        var stored = (await theActors.RemindersForAsync(record.Uri, CancellationToken.None)).OrderBy(x => x.Name).ToArray();
+
+        stored.Length.ShouldBe(3);
+        for (var i = 0; i < due.Length; i++)
+        {
+            (stored[i].NextDue - due[i]).Duration().ShouldBeLessThanOrEqualTo(theActors.ReminderDueTolerance);
+        }
+    }
+
     [Fact]
     public async Task actors_a_slot_loads_only_its_own_reminders_of_its_aliases()
     {

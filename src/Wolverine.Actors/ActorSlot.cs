@@ -24,6 +24,7 @@ internal sealed class ActorSlot : IActorSlot
         External = external;
         Companion = companion;
         Index = index;
+        Reminders = new ActorSlotReminders(() => Clock.GetUtcNow());
     }
 
     public ActorTopology Topology { get; }
@@ -242,7 +243,7 @@ internal sealed class ActorSlot : IActorSlot
     /// <summary>
     ///     GH-6257. The reminders of this slot's actors, while this node owns the slot
     /// </summary>
-    public ActorSlotReminders Reminders { get; } = new();
+    public ActorSlotReminders Reminders { get; }
 
     /// <summary>
     ///     GH-6257. The mailbox block of the slot's current listener, which reminders are delivered into

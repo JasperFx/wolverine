@@ -41,6 +41,10 @@ public class OracleSagaSchema<T, TId> : IDatabaseSagaSchema<TId, T> where T : Sa
     private readonly string _deleteSql;
     private readonly string _loadSql;
 
+    // GH-7110. An actor kept in memory can have been changed by another node since. Completing it from such a copy is
+    // refused, like an update from one. Any other saga was loaded by the message that completes it
+    private readonly bool _deleteChecksVersion;
+
     public OracleSagaSchema(SagaTableDefinition definition, DatabaseSettings settings)
     {
         _settings = settings;
@@ -57,6 +61,8 @@ public class OracleSagaSchema<T, TId> : IDatabaseSagaSchema<TId, T> where T : Sa
             $"SELECT body, version FROM {schemaName}.{tableName} WHERE {DatabaseConstants.Id} = :id";
 
         _deleteSql = $"DELETE FROM {schemaName}.{tableName} WHERE id = :id";
+        _deleteChecksVersion = Wolverine.Actors.ActorTypes.IsActorType(typeof(T));
+        if (_deleteChecksVersion) _deleteSql += $" AND {DatabaseConstants.Version} = :version";
 
         var table = new Table(new OracleObjectName(schemaName, tableName));
 
@@ -185,8 +191,14 @@ public class OracleSagaSchema<T, TId> : IDatabaseSagaSchema<TId, T> where T : Sa
         await EnsureStorageExistsAsync(cancellationToken);
 
         await using var cmd = ((OracleConnection)transaction.Connection!).CreateCommand(_deleteSql, (OracleTransaction)transaction);
-        addIdParameter(cmd, "id", IdSource(saga));
-        await cmd.ExecuteNonQueryAsync(cancellationToken);
+        var id = IdSource(saga);
+        addIdParameter(cmd, "id", id);
+        if (_deleteChecksVersion) cmd.With("version", saga.Version);
+
+        var count = await cmd.ExecuteNonQueryAsync(cancellationToken);
+        if (_deleteChecksVersion && count == 0)
+            throw new SagaConcurrencyException(
+                $"Actor of type {saga.GetType().FullNameInCode()} and id {id} cannot be completed because it was changed or completed since this copy of it was loaded");
     }
 
     public async Task<T?> LoadAsync(TId id, DbTransaction tx, CancellationToken cancellationToken)

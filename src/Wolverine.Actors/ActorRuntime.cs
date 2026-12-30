@@ -540,7 +540,7 @@ internal sealed class ActorRuntime : IActorsRuntime
         try
         {
             var stored = await Store.RemindersForAsync(actorUri, token).ConfigureAwait(false);
-            slot.Reminders.Refresh(actorUri, stored, stillApplies);
+            slot.Reminders.Refresh(actorUri, stored, stillApplies, Store.ReminderDueTolerance);
             return true;
         }
         catch (Exception e)

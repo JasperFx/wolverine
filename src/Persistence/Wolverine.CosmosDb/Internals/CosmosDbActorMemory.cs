@@ -61,28 +61,42 @@ public static class CosmosDbActorMemory
     }
 
     /// <summary>
-    ///     Write an actor's document if it is still at <paramref name="etag" />. One that was written since is a
-    ///     <see cref="SagaConcurrencyException" />, which the actor runtime retries once against a fresh read. The ETag
-    ///     the document was written at is kept with the actor
+    ///     Write an actor's document if it is still at <paramref name="etag" />. One that was written since, or (GH-7110)
+    ///     deleted because another node completed the actor, is a <see cref="SagaConcurrencyException" />, which the actor
+    ///     runtime retries once against a fresh read. The ETag the document was written at is kept with the actor.
+    ///     <para>
+    ///         With an ETag the document is replaced, not upserted: an upsert creates a document that is not there, whatever
+    ///         ETag it was given, so an actor that was completed elsewhere came back
+    ///     </para>
     /// </summary>
     public static async Task UpsertAsync<T>(Container container, T actor, string? etag, bool partitionById,
         string identity, CancellationToken cancellation) where T : notnull
     {
         try
         {
-            var written = partitionById
-                ? await CosmosSagaStorage.UpsertReturningETagAsync(container, actor, etag, cancellation).ConfigureAwait(false)
-                : (await container.UpsertItemAsync(actor,
-                    requestOptions: etag == null ? null : new ItemRequestOptions { IfMatchEtag = etag },
-                    cancellationToken: cancellation).ConfigureAwait(false)).ETag;
+            string? written;
+            if (etag == null)
+            {
+                written = partitionById
+                    ? await CosmosSagaStorage.UpsertReturningETagAsync(container, actor, null, cancellation).ConfigureAwait(false)
+                    : (await container.UpsertItemAsync(actor, cancellationToken: cancellation).ConfigureAwait(false)).ETag;
+            }
+            else
+            {
+                written = partitionById
+                    ? await CosmosSagaStorage.ReplaceReturningETagAsync(container, actor, etag, cancellation).ConfigureAwait(false)
+                    : (await container.ReplaceItemAsync(actor, identity,
+                        requestOptions: new ItemRequestOptions { IfMatchEtag = etag },
+                        cancellationToken: cancellation).ConfigureAwait(false)).ETag;
+            }
 
             remember(actor, written);
         }
-        catch (CosmosException e) when (e.StatusCode == HttpStatusCode.PreconditionFailed)
+        catch (CosmosException e) when (e.StatusCode is HttpStatusCode.PreconditionFailed or HttpStatusCode.NotFound)
         {
             _etags.Remove(actor);
             throw new SagaConcurrencyException(
-                $"Actor {typeof(T).FullNameInCode()} with id {identity} was saved by another writer since this copy of it was read",
+                $"Actor {typeof(T).FullNameInCode()} with id {identity} was saved or completed by another writer since this copy of it was read",
                 e);
         }
     }

@@ -528,6 +528,27 @@ builder.UseWolverine(opts =>
 });
 ```
 
+Each slot also [reads its reminders again](#reading-a-slots-reminders-again) once a minute, and that costs more here than
+on the other stores:
+
+* In RavenDB, every slot loads the reminders of all slots that run the same actor types, and picks out its own
+* In CosmosDB, every slot runs a query across all partitions, and each one is charged in request units
+
+If you have many reminders, set `ReminderReloadTime` to a longer interval, or to `TimeSpan.Zero` to turn it off:
+
+```cs
+opts.UseActors(actors =>
+{
+    actors.GlobalPartitioned(t => t.UseShardedRabbitQueues("actors", 8));
+
+    // The default is one minute
+    actors.ReminderReloadTime = TimeSpan.FromMinutes(15);
+});
+```
+
+A reminder that another node added, moved or deleted is then noticed that much later. The reminders that an actor's own
+messages schedule on the slot's node aren't affected.
+
 ::: details The specifications for RavenDB
 <!-- spec: Actors in a RavenDB message store -->
 **Rule: An actor type stored in RavenDB is accepted when the application starts**
@@ -1520,6 +1541,39 @@ at startup too, whether or not it's also mapped in a `DbContext`: EF Core can't 
 If a message for an actor fails for any reason, Wolverine throws away the copy in memory, and the retry (or the next
 message) loads the actor from the database again. If something outside the actor's mailbox changed the actor, the
 version check fails, the stale copy is thrown away, and Wolverine retries the message once against a fresh load.
+
+Completing an actor makes the same check <Badge type="tip" text="7.5" />. A message that calls `MarkCompleted()` on a
+stale copy is retried once against a fresh load, so nothing another node saved to the actor in the meantime is lost, and
+it isn't completed twice. If another node has completed the actor already, the message goes to your `NotFound` method,
+or fails with an `UnknownSagaException` if you don't have one, and the actor doesn't come back. Before 7.5, actors in the
+lightweight saga tables, in Marten, Polecat and Fisher documents and in CosmosDB could lose a change, be completed twice
+or come back that way. A saga that isn't an actor works as it always has: it's loaded by the message that completes it.
+
+<!-- spec: Completing an actor two nodes own -->
+**Rule: An actor is completed only by a copy of it that is up to date**
+
+*completing an actor does not lose what the other node saved*
+
+- **Given** `OpenAuction(AuctionId: #theAuction, ClosesInSeconds: 3600)` has already been received
+- **And** `PlaceBid(AuctionId: #theAuction, Amount: 100)` has already been received
+- **And** the other node has taken a bid of `250` for the auction `#theAuction`, which this node does not know
+- **When** `WithdrawAuction(AuctionId: #theAuction)` is received
+- **Then** the highest bidder of the withdrawn auction `#theAuction` was the one who bid `250`
+- **And** the auction `#theAuction` is not stored any more
+
+**Rule: An actor that is completed stays completed**
+
+*an actor the other node completed does not come back*
+
+- **Given** `OpenAuction(AuctionId: #theAuction, ClosesInSeconds: 3600)` has already been received
+- **And** `PlaceBid(AuctionId: #theAuction, Amount: 100)` has already been received
+- **And** the other node has closed the auction `#theAuction`, which this node does not know
+- **When** `PlaceBid(AuctionId: #theAuction, Amount: 300)` is received
+- **Then** the bid of `300` for the auction `#theAuction` was refused, because there is no such auction
+- **And** the auction `#theAuction` is not stored any more
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/completing_an_actor_two_nodes_own.cs' title='Specification source'>completing_an_actor_two_nodes_own.cs</a></sup>
+<!-- endSpec -->
 
 That one retry, on the first attempt, is the only error handling Wolverine adds to an actor's messages, apart from an
 [ask](#asking-an-actor-through-its-mailbox), whose failure goes back to the caller. After it, your
@@ -4073,8 +4127,8 @@ any saga.
 
 ### Reminders While Two Nodes Own a Slot <Badge type="tip" text="7.5" /> {#reminders-while-two-nodes-own-a-slot}
 
-A slot reads its actors' reminders from the message store once, when it starts on a node, and delivers them from memory
-after that. When a [node that hung](#a-node-that-hangs) wakes up while another node has its slot, both of them hold the
+A slot reads its actors' reminders from the message store when it starts on a node, and delivers them from memory after
+that. When a [node that hung](#a-node-that-hangs) wakes up while another node has its slot, both of them hold the
 same reminders for as long as that lasts, and both deliver the ones that come due.
 
 Since 7.5, each occurrence of a reminder is still only handled once. The transaction that saves what the reminder's
@@ -4084,8 +4138,9 @@ retried or dead-lettered, and it doesn't count against the actor's failure budge
 delivery of reminder". An actor that completes on a reminder is completed only once for the same reason. Before 7.5 the
 second node retried its delivery against the state the first one had saved, and handled the same occurrence again.
 
-After a version conflict, and after a reminder that didn't move on, the slot reads that actor's reminders again. That's
-how it finds out about a reminder the other node scheduled, moved or cancelled.
+After a version conflict, and after a reminder that didn't move on, the slot reads that actor's reminders again. And
+about once a minute it [reads all of its reminders again](#reading-a-slots-reminders-again). That's how it finds out
+about a reminder the other node scheduled, moved or cancelled.
 
 What's left to know about:
 
@@ -4094,10 +4149,8 @@ What's left to know about:
 * Where the actor's own transaction can't reach the reminder table, the reminder is moved on right after the commit
   instead, and that's too late to drop the second delivery. That's the case for an actor in a tenant's own database, and
   for a CosmosDB message store. The stored reminder still isn't set back by the second node
-* A reminder the other node scheduled is only found once a message of that actor runs into a version conflict, or one of
-  its reminders doesn't move on. If neither happens, the reminder stays in the message store and fires when the slot next
-  starts. The same goes for a reminder scheduled by an actor message run with `InvokeAsync()` on a node that doesn't own
-  the actor
+* Until the slot has read its reminders again, about a minute at most by default, a reminder the other node scheduled
+  isn't known here, so one that's due sooner than that fires late
 
 <!-- spec: Reminders of an actor two nodes own -->
 **Rule: One occurrence of a reminder is handled once, by the node that is first to commit**
@@ -4153,6 +4206,111 @@ What's left to know about:
 - **And** the `Auction` `#theAuction` has no `last-call` reminder
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/reminders_of_an_actor_two_nodes_own.cs' title='Specification source'>reminders_of_an_actor_two_nodes_own.cs</a></sup>
+<!-- endSpec -->
+
+### Reading a Slot's Reminders Again <Badge type="tip" text="7.5" /> {#reading-a-slots-reminders-again}
+
+The node that owns a slot reads all of the slot's reminders from the message store again about once a minute. It takes
+over what someone else added, moved or deleted there since:
+
+* another node that [owned the slot at the same time](#reminders-while-two-nodes-own-a-slot)
+* an actor message run with `InvokeAsync()` on a node that doesn't own the actor. The message runs on that node, and the
+  reminder it scheduled fires on the node that does own the actor
+
+A change one of the actor's own messages made wins over what was read, a delivery that's on its way isn't disturbed, and
+a failed reminder keeps waiting for its `ReminderRetryDelay`. A reminder that this node changed in the 30 seconds before
+a read is left for the next one, because the message store may not have that change yet. If the message store can't be
+reached, the slot goes on with the reminders it has and logs one warning.
+
+Every read loads all of the slot's reminders, so its cost grows with their number. Consider a longer interval when your
+slots hold tens of thousands of reminders each, or when you have many reminders in RavenDB or CosmosDB: with RavenDB
+every slot loads the reminders of all slots, and CosmosDB charges request units for every read. See
+[Actors in RavenDB and CosmosDB](#actors-in-ravendb-and-cosmosdb).
+
+`ReminderReloadTime` changes the interval, and `TimeSpan.Zero` turns it off:
+
+```cs
+opts.UseActors(actors =>
+{
+    // The default is one minute
+    actors.ReminderReloadTime = TimeSpan.FromMinutes(5);
+});
+```
+
+Before 7.5 a slot read its reminders only when it started, so a reminder like that didn't fire until the slot started
+again.
+
+<!-- spec: A slot reads its reminders again -->
+**Rule: The node that owns a slot reads the slot's reminders again every ReminderReloadTime, 1 minute by default**
+
+*a reminder another writer scheduled fires*
+
+- **Given** the application's clock reads `09:00`
+- **And** `OpenAuction(AuctionId: #theAuction, ClosesInSeconds: 3600)` has already been received
+- **And** another writer has scheduled a last call of the auction `#theAuction` in `10 minutes`
+- **And** `1 minute` has passed, and the slot of the auction `#theAuction` has read its reminders again
+- **When** `9 minutes` passes
+- **Then** the auction `#theAuction` has made `1` last call(s)
+
+*a reminder another writer cancelled is forgotten*
+
+- **Given** the application's clock reads `09:00`
+- **And** `OpenAuction(AuctionId: #theAuction, ClosesInSeconds: 3600)` has already been received
+- **And** another writer has cancelled the `check` reminder of the auction `#theAuction`
+- **When** `1 minute` passes, and the slot of the auction `#theAuction` reads its reminders again
+- **Then** the slot only knows these reminders of the auction `#theAuction`: `close`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_slot_reads_its_reminders_again.cs' title='Specification source'>a_slot_reads_its_reminders_again.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: A reminder scheduled with InvokeAsync() on another node -->
+**Rule: A reminder scheduled by an actor message that was run with InvokeAsync() on a node that does not own the actor fires on the node that does**
+
+*the owner finds it within a minute*
+
+- **Given** node `one` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `one`
+- **And** `DimLater(BeaconId: #theBeacon)` has been invoked on node `two`
+- **And** node `two` has stopped, and node `one` has started its slot
+- **And** `1 minute` has passed, and node `one` has read the reminders of its slots again
+- **When** `15 minutes` later, the slots of node `one` look for due reminders
+- **Then** the beacon `#theBeacon` was dimmed on node `one`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/TwoNodes/a_reminder_scheduled_on_another_node.cs' title='Specification source'>a_reminder_scheduled_on_another_node.cs</a></sup>
+<!-- endSpec -->
+
+### When a Slot Can't Read Its Reminders <Badge type="tip" text="7.5" /> {#when-a-slot-cant-read-its-reminders}
+
+If the message store can't be reached when a slot starts, the slot goes to work without its reminders and keeps trying
+to read them until it can: half a second after the first failure, twice as long after each one that follows, and never
+more than 30 seconds apart. Whatever is overdue by then fires. A reminder that an actor schedules, moves or cancels in
+the meantime isn't undone by what the slot reads afterwards.
+
+The first failure is logged as an error, the ones after it only at the debug level, and an information message says when
+the reminders are loaded. Before 7.5 the slot tried only once, and its reminders didn't fire until the slot moved to
+another node or its node was restarted.
+
+<!-- spec: A slot that cannot read its reminders -->
+**Rule: A slot that cannot read its reminders when it starts tries again until it can**
+
+*a reminder fires once the message store is back*
+
+- **Given** the application's clock reads `09:00`
+- **And** `OpenAuction(AuctionId: #theAuction, ClosesInSeconds: 3600)` has already been received
+- **And** the slot of the auction `#theAuction` has started again, and could not read its reminders
+- **And** the message store has answered the slot of the auction `#theAuction` since
+- **When** `1 minute` passes
+- **Then** the auction `#theAuction` has been checked `1` time(s)
+
+*its actors go on handling messages meanwhile*
+
+- **Given** the application's clock reads `09:00`
+- **And** `OpenAuction(AuctionId: #theAuction, ClosesInSeconds: 3600)` has already been received
+- **And** the slot of the auction `#theAuction` has started again, and could not read its reminders
+- **When** `PlaceBid(AuctionId: #theAuction, Amount: 100)` is received
+- **Then** the highest bid for the auction `#theAuction` is `100`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_slot_that_cannot_read_its_reminders.cs' title='Specification source'>a_slot_that_cannot_read_its_reminders.cs</a></sup>
 <!-- endSpec -->
 
 ### Reminders follow the application's clock <Badge type="tip" text="7.0" />
@@ -5669,6 +5827,7 @@ Everything else on `UseActors()` has a default you rarely need to change:
 | `RefuseLayoutMismatch` <Badge type="tip" text="7.5" /> | `false` | Whether a node that disagrees with the recorded topology layout, while another node is alive, refuses to start. See [the layout check](#nodes-agree-on-a-topologys-layout) |
 | `ReloadOnEveryMessage` <Badge type="tip" text="7.5" /> | `false` | A testing switch: keep no actor in memory between messages, so every message loads its actor from storage. Logs a warning outside `Development`. See [testing actors](#testing-actors) |
 | `ReminderPollingTime`        | 1 second   | How often a slot looks for reminders that have come due, which is also a reminder's resolution  |
+| `ReminderReloadTime` <Badge type="tip" text="7.5" /> | 1 minute | How often the node that owns a slot reads the slot's reminders from the message store again, to find the ones another writer changed. `TimeSpan.Zero` turns it off. See [reading a slot's reminders again](#reading-a-slots-reminders-again) |
 | `ReminderRetryDelay`         | 30 seconds | How long after a failed reminder message the reminder is delivered again                         |
 | `MaxRemindersPerPoll` <Badge type="tip" text="7.5" /> | none | How many due reminders one slot delivers at each poll, the earliest first. See [reminder policies](#reminder-policies) |
 | `ExpectProgressWithin`       | none       | The default for how long a [long-running step](#long-running-work) may go without reporting progress |
