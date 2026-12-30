@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Collections.Concurrent;
 using System.Globalization;
 using DotPulsar;
 using DotPulsar.Abstractions;
@@ -13,7 +12,8 @@ using Wolverine.Transports;
 
 namespace Wolverine.Pulsar;
 
-internal class PulsarListener : IListener, ISupportDeadLetterQueue, ISupportNativeScheduling, IReportConnectionState
+internal class PulsarListener : IListener, ISupportDeadLetterQueue, ISupportNativeScheduling, IReportConnectionState,
+    IPausesForBackPressure
 {
     // GH-4100: how long a failed receiving loop waits before re-entering Messages(). Long enough that a
     // permanently faulted consumer logs at a readable rate, short enough that a transient fault costs
@@ -38,8 +38,8 @@ internal class PulsarListener : IListener, ISupportDeadLetterQueue, ISupportNati
 
     // GH-5768: a listener over several topics requeues a message to the topic it came from, through one producer
     // per topic, created the first time a message from that topic is requeued. The primary topic uses _sender.
+    // GH-7147: the transport owns all of them, because messages still come back after this listener was disposed
     private readonly bool _listensToSeveralTopics;
-    private readonly ConcurrentDictionary<string, Lazy<PulsarSender>> _topicSenders = new();
 
     // GH-4026: a Durable endpoint coalesces consumed messages for up to 5ms (or MaximumMessagesToReceive)
     // and hands the inbox one Envelope[] per window, the way the RabbitMQ, Kafka and NATS listeners do.
@@ -48,6 +48,9 @@ internal class PulsarListener : IListener, ISupportDeadLetterQueue, ISupportNati
     private readonly BatchingChannel<Envelope>? _batching;
     private readonly Block<Envelope[]>? _batchFlush;
     private readonly ILogger _logger;
+
+    // GH-7118. Shared by the loops of the primary and the retry letter consumer
+    private readonly ReceivePause _pause = new();
     private readonly Schemas.IPulsarMessageCodec? _codec;
     private IProducer<ReadOnlySequence<byte>>? _retryLetterQueueProducer;
     private IProducer<ReadOnlySequence<byte>>? _dlqProducer;
@@ -61,6 +64,22 @@ internal class PulsarListener : IListener, ISupportDeadLetterQueue, ISupportNati
     private volatile TransportConnectionState _connectionState = TransportConnectionState.Disconnected;
 
     public TransportConnectionState ConnectionState => _connectionState;
+
+    // GH-7118. Only a native ack listener: it settles each message once it is handled, so stopping the listener would
+    // hand its backlog back to the broker. The other modes settle on receipt and are stopped as before
+    bool IPausesForBackPressure.PausesForBackPressure => _endpoint.Mode == EndpointMode.NativeAck;
+
+    ValueTask IPausesForBackPressure.PauseForBackPressureAsync()
+    {
+        _pause.Pause();
+        return ValueTask.CompletedTask;
+    }
+
+    ValueTask IPausesForBackPressure.ResumeAfterBackPressureAsync()
+    {
+        _pause.Resume();
+        return ValueTask.CompletedTask;
+    }
 
     public PulsarListener(IWolverineRuntime runtime, PulsarEndpoint endpoint, IReceiver receiver,
         PulsarTransport transport,
@@ -100,7 +119,7 @@ internal class PulsarListener : IListener, ISupportDeadLetterQueue, ISupportNati
 
         if (_enableRequeue)
         {
-            _sender = new PulsarSender(runtime, endpoint, transport, _cancellation, null, forRequeue: true);
+            _sender = transport.RequeueSenderFor(runtime, endpoint, null, _cancellation);
         }
 
         _unsubscribeOnClose = endpoint.UnsubscribeOnClose;
@@ -266,6 +285,10 @@ internal class PulsarListener : IListener, ISupportDeadLetterQueue, ISupportNati
             {
                 await foreach (var message in consumer.Messages(token))
                 {
+                    // GH-7118. While this waits, DotPulsar's receiver queue fills up and then the broker stops
+                    // sending. Cancelled here, the message goes back to the broker unacknowledged
+                    await _pause.WaitWhilePausedAsync(token);
+
                     try
                     {
                         await handleAsync(message);
@@ -587,9 +610,7 @@ internal class PulsarListener : IListener, ISupportDeadLetterQueue, ISupportNati
             return _sender!;
         }
 
-        return _topicSenders.GetOrAdd(topic,
-            t => new Lazy<PulsarSender>(() => new PulsarSender(_runtime, _endpoint, _transport, _cancellation, t, forRequeue: true)))
-            .Value;
+        return _transport.RequeueSenderFor(_runtime, _endpoint, topic, _cancellation);
     }
 
     /// <summary>
@@ -694,19 +715,6 @@ internal class PulsarListener : IListener, ISupportDeadLetterQueue, ISupportNati
             await _dlqProducer.DisposeAsync();
         }
 
-        if (_sender != null)
-        {
-            await _sender.DisposeAsync();
-        }
-
-        foreach (var topicSender in _topicSenders.Values)
-        {
-            if (topicSender.IsValueCreated)
-            {
-                await topicSender.Value.DisposeAsync();
-            }
-        }
-
         // GH-4100: Task.Dispose() throws InvalidOperationException on a task that has not reached a
         // final state, and cancelling the token above does not by itself mean the receiving loops have
         // unwound yet. Wait for them (bounded, so a wedged receiver can never hang disposal) before
@@ -750,7 +758,15 @@ internal class PulsarListener : IListener, ISupportDeadLetterQueue, ISupportNati
             return;
         }
 
-        if (_unsubscribeOnClose)
+        // GH-7147. The subscription outlives a pause, so without this the loop would go on reading, the copies that the
+        // stopped receiver sends back included. Not waited for: a handler that pauses its own listener is inside it
+        await _localCancellation.CancelAsync();
+
+        // GH-7147. Only when the host shuts down. After a pause this listener starts again, and one that moves to another
+        // node is read there. Pulsar keeps nothing for a deleted subscription
+        var unsubscribe = _unsubscribeOnClose && _runtime is WolverineRuntime { Stopping.IsCancellationRequested: true };
+
+        if (unsubscribe)
         {
             await _consumer.Unsubscribe(_cancellation);
         }
@@ -759,7 +775,7 @@ internal class PulsarListener : IListener, ISupportDeadLetterQueue, ISupportNati
 
         if (_retryConsumer != null)
         {
-            if (_unsubscribeOnClose)
+            if (unsubscribe)
             {
                 await _retryConsumer.Unsubscribe(_cancellation);
             }

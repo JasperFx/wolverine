@@ -19,6 +19,7 @@
 
     <ItemGroup>
         <InternalsVisibleTo Include="ActorTests"/>
+        <InternalsVisibleTo Include="ActorTransportTests"/>
         <InternalsVisibleTo Include="PolecatTests"/>
         <InternalsVisibleTo Include="FisherTests"/>
         <!-- GH-6951 / GH-6952. The actor specifications of the document stores fire due reminders themselves -->

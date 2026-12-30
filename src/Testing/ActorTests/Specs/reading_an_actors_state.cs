@@ -7,6 +7,8 @@ namespace ActorTests.Specs;
 
 // GH-6941, tier 1. IActorRegistry.StateAsync<TActor>(): an actor's last saved state, read from its storage without going
 // through its mailbox. Read-only handlers served by the owner (tier 2) wait for demand
+// A tenant's actor is in actors_of_a_tenant.cs, and a read on a node that does not own the actor in
+// TwoNodes/several_actors_on_two_nodes.cs
 [BobcatFeature("Reading an actor's state")]
 [Collection<SharedHost<ActorSpecHost>>]
 public abstract class reading_an_actors_state(ActorSpecHost app) : ActorSpec(app), IAsyncDisposable
@@ -125,35 +127,6 @@ public abstract class reading_an_actors_state(ActorSpecHost app) : ActorSpec(app
             await WhenDeviceStateReadThroughThatRegistry(theDevice);
 
             ThenTheReadIsRefusedAsNotSupported();
-        }
-    }
-
-    [BobcatRule("A tenant's actor is read from that tenant's storage")]
-    public class a_tenants_actor(ActorSpecHost app) : reading_an_actors_state(app)
-    {
-        // Not built yet
-        [BobcatSpec(Pending = true)]
-        public void the_same_id_in_two_tenants_reads_two_different_actors()
-        {
-            // Given tenants "red" and "blue", each with a database of its own
-            // And device "sensor-42" of tenant "red" has the reading 20.5
-            // And device "sensor-42" of tenant "blue" has the reading 30.0
-            // When the state of device "sensor-42" of tenant "blue" is read
-            // Then the answer has the reading 30.0
-        }
-    }
-
-    [BobcatRule(TheLastSavedState)]
-    public class the_last_saved_state_planned(ActorSpecHost app) : reading_an_actors_state(app)
-    {
-        [BobcatSpec(Pending = true)]
-        public void the_saved_state_is_read_on_a_node_that_does_not_own_the_actor()
-        {
-            // Given two nodes that share the slots between them
-            // And a device with the readings 20.5 and 21.0 whose slot the second node owns
-            // When the device's state is read on the first node
-            // Then the answer has the readings 20.5 and 21.0
-            // And the device is not held in memory on the first node
         }
     }
 

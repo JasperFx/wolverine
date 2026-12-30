@@ -221,9 +221,16 @@ public abstract class DatabaseQueueFence<TConnection> : IAsyncDisposable where T
 
             return false;
         }
-        catch (Exception e) when (e is not OperationCanceledException || !token.IsCancellationRequested)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
-            if (connection != null) await closeQuietlyAsync(connection);
+            // GH-7095. The listener is stopping. The database may have granted the lock before the client saw the
+            // cancellation, and a session left open would keep it from the listener's next owner
+            if (connection != null) await abandonAsync(connection);
+            throw;
+        }
+        catch (Exception e)
+        {
+            if (connection != null) await abandonAsync(connection);
 
             // Health checks show why the listener is not polling, which matters most for a failure that will not
             // fix itself, such as a missing permission
@@ -328,6 +335,21 @@ public abstract class DatabaseQueueFence<TConnection> : IAsyncDisposable where T
         {
             if (entered) _gate.Release();
         }
+    }
+
+    // An attempt that failed part way through: this session may hold the lock, so it must not go back to a pool with it
+    private async Task abandonAsync(TConnection connection)
+    {
+        try
+        {
+            if (connection.State == ConnectionState.Open) discardConnection(connection);
+        }
+        catch (Exception)
+        {
+            // Closing it is what matters
+        }
+
+        await closeQuietlyAsync(connection);
     }
 
     private static async Task closeQuietlyAsync(TConnection connection)

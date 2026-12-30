@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Wolverine;
 using Wolverine.Actors;
 using Wolverine.Attributes;
@@ -37,6 +38,9 @@ public class Pump : Actor
     public bool SelfTestBroken { get; set; }
     public int SelfTests { get; set; }
 
+    /// <summary>How many readings each pump took, kept outside its state, which goes when the pump completes</summary>
+    public static readonly ConcurrentDictionary<Guid, int> Taken = new();
+
     public static Pump Start(InstallPump command) => new() { Id = command.PumpId };
 
     public void Handle(PumpReading reading) => take(reading.Value);
@@ -65,5 +69,6 @@ public class Pump : Actor
     {
         if (value < 0) throw new InvalidOperationException($"A pump cannot read {value}");
         Readings.Add(value);
+        Taken.AddOrUpdate(Id, 1, (_, taken) => taken + 1);
     }
 }

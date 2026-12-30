@@ -92,23 +92,77 @@ If you run more than one node and your broker is Rabbit MQ, Azure Service Bus or
 See [Use Your Broker's Control Queues](#use-your-brokers-control-queues).
 :::
 
-Wolverine's own actor tests run on these slot transports <Badge type="tip" text="7.0" />:
+Wolverine's own actor tests run on these slot transports <Badge type="tip" text="7.0" />. "Every actor test" is every test
+that is not about one database or one transport: slots and mailboxes, the registry, reminders, failover and handover
+between nodes, completed actors, long-running work and interrupted steps, pausing, purging a tenant, faults, and reply
+tokens. Every transport runs all of them since 7.5 <Badge type="tip" text="7.5" />, except SQLite, which runs the ones that need a single node:
 
 | Slot transport | `UseSharded...()` | Actor tests |
 |----------------|-------------------|-------------|
-| PostgreSQL queues | `UseShardedPostgresqlQueues()` | every actor specification |
-| SQL Server queues | `UseShardedSqlServerQueues()` | every actor specification |
-| MySQL queues <Badge type="tip" text="7.5" /> | `UseShardedMySqlQueues()` | slots and mailboxes, reminders, failover, with the fence on |
-| Oracle queues <Badge type="tip" text="7.5" /> | `UseShardedOracleQueues()` | slots and mailboxes, reminders, failover, with the fence on, and the startup check of the fence's grant |
-| Rabbit MQ queues | `UseShardedRabbitQueues()` | slots and mailboxes, the registry, reminders, failover, handover, completed actors, long-running work, pausing |
-| Kafka topics | `UseShardedKafkaTopics()` | the same as Rabbit MQ |
-| Amazon SQS queues | `UseShardedAmazonSqsQueues()` | the same as Rabbit MQ |
-| NATS subjects | `UseShardedNatsSubjects()` | the same as Rabbit MQ |
-| Redis streams | `UseShardedRedisStreams()` | the same as Rabbit MQ |
-| Pulsar topics | `UseShardedPulsarTopics()` | the same as Rabbit MQ |
-| GCP Pub/Sub topics | `UseShardedPubsubTopics()` | the same as Rabbit MQ |
-| Azure Service Bus queues | `UseShardedAzureServiceBusQueues()` | the same as Rabbit MQ, against the Azure Service Bus emulator |
-| SQLite queues | `UseShardedSqliteQueues()` | Fisher's single node |
+| PostgreSQL queues | `UseShardedPostgresqlQueues()` | every actor test |
+| SQL Server queues | `UseShardedSqlServerQueues()` | every actor test |
+| MySQL queues <Badge type="tip" text="7.5" /> | `UseShardedMySqlQueues()` | every actor test, and the fence |
+| Oracle queues <Badge type="tip" text="7.5" /> | `UseShardedOracleQueues()` | every actor test, the fence, and the startup check of the fence's grant |
+| Rabbit MQ queues | `UseShardedRabbitQueues()` | every actor test |
+| Kafka topics | `UseShardedKafkaTopics()` | every actor test |
+| Amazon SQS queues | `UseShardedAmazonSqsQueues()` | every actor test, against LocalStack |
+| NATS subjects | `UseShardedNatsSubjects()` | every actor test |
+| Redis streams | `UseShardedRedisStreams()` | every actor test |
+| Pulsar topics | `UseShardedPulsarTopics()` | every actor test |
+| GCP Pub/Sub topics | `UseShardedPubsubTopics()` | every actor test, against the Pub/Sub emulator |
+| Azure Service Bus queues | `UseShardedAzureServiceBusQueues()` | every actor test, against the Azure Service Bus emulator |
+| SQLite queues | `UseShardedSqliteQueues()` | every actor test for a single node. A SQLite file is not shared between nodes, so there is no failover, no control of an actor from another node, and no registry page across nodes. |
+
+::: tip
+A SQLite file has one writer at a time. An actor kept in Wolverine's own SQLite message store takes the write lock only to
+save, after its handler has finished <Badge type="tip" text="7.5" />, so a slow handler, a long-running step or a question
+to another actor in the same file doesn't hold up the rest of the application. Its state, its reminders and the messages it
+sent are written together in that one short transaction, and nothing is written or sent when the handler fails.
+
+A handler that takes a `SqliteConnection` or `SqliteTransaction` of its own under
+[`[SqlTransaction]`](/guide/durability/sqlite#plain-sql-handlers-in-one-transaction) is the exception. It needs the
+transaction while it runs, so it holds the write lock from start to finish: keep that one short, and don't ask another
+actor in the same file from it. The same goes for an ordinary saga on SQLite, which is read and saved in one transaction.
+:::
+
+::: details The specification of a busy actor in a SQLite file
+<!-- spec: A busy actor in a SQLite file -->
+**Rule: While an actor's handler is running, the rest of the application can write to the same SQLite file**
+
+*another actor is saved while a handler is running*
+
+- **Given** the ledger `travel` is an actor in a SQLite file
+- **And** the ledger `office` is an actor in a SQLite file
+- **And** the ledger `travel` is adding `flights`, and its handler takes a while
+- **When** `paper` is sent to the ledger `office`
+- **Then** the ledger `office` in the file has the entries `paper`
+- **And** the handler of the ledger `travel` is still running
+- **And** the ledger `travel` in the file has the entries `(none)`
+
+*a plain sql write succeeds while a handler is running*
+
+- **Given** the ledger `travel` is an actor in a SQLite file
+- **And** the application has a table `receipts` of its own in that file
+- **And** the ledger `travel` is adding `flights`, and its handler takes a while
+- **When** a row is inserted into `receipts` on a connection of the application's own
+- **Then** the table `receipts` has `1` row(s)
+- **And** the handler of the ledger `travel` is still running
+
+**Rule: The actor is saved once its handler has finished**
+
+*the busy actor is saved when its handler has finished*
+
+- **Given** the ledger `travel` is an actor in a SQLite file
+- **And** the ledger `office` is an actor in a SQLite file
+- **And** the ledger `travel` is adding `flights`, and its handler takes a while
+- **And** `paper` has been added to the ledger `office` meanwhile
+- **When** the handler of the ledger `travel` finishes
+- **Then** the ledger `travel` in the file has the entries `flights`
+- **And** the ledger `office` in the file has the entries `paper`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTransportTests/Specs/a_busy_actor_in_a_sqlite_file.cs' title='Specification source'>a_busy_actor_in_a_sqlite_file.cs</a></sup>
+<!-- endSpec -->
+:::
 
 ::: tip
 The Azure Service Bus row is from the Azure Service Bus emulator, not a real namespace. The emulator caps a namespace
@@ -152,7 +206,7 @@ nodes and the rest of your queues in mind.
 
 - **Then** this node owns `2` slots, and the database fence of each slot's listener is `Held`
 
-<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTransportTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
 <!-- endSpec -->
 
 <!-- spec: Actors on Oracle queues -->
@@ -190,7 +244,7 @@ nodes and the rest of your queues in mind.
 
 - **Then** this node owns `2` slots, and the database fence of each slot's listener is `Held`
 
-<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTransportTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
 <!-- endSpec -->
 
 <!-- spec: Actors on Kafka topics -->
@@ -222,7 +276,7 @@ nodes and the rest of your queues in mind.
 - **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41 actor://customer/7`
 - **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 actor://customer/7 | (none)`
 
-<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTransportTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
 <!-- endSpec -->
 
 <!-- spec: Actors on Amazon SQS queues -->
@@ -254,7 +308,7 @@ nodes and the rest of your queues in mind.
 - **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41 actor://customer/7`
 - **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 actor://customer/7 | (none)`
 
-<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTransportTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
 <!-- endSpec -->
 
 <!-- spec: Actors on NATS subjects -->
@@ -286,7 +340,7 @@ nodes and the rest of your queues in mind.
 - **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41 actor://customer/7`
 - **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 actor://customer/7 | (none)`
 
-<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTransportTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
 <!-- endSpec -->
 
 <!-- spec: Actors on Redis streams -->
@@ -337,7 +391,7 @@ nodes and the rest of your queues in mind.
 - **And** `RecordPressure(GaugeId: #theGauge, Value: 2.5)` is received
 - **Then** the gauge `#theGauge` has stored the pressures `1.5, 2.5`
 
-<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTransportTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
 <!-- endSpec -->
 
 <!-- spec: Actors on Pulsar topics -->
@@ -369,7 +423,7 @@ nodes and the rest of your queues in mind.
 - **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41 actor://customer/7`
 - **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 actor://customer/7 | (none)`
 
-<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTransportTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
 <!-- endSpec -->
 
 <!-- spec: Actors on GCP Pub/Sub topics -->
@@ -401,7 +455,7 @@ nodes and the rest of your queues in mind.
 - **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41 actor://customer/7`
 - **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 actor://customer/7 | (none)`
 
-<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTransportTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
 <!-- endSpec -->
 
 <!-- spec: Actors on Azure Service Bus queues -->
@@ -433,7 +487,7 @@ nodes and the rest of your queues in mind.
 - **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41 actor://customer/7`
 - **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 actor://customer/7 | (none)`
 
-<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_azure_service_bus_slots.cs' title='Specification source'>actors_on_azure_service_bus_slots.cs</a></sup>
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTransportTests/Specs/actors_on_azure_service_bus_slots.cs' title='Specification source'>actors_on_azure_service_bus_slots.cs</a></sup>
 <!-- endSpec -->
 :::
 
@@ -869,7 +923,7 @@ messages schedule on the slot's node aren't affected.
 - **When** the truck `TX-100`'s `inspection` reminder, due at `09:15`, is written in a message's transaction, and the transaction commits
 - **Then** the truck `TX-100` has a `inspection` reminder due at `09:15`
 
-<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_in_an_oracle_message_store.cs' title='Specification source'>actors_in_an_oracle_message_store.cs</a></sup>
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTransportTests/Specs/actors_in_an_oracle_message_store.cs' title='Specification source'>actors_in_an_oracle_message_store.cs</a></sup>
 <!-- endSpec -->
 :::
 
@@ -1135,26 +1189,36 @@ Preferring the newest nodes during a rolling deploy isn't offered yet.
 - **When** a service starts `with OrderLine placed with Shipment, and Shipment placed with PurchaseOrder`
 - **Then** the service refuses to start: `which is itself placed with another actor type`
 
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/placing_actors_by_a_key.cs' title='Specification source'>placing_actors_by_a_key.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Several actors on a cluster of two nodes/an order line reaches its order without leaving the node -->
 **Rule: A message between actors that share a slot never leaves the node**
 
-*an order line reaches its order without leaving the node* (planned, not built yet)
+*an order line reaches its order without leaving the node*
 
-- **Given** two nodes that share the slots between them
-- **And** order "order-123" and its line "order-123/line-4" are placed by the same key
-- **When** the line, while handling a message, sends a message to its order
-- **Then** the order handles the message on the same node as the line
-- **And** the message was never sent through the slot's queue on the transport
+- **Given** `OpenPurchaseOrder(OrderId: #theOrder)` has been sent from node `one`
+- **And** `AddOrderLine(LineId: "#theOrder/line-4")` has been sent from node `one`
+- **When** `PackOrderLine(LineId: "#theOrder/line-4")` is sent from node `one`
+- **Then** the order `#theOrder` knows that its line `#theOrder/line-4` was packed
+- **And** the message was handed to its actor on the same node, without going through the slot's queue
 
-**Rule: The slot of an actor is still worked out from its identity alone, on every node**
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/TwoNodes/several_actors_on_two_nodes.cs' title='Specification source'>several_actors_on_two_nodes.cs</a></sup>
+<!-- endSpec -->
 
-*every sender works out the same slot without a lookup* (planned, not built yet)
+<!-- spec: Several actors on a cluster of two nodes/every sender works out the same slot without a lookup -->
+**Rule: The slot of an actor is worked out from its identity alone, on every node**
 
-- **Given** two nodes that share the slots between them
-- **And** an order line is placed with its order
-- **When** a message for line "order-123/line-4" is sent from each of the two nodes
-- **Then** both messages arrive in the same slot, in the line's one mailbox
+*every sender works out the same slot without a lookup*
 
-<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/placing_actors_by_a_key.cs' title='Specification source'>placing_actors_by_a_key.cs</a></sup>
+- **Given** `OpenPurchaseOrder(OrderId: #theOrder)` has been sent from node `one`
+- **And** `AddOrderLine(LineId: "#theOrder/line-4")` has been sent from node `two`
+- **And** `PackOrderLine(LineId: "#theOrder/line-4")` has been sent from node `one`
+- **When** `PackOrderLine(LineId: "#theOrder/line-4")` is sent from node `two`
+- **Then** the order line `#theOrder/line-4` was packed `2` times
+- **And** the `OrderLine` `#theOrder/line-4` is held in memory on node `one`, and on no other
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/TwoNodes/several_actors_on_two_nodes.cs' title='Specification source'>several_actors_on_two_nodes.cs</a></sup>
 <!-- endSpec -->
 
 ### Changes That Need Every Node Stopped {#changes-that-need-every-node-stopped}
@@ -2545,7 +2609,7 @@ listener with the fence turned on. <Badge type="tip" text="7.5" />
 - **Then** the node started
 - **And** this node owns both slots, and the database fence of each slot's listener is `NotFenced`
 
-<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/the_fence_of_a_balanced_cluster_on_oracle_queues.cs' title='Specification source'>the_fence_of_a_balanced_cluster_on_oracle_queues.cs</a></sup>
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTransportTests/Specs/the_fence_of_a_balanced_cluster_on_oracle_queues.cs' title='Specification source'>the_fence_of_a_balanced_cluster_on_oracle_queues.cs</a></sup>
 <!-- endSpec -->
 
 A process that's frozen outright (a `SIGSTOP`, a VM suspended with its connections still open) keeps its database
@@ -2642,6 +2706,21 @@ off a slot; see [below](#a-single-active-consumer-on-rabbitmq). See
 - **When** the other session lets the lock go
 - **Then** the database fence of the gauge `#theGauge`'s slot is `Held`
 - **And** the gauge `#theGauge` goes on to store the pressures `7.0, 8.0`
+
+**Rule: A slot that loses its database lock while it takes waiting messages from its inbox hands them back, and does not run them**
+
+*a message claimed as the lock was lost goes back for the new owner*
+
+- **Given** `InstallGauge(GaugeId: #theGauge)` has already been received
+- **And** the database is slow to let a node claim a waiting message
+- **And** `RecordPressure(GaugeId: #theGauge, Value: 9)` is waiting in the inbox of its slot, for any node to take
+- **And** the slot has read the message and is claiming it
+- **When** the connection that holds the database lock of the gauge `#theGauge`'s slot fails, and another session takes the lock
+- **And** the claim goes through after all
+- **Then** the message is in the slot's inbox, for any node to take
+- **And** the gauge `#theGauge` has stored no pressures
+- **When** the other session lets the lock go
+- **Then** the gauge `#theGauge` stores the pressures `9.0` once the slot has its lock back and has read its inbox
 
 **Rule: A slot that comes back to a node loads no actor before its listener holds the database lock**
 
@@ -2862,7 +2941,7 @@ give actors on those transports a rule such as `opts.Policies.OnException<Concur
 - **When** `100` devices are registered through the first slot's topic
 - **Then** one node handled all `100` registrations, and the other none
 
-<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_kafka_slot_read_by_two_nodes.cs' title='Specification source'>a_kafka_slot_read_by_two_nodes.cs</a></sup>
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTransportTests/Specs/a_kafka_slot_read_by_two_nodes.cs' title='Specification source'>a_kafka_slot_read_by_two_nodes.cs</a></sup>
 <!-- endSpec -->
 
 A SQLite file isn't shared between machines, so actors on SQLite slots run on a single node, and there's no second
@@ -3151,27 +3230,36 @@ actor's own.
 - **When** the device `#theDevice`'s state is read through that registry
 - **Then** the read is refused with a NotSupportedException
 
-**Rule: A tenant's actor is read from that tenant's storage**
-
-*the same id in two tenants reads two different actors* (planned, not built yet)
-
-- **Given** tenants "red" and "blue", each with a database of its own
-- **And** device "sensor-42" of tenant "red" has the reading 20.5
-- **And** device "sensor-42" of tenant "blue" has the reading 30.0
-- **When** the state of device "sensor-42" of tenant "blue" is read
-- **Then** the answer has the reading 30.0
-
-**Rule: An actor's last saved state can be read without going through its mailbox**
-
-*the saved state is read on a node that does not own the actor* (planned, not built yet)
-
-- **Given** two nodes that share the slots between them
-- **And** a device with the readings 20.5 and 21.0 whose slot the second node owns
-- **When** the device's state is read on the first node
-- **Then** the answer has the readings 20.5 and 21.0
-- **And** the device is not held in memory on the first node
-
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/reading_an_actors_state_over_http.cs' title='Specification source'>reading_an_actors_state_over_http.cs</a>, <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/reading_an_actors_state.cs' title='Specification source'>reading_an_actors_state.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Actors of a tenant/the same id in two tenants reads two different actors -->
+**Rule: The registry reads a tenant's actor from where that tenant's state is kept**
+
+*the same id in two tenants reads two different actors*
+
+- **Given** `InstallMeter(MeterId: #theMeter)` has already been received for tenant `acme`
+- **And** `InstallMeter(MeterId: #theMeter)` has already been received for tenant `globex`
+- **And** `RecordUsage(MeterId: #theMeter, Kwh: 5)` has already been received for tenant `acme`
+- **And** `RecordUsage(MeterId: #theMeter, Kwh: 7)` has already been received for tenant `globex`
+- **When** the state of the meter `#theMeter` of tenant `globex` is read through the registry
+- **Then** the answer is a meter that has recorded `7` kWh
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_of_a_tenant.cs' title='Specification source'>actors_of_a_tenant.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Several actors on a cluster of two nodes/the saved state is read on a node that does not own the actor -->
+**Rule: An actor's last saved state can be read on a node that does not own the actor**
+
+*the saved state is read on a node that does not own the actor*
+
+- **Given** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `two`
+- **And** `Signal(BeaconId: #theBeacon)` has been sent from node `two`
+- **When** the state of the beacon `#theBeacon` is read on node `one`
+- **Then** the answer is a beacon whose messages were handled on nodes `two, two`
+- **And** the beacon `#theBeacon` is not held in memory on node `one`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/TwoNodes/several_actors_on_two_nodes.cs' title='Specification source'>several_actors_on_two_nodes.cs</a></sup>
 <!-- endSpec -->
 :::
 
@@ -3453,6 +3541,18 @@ opts.UseActors(actors =>
 - **Then** the pump `#thePump` has the saved readings `20.5, 21, 21.5`
 - **And** the pump `#thePump` is not parked
 
+*a pump parked before it was installed can be resumed*
+
+- **Given** the application's clock reads `09:00`
+- **And** `5` readings of the pump `#thePump` have failed for good
+- **Then** the pump `#thePump` is parked, because `Parked after 5 failure(s)`
+- **Given** `InstallPump(PumpId: #thePump)` was sent, and nobody waited for it to be handled
+- **Then** the `Pump` `#thePump` is holding `1` message(s) in its mailbox
+- **When** an operator resumes the `Pump` `#thePump`
+- **Then** the pump `#thePump` is not parked
+- **When** `PumpReading(PumpId: #thePump, Value: 20.5)` is received
+- **Then** the pump `#thePump` has the saved readings `20.5`
+
 *another pump in the same slot carries on*
 
 - **Given** the application's clock reads `09:00`
@@ -3512,11 +3612,17 @@ opts.UseActors(actors =>
 
 **Rule: The retry after a stale copy does not count as a failure**
 
-*a reading that succeeds on its retry after a stale copy does not count* (planned, not built yet)
+*a reading that succeeds on its retry after a stale copy does not count*
 
-- **Given** pumps are parked after 5 failures within 1 minute, and 4 readings of a pump were dead-lettered
-- **When** a reading fails its version check and succeeds on its one retry against a fresh load
-- **Then** the pump is not parked
+- **Given** the application's clock reads `09:00`
+- **And** the pump `#thePump` is installed
+- **And** `4` readings of the pump `#thePump` have failed for good
+- **And** `PumpReading(PumpId: #thePump, Value: 20)` has already been received
+- **And** something outside the pump `#thePump`'s mailbox, an InvokeAsync(), has saved the reading `20.5`
+- **When** `PumpReading(PumpId: #thePump, Value: 21)` is received
+- **Then** the act is retried and succeeds
+- **And** the pump `#thePump` has the saved readings `20, 20.5, 21`
+- **And** the pump `#thePump` is not parked
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_failure_budget.cs' title='Specification source'>a_failure_budget.cs</a></sup>
 <!-- endSpec -->
@@ -3638,23 +3744,20 @@ opts.UseActors(actors =>
 - **When** the `2` deepest mailboxes are asked for
 - **Then** the deepest mailboxes are `pump A with 5, pump B with 2`
 
-*the deepest mailboxes across two nodes* (planned, not built yet)
-
-- **Given** two nodes that share the slots between them
-- **And** pump A on the first node has 900 messages waiting, pump B on the second node has 400
-- **When** the 2 deepest mailboxes are asked for on the first node
-- **Then** the answer is pump A with 900 and pump B with 400, in that order
-
-**Rule: A flooded actor with a mailbox limit does not stop the other actors in its slot**
-
-*a flooded actor with a limit does not pause its slots listener* (planned, not built yet)
-
-- **Given** pumps whose mailboxes hold at most 500 messages, in a slot whose listener is paused at 1,000 in flight
-- **And** pump A is slow, and is sent 5,000 readings
-- **When** pump B, in the same slot, receives a reading
-- **Then** pump B handles it as promptly as it does when the slot is quiet, and the listener was never paused
-
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/mailbox_limits_and_the_control_lane.cs' title='Specification source'>mailbox_limits_and_the_control_lane.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Several actors on a cluster of two nodes/the deepest mailboxes across two nodes -->
+**Rule: The deepest mailboxes are those of the whole cluster, whichever node is asked**
+
+*the deepest mailboxes across two nodes*
+
+- **Given** the pump `#pumpA`, on node `one`, is in the middle of a slow reading with `5` more waiting
+- **And** the pump `#pumpB`, on node `two`, is in the middle of a slow reading with `2` more waiting
+- **When** the `2` deepest mailboxes are asked for on node `one`
+- **Then** the deepest mailboxes are `(pumpA, 5), (pumpB, 2)`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/TwoNodes/several_actors_on_two_nodes.cs' title='Specification source'>several_actors_on_two_nodes.cs</a></sup>
 <!-- endSpec -->
 
 <!-- spec: Mailbox limits: dead-letter what does not fit -->
@@ -3713,6 +3816,23 @@ opts.UseActors(actors =>
 - **And** an operator resumes the `Pump` `#thePump`
 - **Then** the pump `#thePump` has the saved readings `20, 20.5, 21, 21.5, 22`
 - **And** the `Pump` `#thePump` is registered as `Active`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/mailbox_limits_and_the_control_lane.cs' title='Specification source'>mailbox_limits_and_the_control_lane.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Mailbox limits: a flooded actor and its slot -->
+**Rule: A flooded actor with a mailbox limit does not stop the other actors in its slot**
+
+*a flooded actor with a limit does not pause its slots listener*
+
+- **Given** the pump `#pumpA` is installed
+- **And** the pump `#pumpB` is installed
+- **And** the pump `#pumpA` is in the middle of a slow reading of `1`
+- **And** `300` readings have been sent to the pump `#pumpA`, `50` at a time
+- **When** `PumpReading(PumpId: #pumpB, Value: 20.5)` is received
+- **Then** the pump `#pumpB` has the saved readings `20.5`
+- **And** `10` message(s) wait in the pump `#pumpA`'s mailbox
+- **And** the listener of the pump `#pumpA`'s slot was accepting messages all along
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/mailbox_limits_and_the_control_lane.cs' title='Specification source'>mailbox_limits_and_the_control_lane.cs</a></sup>
 <!-- endSpec -->
@@ -3813,11 +3933,15 @@ opts.UseActors(actors =>
 
 **Rule: A control message waits for the message that is running, not for the backlog**
 
-*a stop is handled ahead of a thousand waiting messages* (planned, not built yet)
+*a stop is handled ahead of a hundred waiting messages*
 
-- **Given** a pump in the middle of a reading, with 1,000 more readings waiting in its mailbox
-- **When** the pump is stopped through the registry
-- **Then** the pump finishes the reading it was handling, and the stop is handled next
+- **Given** the pump `#thePump` is installed
+- **And** the pump `#thePump` is in the middle of a slow reading of `20`
+- **And** `100` more readings are waiting in the pump `#thePump`'s mailbox
+- **And** an operator has stopped the pump `#thePump`
+- **When** the pump `#thePump` is let through, and nobody waits for its backlog
+- **Then** the pump `#thePump` has completed
+- **And** the pump `#thePump` took `1` reading(s) before it stopped
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/mailbox_limits_and_the_control_lane.cs' title='Specification source'>mailbox_limits_and_the_control_lane.cs</a></sup>
 <!-- endSpec -->
@@ -3954,28 +4078,40 @@ first message instead, which spreads the reads out over time.
 - **And** the `Device` `#deviceB` is not held in memory
 - **And** the device `#deviceA` has handled the readings `20.5, 21`, in that order
 
-**Rule: An actor that is running, has messages waiting or is paused is never dropped by the limit**
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_limit_on_loaded_actors.cs' title='Specification source'>a_limit_on_loaded_actors.cs</a></sup>
+<!-- endSpec -->
 
-*an actor with messages waiting is not dropped* (planned, not built yet)
+<!-- spec: A limit on the actors a slot keeps in memory, and an actor with messages waiting -->
+**Rule: An actor that has messages waiting is never dropped by the limit, however long it has been idle**
 
-- **Given** a slot that may keep at most 3 actors in memory, and runs one actor at a time
-- **And** devices A, B and C are in memory, A handled its last message first
-- **And** a reading for device A is waiting in its mailbox
-- **When** device D, in the same slot, receives a reading
-- **Then** device A is still held in memory
-- **And** device B is not held in memory
+*an actor with messages waiting is not dropped*
 
-**Rule: A slot at its limit drops the actor that has been idle the longest**
-
-*event sourced actors count toward the limit* (planned, not built yet)
-
-- **Given** a slot that may keep at most 3 actors in memory
-- **And** event-sourced flights A, B and C are in memory, A handled its last message first
-- **When** event-sourced flight D, in the same slot, receives a message
-- **Then** flight D is held in memory
-- **And** flight A is not held in memory
+- **Given** the devices `#theWaitingDevice, #theIdleDevice` each handled the reading 20.5, one minute apart, in that order
+- **And** the pump `#theBusyPump` is installed
+- **And** the pump `#theBusyPump` is in the middle of a slow reading of `1`
+- **And** the reading `21` is waiting in the device `#theWaitingDevice`'s mailbox
+- **When** the slot may keep `1` actors in memory from now on, and looks at its limit
+- **Then** the device `#theIdleDevice` is no longer held in memory
+- **And** the `Device` `#theWaitingDevice` is held in memory
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_limit_on_loaded_actors.cs' title='Specification source'>a_limit_on_loaded_actors.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: A limit on the event-sourced actors a slot keeps in memory -->
+**Rule: Event-sourced actors count toward the limit, and the one that has been idle the longest is dropped**
+
+*event sourced actors count toward the limit*
+
+- **Given** the flights `#flightA, #flightB, #flightC`, all in one slot, each boarded a passenger, one minute apart, in that order
+- **Then** the `Flight` `#flightA` is held in memory
+- **Given** `ScheduleFlight(FlightId: #flightD, Destination: "Oslo")` has already been received
+- **When** `BoardPassenger(FlightId: #flightD, Name: "Bo")` is received
+- **Then** the flight `#flightA` is no longer held in memory
+- **And** the `Flight` `#flightB` is held in memory
+- **And** the `Flight` `#flightC` is held in memory
+- **And** the `Flight` `#flightD` is held in memory
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/event_sourced_actors.cs' title='Specification source'>event_sourced_actors.cs</a></sup>
 <!-- endSpec -->
 :::
 
@@ -5904,9 +6040,32 @@ more open connection for each database on each node, so read about the
 does the same job.
 
 <!-- spec: Actors on a cluster of two nodes/messages from another node arrive within moments -->
+**Rule: The owner of a slot on a database queue reads the queue every 250 milliseconds, so a message from another node does not wait long**
+
+*messages from another node arrive within moments*
+
+- **Given** node `one` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `one`
+- **When** node `two` sends the beacon `#theBeacon` `4` signals, each one once the one before it has been handled
+- **Then** all of the signals were handled within `5 seconds`
+- **And** the messages of the beacon `#theBeacon` were handled on nodes `one, one, one, one, one`, in that order
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/TwoNodes/actors_on_two_nodes.cs' title='Specification source'>actors_on_two_nodes.cs</a></sup>
 <!-- endSpec -->
 
 <!-- spec: Actors on a cluster of two nodes with queue notifications/a message from another node wakes the slots owner -->
+**Rule: With PostgreSQL's queue notifications on, a message wakes the slot's owner, and the queue is only read every 5 seconds in between**
+
+*a message from another node wakes the slots owner*
+
+- **Given** node `one` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `one`
+- **Then** node `one` reads the queue of the beacon `#theBeacon` every `5 seconds`
+- **When** node `two` sends the beacon `#theBeacon` `4` signals, each one once the one before it has been handled
+- **Then** all of the signals were handled within `5 seconds`
+- **And** the messages of the beacon `#theBeacon` were handled on nodes `one, one, one, one, one`, in that order
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/TwoNodes/queue_notifications_on_two_nodes.cs' title='Specification source'>queue_notifications_on_two_nodes.cs</a></sup>
 <!-- endSpec -->
 
 ### Concurrency and the Connection Pool <Badge type="tip" text="7.5" /> {#concurrency-and-the-connection-pool}
@@ -6526,25 +6685,30 @@ handler can finish: nothing waits at all.
 - **When** `PassAlong(RelayId: relays[i], Onward: [relays[i + 4]])` is sent, and nobody waits for it to be handled
 - **Then** the relay `relays[i]` wrote down `answered`
 
-**Rule: An ask that would close a circle of waiting actors is refused before it is sent**
-
-*a cycle is caught when the actors are on different nodes* (planned, not built yet)
-
-- **Given** two nodes that share the slots between them
-- **And** a relay on the first node that asks a relay on the second node, which asks the first one back
-- **When** the first relay's message is handled
-- **Then** the second relay's ask is refused at once as a cycle, on the second node
-
 **Rule: A failed ask is the caller's to handle: it is not retried, and never dead-lettered**
 
-*an ask against a stale copy is run once more against a fresh load* (planned, not built yet)
+*an ask against a stale copy is run once more against a fresh load*
 
-- **Given** a thermostat held in memory with the reading 20.5
-- **And** something outside its mailbox has since saved the reading 21.0 to it
-- **When** a caller asks the thermostat for its readings
-- **Then** the ask is run once more against the thermostat loaded from storage, and answered with 20.5 and 21
+- **Given** the thermostat `#theThermostat` is installed with the readings `20.5`
+- **And** something outside the thermostat `#theThermostat`'s mailbox, an InvokeAsync(), has recorded `21`
+- **When** a caller outside any actor asks `TakeTemperature(ThermostatId: #theThermostat, Value: 21.5)`
+- **Then** the caller is answered with the readings `20.5, 21, 21.5`
+- **And** the thermostat `#theThermostat` has the saved readings `20.5, 21, 21.5`
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/ask_through_the_mailbox.cs' title='Specification source'>ask_through_the_mailbox.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Several actors on a cluster of two nodes/a cycle is caught when the actors are on different nodes -->
+**Rule: An ask that would make two actors wait on each other is refused, on whichever nodes they are**
+
+*a cycle is caught when the actors are on different nodes*
+
+- **When** `PassAlong(RelayId: #relayA, Onward: [#relayB, #relayA])` is sent from node `one`
+- **Then** the relay `#relayB` wrote down `refused: Cycle`
+- **And** the relay `#relayA` wrote down `answered`
+- **And** the `Relay` `#relayB` is held in memory on node `two`, and on no other
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/TwoNodes/several_actors_on_two_nodes.cs' title='Specification source'>several_actors_on_two_nodes.cs</a></sup>
 <!-- endSpec -->
 
 <!-- spec: Actors on a cluster of two nodes/an ask from another node is answered by the owner -->
@@ -6912,16 +7076,21 @@ public void Handle(CreditDecision decision, Envelope envelope)
 - **Then** the order `#theOrder` is waiting on `0` credit decision(s)
 - **And** the order `#theOrder`'s log ends with `every check answered`
 
-**Rule: The reply to an actor's request is delivered to that actor's own mailbox**
-
-*asker and answerer on different nodes* (planned, not built yet)
-
-- **Given** two nodes that share the slots between them
-- **And** an order on the first node asks a credit account on the second node for a credit check
-- **When** the credit account answers with an approval
-- **Then** the approval is handled by the order, in its own mailbox on the first node
-
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/request_then_continue.cs' title='Specification source'>request_then_continue.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: Several actors on a cluster of two nodes/asker and answerer on different nodes -->
+**Rule: The reply to an actor's request comes back to that actor's own mailbox, on the node that owns it**
+
+*asker and answerer on different nodes*
+
+- **Given** `OpenCreditAccount(CustomerId: #theCustomer, Stance: Approve)` has been sent from node `two`
+- **When** `PlaceOrder(OrderId: #theOrder, CustomerId: #theCustomer)` is sent from node `one`
+- **Then** the order `#theOrder` has the log `approved for the customer`
+- **And** the `ShopOrder` `#theOrder` is held in memory on node `one`, and on no other
+- **And** the `CreditAccount` `#theCustomer` is held in memory on node `two`, and on no other
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/TwoNodes/several_actors_on_two_nodes.cs' title='Specification source'>several_actors_on_two_nodes.cs</a></sup>
 <!-- endSpec -->
 :::
 

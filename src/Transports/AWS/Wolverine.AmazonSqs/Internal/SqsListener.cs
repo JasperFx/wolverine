@@ -9,7 +9,8 @@ using Wolverine.Transports;
 
 namespace Wolverine.AmazonSqs.Internal;
 
-internal class SqsListener : IListener, ISupportDeadLetterQueue, IReportReceiveLoopHealth, ISupportLeaseRenewal
+internal class SqsListener : IListener, ISupportDeadLetterQueue, IReportReceiveLoopHealth, ISupportLeaseRenewal,
+    IPausesForBackPressure
 {
     private readonly RetryBlock<Envelope>? _deadLetterBlock;
     private readonly AmazonSqsQueue? _deadLetterQueue;
@@ -323,6 +324,22 @@ internal class SqsListener : IListener, ISupportDeadLetterQueue, IReportReceiveL
     internal static bool ShouldExtendVisibility(AmazonSqsQueue queue)
     {
         return queue.ExtendVisibilityWhileHandling && queue.Mode == EndpointMode.Inline;
+    }
+
+    // GH-7118. Only a native ack listener: it settles each message once it is handled, so stopping the listener would
+    // hand its backlog back to SQS. The other modes settle on receipt and are stopped as before
+    bool IPausesForBackPressure.PausesForBackPressure => _queue.Mode == EndpointMode.NativeAck;
+
+    ValueTask IPausesForBackPressure.PauseForBackPressureAsync()
+    {
+        _loop.Pause();
+        return ValueTask.CompletedTask;
+    }
+
+    ValueTask IPausesForBackPressure.ResumeAfterBackPressureAsync()
+    {
+        _loop.Resume();
+        return ValueTask.CompletedTask;
     }
 
     public TimeSpan LeaseDuration => TimeSpan.FromSeconds(_queue.VisibilityTimeout);

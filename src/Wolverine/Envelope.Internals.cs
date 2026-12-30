@@ -244,6 +244,26 @@ public partial class Envelope
     /// </summary>
     internal bool BatchPipelineCounted { get; set; }
 
+    private Runtime.Batching.BatchMemberLimit? _batchPlace;
+
+    /// <summary>
+    /// GH-7118. The limit this batched message holds a place under, until its batch is finished
+    /// </summary>
+    [JsonIgnore]
+    internal Runtime.Batching.BatchMemberLimit? BatchPlace
+    {
+        get => _batchPlace;
+        set => _batchPlace = value;
+    }
+
+    /// <summary>
+    /// GH-7118. Give the place back, at most once however often this is called
+    /// </summary>
+    internal void ReleaseBatchPlace()
+    {
+        Interlocked.Exchange(ref _batchPlace, null)?.Release();
+    }
+
     [JsonIgnore]
     internal bool HasBeenAcked { get; set; }
 
@@ -903,6 +923,7 @@ public partial class Envelope
         Batch = null;
         BatchPendingSettled = false;
         BatchPipelineCounted = false;
+        BatchPlace = null;
         HasBeenAcked = false;
         HasSentFailureAcknowledgement = false;
         AckAttempts = 0;

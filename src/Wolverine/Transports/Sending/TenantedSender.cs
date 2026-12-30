@@ -209,6 +209,17 @@ public class TenantedSender : ISender, IAsyncDisposable, IConditionalNativeSched
         }
     }
 
+    /// <summary>
+    ///     The senders beneath this one, each once, however many tenants share it
+    /// </summary>
+    internal IReadOnlyList<ISender> DistinctSenders()
+    {
+        var senders = new HashSet<ISender>(ReferenceEqualityComparer.Instance);
+        if (_defaultSender != null) senders.Add(_defaultSender);
+        foreach (var entry in _senders.Enumerate()) senders.Add(entry.Value);
+        return senders.ToArray();
+    }
+
     bool IConditionalNativeScheduling.CanScheduleNatively(Envelope envelope, DateTimeOffset utcNow)
     {
         // Tenant senders are siblings of the default sender against the same queue/topic

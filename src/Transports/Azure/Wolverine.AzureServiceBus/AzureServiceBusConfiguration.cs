@@ -323,7 +323,8 @@ public class AzureServiceBusConfiguration : BrokerExpression<AzureServiceBusTran
     /// <summary>
     /// GH-5809. Make Wolverine throw at startup (instead of only logging a warning) when system queues are disabled
     /// and the application listens to a topic subscription. A requeue or native scheduled retry from a subscription
-    /// sends its copy to the retry queue, which only exists while system queues are enabled. Without it the copy is
+    /// sends its copy to the retry queue, which only exists while system queues are enabled. So does a buffered listener
+    /// that stops, for each message that still waits in its memory. Without it the copy is
     /// published to the topic, and every subscription on that topic -- including other services' -- receives it again.
     /// </summary>
     /// <returns></returns>

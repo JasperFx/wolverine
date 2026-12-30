@@ -12,6 +12,11 @@ public record OpenPurchaseOrder([property: SagaIdentity] string OrderId);
 
 public record AddOrderLine([property: SagaIdentity] string LineId);
 
+/// <summary>Packs an order's line, which tells its order</summary>
+public record PackOrderLine([property: SagaIdentity] string LineId);
+
+public record OrderLinePacked([property: SagaIdentity] string OrderId, string LineId);
+
 public record PlanShipment([property: SagaIdentity] string ShipmentId);
 
 [WolverineIgnore]
@@ -20,7 +25,11 @@ public class PurchaseOrder : Actor
 {
     public string Id { get; set; } = null!;
 
+    public List<string> Packed { get; set; } = [];
+
     public static PurchaseOrder Start(OpenPurchaseOrder command) => new() { Id = command.OrderId };
+
+    public void Handle(OrderLinePacked packed) => Packed.Add(packed.LineId);
 }
 
 /// <summary>One line of an order: placed with its order, in the order's slot, by PlacementSpecHost</summary>
@@ -30,7 +39,15 @@ public class OrderLine : Actor
 {
     public string Id { get; set; } = null!;
 
+    public int TimesPacked { get; set; }
+
     public static OrderLine Start(AddOrderLine command) => new() { Id = command.LineId };
+
+    public OrderLinePacked Handle(PackOrderLine command)
+    {
+        TimesPacked++;
+        return new OrderLinePacked(Id.Split('/')[0], Id);
+    }
 }
 
 /// <summary>One shipment of an order: placed by the key "order", worked out from its id, by PlacementSpecHost</summary>

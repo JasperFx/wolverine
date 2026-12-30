@@ -10,7 +10,8 @@ using Serilog;
 //
 //   ./build.sh ActorGate                           ActorTests, and the actor classes of the other suites below
 //   ./build.sh ActorGate --gate-only ActorTests    only the units whose project name contains one of these
-//   ./build.sh ActorGate --gate-with AzureServiceBus  also ActorTests' Azure Service Bus slot classes, which are opt-in
+//   ./build.sh ActorGate --gate-only ActorTransportTests   the actor tests on every slot transport but PostgreSQL and SQL Server
+//   ./build.sh ActorGate --gate-with AzureServiceBus  also ActorTransportTests' Azure Service Bus classes, which are opt-in
 //                                                  (GateSuite.OptInTests, build/GateOptIn.cs) and need the emulator
 //   ./build.sh ActorGate --framework net11.0       every unit on net11.0, the way local gating runs (12/28): each of the
 //                                                  suites below targets net10.0;net11.0 and has no Frameworks pin
@@ -28,6 +29,8 @@ partial class Build
     [
         // Every actor specification and backend test
         ("ActorTests", null),
+        // GH-7095: the backend-neutral ones on every other slot transport
+        ("ActorTransportTests", null),
         // Actors stored in Polecat and Fisher (GH-6359)
         ("PolecatTests", includeNamespaces("PolecatTests.Actors")),
         ("FisherTests", includeNamespaces("FisherTests.Actors")),
@@ -49,7 +52,7 @@ partial class Build
     }
 
     Target ActorGate => _ => _
-        .Description("Every test that exercises actors (ActorTests, and the actor classes of PolecatTests, FisherTests, " +
+        .Description("Every test that exercises actors (ActorTests, ActorTransportTests, and the actor classes of PolecatTests, FisherTests, " +
                      "Wolverine.Bobcat.Tests, TutorialSamples and Wolverine.Http.Tests) as one Bobcat gate, through LocalGate's machinery")
         .Executes(async () =>
         {

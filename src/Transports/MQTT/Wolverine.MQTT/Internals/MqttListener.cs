@@ -1,10 +1,10 @@
-using System.Collections.Concurrent;
 using System.Text;
 using JasperFx.Blocks;
 using JasperFx.Core;
 using Microsoft.Extensions.Logging;
 using MQTTnet;
 using MQTTnet.Extensions.ManagedClient;
+using MQTTnet.Protocol;
 using Wolverine.Runtime;
 using Wolverine.Transports;
 
@@ -23,8 +23,17 @@ internal class MqttListener : IListener, IReportConnectionState
     // GH-5770. Deferred messages this listener handed back after it stopped. They are still unacknowledged, so
     // the broker counts them as in flight on this connection: the listener that replaces this one on the same
     // connection takes them over (TakeOverHandedBackMessages), and if none does, the broker redelivers them when
-    // a persistent session resumes.
-    private readonly ConcurrentQueue<MqttEnvelope> _handedBack = new();
+    // a persistent session resumes. In the order they arrived, guarded by itself.
+    private readonly List<MqttEnvelope> _handedBack = new();
+
+    // GH-7119. How many of those came at QoS 0, and how many more had to be dropped. Guarded by _handedBack. The broker
+    // stops at a number of unacknowledged messages, but it does not count QoS 0, which has no acknowledgement
+    private int _handedBackAtMostOnce;
+    private int _dropped;
+
+    // The listener that took over from this one. A handler that outlasts the drain hands its messages back after that,
+    // and nobody would ever ask this listener for them again. Guarded by _handedBack
+    private MqttListener? _successor;
     private readonly ILogger _logger;
     private readonly IReceiver _receiver;
     private readonly MqttTopic _topic;
@@ -152,7 +161,29 @@ internal class MqttListener : IListener, IReportConnectionState
 
     private void handBack(MqttEnvelope envelope)
     {
-        _handedBack.Enqueue(envelope);
+        MqttListener? successor;
+        lock (_handedBack)
+        {
+            successor = _successor;
+            if (successor == null && isAtMostOnce(envelope))
+            {
+                if (_handedBackAtMostOnce >= maximumHandedBackAtMostOnce)
+                {
+                    _dropped++;
+                    return;
+                }
+
+                _handedBackAtMostOnce++;
+            }
+
+            if (successor == null) _handedBack.Add(envelope);
+        }
+
+        if (successor != null)
+        {
+            successor.defer(envelope);
+            return;
+        }
 
         if (_logger.IsEnabled(LogLevel.Debug))
         {
@@ -162,17 +193,109 @@ internal class MqttListener : IListener, IReportConnectionState
         }
     }
 
+    private int maximumHandedBackAtMostOnce => Math.Max(1, _topic.BufferingLimits.Maximum);
+
+    private static bool isAtMostOnce(MqttEnvelope envelope) =>
+        envelope.Args.ApplicationMessage.QualityOfServiceLevel == MqttQualityOfServiceLevel.AtMostOnce;
+
+    /// <summary>
+    ///     GH-7119. Messages this listener took over and could not pass on before it was stopped itself. They are older
+    ///     than what it has handed back since, so they go in front, and the newest ones are dropped if that is too many.
+    /// </summary>
+    private void handBackInFront(MqttEnvelope[] envelopes)
+    {
+        MqttListener? successor;
+        lock (_handedBack)
+        {
+            successor = _successor;
+            if (successor == null) insertInFront(envelopes);
+        }
+
+        successor?.receiveInOrder(envelopes);
+    }
+
+    // Called with _handedBack locked
+    private void insertInFront(MqttEnvelope[] envelopes)
+    {
+        _handedBack.InsertRange(0, envelopes);
+        _handedBackAtMostOnce += envelopes.Count(isAtMostOnce);
+
+        for (var i = _handedBack.Count - 1; i >= 0 && _handedBackAtMostOnce > maximumHandedBackAtMostOnce; i--)
+        {
+            if (!isAtMostOnce(_handedBack[i])) continue;
+
+            _handedBack.RemoveAt(i);
+            _handedBackAtMostOnce--;
+            _dropped++;
+        }
+    }
+
+    /// <summary>
+    ///     GH-7119. One warning for each pause, once it is over and the number is known.
+    /// </summary>
+    internal void ReportDroppedMessages()
+    {
+        int dropped;
+        lock (_handedBack)
+        {
+            dropped = _dropped;
+            _dropped = 0;
+        }
+
+        if (dropped == 0) return;
+
+        _logger.LogWarning(
+            "Dropped {Count} QoS 0 messages that arrived at {Uri} while the listener was stopped. A stopped listener keeps {Maximum} of them, its BufferingLimits.Maximum, and an MQTT broker can't hold back messages at QoS 0. Subscribe at QoS 1 or 2 if they must not be lost",
+            dropped, Address, maximumHandedBackAtMostOnce);
+    }
+
     /// <summary>
     ///     GH-5770. Called on the listener that replaces <paramref name="previous" /> on the same connection, for
     ///     instance when a paused listener restarts. The broker will not redeliver the messages the previous
-    ///     listener handed back while this connection stays up, so this listener offers them to its receiver.
+    ///     listener handed back while this connection stays up, so this listener offers them to its receiver, in the
+    ///     order they arrived.
     /// </summary>
     internal void TakeOverHandedBackMessages(MqttListener previous)
     {
-        while (previous._handedBack.TryDequeue(out var envelope))
+        MqttEnvelope[] envelopes;
+        lock (previous._handedBack)
         {
-            defer(envelope);
+            previous._successor = this;
+            envelopes = previous._handedBack.ToArray();
+            previous._handedBack.Clear();
+            previous._handedBackAtMostOnce = 0;
         }
+
+        previous.ReportDroppedMessages();
+
+        if (envelopes.Length > 0) receiveInOrder(envelopes);
+    }
+
+    private void receiveInOrder(MqttEnvelope[] envelopes)
+    {
+        // On its own task, so that registering this listener does not wait for them
+        _ = Task.Run(async () =>
+        {
+            for (var i = 0; i < envelopes.Length; i++)
+            {
+                if (IsStopped)
+                {
+                    handBackInFront(envelopes[i..]);
+                    return;
+                }
+
+                try
+                {
+                    await _receiver.ReceivedAsync(this, envelopes[i]).ConfigureAwait(false);
+                }
+                catch (Exception e)
+                {
+                    _logger.LogError(e, "Error receiving the handed back MQTT message {MessageId} at {Uri}",
+                        envelopes[i].Id, Address);
+                    defer(envelopes[i]);
+                }
+            }
+        }, CancellationToken.None);
     }
 
     /// <summary>

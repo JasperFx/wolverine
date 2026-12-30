@@ -44,7 +44,7 @@ public abstract partial class MessageDatabase<T> : ISagaStateLoader
         await conn.OpenAsync(token).ConfigureAwait(false);
         try
         {
-            await using var tx = await conn.BeginTransactionAsync(token).ConfigureAwait(false);
+            await using var tx = await BeginLoadingActorAsync(conn, schema, token).ConfigureAwait(false);
             var saga = await schema.LoadAsync((TId)id, tx, token).ConfigureAwait(false);
             await tx.CommitAsync(token).ConfigureAwait(false);
             return saga;

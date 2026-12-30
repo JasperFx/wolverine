@@ -10,6 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Wolverine.ErrorHandling;
 using Wolverine.Runtime;
+using Wolverine.Runtime.Batching;
 using Wolverine.Runtime.Handlers;
 using Wolverine.Runtime.Interop;
 using Wolverine.Runtime.Routing;
@@ -500,8 +501,9 @@ public abstract partial class Endpoint : ICircuitParameters, IDescribesPropertie
 
     /// <summary>
     ///     Local message buffering limits and restart thresholds for back pressure mechanics.
-    ///     Inert on an <see cref="EndpointMode.Inline"/> endpoint, which never builds a
-    ///     <c>BackPressureAgent</c> -- see <see cref="ShouldEnforceBackPressure"/> and GH-3712.
+    ///     An <see cref="EndpointMode.Inline"/> endpoint never builds a <c>BackPressureAgent</c>, and neither does an
+    ///     <see cref="EndpointMode.NativeAck"/> endpoint whose broker limits the unsettled deliveries itself -- see
+    ///     <see cref="ShouldEnforceBackPressure"/>, GH-3712 and GH-7118.
     /// </summary>
     [ChildDescription]
     public BufferingLimits BufferingLimits
@@ -1334,15 +1336,52 @@ public abstract partial class Endpoint : ICircuitParameters, IDescribesPropertie
 
     public virtual bool ShouldEnforceBackPressure()
     {
-        // GH-3708: a NativeAck endpoint is bounded by the broker's prefetch window -- it never acks on receipt, so
-        // the broker stops delivering -- which makes an in-process BackPressureAgent redundant, same as Inline.
-        return Mode is not (EndpointMode.Inline or EndpointMode.NativeAck);
+        return Mode switch
+        {
+            // Handled on the transport's own callback, so there is no backlog to count
+            EndpointMode.Inline => false,
+
+            // GH-3708: a NativeAck endpoint never acks on receipt, so a broker with a limit on unsettled deliveries
+            // stops delivering by itself. GH-7118: not every broker has one
+            EndpointMode.NativeAck => !BrokerLimitsUnsettledDeliveries,
+            _ => true
+        };
     }
+
+    private BatchMemberLimit? _batchMemberLimit;
+
+    /// <summary>
+    /// GH-7118. Does a message wait in front of its batch while <see cref="BatchMemberLimit"/> is used up? In the other
+    /// modes back pressure counts the messages in batches and stops the listener, unless the transport has switched it off
+    /// </summary>
+    internal virtual bool LimitsMessagesInBatches => Mode is EndpointMode.NativeAck or EndpointMode.Inline;
+
+    /// <summary>
+    /// GH-7118. The limit on the messages of this listener that wait in batches. Built from
+    /// <see cref="BufferingLimits"/> when the first batched message arrives
+    /// </summary>
+    internal BatchMemberLimit BatchMemberLimit => _batchMemberLimit ?? buildBatchMemberLimit();
+
+    private BatchMemberLimit buildBatchMemberLimit()
+    {
+        // Several lanes can get here at once, and they have to share one limit
+        Interlocked.CompareExchange(ref _batchMemberLimit, new BatchMemberLimit(BufferingLimits), null);
+        return _batchMemberLimit;
+    }
+
+    /// <summary>
+    /// GH-7118. Does the broker stop delivering once this endpoint holds a certain number of deliveries it has not
+    /// settled? RabbitMQ's prefetch, JetStream's <c>MaxAckPending</c> and Pub/Sub's flow control do. How many messages
+    /// one read may return is not such a limit. False puts an <see cref="EndpointMode.NativeAck"/> listener under
+    /// <see cref="BufferingLimits"/>, and its listener then has to implement <c>IPausesForBackPressure</c>: stopping
+    /// it would hand the messages it still holds back to the broker.
+    /// </summary>
+    internal virtual bool BrokerLimitsUnsettledDeliveries => true;
 
     /// <summary>
     /// GH-4199. The ceiling that actually bounds how many deliveries this endpoint can be holding when
     /// <see cref="ShouldEnforceBackPressure"/> is false -- normally the broker's prefetch window, which is what
-    /// stands in for a <c>BackPressureAgent</c> on <see cref="EndpointMode.Inline"/> and
+    /// stands in for a <c>BackPressureAgent</c> on <see cref="EndpointMode.Inline"/> and, on most brokers,
     /// <see cref="EndpointMode.NativeAck"/>. Reported on <see cref="EndpointHealthSnapshot.InFlightLimit"/> so a
     /// monitoring consumer has something to read the depth against.
     ///

@@ -354,7 +354,7 @@ internal class FailureActions : IAdditionalActions, IFailureActions
 
     public IAdditionalActions PauseSending(TimeSpan pauseTime)
     {
-        var slot = _rule.AddSlot(new PauseSendingContinuation(pauseTime));
+        var slot = _rule.AddSlot(new PauseSendingContinuation(pauseTime, holdsMessage: true));
         _slots.Add(slot);
         return this;
     }

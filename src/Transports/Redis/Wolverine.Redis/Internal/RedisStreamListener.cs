@@ -11,7 +11,7 @@ using Wolverine.Transports;
 namespace Wolverine.Redis.Internal;
 
 public class RedisStreamListener : IListener, ISupportDeadLetterQueue, IReportConnectionState, IReportReceiveLoopHealth,
-    ISupportNativeScheduling
+    ISupportNativeScheduling, IPausesForBackPressure
 {
     private readonly RedisTransport _transport;
     private readonly RedisStreamEndpoint _endpoint;
@@ -85,6 +85,23 @@ public class RedisStreamListener : IListener, ISupportDeadLetterQueue, IReportCo
     // GH-3236: surface the consumer loop's liveness (heartbeat + faulted/hung detection) for EndpointHealthSnapshot.
     public ReceiveLoopStatus ReceiveLoopStatus => _loop?.ReceiveLoopStatus ?? ReceiveLoopStatus.NotStarted;
     public DateTimeOffset? LastReceiveLoopActivityAt => _loop?.LastReceiveLoopActivityAt;
+
+    // GH-7118. Only a native ack listener: it settles each message once it is handled, so stopping the listener would
+    // hand its backlog back to the consumer group. The other modes settle on receipt and are stopped as before
+    bool IPausesForBackPressure.PausesForBackPressure => _endpoint.Mode == EndpointMode.NativeAck;
+
+    // The polling loop for scheduled messages goes on: it only moves due messages back onto the stream
+    ValueTask IPausesForBackPressure.PauseForBackPressureAsync()
+    {
+        _loop?.Pause();
+        return ValueTask.CompletedTask;
+    }
+
+    ValueTask IPausesForBackPressure.ResumeAfterBackPressureAsync()
+    {
+        _loop?.Resume();
+        return ValueTask.CompletedTask;
+    }
 
     internal bool DeleteOnAck => _transport.DeleteStreamEntryOnAck;
 

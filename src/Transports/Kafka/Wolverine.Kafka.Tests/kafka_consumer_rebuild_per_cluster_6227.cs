@@ -236,6 +236,48 @@ public class kafka_consumer_rebuild_per_cluster_6227
         }
     }
 
+    // GH-7118
+    [Fact]
+    public async Task back_pressure_pauses_every_cluster_s_listener_in_place_and_a_rebuilt_one_too()
+    {
+        var topic = topicOn(new KafkaTransport());
+        topic.Mode = EndpointMode.BufferedInMemory;
+        topic.ConsumerRebuildBaseDelay = TimeSpan.FromSeconds(1);
+        var tenantCluster = new KafkaTransport();
+
+        var compound = new CompoundListener(topic.Uri);
+        var defaultListener = listenerFor(topic, quietConsumer());
+        var tenantListener = listenerFor(topic, consumerThatThrows(authenticationFailure()), tenantCluster);
+        compound.Inner.Add(defaultListener);
+        compound.Inner.Add(tenantListener);
+        tenantListener.RebuildsWithin(compound, () => listenerFor(topic, quietConsumer(), tenantCluster));
+
+        try
+        {
+            var pausable = (IPausesForBackPressure)compound;
+            pausable.PausesForBackPressure.ShouldBeTrue();
+            await pausable.PauseForBackPressureAsync();
+            defaultListener.IsPausedForBackPressure.ShouldBeTrue();
+            tenantListener.IsPausedForBackPressure.ShouldBeTrue();
+
+            await waitForAsync(() => tenantListener.PendingRebuild != null, "the rebuild request");
+            await tenantListener.PendingRebuild!.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+
+            var replacement = compound.Inner[1].ShouldBeOfType<KafkaListener>();
+            replacement.ShouldNotBeSameAs(tenantListener);
+            replacement.IsPausedForBackPressure.ShouldBeTrue();
+
+            await pausable.ResumeAfterBackPressureAsync();
+            defaultListener.IsPausedForBackPressure.ShouldBeFalse();
+            replacement.IsPausedForBackPressure.ShouldBeFalse();
+        }
+        finally
+        {
+            await compound.StopAsync();
+            await compound.DisposeAsync();
+        }
+    }
+
     [Fact]
     public async Task nothing_is_rebuilt_once_the_listener_stops()
     {

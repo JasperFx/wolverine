@@ -24,6 +24,7 @@ using Wolverine.Tracking;
 namespace ActorTests;
 
 // GH-7110. Marten documents and streams, EF Core entities, and the lightweight saga tables of each relational database.
+// MySQL and Oracle run the lightweight one in ActorTransportTests, with every other slot transport (GH-7095).
 // Polecat, Fisher, RavenDB and CosmosDB have the same tests in their own projects
 
 public abstract class a_stale_copy_of_a_lightweight_actor<TBackend> : a_stale_copy_of_a_stored_actor
@@ -82,12 +83,6 @@ public class OrdinaryTab : Saga
 }
 
 public class a_stale_copy_of_a_lightweight_actor_on_sqlserver : a_stale_copy_of_a_lightweight_actor<SqlServerActors>;
-
-[Trait(ActorBackends.Trait, ActorBackends.MySql)]
-public class a_stale_copy_of_a_lightweight_actor_on_mysql : a_stale_copy_of_a_lightweight_actor<MySqlQueueActors>;
-
-[Trait(ActorBackends.Trait, ActorBackends.Oracle)]
-public class a_stale_copy_of_a_lightweight_actor_on_oracle : a_stale_copy_of_a_lightweight_actor<OracleQueueActors>;
 
 public class a_stale_copy_of_a_lightweight_actor_on_sqlite : a_stale_copy_of_a_stored_actor
 {

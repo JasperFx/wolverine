@@ -847,6 +847,15 @@ public class PubsubEndpoint : Endpoint<IPubsubEnvelopeMapper, PubsubEnvelopeMapp
     /// </remarks>
     protected override bool supportsNativeAck => true;
 
+    /// <summary>
+    /// GH-7118. The most messages the subscriber client leaves unacknowledged; <c>MaxOutstandingByteCount</c> can stop it
+    /// earlier. Only for the modes that hold a message until it is handled
+    /// </summary>
+    public override int? InFlightLimit =>
+        Mode is EndpointMode.Inline or EndpointMode.NativeAck && Client.MaxOutstandingMessages is > 0 and <= int.MaxValue
+            ? (int)Client.MaxOutstandingMessages
+            : null;
+
     // GH-6682 (jasperfx#1442): Pub/Sub delivers a message again when its ack deadline passes without an ack
     internal override bool RedeliversUnacknowledged => true;
 }

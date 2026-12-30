@@ -137,6 +137,12 @@ from the moment the *client* buffers it, and a prefetched message has no envelop
 one part of the backlog that lock renewal does **not** protect. An explicit setting at either level
 always wins.
 
+In this mode `PrefetchCount` is also the limit on how many messages one receiver holds: the Service Bus client asks for
+more messages only once some of those it received earlier are settled. `PrefetchCount(0)` switches that limit off. Then
+`BufferingLimits` apply <Badge type="tip" text="7.5" />: above 1,000 messages the listener stops receiving, and at 500 it
+goes on, while it still settles the messages it holds and renews their locks. See
+[What limits how many messages a listener holds](/guide/messaging/listeners#what-limits-how-many-messages-a-listener-holds).
+
 ### Sessions are refused
 
 `RequireSessions()` and `ProcessInParallelWithNativeAcks()` cannot be combined, and the pairing is

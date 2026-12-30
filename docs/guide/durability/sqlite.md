@@ -380,6 +380,9 @@ See the details on [Lightweight Saga Storage](/guide/durability/sagas.html#light
 
 SQLite saga storage uses a `TEXT` column (JSON serialized) for saga state and supports optimistic concurrency with version tracking.
 
+A saga is read and saved in one transaction, so its handler holds the file's [only write lock](#concurrency) while it runs.
+Keep a saga's handlers short. [Actors](/guide/durability/actors) take the lock only to save <Badge type="tip" text="7.5" />.
+
 ## SQLite-Specific Considerations
 
 ### Advisory Locks

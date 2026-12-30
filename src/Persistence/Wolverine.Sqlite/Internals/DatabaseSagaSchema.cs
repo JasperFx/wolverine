@@ -35,7 +35,7 @@ namespace Wolverine.Sqlite.Internals;
     Justification = "Reflection-based STJ over runtime saga state type; AOT consumers supply a JsonSerializerContext. See AOT guide.")]
 [UnconditionalSuppressMessage("AOT", "IL3050",
     Justification = "Reflection-based STJ over runtime saga state type; AOT consumers supply a JsonSerializerContext. See AOT guide.")]
-public class DatabaseSagaSchema<T, TId> : IDatabaseSagaSchema<TId, T> where T : Saga
+public class DatabaseSagaSchema<T, TId> : IDatabaseSagaSchema<TId, T>, ISqliteSagaSchema where T : Saga
 {
     private readonly DatabaseSettings _settings;
     private readonly string _insertSql;
@@ -90,6 +90,8 @@ public class DatabaseSagaSchema<T, TId> : IDatabaseSagaSchema<TId, T> where T : 
     public void MarkAsChecked() => HasChecked = true;
 
     public bool HasChecked { get; private set; }
+
+    bool ISqliteSagaSchema.MayChangeTheTable => !HasChecked && _settings.AutoCreate != AutoCreate.None;
 
     private async Task ensureStorageExistsAsync(DbTransaction? tx, CancellationToken cancellationToken)
     {
@@ -277,4 +279,12 @@ public class DatabaseSagaSchema<T, TId> : IDatabaseSagaSchema<TId, T> where T : 
                 $"Actor of type {document.GetType().FullNameInCode()} and id {id} cannot be completed because it was changed or completed since this copy of it was loaded");
         }
     }
+}
+
+/// <summary>
+/// GH-7117. Whether using a saga's table may first have to create or alter it, which needs the write lock
+/// </summary>
+internal interface ISqliteSagaSchema
+{
+    bool MayChangeTheTable { get; }
 }
