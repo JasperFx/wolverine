@@ -140,6 +140,42 @@ public class buffered_senders_drain : IAsyncLifetime
     }
 
     [Fact]
+    public async Task every_tenant_of_a_tenanted_sender_is_drained()
+    {
+        await startAsync(e =>
+        {
+            e.MessageBatchTimeout = 1.Minutes();
+            e.IsTenanted = true;
+        });
+
+        foreach (var (tenant, number) in new[] { ("red", 0), ("blue", 1), ("red", 2) })
+        {
+            await _host.MessageBus().PublishAsync(new DrainMessage(number), new DeliveryOptions { TenantId = tenant });
+        }
+
+        await _host.MessageBus().PublishAsync(new DrainMessage(3));
+
+        await _host.StopAsync(TestContext.Current.CancellationToken);
+
+        theProtocol.Numbers.ShouldBe([0, 1, 2, 3], ignoreOrder: true);
+    }
+
+    [Fact]
+    public async Task an_inline_send_that_failed_gets_its_next_attempt_before_the_host_stops()
+    {
+        theProtocol.FailuresToGo = 1;
+        await startAsync(e => e.Mode = EndpointMode.Inline);
+
+        // Answers normally, and leaves the message to be tried again in the background
+        await publishAsync(1);
+        theProtocol.Numbers.ShouldBeEmpty();
+
+        await _host.StopAsync(TestContext.Current.CancellationToken);
+
+        theProtocol.Numbers.ShouldBe([0]);
+    }
+
+    [Fact]
     public async Task with_the_broker_down_the_stop_does_not_hang_and_one_warning_says_what_is_lost()
     {
         theProtocol.FailuresToGo = int.MaxValue;
@@ -249,7 +285,21 @@ public class buffered_senders_drain : IAsyncLifetime
         await waitUntilAsync(() => !agentFor().Latched, "the pause is over");
         await Task.Delay(1.Seconds(), TestContext.Current.CancellationToken);
 
-        theProtocol.Numbers.ShouldBe(Enumerable.Range(0, 15));
+        // Each once. A message published at the moment the pause starts can get in among the failed ones
+        theProtocol.Numbers.ShouldBe(Enumerable.Range(0, 15), ignoreOrder: true);
+    }
+
+    [Fact]
+    public async Task an_inline_sender_cannot_be_paused_and_sends_the_message_again()
+    {
+        theProtocol.FailuresToGo = 1;
+        await startAsync(e => e.Mode = EndpointMode.Inline,
+            opts => opts.SendingFailure.OnException<DrainException>().PauseSending(500.Milliseconds()));
+
+        await publishAsync(1);
+        await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
+
+        theProtocol.Numbers.ShouldBe([0]);
     }
 
     [Fact]
@@ -311,11 +361,34 @@ internal class DrainTransport : TransportBase<DrainEndpoint>
 
 internal class DrainEndpoint(Uri uri, DrainProtocol protocol) : Endpoint(uri, EndpointRole.Application)
 {
-    protected override ISender CreateSender(IWolverineRuntime runtime) => new BatchedSender(this, protocol,
+    public bool IsTenanted { get; set; }
+
+    protected override ISender CreateSender(IWolverineRuntime runtime)
+    {
+        if (SendsInline) return new DrainInlineSender(Uri, protocol);
+        if (!IsTenanted) return batched(runtime);
+
+        var tenanted = new CallbackAwareTenantedSender(Uri, TenantedIdBehavior.FallbackToDefault, batched(runtime));
+        tenanted.RegisterSender("red", batched(runtime));
+        tenanted.RegisterSender("blue", batched(runtime));
+        return tenanted;
+    }
+
+    private BatchedSender batched(IWolverineRuntime runtime) => new(this, protocol,
         runtime.Cancellation, runtime.LoggerFactory.CreateLogger<BatchedSender>());
 
     public override ValueTask<IListener> BuildListenerAsync(IWolverineRuntime runtime, IReceiver receiver) =>
         throw new NotSupportedException();
+}
+
+internal class DrainInlineSender(Uri destination, DrainProtocol protocol) : ISender
+{
+    public bool SupportsNativeScheduledSend => false;
+    public Uri Destination => destination;
+    public Task<bool> PingAsync() => Task.FromResult(true);
+
+    public async ValueTask SendAsync(Envelope envelope) =>
+        await protocol.SendAsync(new OutgoingMessageBatch(destination, [envelope]));
 }
 
 internal class DrainProtocol : ISenderProtocol
@@ -343,6 +416,12 @@ internal class DrainProtocol : ISenderProtocol
 
     public async Task SendBatchAsync(ISenderCallback callback, OutgoingMessageBatch batch)
     {
+        await SendAsync(batch);
+        await callback.MarkSuccessfulAsync(batch);
+    }
+
+    public async Task SendAsync(OutgoingMessageBatch batch)
+    {
         Interlocked.Increment(ref _attempts);
         Interlocked.Increment(ref _inside);
         try
@@ -362,8 +441,6 @@ internal class DrainProtocol : ISenderProtocol
         }
 
         lock (_numbers) _numbers.AddRange(batch.Messages.Select(x => x.Message).OfType<DrainMessage>().Select(x => x.Number));
-
-        await callback.MarkSuccessfulAsync(batch);
     }
 }
 

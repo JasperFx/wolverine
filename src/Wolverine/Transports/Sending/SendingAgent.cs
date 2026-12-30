@@ -252,6 +252,19 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
     // aside before it is sent, so replays that overlap never send one twice
     private async Task replaySetAsideAsync()
     {
+        Interlocked.Increment(ref _replaying);
+        try
+        {
+            await replaySetAsideWithRetriesAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _replaying);
+        }
+    }
+
+    private async Task replaySetAsideWithRetriesAsync()
+    {
         var attempts = 0;
 
         // Nothing is left to send through once the runtime is stopping or the agent is disposed, and the retries would
@@ -280,13 +293,37 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
         }
     }
 
+    // Replays started or about to start. What is set aside is on its way while there is one, even in the moment it is in
+    // neither place
+    private int _replaying;
+
+    /// <summary>
+    ///     Whether something handed to this agent, or taken out of what it set aside, is still on its way to the broker
+    /// </summary>
+    internal bool IsSending => QueueDepth > 0 || Volatile.Read(ref _replaying) > 0;
+
+    // Set once a shutdown has warned about everything this agent still held, so nothing warns about it a second time
+    protected bool _warnedAboutUnsent;
+
     private bool isStopping() => _disposed || _settings.Cancellation.IsCancellationRequested;
 
     // For a caller that may be running inside the sender's own block, like the callbacks of a BatchedSender. The blocks
     // of a sender are bounded, so posting to them from inside one, and waiting for room, could wait forever
     private void replaySetAsideInBackground()
     {
-        _ = Task.Run(replaySetAsideAsync);
+        // Counted from here on, not from when the task gets to run
+        Interlocked.Increment(ref _replaying);
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await replaySetAsideAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _replaying);
+            }
+        });
     }
 
     public Endpoint Endpoint { get; }
@@ -860,7 +897,7 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
                 "Sending {Count} message(s) to {Destination} was interrupted by the application shutting down. They remain in the outbox and will be recovered",
                 batch.Messages.Count, batch.Destination);
         }
-        else
+        else if (!_warnedAboutUnsent)
         {
             _logger.LogWarning(
                 "Sending {Count} message(s) to {Destination} was interrupted by the application shutting down. They were not sent",

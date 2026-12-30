@@ -12,7 +12,7 @@ using Wolverine.Util;
 
 namespace Wolverine.Transports.Sending;
 
-public class InlineSendingAgent : ISendingAgent, IAsyncDisposable, ISendingQueueDepth
+public class InlineSendingAgent : ISendingAgent, IAsyncDisposable, ISendingQueueDepth, IDrainsAtShutdown
 {
     private readonly ILogger _logger;
     private readonly IMessageTracker _messageLogger;
@@ -107,6 +107,16 @@ public class InlineSendingAgent : ISendingAgent, IAsyncDisposable, ISendingQueue
     /// </summary>
     public int QueueDepth => Volatile.Read(ref _sendingNow) + Volatile.Read(ref _retryingNow) +
                              (_senderDepth?.QueueDepth ?? 0);
+
+    // A send in progress, or an envelope the retry block holds for its next attempt
+    bool IDrainsAtShutdown.IsSending => QueueDepth > 0;
+
+    void IDrainsAtShutdown.FlushBatches() => ShutdownDrain.FlushBatches(Sender);
+
+    void IDrainsAtShutdown.WarnAboutUnsentMessages()
+    {
+        ShutdownDrain.LogUnsent(_logger, Destination, QueueDepth, 0, _awaitingRetry.Keys.ToArray());
+    }
 
     public async ValueTask DisposeAsync()
     {

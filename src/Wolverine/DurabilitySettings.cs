@@ -2048,7 +2048,9 @@ public class DurabilitySettings : IDescribeMyself
 
     /// <summary>
     /// Maximum time to wait for in-flight message handlers to complete during graceful
-    /// shutdown before proceeding with the shutdown sequence. Default is 30 seconds.
+    /// shutdown before proceeding with the shutdown sequence. Default is 30 seconds. After that, a
+    /// shutdown waits for the same time at most until the senders without an outbox have sent what
+    /// they still hold in memory, all of them together.
     /// </summary>
     public TimeSpan DrainTimeout { get; set; } = 30.Seconds();
 
