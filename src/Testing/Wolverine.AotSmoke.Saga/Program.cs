@@ -12,9 +12,11 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using JasperFx;
 using JasperFx.CodeGeneration;
+using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Wolverine;
+using Wolverine.Actors;
 using Wolverine.Persistence.Sagas;
 using Wolverine.Sqlite;
 
@@ -37,10 +39,20 @@ builder.UseWolverine(opts =>
         // GH-4805. The seam this lane exists to prove: without it, the first saga insert in a native
         // image throws "Reflection-based serialization has been disabled for this application" and an
         // application has no way to intervene -- the schema used JsonSerializerOptions.Default.
-        .UseSagaSerializerOptions(new JsonSerializerOptions { TypeInfoResolver = AotSagaJsonContext.Default });
+        .UseSagaSerializerOptions(new JsonSerializerOptions { TypeInfoResolver = AotSagaJsonContext.Default })
+        .EnableMessageTransport(transport => transport.AutoProvision());
 
     opts.Discovery.DisableConventionalDiscovery()
-        .IncludeType(typeof(AotSaga));
+        .IncludeType(typeof(AotSaga))
+        .IncludeType(typeof(AotLamp));
+
+    // GH-7093. An actor with lifecycle methods: its OnActivated and OnPassivating run through generated code that
+    // belongs to no handler chain, and that ActorRuntime finds by name under TypeLoadMode.Static. The actor's messages
+    // can come through a SQLite queue, so they need a source generated serializer. The startup check asks for one that
+    // knows every message a slot can receive, those of Wolverine.Actors included
+    opts.UseSystemTextJsonForSerialization(AotSagaJsonContext.Default);
+    opts.Services.AddSingleton<AotLampLog>();
+    opts.UseActors(actors => actors.GlobalPartitioned(t => t.UseShardedSqliteQueues("aot_actors", 2)));
 
     // GH-4811. Inferred grouping asks every chain for a message identity property and builds a grouping
     // accessor from it -- inside HandlerGraph.Compile(), which runs at startup under TypeLoadMode.Static
@@ -128,9 +140,40 @@ try
         return 1;
     }
 
+    // GH-7093. The lamp comes into memory, leaves it, and comes back: OnActivated must have run before each of the
+    // two handlers that needed what it rebuilds, and OnPassivating once in between. Sent, not invoked: InvokeAsync() runs
+    // an actor's message inline, on a copy of its own
+    var lampLog = host.Services.GetRequiredService<AotLampLog>();
+    var lampId = Guid.NewGuid();
+    await bus.SendAsync(new InstallAotLamp(lampId));
+    await bus.SendAsync(new SwitchAotLamp(lampId));
+    if (!await lampLog.ReachesAsync("switched 1 with a bulb"))
+    {
+        return await failedLamp("the first message", lampLog);
+    }
+
+    var passivation = await host.Services.GetRequiredService<IActorRegistry>()
+        .PassivateAsync(ActorIdentity.UriFor("aot-lamp", lampId), CancellationToken.None);
+    if (passivation.Outcome != ActorControlOutcome.Accepted || !await lampLog.ReachesAsync("passivating"))
+    {
+        return await failedLamp($"the passivation, which was {passivation.Outcome}", lampLog);
+    }
+
+    await bus.SendAsync(new SwitchAotLamp(lampId));
+    if (!await lampLog.ReachesAsync("switched 2 with a bulb"))
+    {
+        return await failedLamp("the message after the passivation", lampLog);
+    }
+
+    string[] expected = ["activated", "switched 1 with a bulb", "passivating", "activated", "switched 2 with a bulb"];
+    if (!lampLog.Entries.SequenceEqual(expected))
+    {
+        return await failedLamp("the whole run", lampLog);
+    }
+
     await host.StopAsync();
 
-    Console.WriteLine("OK: Native AOT Sqlite-backed saga smoke passed.");
+    Console.WriteLine("OK: Native AOT Sqlite-backed saga and actor smoke passed.");
     return 0;
 }
 catch (Exception e)
@@ -151,7 +194,27 @@ finally
     }
 }
 
+static async Task<int> failedLamp(string stage, AotLampLog log)
+{
+    await Console.Error.WriteLineAsync(
+        $"FAIL: the actor's lifecycle methods and handlers did not run as expected at {stage}. They ran: {(log.Entries.Length == 0 ? "nothing" : string.Join(", ", log.Entries))}.");
+    return 1;
+}
+
 [JsonSerializable(typeof(AotSaga))]
+[JsonSerializable(typeof(AotLamp))]
+[JsonSerializable(typeof(InstallAotLamp))]
+[JsonSerializable(typeof(SwitchAotLamp))]
+// GH-7093. An actor slot can receive any of these: the saga's messages, and what IActorRegistry sends to an actor
+[JsonSerializable(typeof(StartAotSaga))]
+[JsonSerializable(typeof(AdvanceAotSaga))]
+[JsonSerializable(typeof(StopActor))]
+[JsonSerializable(typeof(PassivateActor))]
+[JsonSerializable(typeof(PauseActor))]
+[JsonSerializable(typeof(ResumeActor))]
+[JsonSerializable(typeof(CancelActorStep))]
+[JsonSerializable(typeof(ControlActorReminder))]
+[JsonSerializable(typeof(PurgeActorTenant))]
 internal partial class AotSagaJsonContext : JsonSerializerContext;
 
 public record StartAotSaga(Guid Id);
@@ -183,5 +246,62 @@ public class AotSaga : Saga
     public void Handle(AdvanceAotSaga command)
     {
         Advanced = true;
+    }
+}
+
+public record InstallAotLamp(Guid Id);
+
+public record SwitchAotLamp(Guid Id);
+
+/// <summary>What the lamp's lifecycle methods and handlers did, in order</summary>
+public class AotLampLog
+{
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _entries = new();
+
+    public string[] Entries => _entries.ToArray();
+
+    public void Note(string what) => _entries.Enqueue(what);
+
+    public async Task<bool> ReachesAsync(string entry)
+    {
+        var deadline = DateTimeOffset.UtcNow.Add(30.Seconds());
+        while (!Entries.Contains(entry))
+        {
+            if (DateTimeOffset.UtcNow > deadline) return false;
+            await Task.Delay(50.Milliseconds());
+        }
+
+        return true;
+    }
+}
+
+/// <summary>
+///     GH-7093. An actor whose lifecycle methods take a service and rebuild a member that is not saved. In a native image
+///     both the methods and the generated code that calls them survive only through the emitted roots
+/// </summary>
+[Actor("aot-lamp")]
+public class AotLamp : Actor
+{
+    private string? _bulb;
+
+    public Guid Id { get; set; }
+
+    public int Switched { get; set; }
+
+    public static AotLamp Start(InstallAotLamp command) => new() { Id = command.Id };
+
+    public async Task OnActivatedAsync(AotLampLog log, CancellationToken cancellation)
+    {
+        await Task.Delay(1.Milliseconds(), cancellation);
+        _bulb = "a bulb";
+        log.Note("activated");
+    }
+
+    public void OnPassivating(AotLampLog log) => log.Note("passivating");
+
+    public void Handle(SwitchAotLamp command, AotLampLog log)
+    {
+        Switched++;
+        log.Note($"switched {Switched} with {_bulb ?? "nothing"}");
     }
 }

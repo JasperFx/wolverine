@@ -138,6 +138,11 @@ For the HTTP JSON options that means every request body an endpoint reads, and e
 `ProblemDetails` of a malformed body's 422 (with a `long` line number and byte position in its extensions), and the
 `ProblemDetails` of a `Validate` method (with a `string[]` of errors for an `IEnumerable<string>` one).
 
+An application with [actors](/guide/durability/actors) lists seven messages from the `Wolverine.Actors` namespace too,
+because an actor's slot can receive any of them: `StopActor`, `PassivateActor`, `PauseActor`, `ResumeActor`,
+`CancelActorStep`, `ControlActorReminder` and `PurgeActorTenant`. Leave one out and the host doesn't start; the exception
+names what's missing. <Badge type="tip" text="7.5" />
+
 Your context does not have to name those. `AddWolverineHttp()` appends an internal source generated context to the
 **end** of the HTTP JSON options' resolver chain, after your own, so your context still answers first for any type both
 know. It covers the `ProblemDetails` shapes Wolverine.HTTP writes (`ProblemDetails`, `ValidationProblemDetails`,
@@ -249,7 +254,7 @@ Native AOT binaries and runs them, because a startup crash in a native image nev
 | --- | --- |
 | `Wolverine.AotSmoke.Publish` | A host boots through the ordinary `UseWolverine()` path with pre-generated code and dispatches a message to its handler |
 | `Wolverine.AotSmoke.Http` | Wolverine.HTTP boots under `CreateSlimBuilder` through `MapWolverineEndpoints()` and serves a request, and a malformed, empty or wrong-typed JSON body answers a 422 ProblemDetails, not a 500 <Badge type="tip" text="7.2" /> |
-| `Wolverine.AotSmoke.Saga` | A SQLite-backed host drives a saga, so a persistence-composed chain runs in a native image |
+| `Wolverine.AotSmoke.Saga` | A SQLite-backed host drives a saga, so a persistence-composed chain runs in a native image; and an actor on SQLite slots whose `OnActivated` and `OnPassivating` methods run each time it comes into memory and leaves it <Badge type="tip" text="7.5" /> |
 | `Wolverine.AotSmoke.Marten` | A Marten-backed Wolverine.HTTP host starts a stream through `IStartStream` and returns `Results<Ok<T>, ProblemHttpResult>`; since 7.2 also `[WriteAggregate]` and `[ReadAggregate]` over an inline snapshot, `Validate` returning `ProblemDetails` or `IEnumerable<string>`, malformed, empty and wrong-typed bodies answering 422, `[Entity]`, `CreationResponse<T>` and `AcceptResponse`, and a cascade through a durable local queue with a source generated serializer |
 | Strict warnings <Badge type="tip" text="7.2" /> | The Marten lane's publish, made with `TrimmerSingleWarn=false`, has no trim or AOT warning whose origin is Wolverine's own source or its `Internal.Generated` code. Warnings from dependencies are listed, not failed on |
 | `Wolverine.AotSmoke.Fisher` | The same endpoint and handler shapes against Fisher |
