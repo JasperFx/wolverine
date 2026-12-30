@@ -130,5 +130,6 @@ using var host = Host.CreateDefaultBuilder()
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/StaticPublishingRule.cs#L12-L60' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_staticpublishingrules' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-
-
+A buffered listener, which is the default, loses the messages that still wait in its memory
+[when it stops](/guide/messaging/listeners#when-a-buffered-listener-stops), and logs how many. Use `UseDurableInbox()` on
+the listener if you can't lose them.

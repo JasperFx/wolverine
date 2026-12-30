@@ -43,6 +43,14 @@
   [While a Listener Is Paused](/guide/messaging/transports/mqtt#while-a-listener-is-paused).
 * **Buffered Kafka listeners with a cluster per tenant pause instead of closing.** At its `BufferingLimits` such a
   listener now keeps its consumers and their partitions, as one with a single cluster already did.
+* **Subscribers can get second copies when a buffered listener stops.** A buffered listener on Azure Service Bus, or on
+  core NATS with a queue group, now puts the messages that still wait in its memory back when it is paused or shut down.
+  Before 7.5 they were lost. For an Azure Service Bus subscription without system queues, and on core NATS, the copy goes
+  to the topic or subject, so other subscriptions or queue groups get a message they already had. A copy keeps its envelope
+  id. Make your handlers idempotent, or let the [durable inbox](/guide/durability/idempotency) discard the copies where
+  the transport has one. See
+  [When a Buffered Listener Stops](/guide/messaging/listeners#when-a-buffered-listener-stops), which also names the
+  transports that still lose these messages.
 
 ## Key Changes in 7.4
 

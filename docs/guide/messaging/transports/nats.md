@@ -470,7 +470,14 @@ them; give each application a consumer name of its own when every one of them sh
 ::: warning Core NATS loses messages while a listener is paused
 A listener that reaches its `BufferingLimits`, or is paused for another reason, unsubscribes. Core NATS keeps nothing for
 it, so the messages published meanwhile are lost, unless another member of the same queue group receives them. Use
-JetStream if you can't lose messages.
+JetStream with a durable inbox or native acks if you can't lose messages.
+:::
+
+::: warning A buffered JetStream listener loses the messages in its memory when it stops
+`BufferedInMemory()` acknowledges a message when it arrives, and JetStream doesn't deliver an acknowledged message again.
+A pause or a shutdown loses the ones that still wait for a handler, and Wolverine logs a warning with their number and
+ids. Use `ProcessInParallelWithNativeAcks()` or `UseDurableInbox()` if you can't lose messages. See
+[When a Buffered Listener Stops](/guide/messaging/listeners#when-a-buffered-listener-stops).
 :::
 
 A durable inbox or outbox needs JetStream: `UseDurableInbox()` and `UseDurableOutbox()` are only allowed on a
@@ -594,6 +601,13 @@ opts.UseNats(nats =>
     nats.DefaultQueueGroup = "orders-workers";
 });
 ```
+
+When a core NATS listener with a queue group stops, it publishes the messages that still wait in its memory again, so that
+another member of the group handles them. <Badge type="tip" text="7.5" /> Core NATS can't publish to one group only, so
+other queue groups, and subscribers without one, receive those messages a second time. A copy keeps its envelope id.
+Make their handlers idempotent, or use
+[logical message deduplication](/guide/durability/idempotency#logical-message-deduplication). If no other member is
+listening at that moment, for example because you run a single node, the messages are lost.
 
 ::: tip Subject normalization
 By default the transport normalizes `/` separators in subjects to NATS `.` tokens (`NormalizeSubjects`, on by

@@ -59,7 +59,7 @@ opts.ListenToPubsubSubscription("orders-subscription")
 
 If Wolverine can't determine the topic, it logs a warning at startup and still listens. A requeue then never
 publishes a copy: an `Inline` listener nacks the delivery so Pub/Sub redelivers it, and a buffered listener requeues
-the message in memory.
+the message in memory. When that buffered listener stops, the messages that still wait in its memory are lost.
 
 ## Subscriptions across multiple nodes
 
@@ -280,7 +280,9 @@ other than Wolverine carries its key.
 ::: warning A requeued copy reaches every subscription on the topic
 Pub/Sub can't publish to a single subscription, so the copy is published to the **topic**, and **every**
 subscription on that topic receives it again: other services' subscriptions, and with `SubscriptionPerNode()`
-the subscriptions of this service's other nodes too. They handle the message a second time.
+the subscriptions of this service's other nodes too. They handle the message a second time. The same goes for the messages
+that still wait in a buffered listener's memory
+[when it stops](/guide/messaging/listeners#when-a-buffered-listener-stops).
 
 Use `ProcessInParallelWithNativeAcks()` (`EndpointMode.NativeAck`) on any listener whose topic has, or may get,
 other subscriptions. It requeues with a native Nack, so Pub/Sub redelivers the original to that one subscription.

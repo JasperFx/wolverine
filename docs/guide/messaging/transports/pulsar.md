@@ -656,6 +656,14 @@ you cannot use the Wolverine "Requeue" error handling policy.
 By default, the Pulsar transport will automatically close the subscription when the endpoints is being stopped.
 If the subscription is created for you, and should be kept after application shut down, you can change this behavior.
 
+::: warning A pause deletes the subscription too
+A listener also stops when it is paused: by an error policy, a circuit breaker or a person, and by back pressure unless it
+uses native acks. With the default, Pulsar then keeps nothing for it. The messages published during the pause are lost, and
+so are those that still
+[wait in a buffered listener's memory](/guide/messaging/listeners#when-a-buffered-listener-stops). Disable it, as below or
+with `UnsubscribeOnClose(false)` on one listener, if you can't lose messages.
+:::
+
 <!-- snippet: sample_pulsar_unsubscribe_on_close -->
 <a id='snippet-sample_pulsar_unsubscribe_on_close'></a>
 ```cs
