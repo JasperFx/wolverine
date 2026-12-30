@@ -86,7 +86,8 @@ Most applications need no code change. Look at these before you upgrade:
 * **Subscribers can get second copies when a buffered listener stops.** A buffered listener on Azure Service Bus now
   puts the messages that still wait in its memory back when it is paused or shut down. Before 7.5 they were lost. For a
   subscription without system queues the copy goes to the topic, so its other subscriptions get a message they already
-  had. The same goes for Pulsar, where such a pause used to lose the messages. A copy keeps its envelope id. Make your
+  had. The same goes for Pulsar, where such a pause used to lose the messages, and for core NATS listeners in a queue
+  group, whose other queue groups can get the copies. A copy keeps its envelope id. Make your
   handlers idempotent, or let the [durable inbox](/guide/durability/idempotency) discard the copies. See
   [When a Buffered Listener Stops](/guide/messaging/listeners#when-a-buffered-listener-stops), which also names the
   transports that still lose these messages.

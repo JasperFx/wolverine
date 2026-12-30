@@ -473,9 +473,17 @@ it, so the messages published meanwhile are lost, unless another member of the s
 JetStream with a durable inbox or native acks if you can't lose messages.
 :::
 
-::: warning A buffered listener loses the messages in its memory when it stops
-A pause or a shutdown loses the messages that still wait for a handler. Core NATS doesn't keep them, and JetStream has
-their acknowledgement from when they arrived, so it doesn't deliver them again. On JetStream, use
+::: warning A buffered listener can lose the messages in its memory when it stops
+At a pause or a shutdown, messages can still be waiting for a handler:
+
+* **Core NATS with a queue group:** Wolverine publishes them again with the same envelope id, so another member of the
+  group handles them. They are lost if no other member is running, and other queue groups and subscribers without one get
+  them a second time.
+* **Core NATS without a queue group:** they are lost.
+* **JetStream:** they are lost. JetStream has their acknowledgement from when they arrived, so it doesn't deliver them
+  again.
+
+Wolverine logs a warning for each of these messages. On JetStream, use
 `ProcessInParallelWithNativeAcks()` or `UseDurableInbox()` if you can't lose messages. See
 [When a Buffered Listener Stops](/guide/messaging/listeners#when-a-buffered-listener-stops).
 :::

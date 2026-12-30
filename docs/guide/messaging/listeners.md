@@ -491,12 +491,14 @@ second time:
 | Azure Service Bus subscription | Go to the [retry queue](/guide/messaging/transports/azureservicebus/listening#how-a-requeue-works), or to the topic if there is none | Without the retry queue, every other subscription on the topic |
 | Google Cloud Pub/Sub | Go back to the topic. Lost if Wolverine [doesn't know the topic](/guide/messaging/transports/gcp-pubsub/listening#requeueing-a-message) of an existing subscription | Every other subscription on the topic |
 | Pulsar | Go back to the topic. Lost at a shutdown by default, because that [deletes the subscription](/guide/messaging/transports/pulsar#subscription-behavior-when-closing-connection), and always if you [disabled requeues](/guide/messaging/transports/pulsar#read-only-subscriptions) | Every other subscription on the topic |
-| NATS, core and JetStream | Lost | Nobody |
+| Core NATS in a [queue group](/guide/messaging/transports/nats#load-balancing-with-queue-groups) | Published again for another member of the group. Lost if no other member is running | Every other queue group, and every subscriber without one |
+| Core NATS without a queue group, NATS JetStream | Lost | Nobody |
 | MQTT | Kept for the listener that follows a pause. Lost at a shutdown | Nobody |
 | Kafka, Azure Event Hubs | Read again, because these listeners commit their position after the handler | Nobody else, but this application can handle some messages again |
 | SignalR, gRPC, TCP | Lost | Nobody |
 
-Listeners for SignalR, gRPC and TCP log one warning for the messages they lose, with their number, message types and ids.
+Listeners for SignalR, gRPC and TCP log one warning for the messages they lose, with their number, message types and ids. A
+NATS listener logs a warning for each message.
 A process that crashes puts nothing back, so it loses them on every transport but Kafka and Event Hubs, and without a
 warning.
 
