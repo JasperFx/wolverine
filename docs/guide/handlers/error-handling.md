@@ -391,9 +391,11 @@ Roughly, "transient" means:
   deadlock, serialization failure), a `MartenCommandException` wrapping one, the `ObjectDisposedException` on
   `NpgsqlTransaction` a handler sees after its connection broke mid-transaction, and Weasel's
   `MigrationLockTimeoutException` (see below)
-* **SQL Server** -- deadlock victims, lock timeouts, client timeouts, broken or refused connections and the Azure SQL
-  "busy, failing over or throttled" errors (the list is `TransientSqlServerFailure.ErrorNumbers`), the
-  `ObjectDisposedException` on `SqlTransaction`, and Weasel's `MigrationLockTimeoutException`, which covers Polecat too
+* **SQL Server** -- deadlock victims, lock timeouts, client timeouts and the Azure SQL "busy, failing over or throttled"
+  errors (the list is `TransientSqlServerFailure.ErrorNumbers`), broken or refused connections, the
+  `ObjectDisposedException` on `SqlTransaction`, and Weasel's `MigrationLockTimeoutException`, which covers Polecat too.
+  A broken or refused connection is recognized by its error class, 20 or 21, whatever its error number is
+  <Badge type="tip" text="7.5" />. A server name that's wrong looks just like a server that's down, so that matches as well
 * **MySQL** -- anything MySqlConnector reports as `IsTransient` (deadlocks, lock wait timeouts, connection failures),
   plus server shutdown, aborted or lost connections, command timeouts, the `ObjectDisposedException` on `MySqlTransaction`
   and Weasel's `MigrationLockTimeoutException`

@@ -14,26 +14,32 @@ namespace Wolverine.SqlServer;
 public static class TransientSqlServerFailure
 {
     /// <summary>
-    ///     The SQL Server error numbers treated as transient: -2 (client timeout), 20, 64, 121, 233, 10053, 10054
-    ///     and 10060 (the connection broke or could not be made), 1205 (deadlock victim), 1222 (lock request
+    ///     The SQL Server error numbers treated as transient: -2 (client timeout), 20, 64, 121, 233, 10053, 10054,
+    ///     10060 and 10061 (the connection broke or could not be made), 1205 (deadlock victim), 1222 (lock request
     ///     timeout), 4221, 10928, 10929, 40143, 40197, 40501, 40613, 49918, 49919 and 49920 (Azure SQL busy,
-    ///     failing over or throttling) and 41301, 41302, 41305, 41325 and 41839 (In-Memory OLTP conflicts).
+    ///     failing over or throttling) and 41301, 41302, 41305, 41325 and 41839 (In-Memory OLTP conflicts). The number
+    ///     SqlClient gives a connection failure depends on the platform and can be 0, so <see cref="Is" /> goes by the
+    ///     error's class as well.
     /// </summary>
     public static IReadOnlySet<int> ErrorNumbers { get; } = new HashSet<int>
     {
-        -2, 20, 64, 121, 233, 1205, 1222, 4221, 10053, 10054, 10060, 10928, 10929,
-        40143, 40197, 40501, 40613, 41301, 41302, 41305, 41325, 41839, 49918, 49919, 49920
+        -2, 20, 64, 121, 233, 1205, 1222, 4221, 10053, 10054, 10060, 10061, 10928,
+        10929, 40143, 40197, 40501, 40613, 41301, 41302, 41305, 41325, 41839, 49918, 49919, 49920
     };
 
     /// <summary>
-    ///     True for a <see cref="SqlException" /> that SqlClient reports as transient or that carries one of the
-    ///     <see cref="ErrorNumbers" />, and for the <see cref="ObjectDisposedException" /> on
-    ///     <see cref="SqlTransaction" /> a handler sees after its connection broke mid-transaction. Also true for
+    ///     True for a <see cref="SqlException" /> that SqlClient reports as transient, that carries one of the
+    ///     <see cref="ErrorNumbers" />, or that has an error of class 20 or 21, which is how SqlClient reports a
+    ///     connection that could not be made or that broke, whatever its number. Also true for the
+    ///     <see cref="ObjectDisposedException" /> on <see cref="SqlTransaction" /> a handler sees after its
+    ///     connection broke mid-transaction, and for
     ///     Weasel's <see cref="MigrationLockTimeoutException" />: another thread in this process held the in-process
     ///     migration lock for too long, usually because it is waiting on a slow or paused database. A plain
     ///     <see cref="TimeoutException" /> does not match. Wrapper exceptions, such as the ones Polecat and EF Core
     ///     throw, are unwrapped through <see cref="Exception.InnerException" />. Constraint violations, syntax
-    ///     errors and other permanent failures do not match.
+    ///     errors, a cancelled command and the classes that report damaged data (22 and up) do not match. A connection
+    ///     that can never be made, because the server name is wrong say, looks like one that cannot be made right now,
+    ///     and does match.
     /// </summary>
     public static bool Is(Exception? exception)
     {
@@ -54,7 +60,7 @@ public static class TransientSqlServerFailure
 
                 foreach (SqlError error in sql.Errors)
                 {
-                    if (ErrorNumbers.Contains(error.Number)) return true;
+                    if (ErrorNumbers.Contains(error.Number) || isConnectionFailure(error)) return true;
                 }
 
                 return false;
@@ -69,6 +75,13 @@ public static class TransientSqlServerFailure
                 return false;
         }
     }
+
+    // A refused or broken connection comes with a different number on each platform, and often with 0, which SqlClient
+    // also gives a cancelled command (class 11). The class tells them apart: SqlClient reports its own connection
+    // failures with class 20, and the server closes the connection after an error of class 20 or more. Its classes 20
+    // and 21 are about the running task or the database's other work; 22 and up report damaged data, which trying again
+    // does not repair.
+    private static bool isConnectionFailure(SqlError error) => error.Class is 20 or 21;
 }
 
 public static class TransientSqlServerFailureExtensions
