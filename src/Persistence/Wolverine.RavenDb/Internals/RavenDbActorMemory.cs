@@ -73,9 +73,10 @@ public static class RavenDbActorMemory
         {
             changeVector = session.Advanced.GetChangeVectorFor(actor);
         }
-        catch (InvalidOperationException)
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException)
         {
-            // Deleted, or never part of this session: there is nothing to save against
+            // Deleted, or never part of this session: there is nothing to save against. RavenDB's client says so with an
+            // ArgumentException, and this runs after the commit: a message that completed its actor was dead-lettered
             changeVector = null;
         }
 
@@ -95,7 +96,7 @@ public static class RavenDbActorMemory
         {
             return session.Advanced.GetDocumentId(actor);
         }
-        catch (InvalidOperationException)
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException)
         {
             return null;
         }
