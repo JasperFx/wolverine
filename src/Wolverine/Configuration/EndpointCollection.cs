@@ -975,7 +975,7 @@ public class EndpointCollection : IEndpointCollection
         {
             try
             {
-                await ShutdownDrain.WaitUntilSentAsync(agent, cancellation);
+                await ShutdownDrain.DrainAsync(agent, cancellation);
             }
             catch (Exception e)
             {

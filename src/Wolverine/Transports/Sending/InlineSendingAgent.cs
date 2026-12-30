@@ -111,6 +111,11 @@ public class InlineSendingAgent : ISendingAgent, IAsyncDisposable, ISendingQueue
     // A send in progress, or an envelope the retry block holds for its next attempt
     bool IDrainsAtShutdown.IsSending => QueueDepth > 0;
 
+    // An inline agent is never paused
+    bool IDrainsAtShutdown.TryResumeForLastAttempt() => false;
+
+    bool IDrainsAtShutdown.HasGivenUp { get; set; }
+
     void IDrainsAtShutdown.FlushBatches() => ShutdownDrain.FlushBatches(Sender);
 
     void IDrainsAtShutdown.WarnAboutUnsentMessages()

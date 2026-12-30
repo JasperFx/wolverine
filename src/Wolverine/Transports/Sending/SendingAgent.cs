@@ -498,6 +498,26 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
         await ((ISenderCircuit)this).ResumeAsync(_settings.Cancellation);
     }
 
+    // Set by the one last attempt a paused agent makes when the application stops
+    private volatile bool _isLastAttempt;
+
+    /// <summary>
+    ///     Resume a paused agent once more because the application stops. False when it is not paused, when its circuit is
+    ///     open, or when it has had its last attempt. Does not wait for the sends
+    /// </summary>
+    internal bool TryResumeForLastAttempt()
+    {
+        if (_isLastAttempt || !Latched || _circuitWatcher != null || _pause == null) return false;
+
+        _isLastAttempt = true;
+        cancelPendingPause();
+        Interlocked.Exchange(ref _failureCount, 0);
+        Unlatch();
+
+        replaySetAsideInBackground();
+        return true;
+    }
+
     /// <summary>
     ///     GH-6708. Whether this agent is latched, paused or still pinging its destination to resume: what
     ///     <see cref="ResumeSendingAsync" /> undoes
@@ -753,6 +773,16 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
 
     private async Task markFailedAsync(OutgoingMessageBatch batch, Exception? exception = null)
     {
+        // The last attempt before the application stops failed. Without a message store no rule can do more for these
+        // messages than hold them, so that the shutdown's warning names them
+        if (_isLastAttempt && _sendingFailurePolicies is { HasAnyRules: true } &&
+            _runtime?.Storage is null or NullMessageStore)
+        {
+            Latched = true;
+            await EnqueueForRetryAsync(batch);
+            return;
+        }
+
         // Try sending failure policies first
         if (exception != null && await tryApplySendingFailurePoliciesAsync(batch, exception))
         {

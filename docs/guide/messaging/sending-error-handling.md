@@ -153,6 +153,12 @@ using var host = await Host.CreateDefaultBuilder()
     }).StartAsync();
 ```
 
+The message whose failed send starts the pause is held as well, and is sent when the pause is over
+<Badge type="tip" text="7.5" />. Before 7.5 a rule with only `PauseSending(...)` dropped it. If it fails again after the
+pause, the rule's next action takes it, which is a move to the error queue unless you say otherwise. An endpoint that
+sends inline can't be paused, so there Wolverine tries the message again as if no rule had matched.
+<!-- Jeremy to review -->
+
 When paused, the sending agent drains any in-flight messages and latches its [sending circuit](#sending-circuit-breaker): failed sends are held back for retry instead of being sent again right away, and so are new messages published to the endpoint while it is paused <Badge type="tip" text="7.5" /> (see [Where the held messages live](#where-the-held-messages-live)). After the specified duration elapses, Wolverine automatically attempts to resume the sender. If the resume attempt fails (e.g., the broker is still unreachable), Wolverine falls back to its built-in circuit watcher which will keep retrying periodically.
 
 ## Sending Circuit Breaker <Badge type="tip" text="7.5" />
@@ -207,8 +213,12 @@ The held messages are sent again whenever the circuit closes, whatever closes it
   message published while the circuit is open no longer closes it, because it is held rather than sent
   <Badge type="tip" text="7.5" />.
 
-Each held message is sent once. Messages held back while the application shuts down are not sent: a durable endpoint's
-stay in the outbox for recovery, and a buffered endpoint's are lost along with everything else it held in memory.
+Each held message is sent once. When the application shuts down while the circuit is open, the held messages are not
+sent. A durable endpoint's stay in the outbox for recovery. A buffered endpoint's are lost, and Wolverine logs one
+warning with their number, types and first ids. If sending is only paused, a buffered endpoint makes one last attempt
+first. See
+[what a shutdown does with waiting outgoing messages](/guide/runtime#what-a-shutdown-does-with-waiting-outgoing-messages).
+<!-- Jeremy to review -->
 
 ## Custom Actions
 

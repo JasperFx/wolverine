@@ -55,6 +55,15 @@ These change by themselves, and you might notice them:
   [sent within a few seconds](/guide/durability/#commit-reports-an-error-but-went-through), without waiting for the stale outbox check.
 * **Shutting down.** A stopping node [keeps its heartbeat](/guide/durability/leadership-and-troubleshooting#shutting-down-a-node)
   until it's done, so the other nodes don't take it for dead during a long drain and run its messages a second time.
+* **Buffered senders at a shutdown.** A normal shutdown now
+  [waits until buffered senders have sent what they hold](/guide/runtime#what-a-shutdown-does-with-waiting-outgoing-messages).
+  Before, those messages were lost without a word. With a slow broker the shutdown can take longer, by
+  `opts.Durability.DrainTimeout` at most, and the host's `HostOptions.ShutdownTimeout` always ends it. Raise that one,
+  30 seconds by default, when many messages can be waiting.
+  <!-- Jeremy to review -->
+* **Pausing a sender.** The message whose failed send triggers a `PauseSending(...)` rule is
+  [sent after the pause](/guide/messaging/sending-error-handling#pausing-the-sender). It used to be dropped.
+  <!-- Jeremy to review -->
 * **Sending.** A buffered endpoint [holds new messages while its sending circuit is open](/guide/messaging/sending-error-handling#sending-circuit-breaker).
   They used to go straight to the broker.
 * **Partitioned messages.** A message that Wolverine routes again to its slot

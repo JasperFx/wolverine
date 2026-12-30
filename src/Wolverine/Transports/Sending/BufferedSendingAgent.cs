@@ -41,6 +41,10 @@ internal class BufferedSendingAgent : SendingAgent, IDrainsAtShutdown
 
     bool IDrainsAtShutdown.IsSending => IsSending;
 
+    bool IDrainsAtShutdown.TryResumeForLastAttempt() => TryResumeForLastAttempt();
+
+    bool IDrainsAtShutdown.HasGivenUp { get; set; }
+
     void IDrainsAtShutdown.FlushBatches() => ShutdownDrain.FlushBatches(_sender);
 
     void IDrainsAtShutdown.WarnAboutUnsentMessages()

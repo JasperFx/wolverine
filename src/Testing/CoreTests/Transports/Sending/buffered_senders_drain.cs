@@ -134,8 +134,9 @@ public class buffered_senders_drain : IAsyncLifetime
 
         await _host.StopAsync(TestContext.Current.CancellationToken);
 
-        theProtocol.Attempts.ShouldBe(2);
-        theProtocol.Numbers.ShouldBe(Enumerable.Range(0, 10));
+        // A failed batch goes out again behind what was sent in the meantime, as it does without a shutdown
+        theProtocol.Attempts.ShouldBeGreaterThan(1);
+        theProtocol.Numbers.ShouldBe(Enumerable.Range(0, 10), ignoreOrder: true);
         lossWarnings().ShouldBeEmpty();
     }
 
@@ -183,10 +184,14 @@ public class buffered_senders_drain : IAsyncLifetime
         await publishAsync(10);
         await waitUntilAsync(() => agentFor().Latched, "the circuit is open");
         await publishAsync(20, 10);
+        var attempts = theProtocol.Attempts;
 
         var watch = Stopwatch.StartNew();
         await _host.StopAsync(TestContext.Current.CancellationToken);
         watch.Elapsed.ShouldBeLessThan(8.Seconds());
+
+        // The circuit watcher's pings already say that the broker is down
+        theProtocol.Attempts.ShouldBe(attempts);
 
         var warning = lossWarnings().ShouldHaveSingleItem();
         warning.ShouldContain("30 ");
@@ -233,6 +238,29 @@ public class buffered_senders_drain : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_handler_that_outlasts_the_drain_timeout_leaves_the_senders_their_time()
+    {
+        theProtocol.Delay = 100.Milliseconds();
+        await startAsync(e =>
+        {
+            e.MessageBatchTimeout = 1.Minutes();
+            e.MaximumEnvelopeRetryStorage = 1000;
+        }, opts => opts.Durability.DrainTimeout = 2.Seconds());
+
+        // Its handler goes on until this test is over
+        await _host.MessageBus().PublishAsync(new DrainTrigger(5));
+        await theGate.Entered.Task.WaitAsync(10.Seconds(), TestContext.Current.CancellationToken);
+        await publishAsync(950);
+
+        var watch = Stopwatch.StartNew();
+        await _host.StopAsync(TestContext.Current.CancellationToken);
+
+        watch.Elapsed.ShouldBeInRange(1900.Milliseconds(), 8.Seconds());
+        theProtocol.Numbers.ShouldBe(Enumerable.Range(0, 950));
+        lossWarnings().ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task a_quick_stop_stands_for_a_crash_and_drains_nothing()
     {
         await startAsync(e => e.MessageBatchTimeout = 1.Minutes());
@@ -242,6 +270,21 @@ public class buffered_senders_drain : IAsyncLifetime
         await _host.StopAsync(TestContext.Current.CancellationToken);
 
         theProtocol.Numbers.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task a_wolverine_control_endpoint_does_not_hold_up_the_stop()
+    {
+        // A command for a node that has gone is no loss
+        theProtocol.Hold();
+        await startAsync(e => e.Role = EndpointRole.System);
+        await publishAsync(5);
+
+        var watch = Stopwatch.StartNew();
+        await _host.StopAsync(TestContext.Current.CancellationToken);
+
+        watch.Elapsed.ShouldBeLessThan(5.Seconds());
+        lossWarnings().ShouldBeEmpty();
     }
 
     // ------------------------------ pause
@@ -303,15 +346,60 @@ public class buffered_senders_drain : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_stop_during_a_pause_warns_about_what_was_held()
+    public async Task a_stop_during_a_pause_makes_one_last_attempt_with_what_was_held()
     {
         await startAsync(e => e.MaximumEnvelopeRetryStorage = 1000);
         await agentFor().PauseAsync(1.Hours());
-        await publishAsync(10);
+        await publishAsync(250);
+        theProtocol.Numbers.ShouldBeEmpty();
 
         await _host.StopAsync(TestContext.Current.CancellationToken);
 
-        lossWarnings().ShouldHaveSingleItem().ShouldContain("10 ");
+        theProtocol.Numbers.ShouldBe(Enumerable.Range(0, 250));
+        lossWarnings().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task the_last_attempt_fails_when_the_broker_is_still_down_and_the_warning_counts_every_message()
+    {
+        theProtocol.FailuresToGo = int.MaxValue;
+        await startAsync(e => e.MaximumEnvelopeRetryStorage = 1000,
+            opts => opts.SendingFailure.OnException<DrainException>().PauseSending(1.Hours()));
+
+        await publishAsync(10);
+        await waitUntilAsync(() => agentFor().Latched, "the rule paused the agent");
+        await publishAsync(5, 10);
+        await waitUntilAsync(() => agentFor().QueueDepth == 0, "everything is held");
+        var attempts = theProtocol.Attempts;
+
+        var watch = Stopwatch.StartNew();
+        await _host.StopAsync(TestContext.Current.CancellationToken);
+        watch.Elapsed.ShouldBeLessThan(5.Seconds());
+
+        theProtocol.Attempts.ShouldBeGreaterThan(attempts);
+        lossWarnings().ShouldHaveSingleItem().ShouldStartWith("15 message(s) to drain://one");
+    }
+
+    [Fact]
+    public async Task the_last_attempts_of_all_paused_senders_end_after_five_seconds()
+    {
+        await startAsync(options: opts =>
+        {
+            opts.Durability.DrainTimeout = 30.Seconds();
+            opts.PublishMessage<DrainMessage>().To("drain://two");
+        });
+        await agentFor().PauseAsync(1.Hours());
+        await agentFor("drain://two").PauseAsync(1.Hours());
+        await publishAsync(5);
+        theProtocol.Hold();
+
+        var watch = Stopwatch.StartNew();
+        await _host.StopAsync(TestContext.Current.CancellationToken);
+        watch.Elapsed.ShouldBeInRange(4500.Milliseconds(), 9.Seconds());
+
+        lossWarnings().Length.ShouldBe(2);
+        lossWarnings().ShouldAllBe(x => x.StartsWith("5 message(s)") && x.Contains("5 were still on their way") &&
+                                        x.Contains("may have arrived"));
     }
 }
 
@@ -394,6 +482,7 @@ internal class DrainInlineSender(Uri destination, DrainProtocol protocol) : ISen
 internal class DrainProtocol : ISenderProtocol
 {
     private readonly List<int> _numbers = [];
+    private readonly List<DateTimeOffset> _attemptTimes = [];
     private TaskCompletionSource? _held;
     private int _attempts;
     private int _inside;
@@ -402,6 +491,14 @@ internal class DrainProtocol : ISenderProtocol
     public int FailuresToGo { get; set; }
     public int Attempts => Volatile.Read(ref _attempts);
     public int Inside => Volatile.Read(ref _inside);
+
+    public DateTimeOffset[] AttemptTimes
+    {
+        get
+        {
+            lock (_numbers) return _attemptTimes.ToArray();
+        }
+    }
 
     public int[] Numbers
     {
@@ -423,6 +520,7 @@ internal class DrainProtocol : ISenderProtocol
     public async Task SendAsync(OutgoingMessageBatch batch)
     {
         Interlocked.Increment(ref _attempts);
+        lock (_numbers) _attemptTimes.Add(DateTimeOffset.UtcNow);
         Interlocked.Increment(ref _inside);
         try
         {

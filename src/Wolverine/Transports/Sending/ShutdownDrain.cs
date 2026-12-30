@@ -16,6 +16,17 @@ internal interface IDrainsAtShutdown
     bool IsSending { get; }
 
     /// <summary>
+    ///     Start one last attempt with what a pause holds back, and answer true. Not when the
+    ///     sending circuit is open: then the circuit watcher's pings say that the broker is down. Once at most
+    /// </summary>
+    bool TryResumeForLastAttempt();
+
+    /// <summary>
+    ///     Set when the last attempt ran out of time, so nothing waits for this agent again
+    /// </summary>
+    bool HasGivenUp { get; set; }
+
+    /// <summary>
     ///     Send what is waiting for a batch to fill up now
     /// </summary>
     void FlushBatches();
@@ -31,13 +42,35 @@ internal static class ShutdownDrain
     // Of a long backlog the first ids are enough to find it in the logs
     internal const int MaximumIds = 20;
 
+    // The senders make their last attempts at the same time. Short, because a broker that refused these messages before
+    // may still not answer
+    internal static readonly TimeSpan LastAttemptTime = 5.Seconds();
+
     private static readonly TimeSpan _pollingTime = 10.Milliseconds();
+
+    /// <summary>
+    ///     Wait until the agent has sent what it was handed, and then for one last attempt with what it holds back
+    /// </summary>
+    public static async Task DrainAsync(IDrainsAtShutdown agent, CancellationToken cancellation)
+    {
+        if (agent.HasGivenUp) return;
+
+        // First what is on its way as usual, with all the time there is. If some of it arrives, a pause is over anyway
+        await WaitUntilSentAsync(agent, cancellation).ConfigureAwait(false);
+        if (cancellation.IsCancellationRequested || !agent.TryResumeForLastAttempt()) return;
+
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        limit.CancelAfter(LastAttemptTime);
+        await WaitUntilSentAsync(agent, limit.Token).ConfigureAwait(false);
+
+        agent.HasGivenUp = agent.IsSending;
+    }
 
     /// <summary>
     ///     Wait until the agent has sent what it was handed. The agent stays open, because a message can still arrive
     ///     while the rest of the application stops, and a batch that fails is sent again by the agent as usual
     /// </summary>
-    public static async Task WaitUntilSentAsync(IDrainsAtShutdown agent, CancellationToken cancellation)
+    private static async Task WaitUntilSentAsync(IDrainsAtShutdown agent, CancellationToken cancellation)
     {
         while (agent.IsSending && !cancellation.IsCancellationRequested)
         {
@@ -84,7 +117,7 @@ internal static class ShutdownDrain
         if (total > MaximumIds) ids += ", ...";
 
         logger.LogWarning(
-            "{Count} message(s) to {Destination} are lost: they were not sent before the application stopped, and nothing else has a copy. {HeldBack} of them were held back because the sending circuit was open or paused. Types: {MessageTypes}. Ids: {MessageIds}",
-            total, destination, heldBack, types, ids);
+            "{Count} message(s) to {Destination} were not sent, or not confirmed as sent, before the application stopped. Nothing else has a copy, so take them as lost. {HeldBack} of them were held back, because the sending circuit was open or paused. {OnTheirWay} were still on their way to the broker, so some of those may have arrived. Types: {MessageTypes}. Ids: {MessageIds}",
+            total, destination, heldBack, total - heldBack, types, ids);
     }
 }
