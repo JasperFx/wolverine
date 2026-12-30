@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.Extensions.Hosting;
 using ImTools;
 using JasperFx;
@@ -125,6 +126,9 @@ internal sealed class ActorRuntime : IActorsRuntime
 
         if (!Store.Enabled) return;
 
+        var recorded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _parksBeingRecorded[activation.ActorUri] = recorded.Task;
+
         _ = Task.Run(async () =>
         {
             try
@@ -136,8 +140,23 @@ internal sealed class ActorRuntime : IActorsRuntime
             {
                 Runtime.Logger.LogError(e, "Could not record that actor {Actor} is parked", activation.ActorUri);
             }
+            finally
+            {
+                _parksBeingRecorded.TryRemove(new KeyValuePair<string, Task>(activation.ActorUri, recorded.Task));
+                recorded.SetResult();
+            }
         });
     }
+
+    // Actor uri -> the write of its parking to the registry row, while that runs. Only a parking and a resume touch it
+    private readonly ConcurrentDictionary<string, Task> _parksBeingRecorded = new();
+
+    /// <summary>
+    ///     An actor parks in memory at once and on its registry row a moment later. Wait for the row when this node is
+    ///     writing it right now, so a resume does not read a row that still says the actor runs
+    /// </summary>
+    internal Task ParkRecordedAsync(string actorUri, CancellationToken token) =>
+        _parksBeingRecorded.TryGetValue(actorUri, out var recorded) ? recorded.WaitAsync(token) : Task.CompletedTask;
 
     public DeliveryOptions? AddressReply(Envelope incoming, Type messageType, DeliveryOptions? options)
     {
