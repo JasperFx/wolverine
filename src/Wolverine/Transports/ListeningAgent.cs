@@ -421,6 +421,15 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
 
     private async ValueTask stopAndDrainAsync(bool latchBeforeDrain, bool drainCompanionQueue, bool detachFromCaller)
     {
+        // GH-7129. Read together with the count: a start under way either sees the count and undoes itself, or was over
+        // before, and then there is a listener to stop here
+        bool notRunning;
+        lock (_backPressureGate)
+        {
+            notRunning = Status is ListeningStatus.Stopped or ListeningStatus.GloballyLatched or ListeningStatus.Paused;
+            if (drainCompanionQueue && Status != ListeningStatus.Accepting) _stopsBeforeAccepting++;
+        }
+
         // GH-3590. Always tear the loop down first -- StartAsync() rebuilds it when this listener becomes
         // the active one again.
         stopInboxRecovery();
@@ -440,6 +449,8 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         {
             return;
         }
+
+        if (notRunning) return;
 
         var listener = Listener;
         var receiver = _receiver;
@@ -907,7 +918,96 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         return false;
     }
 
+    // GH-7129. Under _backPressureGate. The stops that found no listener to stop, because it was not running yet
+    private int _stopsBeforeAccepting;
+
+    /// <summary>
+    /// GH-7129. Called with _semaphore held. Most listeners receive as soon as they are built, before their start is over,
+    /// so a start that fails after that point has to stop what it built: nobody else knows about it, and the retry builds
+    /// another one. The same goes for a start that ends after this listener was stopped, or disposed, or its host stopped.
+    /// </summary>
     private async ValueTask startListenerAsync()
+    {
+        var before = Status;
+        var kept = _receiver;
+        int stops;
+        lock (_backPressureGate)
+        {
+            stops = _stopsBeforeAccepting;
+        }
+
+        try
+        {
+            await buildAndStartListenerAsync();
+        }
+        catch (Exception)
+        {
+            // Whoever paused this listener finds it paused as before, and tries again
+            if (Status == ListeningStatus.Accepting) Status = before;
+
+            // A slot whose listener is only paused is still this node's, and its companion queue goes on working
+            await undoStartAsync(kept, givesUpSlot: before is not (ListeningStatus.Paused or ListeningStatus.TooBusy));
+            throw;
+        }
+
+        if (Status != ListeningStatus.Accepting) return;
+
+        lock (_backPressureGate)
+        {
+            var hostIsStopping = _runtime.Stopping.IsCancellationRequested;
+            if (stops == _stopsBeforeAccepting && !_disposed && !hostIsStopping) return;
+
+            Status = ListeningStatus.Stopped;
+        }
+
+        _logger.LogInformation("Listener at {Uri} was stopped while it was starting, so it does not start", Uri);
+        await undoStartAsync(null, givesUpSlot: true);
+        _runtime.Tracker.Publish(new ListenerState(Uri, Endpoint.EndpointName, Status));
+    }
+
+    /// <summary>
+    /// GH-7129. Stop what a start built, in the order of a normal stop, so whatever the listener has taken meanwhile is
+    /// finished or handed back. Deliberately not StopAndDrainAsync(): that one can wait for the very resume this runs in.
+    /// </summary>
+    /// <param name="kept">The receiver from before the start, with a backlog of its own. It stays for the next start</param>
+    /// <param name="givesUpSlot">Whether a global partition slot's companion queue is drained too</param>
+    private async Task undoStartAsync(IReceiver? kept, bool givesUpSlot)
+    {
+        stopInboxRecovery();
+
+        var listener = Listener;
+        var receiver = ReferenceEquals(_receiver, kept) ? null : _receiver;
+        Listener = null;
+        _pausedInPlace = null;
+
+        if (listener != null) await tryUndoAsync(() => listener.StopAsync());
+
+        if (receiver != null)
+        {
+            LatchReceiver();
+            _receiver = null;
+            await tryUndoAsync(() => receiver.DrainAsync());
+        }
+
+        if (givesUpSlot) await drainCompanionQueueAsync();
+
+        if (listener != null) await tryUndoAsync(() => listener.DisposeAsync());
+        receiver?.Dispose();
+    }
+
+    private async Task tryUndoAsync(Func<ValueTask> action)
+    {
+        try
+        {
+            await action();
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e, "Error stopping the listener for {Uri} after a start that did not finish", Uri);
+        }
+    }
+
+    private async ValueTask buildAndStartListenerAsync()
     {
         // GH-5926. Back pressure paused this listener in place, so pick it back up rather than build another beside it
         if (await tryResumeInPlaceAsync()) return;
@@ -1042,13 +1142,19 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         if (Endpoint.ListenerCount > 1)
         {
             var listeners = new List<IListener>(Endpoint.ListenerCount);
-            for (var i = 0; i < Endpoint.ListenerCount; i++)
+            try
             {
-                var listener = await Endpoint.BuildListenerAsync(_runtime, _receiver);
-                listeners.Add(listener);
+                for (var i = 0; i < Endpoint.ListenerCount; i++)
+                {
+                    var listener = await Endpoint.BuildListenerAsync(_runtime, _receiver);
+                    listeners.Add(listener);
+                }
             }
-
-            Listener = new ParallelListener(Uri, listeners);
+            finally
+            {
+                // GH-7129. Those that were built before one failed are receiving, and have to be stopped
+                Listener = new ParallelListener(Uri, listeners);
+            }
         }
         else
         {

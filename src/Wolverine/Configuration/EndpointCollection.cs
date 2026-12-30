@@ -743,9 +743,7 @@ public class EndpointCollection : IEndpointCollection
         }
 
         endpoint.Compile(_runtime);
-        agent = new ListeningAgent(endpoint, _runtime);
-        await agent.StartAsync().ConfigureAwait(false);
-        await registerListenerAsync(agent);
+        await startAndRegisterAsync(new ListeningAgent(endpoint, _runtime));
     }
 
     public async Task StartListenerAsync(Endpoint endpoint, IListener listener, CancellationToken cancellationToken)
@@ -760,9 +758,7 @@ public class EndpointCollection : IEndpointCollection
         }
 
         endpoint.Compile(_runtime);
-        agent = new ListeningAgent(endpoint, _runtime);
-        await agent.StartAsync().ConfigureAwait(false);
-        await registerListenerAsync(agent);
+        await startAndRegisterAsync(new ListeningAgent(endpoint, _runtime));
     }
 
     /// <summary>
@@ -781,6 +777,22 @@ public class EndpointCollection : IEndpointCollection
         throw new InvalidOperationException(
             $"Cannot start a listener for {endpoint.Uri}: this process disables all external listeners " +
             $"({nameof(WolverineOptions)}.{nameof(WolverineOptions.DisableAllExternalListeners)}).");
+    }
+
+    // GH-7129. An agent whose start failed is never registered, so nobody else would dispose it. A retry builds a new one
+    private async Task startAndRegisterAsync(ListeningAgent agent)
+    {
+        try
+        {
+            await agent.StartAsync().ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            await agent.DisposeAsync();
+            throw;
+        }
+
+        await registerListenerAsync(agent);
     }
 
     // The check-then-start above cannot be held under _listenerLock without serializing every agent
