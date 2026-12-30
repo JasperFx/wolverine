@@ -1,12 +1,11 @@
-using ActorTests.Backends;
 using Bobcat;
 using Bobcat.Xunit;
 using Wolverine.Bobcat;
 
-namespace ActorTests.Specs;
+namespace ActorTransportTests.Specs;
 
 // GH-6938. The application of ActorSpecHost with its slots on Azure Service Bus queues in the emulator. Opt-in, like the
-// backend tests in azure_service_bus_slots_6938.cs: only CIActorsAzureServiceBus, or a gate run with
+// backend tests in Slots/AzureServiceBusSlots.cs: only CIActorsAzureServiceBus, or a gate run with
 // --gate-with AzureServiceBus, runs it
 
 /// <summary>The application of <see cref="ActorSpecHost" />, with its slots on Azure Service Bus queues</summary>

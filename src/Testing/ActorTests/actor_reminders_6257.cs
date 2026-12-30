@@ -229,6 +229,9 @@ public abstract class actor_reminders_6257<TBackend> : IAsyncLifetime where TBac
         {
             DateTimeOffset offset => offset,
             DateTime time => new DateTimeOffset(DateTime.SpecifyKind(time, DateTimeKind.Utc)),
+            // SQLite keeps it as text (GH-7095)
+            string text => DateTimeOffset.Parse(text, System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AssumeUniversal),
             _ => null
         };
     }
@@ -332,5 +335,3 @@ public class Ring
 public class actor_reminders_6257_on_postgresql : actor_reminders_6257<PostgresqlActors>;
 
 public class actor_reminders_6257_on_sqlserver : actor_reminders_6257<SqlServerActors>;
-
-public class actor_reminders_6257_on_rabbitmq : actor_reminders_6257<RabbitMqActors>;

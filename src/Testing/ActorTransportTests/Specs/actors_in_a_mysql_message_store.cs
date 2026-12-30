@@ -1,25 +1,24 @@
-using ActorTests.Backends;
 using Bobcat;
 using Bobcat.Xunit;
 using IntegrationTests;
 using JasperFx.Core;
 using JasperFx.Resources;
-using Oracle.ManagedDataAccess.Client;
+using MySqlConnector;
 using Wolverine;
 using Wolverine.Actors;
 using Wolverine.Bobcat;
 
-namespace ActorTests.Specs;
+namespace ActorTransportTests.Specs;
 
 /// <summary>
-///     GH-6954. The application of <see cref="ActorSpecHost" /> on an Oracle message store: the registry, the reminders
-///     and the lightweight saga tables of its actors are in Oracle, and its slots are RabbitMQ queues
+///     GH-6953. The application of <see cref="ActorSpecHost" /> on a MySQL message store: the registry, the reminders and
+///     the lightweight saga tables of its actors are in MySQL, and its slots are RabbitMQ queues
 /// </summary>
-public class OracleSpecHost : ActorSpecHost
+public class MySqlSpecHost : ActorSpecHost
 {
-    protected override string Schema => OracleActors.Schema;
+    protected override string Schema => RunScope.MySqlDatabase("actor_specs_mysql");
 
-    protected override IActorBackend Backend { get; } = new OracleActors();
+    protected override IActorBackend Backend { get; } = new MySqlActors();
 
     protected override void ConfigureActors(WolverineOptions opts, ActorOptions actors)
     {
@@ -29,27 +28,25 @@ public class OracleSpecHost : ActorSpecHost
     /// <summary>Trucks are known by fixed plates, so a specification about trucks first forgets the ones left behind</summary>
     public async Task ForgetTrucksAsync()
     {
-        await using var conn = new OracleConnection(Servers.OracleConnectionString);
+        await using var conn = new MySqlConnection(Servers.MySqlConnectionString);
         await conn.OpenAsync();
+        await using var exists = conn.CreateCommand();
+        exists.CommandText = "select count(*) from information_schema.tables where table_schema = @schema and table_name = 'truck_saga'";
+        exists.Parameters.AddWithValue("schema", Schema);
+        if (Convert.ToInt32(await exists.ExecuteScalarAsync()) == 0) return;
+
         await using var delete = conn.CreateCommand();
-        delete.CommandText = $"delete from {Schema}.TRUCK_SAGA";
-        try
-        {
-            await delete.ExecuteNonQueryAsync();
-        }
-        catch (OracleException e) when (e.Number == 942)
-        {
-            // ORA-00942: no truck has been saved yet
-        }
+        delete.CommandText = $"delete from `{Schema}`.truck_saga";
+        await delete.ExecuteNonQueryAsync();
     }
 }
 
-// GH-6954. The registry and reminders in an Oracle message store do what they do on PostgreSQL, SQL Server and MySQL.
-// The registry itself is held to the same contract as every other message store's by MessageStoreCompliance
-[BobcatFeature("Actors in an Oracle message store")]
-[Trait(ActorBackends.Trait, ActorBackends.Oracle)] // CIActors starts no Oracle; CIActorsOracle runs this class
-public class actors_in_an_oracle_message_store(OracleSpecHost app)
-    : ActorSpec(app), IClassFixture<OracleSpecHost>, IAsyncLifetime
+// GH-6953. The registry and reminders in a MySQL message store do what they do on PostgreSQL and SQL Server. The
+// backend tests run the rest of the actor specifications on MySQL too (MySqlActors)
+[BobcatFeature("Actors in a MySQL message store")]
+[Trait(ActorBackends.Trait, ActorBackends.MySql)]
+public class actors_in_a_mysql_message_store(MySqlSpecHost app)
+    : ActorSpec(app), IClassFixture<MySqlSpecHost>, IAsyncLifetime
 {
     private readonly Guid theParcel = Guid.NewGuid();
     private readonly Guid theDevice = Guid.NewGuid();
@@ -63,7 +60,7 @@ public class actors_in_an_oracle_message_store(OracleSpecHost app)
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
-    [BobcatSpec(Rule = "An application whose message store is Oracle turns actors on, and records every actor right after its first successful message")]
+    [BobcatSpec(Rule = "An application whose message store is MySQL turns actors on, and records every actor right after its first successful message")]
     public async Task an_actor_is_registered_after_its_first_message_and_can_be_found()
     {
         await WhenReceived(new RegisterTruck("TX-100"));
@@ -72,7 +69,7 @@ public class actors_in_an_oracle_message_store(OracleSpecHost app)
         await ThenQueryByAlias("truck", "TX-100");
     }
 
-    [BobcatSpec(Rule = "A query of an Oracle registry reads a page at a time")]
+    [BobcatSpec(Rule = "A query of a MySQL registry reads a page at a time")]
     public async Task a_query_pages_through_the_actors()
     {
         await GivenReceived(new RegisterTruck("TX-100"));
@@ -84,7 +81,7 @@ public class actors_in_an_oracle_message_store(OracleSpecHost app)
         await ThenPage(2, "truck", 2, 3, "TX-300");
     }
 
-    [BobcatSpec(Rule = "A Oracle registry stores and reads back the application's time as the same moment")]
+    [BobcatSpec(Rule = "A MySQL registry stores and reads back the application's time as the same moment")]
     public async Task times_are_stored_and_read_back_as_the_same_moment()
     {
         GivenTheClockReads("12:00");
@@ -94,7 +91,7 @@ public class actors_in_an_oracle_message_store(OracleSpecHost app)
         await ThenLastActivityAt(typeof(Parcel), theParcel, "12:00");
     }
 
-    [BobcatSpec(Rule = "A Oracle registry counts actors by type and status")]
+    [BobcatSpec(Rule = "A MySQL registry counts actors by type and status")]
     public async Task the_registry_counts_actors_by_type_and_status()
     {
         await GivenReceived(new RegisterTruck("TX-100"));
@@ -106,7 +103,7 @@ public class actors_in_an_oracle_message_store(OracleSpecHost app)
         await ThenCount(1, ActorStatus.Completed, "truck");
     }
 
-    [BobcatSpec(Rule = "Reminders in an Oracle message store fire in the actor's own mailbox, on the application's clock")]
+    [BobcatSpec(Rule = "Reminders in a MySQL message store fire in the actor's own mailbox, on the application's clock")]
     public async Task an_interval_reminder_fires_once_a_minute()
     {
         GivenTheClockReads("09:00");
@@ -118,7 +115,7 @@ public class actors_in_an_oracle_message_store(OracleSpecHost app)
         await ThenReminderNextDueIn(typeof(Device), theDevice, "health-check", "1 minute");
     }
 
-    [BobcatSpec(Rule = "Reminders in an Oracle message store fire in the actor's own mailbox, on the application's clock")]
+    [BobcatSpec(Rule = "Reminders in a MySQL message store fire in the actor's own mailbox, on the application's clock")]
     public async Task a_one_time_reminder_fires_once_and_is_gone()
     {
         GivenTheClockReads("09:00");
@@ -131,7 +128,7 @@ public class actors_in_an_oracle_message_store(OracleSpecHost app)
         await ThenNoReminder(typeof(Device), theDevice, "went-quiet");
     }
 
-    [BobcatSpec(Rule = "The registry in an Oracle message store does everything the registry does elsewhere")]
+    [BobcatSpec(Rule = "The registry in a MySQL message store does everything the registry does elsewhere")]
     public async Task registering_an_actor_again_updates_its_row()
     {
         await GivenReceived(new RegisterTruck("TX-100"));
@@ -155,7 +152,7 @@ public class actors_in_an_oracle_message_store(OracleSpecHost app)
         await ThenEachTruckLoadedByItsOwnSlot("TX-100", "TX-200", "TX-300", "TX-400");
     }
 
-    [BobcatSpec(Rule = "Reminders in an Oracle message store are durable and fire on the node that owns the actor")]
+    [BobcatSpec(Rule = "Reminders in a MySQL message store are durable and fire on the node that owns the actor")]
     public async Task a_reminder_is_loaded_by_the_node_that_takes_its_slot_over()
     {
         await GivenTruckReminder("TX-100", "inspection", "09:15");
@@ -165,7 +162,7 @@ public class actors_in_an_oracle_message_store(OracleSpecHost app)
         ThenTheOwningSlotHoldsTheReminder("TX-100", "inspection", "09:15");
     }
 
-    [BobcatSpec(Rule = "On Oracle a reminder change commits in the same transaction as the actor's state")]
+    [BobcatSpec(Rule = "On MySQL a reminder change commits in the same transaction as the actor's state")]
     public async Task a_reminder_change_rolls_back_with_its_message()
     {
         await WhenReminderWrittenAndRolledBack("TX-100", "inspection", "09:15");
@@ -173,7 +170,7 @@ public class actors_in_an_oracle_message_store(OracleSpecHost app)
         await ThenTruckHasNoReminders("TX-100");
     }
 
-    [BobcatSpec(Rule = "On Oracle a reminder change commits in the same transaction as the actor's state")]
+    [BobcatSpec(Rule = "On MySQL a reminder change commits in the same transaction as the actor's state")]
     public async Task a_reminder_change_commits_with_its_message()
     {
         await WhenReminderWrittenAndCommitted("TX-100", "inspection", "09:15");

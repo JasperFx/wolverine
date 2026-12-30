@@ -360,5 +360,3 @@ public record FinishLifecycle(string Id);
 public class actor_registry_and_lifecycle_6256_on_postgresql : actor_registry_and_lifecycle_6256<PostgresqlActors>;
 
 public class actor_registry_and_lifecycle_6256_on_sqlserver : actor_registry_and_lifecycle_6256<SqlServerActors>;
-
-public class actor_registry_and_lifecycle_6256_on_rabbitmq : actor_registry_and_lifecycle_6256<RabbitMqActors>;

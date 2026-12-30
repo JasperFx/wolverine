@@ -6,12 +6,12 @@ using Wolverine.MySql;
 using Wolverine.RabbitMQ;
 using Wolverine.Runtime.Partitioning;
 
-namespace ActorTests.Backends;
+namespace ActorTransportTests.Backends;
 
 /// <summary>
 ///     GH-6953. Actors in MySQL: the message store, the registry and reminders, and lightweight saga tables for document
-///     actors. There are no sharded MySQL queues, so the slots are RabbitMQ queues, named per schema as RabbitMqActors
-///     names them. A MySQL schema is a database
+///     actors. The slots are RabbitMQ queues, named per schema as RabbitMqActors names them (GH-7046:
+///     <see cref="MySqlQueueActors" /> puts them on MySQL queues instead). A MySQL schema is a database
 /// </summary>
 public class MySqlActors : IActorBackend
 {

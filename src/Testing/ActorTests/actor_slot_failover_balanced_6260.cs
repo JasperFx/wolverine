@@ -180,5 +180,3 @@ public class RelayActor : Actor
 public class actor_slot_failover_balanced_6260_on_postgresql : actor_slot_failover_balanced_6260<PostgresqlActors>;
 
 public class actor_slot_failover_balanced_6260_on_sqlserver : actor_slot_failover_balanced_6260<SqlServerActors>;
-
-public class actor_slot_failover_balanced_6260_on_rabbitmq : actor_slot_failover_balanced_6260<RabbitMqActors>;

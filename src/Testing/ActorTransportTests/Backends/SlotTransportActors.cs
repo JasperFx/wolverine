@@ -8,23 +8,23 @@ using Wolverine.Pulsar;
 using Wolverine.Redis;
 using Wolverine.Runtime.Partitioning;
 
-namespace ActorTests.Backends;
+namespace ActorTransportTests.Backends;
 
-// GH-6938. The slot transports that had no actor test: actors in PostgreSQL, as for RabbitMqActors, with the actor
-// topology's slots on another broker. Each runs the specifications that run on RabbitMQ slots (slot_transports_6938.cs),
-// with a trait per transport (ActorBackends) so each transport's gate needs only its own broker and PostgreSQL. A broker's names
+// GH-6938. The broker slot transports: actors in PostgreSQL, as for RabbitMqActors, with the actor topology's slots on
+// another broker. GH-7095: each runs every backend-neutral actor test of ActorTests (Slots/), with a trait per transport
+// (ActorBackends) so each transport's gate needs only its own broker and PostgreSQL. A broker's names
 // belong to the broker, not to a database schema, so each specification's schema gets slots of its own, named as
 // RabbitMqActors names them. GH-6983: on any database but the default, those names start with the run's tag (RunScope)
 
 /// <summary>
-///     The trait that marks a specification class whose backend needs a service CIActors does not start: another
-///     broker for its slots, or another database for its message store. CIActors leaves every such class out, and the
-///     CIActors target named after the value runs it
+///     The trait every class of this project carries but the ones that need no broker: the slot transport, or the message
+///     store, it runs on. The CIActors target named after the value runs it, with only the services it needs
 /// </summary>
 public static class ActorBackends
 {
     public const string Trait = "ActorBackend";
 
+    public const string RabbitMq = "RabbitMq";
     public const string Kafka = "Kafka";
     public const string AmazonSqs = "AmazonSqs";
     public const string Nats = "Nats";
@@ -35,6 +35,9 @@ public static class ActorBackends
 
     // GH-6954
     public const string Oracle = "Oracle";
+
+    // GH-7095. No service: the queues and the message store are in one file
+    public const string Sqlite = "Sqlite";
 
     // GH-6938. Opt-in: also left out of LocalGate and ActorGate unless --gate-with AzureServiceBus names it
     public const string AzureServiceBus = "AzureServiceBus";

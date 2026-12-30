@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Text.RegularExpressions;
 using IntegrationTests;
 using Oracle.ManagedDataAccess.Client;
 using Wolverine;
@@ -7,7 +8,7 @@ using Wolverine.Oracle;
 using Wolverine.RabbitMQ;
 using Wolverine.Runtime.Partitioning;
 
-namespace ActorTests.Backends;
+namespace ActorTransportTests.Backends;
 
 /// <summary>
 ///     GH-6954. Actors in Oracle: the message store, the registry and reminders, and lightweight saga tables for document
@@ -43,6 +44,11 @@ public class OracleActors : IActorBackend
 
     // The one schema is the database's own user, and is never dropped
     public Task DropSchemasAsync(params string[] schemas) => Task.CompletedTask;
+
+    // GH-7056. Oracle binds :name, by position unless told otherwise, and keeps a Guid as RAW(16)
+    public void Translate(DbCommand command) => OracleDialect.Translate(command);
+
+    public object ParameterValue(object value) => OracleDialect.ParameterValue(value);
 
     public override string ToString() => "Oracle";
 }
@@ -97,5 +103,21 @@ public class OracleQueueActors : IActorBackend
         }
     }
 
+    // GH-7056. Oracle binds :name, by position unless told otherwise, and keeps a Guid as RAW(16)
+    public void Translate(DbCommand command) => OracleDialect.Translate(command);
+
+    public object ParameterValue(object value) => OracleDialect.ParameterValue(value);
+
     public override string ToString() => "Oracle queues";
+}
+
+internal static class OracleDialect
+{
+    public static void Translate(DbCommand command)
+    {
+        ((OracleCommand)command).BindByName = true;
+        command.CommandText = Regex.Replace(command.CommandText, @"@(\w+)", ":$1");
+    }
+
+    public static object ParameterValue(object value) => value is Guid guid ? guid.ToByteArray() : value;
 }
