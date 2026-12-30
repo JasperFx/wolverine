@@ -19,6 +19,14 @@
   the pause redelivers nothing. If a listener needs more messages in memory to keep up its throughput, raise its
   `BufferingLimits`. See
   [What limits how many messages a listener holds](/guide/messaging/listeners#what-limits-how-many-messages-a-listener-holds).
+* **Inline and native-ack listeners limit how many messages wait in batches.** Messages batched with
+  `BatchMessagesOf<T>()` are acknowledged when they enter their batch, so the broker's own limit didn't see them, and
+  slow batches could fill the memory. Now the listener's `BufferingLimits` apply on every transport: with 1,000 messages
+  in batches, the next one waits, unacknowledged, until a batch is finished. Messages of other types behind it on the
+  same listener wait too. Raise `BufferingLimits` for large batches, or give the batched messages a listener of their
+  own. A crash still loses the messages that wait in a batch on these listeners, as before, so use the durable inbox
+  if you can't lose messages. See
+  [How many messages wait in batches](/guide/handlers/batching#how-many-messages-wait-in-batches).
 * **Buffered Kafka listeners with a cluster per tenant pause instead of closing.** At its `BufferingLimits` such a
   listener now keeps its consumers and their partitions, as one with a single cluster already did.
 

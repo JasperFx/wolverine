@@ -10,6 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Wolverine.ErrorHandling;
 using Wolverine.Runtime;
+using Wolverine.Runtime.Batching;
 using Wolverine.Runtime.Handlers;
 using Wolverine.Runtime.Interop;
 using Wolverine.Runtime.Routing;
@@ -1345,6 +1346,21 @@ public abstract partial class Endpoint : ICircuitParameters, IDescribesPropertie
             EndpointMode.NativeAck => !BrokerLimitsUnsettledDeliveries,
             _ => true
         };
+    }
+
+    private BatchMemberLimit? _batchMemberLimit;
+
+    /// <summary>
+    /// GH-7118. The limit on the messages of this listener that wait in batches. Built from
+    /// <see cref="BufferingLimits"/> when the first batched message arrives
+    /// </summary>
+    internal BatchMemberLimit BatchMemberLimit => _batchMemberLimit ?? buildBatchMemberLimit();
+
+    private BatchMemberLimit buildBatchMemberLimit()
+    {
+        // Several lanes can get here at once, and they have to share one limit
+        Interlocked.CompareExchange(ref _batchMemberLimit, new BatchMemberLimit(BufferingLimits), null);
+        return _batchMemberLimit;
     }
 
     /// <summary>

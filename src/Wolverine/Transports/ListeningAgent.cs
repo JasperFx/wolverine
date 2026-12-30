@@ -444,6 +444,9 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         var listener = Listener;
         var receiver = _receiver;
 
+        // GH-7118. Before the listener stops, for every kind of stop: some listeners wait for the messages they handed out
+        await _pipeline.StopWaitingForBatchesAsync();
+
         // GH-5926. A listener back pressure paused in place is still Listener, so a real stop stops and disposes it
         // like any other. Only a listener back pressure stopped outright is missing, as GH-4866 below describes
         _pausedInPlace = null;

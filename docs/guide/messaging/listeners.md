@@ -101,8 +101,8 @@ Inline's no-loss guarantee, and no database involvement.**
 
 | | Broker ack timing | Loss window | Parallelism | Group partitioning | DB cost |
 | --- | --- | --- | --- | --- | --- |
-| `Inline` | after handler success | none | `ListenerCount` only | none | none |
-| `NativeAck` | after handler success | none | `MaximumParallelMessages` | ✔️ | none |
+| `Inline` | after handler success | none, except for [batched messages](/guide/handlers/batching#durability-and-message-settlement) | `ListenerCount` only | none | none |
+| `NativeAck` | after handler success | none, except for [batched messages](/guide/handlers/batching#durability-and-message-settlement) | `MaximumParallelMessages` | ✔️ | none |
 | `BufferedInMemory` | at receipt, **before** the handler | crash loses buffered messages | `MaximumParallelMessages` | ✔️ | none |
 | `Durable` | after the inbox insert | none | `MaximumParallelMessages` | ✔️ | inbox insert + mark-handled |
 
@@ -141,7 +141,9 @@ Three consequences follow from never acking at receipt, and all three are the po
   renewing the messages it holds, so none of them is redelivered because of the pause. See
   [What limits how many messages a listener holds](#what-limits-how-many-messages-a-listener-holds).
 * **A dying node loses nothing.** Anything queued but not yet completed is still unacknowledged, so closing
-  the channel or crashing hands every one of those deliveries back to the broker.
+  the channel or crashing hands every one of those deliveries back to the broker. The exception is a message that
+  waits in a [batch](/guide/handlers/batching#durability-and-message-settlement): it is acknowledged when it enters the
+  batch, so a crash loses it. Use the durable inbox if you batch messages you can't lose.
 * **Shutdown redelivers, but redelivery is not the same as duplicate execution.** Graceful drain finishes the
   handlers already running and settles them; whatever it never started is simply not settled, and the broker
   redelivers it. Those redeliveries are bounded by the prefetch window -- but almost all of them are messages
@@ -565,6 +567,11 @@ For a `NativeAck` listener:
 | Azure Service Bus | `PrefetchCount` | With 0 `BufferingLimits` apply |
 | Amazon SQS, Redis Streams, Pulsar | `BufferingLimits` | -- |
 
+With [message batching](/guide/handlers/batching), an `Inline` or `NativeAck` listener acknowledges a message when it
+enters its batch, so the broker's limit doesn't see the messages that wait in batches. There `BufferingLimits` apply on
+every transport: with 1,000 messages in batches, the next one waits, unacknowledged, until a batch is finished. See
+[How many messages wait in batches](/guide/handlers/batching#how-many-messages-wait-in-batches).
+
 `BufferingLimits` count messages, not bytes. Lower them if your messages are large. They are checked every two seconds,
 so a fast listener can go over `Maximum` by what it receives in that time. Messages that wait in a
 [batch](/guide/handlers/batching) count too.
@@ -597,7 +604,7 @@ callback. Settings that size or shard that block therefore do nothing on an `Inl
 | --- | --- | --- | --- | --- |
 | `MaximumParallelMessages(n)` / `Sequential()` | ignored (warns) | ✔️ | ✔️ | ✔️ |
 | `PartitionProcessingByGroupId(slots)` | **throws at startup** | ✔️ | ✔️ | ✔️ |
-| `BufferedInMemory(limits)` / `UseDurableInbox(limits)` back pressure | ignored (warns) | [only where the broker has no limit](#what-limits-how-many-messages-a-listener-holds) | ✔️ | ✔️ |
+| `BufferedInMemory(limits)` / `UseDurableInbox(limits)` back pressure | only for [messages in batches](/guide/handlers/batching#how-many-messages-wait-in-batches), otherwise ignored (warns) | [only where the broker has no limit](#what-limits-how-many-messages-a-listener-holds) | ✔️ | ✔️ |
 | `ListenerCount(n)` | ✔️ | ✔️ | ✔️ | ✔️ |
 | `ListenWithStrictOrdering()` / `ListenOnlyAtLeader()` | ✔️ (exclusivity only) | ✔️ | ✔️ | ✔️ |
 | `ExclusiveNodeWithParallelism(n)` | ✔️ exclusivity, parallelism ignored (warns) | ✔️ | ✔️ | ✔️ |
@@ -611,7 +618,8 @@ As of Wolverine 6.30, these combinations are no longer silently accepted:
   sharing a group id never run concurrently -- and an `Inline` endpoint cannot make it, so failing to start
   is preferable to quietly not honoring it.
 * `ProcessInline()` together with an explicit parallelism or `BufferingLimits` logs a warning at startup, and
-  Wolverine normalizes `MaxDegreeOfParallelism` to 1.
+  Wolverine normalizes `MaxDegreeOfParallelism` to 1. The warning about `BufferingLimits` is left out when the
+  application [batches messages](/guide/handlers/batching), because they limit those <Badge type="tip" text="7.5" />.
 * `ProcessInline()` on a [local queue](/guide/messaging/transports/local) throws a `NotSupportedException`
   right where you call it, because a local queue has no transport listener to be inline with -- the queue
   itself *is* the local execution block. A local queue that reaches `Inline` through one of the lazily
