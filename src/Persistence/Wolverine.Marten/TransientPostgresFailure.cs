@@ -2,6 +2,7 @@ using Marten.Exceptions;
 using Npgsql;
 using Weasel.Core.Migrations;
 using Wolverine.ErrorHandling;
+using Wolverine.Postgresql;
 
 namespace Wolverine.Marten;
 
@@ -13,22 +14,16 @@ namespace Wolverine.Marten;
 public static class TransientPostgresFailure
 {
     /// <summary>
-    ///     True for a <see cref="NpgsqlException" /> that Npgsql reports as transient, a
-    ///     <see cref="MartenCommandException" /> wrapping one, and the <see cref="ObjectDisposedException" /> on
-    ///     the <see cref="NpgsqlTransaction" /> that a handler sees after its connection broke mid-transaction,
-    ///     and Weasel's <see cref="MigrationLockTimeoutException" />: another thread in this process held the
-    ///     in-process migration lock for too long, usually because it is waiting on a slow or paused database.
-    ///     A plain <see cref="TimeoutException" /> does not match. If the connection broke during the commit
+    ///     True for everything <see cref="TransientPostgresqlFailure.Is" /> in WolverineFx.Postgresql matches, on its own
+    ///     or inside the <see cref="MartenCommandException" /> Marten puts around it, or inside a wrapper of EF Core's: a
+    ///     <see cref="NpgsqlException" /> that Npgsql reports as transient, the
+    ///     <see cref="ObjectDisposedException" /> on the <see cref="NpgsqlTransaction" /> that a handler sees after its
+    ///     connection broke mid-transaction, and Weasel's <see cref="MigrationLockTimeoutException" />: another thread in
+    ///     this process held the in-process migration lock for too long, usually because it is waiting on a slow or paused
+    ///     database. A plain <see cref="TimeoutException" /> does not match. If the connection broke during the commit
     ///     itself, the first attempt may have committed, so a retry is at-least-once.
     /// </summary>
-    public static bool Is(Exception exception) => exception switch
-    {
-        NpgsqlException npgsql => npgsql.IsTransient,
-        MartenCommandException { InnerException: { } inner } => Is(inner),
-        ObjectDisposedException { ObjectName: nameof(NpgsqlTransaction) } => true,
-        MigrationLockTimeoutException => true,
-        _ => false
-    };
+    public static bool Is(Exception exception) => TransientPostgresqlFailure.Is(exception);
 }
 
 public static class TransientPostgresFailureExtensions
