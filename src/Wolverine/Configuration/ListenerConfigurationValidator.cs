@@ -230,6 +230,18 @@ internal static class ListenerConfigurationValidator
                 "publishing and listening sides onto separate endpoints if they genuinely need different modes.");
         }
 
+        // GH-7118. The broker stops delivering at its own limit, so nothing reads these. Unless the application batches
+        // messages: then they limit how many of them wait in batches
+        if (endpoint.Mode == EndpointMode.NativeAck && endpoint.BufferingLimitsAreExplicit && !batchesMessages &&
+            !endpoint.ShouldEnforceBackPressure())
+        {
+            yield return new ListenerConfigurationProblem(endpoint, ListenerConfigurationSeverity.Warning,
+                $"Ignored listener configuration for {describe(endpoint)}: BufferingLimits were configured on an endpoint that uses " +
+                "ProcessInParallelWithNativeAcks(), and its broker limits the unacknowledged messages itself, so these limits do nothing. " +
+                "Set the broker's limit instead: PreFetchCount on RabbitMQ, PrefetchCount on Azure Service Bus, MaxAckPending on NATS " +
+                "JetStream, MaxOutstandingMessages on Google Cloud Pub/Sub.");
+        }
+
         if (endpoint.Mode != EndpointMode.Inline)
         {
             yield break;

@@ -77,8 +77,8 @@ visibility timeout. Before 7.5 it went on receiving until its memory block of 10
 finish 500 messages in less time than SQS takes to deliver more, raise the limits:
 
 ```csharp
-opts.ListenToSqsQueue("webhooks", q => q.BufferingLimits = new BufferingLimits(5000, 2500))
-    .ProcessInParallelWithNativeAcks();
+opts.ListenToSqsQueue("webhooks")
+    .ProcessInParallelWithNativeAcks(new BufferingLimits(5000, 2500));
 ```
 
 See [What limits how many messages a listener holds](/guide/messaging/listeners#what-limits-how-many-messages-a-listener-holds).

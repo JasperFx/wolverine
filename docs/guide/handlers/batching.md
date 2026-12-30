@@ -265,13 +265,15 @@ A few things to know for an inline or native-ack listener:
 - **Don't wait in a batch handler for a reply that comes in through the same listener.** At the limit, the reply can't
   get past the messages that wait for this batch, so the handler waits until its timeout.
 
-To raise the limits, set them before the mode, because the last mode wins:
+To raise the limits:
 
 ```csharp
 opts.ListenToRabbitQueue("readings")
-    .BufferedInMemory(new BufferingLimits(5000, 2500))
-    .ProcessInParallelWithNativeAcks();
+    .ProcessInParallelWithNativeAcks(new BufferingLimits(5000, 2500));
 ```
+
+For an inline listener, call `BufferedInMemory(new BufferingLimits(5000, 2500))` and then `ProcessInline()`. The last call
+that sets the mode wins.
 
 ## What about durable messaging ("inbox")?
 

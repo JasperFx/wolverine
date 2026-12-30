@@ -576,13 +576,16 @@ every transport: with 1,000 messages in batches, the next one waits, unacknowled
 so a fast listener can go over `Maximum` by what it receives in that time. Messages that wait in a
 [batch](/guide/handlers/batching) count too.
 
-To set them for a `NativeAck` listener, name the limits first and the mode last. The last mode wins, and the limits stay:
+To set them for a `NativeAck` listener <Badge type="tip" text="7.5" />:
 
 ```csharp
 opts.ListenToSqsQueue("webhooks")
-    .BufferedInMemory(new BufferingLimits(5000, 2500))
-    .ProcessInParallelWithNativeAcks();
+    .ProcessInParallelWithNativeAcks(new BufferingLimits(5000, 2500));
 ```
+
+If you call more than one of the methods that set the mode, the last one wins. Where the broker has a limit of its own
+these numbers do nothing, and Wolverine logs a warning at startup. Set the broker's limit there instead. The warning is
+left out when the application [batches messages](/guide/handlers/batching), because they limit those.
 
 When `BufferingLimits` stop a `NativeAck` listener, or a buffered Kafka or Azure Event Hubs listener, it only pauses. It keeps its connection
 and goes on settling what it holds. In every other case the listener is closed and started again later.
