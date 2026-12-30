@@ -214,8 +214,9 @@ public static class ActorAskExtensions
 
     /// <summary>
     ///     The error handling of every actor message: an ask that failed is answered with the failure and completed, never
-    ///     retried beyond the one retry after a stale copy, never dead-lettered. Any other message is left to the rules
-    ///     after this one
+    ///     retried beyond the one retry after a stale copy, never dead-lettered. One that was stopped at its caller's
+    ///     deadline is completed without an answer, and the caller reports the timeout. Any other message is left to the
+    ///     rules after this one
     /// </summary>
     internal static FailureRule FailureRule()
     {
@@ -234,21 +235,24 @@ public static class ActorAskExtensions
         {
             if (!IsAsk(envelope)) return null;
 
+            // The caller has stopped waiting, so a retry would be for nobody
+            if (envelope.ActorAskDeadlinePassed) return new AskFailedContinuation(ex, false);
+
             // The one retry against a fresh load after a stale copy fails the version check
             if (ex is ConcurrencyException && envelope.Attempts <= 1) return RetryInlineContinuation.Instance;
 
-            return new AskFailedContinuation(ex);
+            return new AskFailedContinuation(ex, true);
         }
     }
 
-    private sealed class AskFailedContinuation(Exception exception) : IContinuation
+    private sealed class AskFailedContinuation(Exception exception, bool answer) : IContinuation
     {
         public async ValueTask ExecuteAsync(IEnvelopeLifecycle lifecycle, IWolverineRuntime runtime, DateTimeOffset now,
             Activity? activity)
         {
             try
             {
-                if (lifecycle is MessageContext context)
+                if (answer && lifecycle is MessageContext context)
                 {
                     await context.SendActorAskFailureAsync(EnvelopeConstants.ActorAskFailedKey, "true",
                         $"{exception.GetType().Name}: {exception.Message}").ConfigureAwait(false);
