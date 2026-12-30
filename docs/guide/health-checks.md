@@ -8,7 +8,7 @@ ASP.NET Core health-check pipeline. Four checks ship in the box:
 | Check | What it covers |
 | --- | --- |
 | `WolverineBusHealthCheck` | The Wolverine runtime itself -- has it started? Is it cancelling? |
-| `WolverineListenerHealthCheck` | Listening agents -- are they accepting, too busy, latched, or stopped? |
+| `WolverineListenerHealthCheck` | Listening agents -- are they accepting, too busy, latched, paused, or stopped? |
 | `WolverineTransportsHealthCheck` | Broker connections of every transport that reports its health (RabbitMQ, Kafka, Azure Service Bus...) |
 | `WolverineGlobalPartitionHealthCheck` <Badge type="tip" text="7.5" /> | Opt in. Does every slot of a global partitioned topology, actors' slots included, have an owner in the cluster? |
 
@@ -80,7 +80,8 @@ maps the per-listener status to the overall health-check status:
 | --- | --- |
 | All `Accepting` | `Healthy` |
 | Any `TooBusy` or `GloballyLatched` | `Degraded` |
-| All `Stopped` | `Unhealthy` (uses the registered failure status) |
+| Any `Paused` <Badge type="tip" text="7.5" /> | `Degraded` |
+| All `Stopped`, or since 7.5 all `Stopped` or `Paused` | `Unhealthy` (uses the registered failure status) |
 | No listeners match the configured filter | `Healthy` (with a note) |
 | Any listener, not stopped, that is not consuming <Badge type="tip" text="7.3" /> | `Degraded` |
 
