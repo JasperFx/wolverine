@@ -25,7 +25,7 @@ namespace ActorTests.Specs;
 // off, and is warned at startup when it does. Before 7.5 the fence was opt-in, with that warning for every Balanced
 // cluster on database queue slots
 [BobcatFeature("The database queue fence of a Balanced actor cluster")]
-public class the_fence_of_a_balanced_cluster : IAsyncDisposable
+public abstract class the_fence_of_a_balanced_cluster : IAsyncDisposable
 {
     private const string Schema = "actor_specs_fence_default";
     private readonly CapturedLog _log = new();
@@ -38,40 +38,52 @@ public class the_fence_of_a_balanced_cluster : IAsyncDisposable
         _host.Dispose();
     }
 
-    [BobcatSpec(Rule = "In Balanced mode the owner of an actor slot on a database queue holds the slot's database lock, unless the application turns the fence off")]
-    public async Task a_balanced_node_fences_its_slots_by_default()
+    [BobcatRule("In Balanced mode the owner of an actor slot on a database queue holds the slot's database lock, unless the application turns the fence off")]
+    public class fenced_by_default : the_fence_of_a_balanced_cluster
     {
-        await WhenANodeStarts("Balanced", "left unset");
+        [BobcatSpec]
+        public async Task a_balanced_node_fences_its_slots_by_default()
+        {
+            await WhenANodeStarts("Balanced", "left unset");
 
-        await ThenEverySlotIsOwnedWithItsFence(ListenerFenceStatus.Held);
-        ThenNoWarningNaming("FenceExclusiveDatabaseQueueListeners");
+            await ThenEverySlotIsOwnedWithItsFence(ListenerFenceStatus.Held);
+            ThenNoWarningNaming("FenceExclusiveDatabaseQueueListeners");
+        }
+
+        [BobcatSpec]
+        public async Task a_balanced_node_fences_its_slots_when_the_fence_is_turned_on()
+        {
+            await WhenANodeStarts("Balanced", "turned on");
+
+            await ThenEverySlotIsOwnedWithItsFence(ListenerFenceStatus.Held);
+            ThenNoWarningNaming("FenceExclusiveDatabaseQueueListeners");
+        }
     }
 
-    [BobcatSpec(Rule = "In Balanced mode the owner of an actor slot on a database queue holds the slot's database lock, unless the application turns the fence off")]
-    public async Task a_balanced_node_fences_its_slots_when_the_fence_is_turned_on()
+    [BobcatRule("A Balanced cluster whose fence is turned off holds no database lock for its slots, and logs a warning at startup")]
+    public class the_fence_turned_off : the_fence_of_a_balanced_cluster
     {
-        await WhenANodeStarts("Balanced", "turned on");
+        [BobcatSpec]
+        public async Task a_balanced_node_with_the_fence_turned_off_is_warned_about()
+        {
+            await WhenANodeStarts("Balanced", "turned off");
 
-        await ThenEverySlotIsOwnedWithItsFence(ListenerFenceStatus.Held);
-        ThenNoWarningNaming("FenceExclusiveDatabaseQueueListeners");
+            await ThenEverySlotIsOwnedWithItsFence(ListenerFenceStatus.NotFenced);
+            ThenAWarningNaming("'fence-default'", "FenceExclusiveDatabaseQueueListeners", "ConcurrencyException");
+        }
     }
 
-    [BobcatSpec(Rule = "A Balanced cluster whose fence is turned off holds no database lock for its slots, and logs a warning at startup")]
-    public async Task a_balanced_node_with_the_fence_turned_off_is_warned_about()
+    [BobcatRule("A single node shares its slots with no one, so by default it holds no lock and is not warned")]
+    public class a_single_node : the_fence_of_a_balanced_cluster
     {
-        await WhenANodeStarts("Balanced", "turned off");
+        [BobcatSpec]
+        public async Task a_solo_node_holds_no_lock_and_logs_nothing()
+        {
+            await WhenANodeStarts("Solo", "left unset");
 
-        await ThenEverySlotIsOwnedWithItsFence(ListenerFenceStatus.NotFenced);
-        ThenAWarningNaming("'fence-default'", "FenceExclusiveDatabaseQueueListeners", "ConcurrencyException");
-    }
-
-    [BobcatSpec(Rule = "A single node shares its slots with no one, so by default it holds no lock and is not warned")]
-    public async Task a_solo_node_holds_no_lock_and_logs_nothing()
-    {
-        await WhenANodeStarts("Solo", "left unset");
-
-        await ThenEverySlotIsOwnedWithItsFence(ListenerFenceStatus.NotFenced);
-        ThenNoWarningNaming("FenceExclusiveDatabaseQueueListeners");
+            await ThenEverySlotIsOwnedWithItsFence(ListenerFenceStatus.NotFenced);
+            ThenNoWarningNaming("FenceExclusiveDatabaseQueueListeners");
+        }
     }
 
     [When("a {mode} node starts with actor slots on PostgreSQL queues, and the fence {fence}")]

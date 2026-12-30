@@ -226,75 +226,88 @@ public class reloading_outside_development : IAsyncDisposable
 // GH-6949, parts 2 and 5. A check that an actor survives a save and a load, and a way for a unit test to read the
 // reminders a handler asked for. The cluster helper and storage faults (parts 3 and 4) stay internal to these tests
 [BobcatFeature("Checking that an actor survives a reload")]
-public class checking_that_an_actor_survives_a_reload(ActorSpecHost app) : ActorSpec(app), IClassFixture<ActorSpecHost>
+[Collection<SharedHost<ActorSpecHost>>]
+public abstract class checking_that_an_actor_survives_a_reload(ActorSpecHost app) : ActorSpec(app)
 {
     private readonly Guid theDevice = Guid.NewGuid();
     private readonly Guid theGauge = Guid.NewGuid();
     private ActorRoundTrip? _roundTrip;
 
-    [BobcatSpec(Rule = "Without the reload switch, a member that is not saved goes unnoticed while the actor stays in memory")]
-    public async Task without_the_switch_the_same_mistake_goes_unnoticed()
+    [BobcatRule("Without the reload switch, a member that is not saved goes unnoticed while the actor stays in memory")]
+    public class without_the_reload_switch(ActorSpecHost app) : checking_that_an_actor_survives_a_reload(app)
     {
-        await GivenReceived(new InstallGauge(theGauge));
-        await GivenReceived(new RecordPressure(theGauge, 20.5));
+        [BobcatSpec]
+        public async Task without_the_switch_the_same_mistake_goes_unnoticed()
+        {
+            await GivenReceived(new InstallGauge(theGauge));
+            await GivenReceived(new RecordPressure(theGauge, 20.5));
 
-        await WhenReceived(new NoteLastSeen(theGauge));
+            await WhenReceived(new NoteLastSeen(theGauge));
 
-        await ThenNotedLastSeen(theGauge, "20.5");
+            await ThenNotedLastSeen(theGauge, "20.5");
+        }
     }
 
-    [BobcatSpec(Rule = "The round-trip check passes only when a saved and reloaded actor equals the one in memory")]
-    public async Task an_actor_whose_whole_state_is_saved_passes_the_check()
+    [BobcatRule("The round-trip check passes only when a saved and reloaded actor equals the one in memory")]
+    public class the_round_trip_check(ActorSpecHost app) : checking_that_an_actor_survives_a_reload(app)
     {
-        await GivenReceived(new RegisterDevice(theDevice));
-        await GivenReceived(new DeviceReading(theDevice, 20.5));
-        await GivenReceived(new DeviceReading(theDevice, 21.0));
+        [BobcatSpec]
+        public async Task an_actor_whose_whole_state_is_saved_passes_the_check()
+        {
+            await GivenReceived(new RegisterDevice(theDevice));
+            await GivenReceived(new DeviceReading(theDevice, 20.5));
+            await GivenReceived(new DeviceReading(theDevice, 21.0));
 
-        await WhenTheDeviceIsCheckedForARoundTrip(theDevice);
+            await WhenTheDeviceIsCheckedForARoundTrip(theDevice);
 
-        ThenTheCheckPasses();
+            ThenTheCheckPasses();
+        }
+
+        [BobcatSpec]
+        public async Task a_lost_member_fails_the_check_with_a_readable_difference()
+        {
+            await GivenReceived(new InstallGauge(theGauge));
+            await GivenReceived(new RecordPressure(theGauge, 20.5));
+
+            await WhenTheGaugeIsCheckedForARoundTrip(theGauge);
+
+            ThenTheCheckFailsOn("LastSeen", "20.5", "null");
+        }
+
+        [BobcatSpec]
+        public async Task a_member_the_check_is_told_to_ignore_is_not_compared()
+        {
+            await GivenReceived(new InstallGauge(theGauge));
+            await GivenReceived(new RecordPressure(theGauge, 20.5));
+
+            await WhenTheGaugeIsCheckedIgnoring(theGauge, "LastSeen");
+
+            ThenTheCheckPasses();
+        }
     }
 
-    [BobcatSpec(Rule = "The round-trip check passes only when a saved and reloaded actor equals the one in memory")]
-    public async Task a_lost_member_fails_the_check_with_a_readable_difference()
+    [BobcatRule("A unit test of a handler can read the reminders the handler scheduled and cancelled")]
+    public class reading_reminders_in_a_unit_test(ActorSpecHost app) : checking_that_an_actor_survives_a_reload(app)
     {
-        await GivenReceived(new InstallGauge(theGauge));
-        await GivenReceived(new RecordPressure(theGauge, 20.5));
+        [BobcatSpec]
+        public void a_unit_test_reads_the_reminder_a_handler_scheduled()
+        {
+            var sensor = GivenASensorWithNoHost();
 
-        await WhenTheGaugeIsCheckedForARoundTrip(theGauge);
+            WhenTheSensorIsToldToWarnItsOwnerAt(sensor, "12:15");
 
-        ThenTheCheckFailsOn("LastSeen", "20.5", "null");
-    }
+            ThenTheSensorAskedForAReminder(sensor, "warn", "12:15");
+        }
 
-    [BobcatSpec(Rule = "The round-trip check passes only when a saved and reloaded actor equals the one in memory")]
-    public async Task a_member_the_check_is_told_to_ignore_is_not_compared()
-    {
-        await GivenReceived(new InstallGauge(theGauge));
-        await GivenReceived(new RecordPressure(theGauge, 20.5));
+        [BobcatSpec]
+        public void a_unit_test_reads_the_reminder_a_handler_cancelled()
+        {
+            var subscription = GivenASubscriptionWithNoHost();
 
-        await WhenTheGaugeIsCheckedIgnoring(theGauge, "LastSeen");
+            WhenTheSubscriptionIsToldToStopBilling(subscription);
 
-        ThenTheCheckPasses();
-    }
-
-    [BobcatSpec(Rule = "A unit test of a handler can read the reminders the handler scheduled and cancelled")]
-    public void a_unit_test_reads_the_reminder_a_handler_scheduled()
-    {
-        var sensor = GivenASensorWithNoHost();
-
-        WhenTheSensorIsToldToWarnItsOwnerAt(sensor, "12:15");
-
-        ThenTheSensorAskedForAReminder(sensor, "warn", "12:15");
-    }
-
-    [BobcatSpec(Rule = "A unit test of a handler can read the reminders the handler scheduled and cancelled")]
-    public void a_unit_test_reads_the_reminder_a_handler_cancelled()
-    {
-        var subscription = GivenASubscriptionWithNoHost();
-
-        WhenTheSubscriptionIsToldToStopBilling(subscription);
-
-        ThenTheSubscriptionCancelled(subscription, "billing");
+            ThenTheSubscriptionCancelled(subscription, "billing");
+        }
     }
 
     // ---- steps -----------------------------------------------------------------------------

@@ -9,27 +9,36 @@ namespace ActorTests.Specs;
 // the last one being the actor that sent it. Specified before either feature uses it. The transports beyond these three
 // each have a specification of their own in actors_on_every_slot_transport.cs and actors_on_azure_service_bus_slots.cs
 [BobcatFeature("The call chain an actor's message carries")]
-public class an_actors_call_chain(ActorSpecHost app) : ActorSpec(app), IClassFixture<ActorSpecHost>
+[Collection<SharedHost<ActorSpecHost>>]
+public abstract class an_actors_call_chain(ActorSpecHost app) : ActorSpec(app)
 {
     private const string AnOrderWaitingOnACustomer = "actor://order/41 actor://customer/7";
 
     private readonly Guid theSwitchboard = Guid.NewGuid();
 
-    [BobcatSpec(Rule = "On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged")]
-    public async Task the_call_chain_survives_postgresql_slots()
+    [BobcatRule("On every slot transport, the call chain an envelope carries reaches the actor's mailbox unchanged")]
+    public class through_the_slots_transport(ActorSpecHost app) : an_actors_call_chain(app)
     {
-        await WhenCallSentThroughTheSlotQueue(theSwitchboard, AnOrderWaitingOnACustomer);
+        [BobcatSpec]
+        public async Task the_call_chain_survives_postgresql_slots()
+        {
+            await WhenCallSentThroughTheSlotQueue(theSwitchboard, AnOrderWaitingOnACustomer);
 
-        await ThenTheSwitchboardSawTheCallChains(theSwitchboard, $"{AnOrderWaitingOnACustomer} | {Switchboard.NoChain}");
+            await ThenTheSwitchboardSawTheCallChains(theSwitchboard, $"{AnOrderWaitingOnACustomer} | {Switchboard.NoChain}");
+        }
     }
 
-    [BobcatSpec(Rule = "The call chain is never copied onto the messages a handler sends")]
-    public async Task a_message_an_actor_sends_does_not_carry_its_call_chain_on()
+    [BobcatRule("The call chain is never copied onto the messages a handler sends")]
+    public class not_copied_onto_other_messages(ActorSpecHost app) : an_actors_call_chain(app)
     {
-        await WhenCallSentThroughTheSlotQueue(theSwitchboard, "actor://order/41");
+        [BobcatSpec]
+        public async Task a_message_an_actor_sends_does_not_carry_its_call_chain_on()
+        {
+            await WhenCallSentThroughTheSlotQueue(theSwitchboard, "actor://order/41");
 
-        // The call was logged by a message the switchboard sent to itself while it handled the call
-        await ThenTheSwitchboardSawTheCallChains(theSwitchboard, $"actor://order/41 | {Switchboard.NoChain}");
+            // The call was logged by a message the switchboard sent to itself while it handled the call
+            await ThenTheSwitchboardSawTheCallChains(theSwitchboard, $"actor://order/41 | {Switchboard.NoChain}");
+        }
     }
 }
 

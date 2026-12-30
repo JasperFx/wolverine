@@ -78,112 +78,133 @@ namespace ActorTests.Specs
 {
     // Each specification starts a service of its own inside its act. The application of ActorSpecHost is not involved
     [BobcatFeature("Actor types refused at startup")]
-    public class actor_types_refused_at_startup(ActorSpecHost app) : ActorSpec(app), IClassFixture<ActorSpecHost>
+    [Collection<SharedHost<ActorSpecHost>>]
+    public abstract class actor_types_refused_at_startup(ActorSpecHost app) : ActorSpec(app)
     {
         private const string Schema = "actor_specs_refused";
 
         private static readonly PostgresqlActors Backend = new();
 
-        [BobcatSpec(Rule = "An actor type is refused at startup when its storage has no optimistic concurrency check: a Marten document actor must implement IRevisioned")]
-        public async Task a_marten_document_actor_without_a_revision_is_refused()
+        [BobcatRule("An actor type is refused at startup when its storage has no optimistic concurrency check: a Marten document actor must implement IRevisioned")]
+        public class without_a_concurrency_check(ActorSpecHost app) : actor_types_refused_at_startup(app)
         {
-            await WhenAServiceStarts("with Ledger, an actor kept as a Marten document that does not implement IRevisioned", opts =>
+            [BobcatSpec]
+            public async Task a_marten_document_actor_without_a_revision_is_refused()
             {
-                opts.Durability.Mode = DurabilityMode.Solo;
-                opts.Discovery.DisableConventionalDiscovery().IncludeType<Ledger>();
-
-                opts.Services.AddMarten(m =>
+                await WhenAServiceStarts("with Ledger, an actor kept as a Marten document that does not implement IRevisioned", opts =>
                 {
-                    m.Connection(Servers.PostgresConnectionString);
-                    m.DatabaseSchemaName = Schema;
-                    m.DisableNpgsqlLogging = true;
-                }).IntegrateWithWolverine(x => x.MessageStorageSchemaName = Schema);
+                    opts.Durability.Mode = DurabilityMode.Solo;
+                    opts.Discovery.DisableConventionalDiscovery().IncludeType<Ledger>();
 
-                opts.UseActors(actors => actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues(Schema, 1)));
-            });
+                    opts.Services.AddMarten(m =>
+                    {
+                        m.Connection(Servers.PostgresConnectionString);
+                        m.DatabaseSchemaName = Schema;
+                        m.DisableNpgsqlLogging = true;
+                    }).IntegrateWithWolverine(x => x.MessageStorageSchemaName = Schema);
 
-            ThenTheServiceRefusedToStart("Add IRevisioned to the actor type so a stale copy of it cannot overwrite a newer one",
-                typeof(InvalidActorException), typeof(Ledger));
-        }
-
-        [BobcatSpec(Rule = "Actors are opt-in: an application with an actor type that never calls UseActors() is refused at startup")]
-        public async Task an_actor_type_without_use_actors_is_refused()
-        {
-            await WhenAServiceStarts("with Turnstile, an actor type, and no call to UseActors()", opts =>
-            {
-                opts.Durability.Mode = DurabilityMode.Solo;
-                opts.Discovery.DisableConventionalDiscovery().IncludeType<Turnstile>();
-
-                Backend.PersistMessages(opts, Schema);
-                opts.AddSagaType<Turnstile>();
-            });
-
-            ThenTheServiceRefusedToStart("actors are not turned on. Call opts.UseActors(...)",
-                typeof(InvalidActorException), typeof(Turnstile));
-        }
-
-        [BobcatSpec(Rule = "Actors are placed on slots that one node owns at a time, so a durability mode that runs no slot owners is refused at startup")]
-        public async Task a_durability_mode_that_cannot_own_slots_is_refused()
-        {
-            await WhenAServiceStarts("in MediatorOnly mode with Turnstile, an actor type, and UseActors()", opts =>
-            {
-                opts.Durability.Mode = DurabilityMode.MediatorOnly;
-                opts.Discovery.DisableConventionalDiscovery().IncludeType<Turnstile>();
-
-                Backend.PersistMessages(opts, Schema);
-                opts.AddSagaType<Turnstile>();
-
-                opts.UseActors(actors => actors.GlobalPartitioned(t => Backend.UseSlots(opts, t, Schema, "refused", 1)));
-            });
-
-            // This refusal names the mode and not the actor type: no actor type could run
-            ThenTheServiceRefusedToStart("Durability.Mode MediatorOnly runs none. Run this host in Solo or Balanced mode",
-                typeof(InvalidActorException));
-        }
-
-        // CHANGED from GH-6950's wording: EF Core's own refusal is never reached. The lightweight saga tables of the
-        // message store take the actor, and until this check the application started and failed every message
-        [BobcatSpec(Rule = "An event-sourced actor needs an event store, so one with none, mapped in a DbContext or not, is refused at startup")]
-        public async Task an_event_sourced_actor_through_ef_core_is_refused()
-        {
-            await WhenAServiceStarts("with Tally, an event-sourced actor mapped in a DbContext, and no event store", opts =>
-            {
-                opts.Durability.Mode = DurabilityMode.Solo;
-                opts.Discovery.DisableConventionalDiscovery().IncludeType<Tally>();
-
-                Backend.PersistMessages(opts, Schema);
-                opts.Services.AddDbContextWithWolverineIntegration<TallyDbContext>(
-                    x => x.UseNpgsql(Servers.PostgresConnectionString), Schema);
-                opts.UseEntityFrameworkCoreTransactions();
-
-                opts.UseActors(actors => actors.GlobalPartitioned(t => Backend.UseSlots(opts, t, Schema, "refused", 1)));
-            });
-
-            ThenTheServiceRefusedToStart("it is event sourced, and its storage",
-                typeof(InvalidActorException), typeof(Tally));
-        }
-
-        // GH-6943. Parking is a pause
-        [BobcatSpec(Rule = "An actor type that cannot be paused cannot have a failure budget, which parks an actor by pausing it")]
-        public async Task a_failure_budget_on_a_type_that_cannot_be_paused_is_refused()
-        {
-            await WhenAServiceStarts("with Ledger, an actor type declared with Pausable = false, given a failure budget", opts =>
-            {
-                opts.Durability.Mode = DurabilityMode.Solo;
-                opts.Discovery.DisableConventionalDiscovery().IncludeType<ActorTests.Specs.Ledger>();
-
-                Backend.PersistMessages(opts, Schema);
-                opts.AddSagaType<ActorTests.Specs.Ledger>();
-
-                opts.UseActors(actors =>
-                {
-                    actors.GlobalPartitioned(t => Backend.UseSlots(opts, t, Schema, "refused", 1));
-                    actors.ForActor<ActorTests.Specs.Ledger>(x => x.ParkAfter(5, TimeSpan.FromMinutes(1)));
+                    opts.UseActors(actors => actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues(Schema, 1)));
                 });
-            });
 
-            ThenTheServiceRefusedToStart("is declared with [Actor(Pausable = false)], so it cannot be parked",
-                typeof(InvalidActorException), typeof(ActorTests.Specs.Ledger));
+                ThenTheServiceRefusedToStart("Add IRevisioned to the actor type so a stale copy of it cannot overwrite a newer one",
+                    typeof(InvalidActorException), typeof(Ledger));
+            }
+        }
+
+        [BobcatRule("Actors are opt-in: an application with an actor type that never calls UseActors() is refused at startup")]
+        public class without_use_actors(ActorSpecHost app) : actor_types_refused_at_startup(app)
+        {
+            [BobcatSpec]
+            public async Task an_actor_type_without_use_actors_is_refused()
+            {
+                await WhenAServiceStarts("with Turnstile, an actor type, and no call to UseActors()", opts =>
+                {
+                    opts.Durability.Mode = DurabilityMode.Solo;
+                    opts.Discovery.DisableConventionalDiscovery().IncludeType<Turnstile>();
+
+                    Backend.PersistMessages(opts, Schema);
+                    opts.AddSagaType<Turnstile>();
+                });
+
+                ThenTheServiceRefusedToStart("actors are not turned on. Call opts.UseActors(...)",
+                    typeof(InvalidActorException), typeof(Turnstile));
+            }
+        }
+
+        [BobcatRule("Actors are placed on slots that one node owns at a time, so a durability mode that runs no slot owners is refused at startup")]
+        public class without_slot_owners(ActorSpecHost app) : actor_types_refused_at_startup(app)
+        {
+            [BobcatSpec]
+            public async Task a_durability_mode_that_cannot_own_slots_is_refused()
+            {
+                await WhenAServiceStarts("in MediatorOnly mode with Turnstile, an actor type, and UseActors()", opts =>
+                {
+                    opts.Durability.Mode = DurabilityMode.MediatorOnly;
+                    opts.Discovery.DisableConventionalDiscovery().IncludeType<Turnstile>();
+
+                    Backend.PersistMessages(opts, Schema);
+                    opts.AddSagaType<Turnstile>();
+
+                    opts.UseActors(actors => actors.GlobalPartitioned(t => Backend.UseSlots(opts, t, Schema, "refused", 1)));
+                });
+
+                // This refusal names the mode and not the actor type: no actor type could run
+                ThenTheServiceRefusedToStart("Durability.Mode MediatorOnly runs none. Run this host in Solo or Balanced mode",
+                    typeof(InvalidActorException));
+            }
+        }
+
+        [BobcatRule("An event-sourced actor needs an event store, so one with none, mapped in a DbContext or not, is refused at startup")]
+        public class without_an_event_store(ActorSpecHost app) : actor_types_refused_at_startup(app)
+        {
+            // CHANGED from GH-6950's wording: EF Core's own refusal is never reached. The lightweight saga tables of the
+            // message store take the actor, and until this check the application started and failed every message
+            [BobcatSpec]
+            public async Task an_event_sourced_actor_through_ef_core_is_refused()
+            {
+                await WhenAServiceStarts("with Tally, an event-sourced actor mapped in a DbContext, and no event store", opts =>
+                {
+                    opts.Durability.Mode = DurabilityMode.Solo;
+                    opts.Discovery.DisableConventionalDiscovery().IncludeType<Tally>();
+
+                    Backend.PersistMessages(opts, Schema);
+                    opts.Services.AddDbContextWithWolverineIntegration<TallyDbContext>(
+                        x => x.UseNpgsql(Servers.PostgresConnectionString), Schema);
+                    opts.UseEntityFrameworkCoreTransactions();
+
+                    opts.UseActors(actors => actors.GlobalPartitioned(t => Backend.UseSlots(opts, t, Schema, "refused", 1)));
+                });
+
+                ThenTheServiceRefusedToStart("it is event sourced, and its storage",
+                    typeof(InvalidActorException), typeof(Tally));
+            }
+        }
+
+        [BobcatRule("An actor type that cannot be paused cannot have a failure budget, which parks an actor by pausing it")]
+        public class without_a_way_to_pause(ActorSpecHost app) : actor_types_refused_at_startup(app)
+        {
+            // GH-6943. Parking is a pause
+            [BobcatSpec]
+            public async Task a_failure_budget_on_a_type_that_cannot_be_paused_is_refused()
+            {
+                await WhenAServiceStarts("with Ledger, an actor type declared with Pausable = false, given a failure budget", opts =>
+                {
+                    opts.Durability.Mode = DurabilityMode.Solo;
+                    opts.Discovery.DisableConventionalDiscovery().IncludeType<ActorTests.Specs.Ledger>();
+
+                    Backend.PersistMessages(opts, Schema);
+                    opts.AddSagaType<ActorTests.Specs.Ledger>();
+
+                    opts.UseActors(actors =>
+                    {
+                        actors.GlobalPartitioned(t => Backend.UseSlots(opts, t, Schema, "refused", 1));
+                        actors.ForActor<ActorTests.Specs.Ledger>(x => x.ParkAfter(5, TimeSpan.FromMinutes(1)));
+                    });
+                });
+
+                ThenTheServiceRefusedToStart("is declared with [Actor(Pausable = false)], so it cannot be parked",
+                    typeof(InvalidActorException), typeof(ActorTests.Specs.Ledger));
+            }
         }
     }
 }

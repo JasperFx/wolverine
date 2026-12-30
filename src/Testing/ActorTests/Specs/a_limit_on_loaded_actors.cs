@@ -32,9 +32,16 @@ public class LoadedLimitSpecHost : ActorSpecHost
 }
 
 [BobcatFeature("A limit on the actors a slot keeps in memory")]
-public class a_limit_on_loaded_actors(LoadedLimitSpecHost app)
-    : ActorSpec(app), IClassFixture<LoadedLimitSpecHost>, IAsyncLifetime
+[Collection<HostOf<a_limit_on_loaded_actors, LoadedLimitSpecHost>>]
+public abstract class a_limit_on_loaded_actors(LoadedLimitSpecHost app)
+    : ActorSpec(app), IAsyncLifetime
 {
+    private const string TheLongestIdleIsDropped =
+        "A slot at its limit drops the actor that has been idle the longest";
+
+    private const string ABusyOrPausedActorIsKept =
+        "An actor that is running, has messages waiting or is paused is never dropped by the limit";
+
     private readonly Guid deviceA = Guid.NewGuid();
     private readonly Guid deviceB = Guid.NewGuid();
     private readonly Guid deviceC = Guid.NewGuid();
@@ -60,154 +67,186 @@ public class a_limit_on_loaded_actors(LoadedLimitSpecHost app)
 
     private protected ActorSlot theSlot => mailboxSlotOf(typeof(Device), deviceA);
 
-    [BobcatSpec(Rule = "A slot at its limit drops the actor that has been idle the longest")]
-    public async Task the_least_recently_active_actor_is_dropped_at_the_limit()
+    [BobcatRule(TheLongestIdleIsDropped)]
+    public class the_longest_idle_is_dropped(LoadedLimitSpecHost app) : a_limit_on_loaded_actors(app)
     {
-        await GivenDevicesHandledAReadingAMinuteApart(deviceA, deviceB, deviceC);
+        [BobcatSpec]
+        public async Task the_least_recently_active_actor_is_dropped_at_the_limit()
+        {
+            await GivenDevicesHandledAReadingAMinuteApart(deviceA, deviceB, deviceC);
 
-        await WhenReceived(new RegisterDevice(deviceD));
+            await WhenReceived(new RegisterDevice(deviceD));
 
-        await ThenNoLongerHeldInMemory(deviceA);
-        ThenInMemory(typeof(Device), deviceB);
-        ThenInMemory(typeof(Device), deviceC);
-        ThenInMemory(typeof(Device), deviceD);
-        await ThenRegisteredAs(typeof(Device), deviceA, ActorStatus.Passivated);
+            await ThenNoLongerHeldInMemory(deviceA);
+            ThenInMemory(typeof(Device), deviceB);
+            ThenInMemory(typeof(Device), deviceC);
+            ThenInMemory(typeof(Device), deviceD);
+            await ThenRegisteredAs(typeof(Device), deviceA, ActorStatus.Passivated);
+        }
+
+        [BobcatSpec]
+        public async Task a_slot_of_12_actors_with_a_limit_of_3_keeps_the_3_most_recently_active()
+        {
+            var devices = Enumerable.Range(0, 12).Select(_ => Guid.NewGuid()).ToArray();
+
+            await WhenDevicesHandledAReadingAMinuteApart(devices);
+
+            await ThenOnlyTheseAreHeldInMemory(devices[^3..]);
+        }
+
+        [BobcatSpec]
+        public async Task an_actor_dropped_by_the_limit_is_loaded_again_by_its_next_message()
+        {
+            await GivenDevicesHandledAReadingAMinuteApart(deviceA, deviceB, deviceC, deviceD);
+            await GivenNoLongerHeldInMemory(deviceA);
+
+            await WhenReceived(new DeviceReading(deviceA, 21.0));
+
+            await ThenDeviceHandledReadings(deviceA, "20.5, 21");
+            ThenInMemory(typeof(Device), deviceA);
+        }
     }
 
-    [BobcatSpec(Rule = "A slot at its limit drops the actor that has been idle the longest")]
-    public async Task a_slot_of_12_actors_with_a_limit_of_3_keeps_the_3_most_recently_active()
+    [BobcatRule(ABusyOrPausedActorIsKept)]
+    public class a_busy_or_paused_actor_is_kept(LoadedLimitSpecHost app) : a_limit_on_loaded_actors(app)
     {
-        var devices = Enumerable.Range(0, 12).Select(_ => Guid.NewGuid()).ToArray();
+        [BobcatSpec]
+        public async Task an_actor_with_a_message_running_is_not_dropped()
+        {
+            await GivenReceived(new StartReindex(theReindex));
+            await GivenStepRunning(theReindex, pages: 5, page: 2);
+            await GivenDevicesHandledAReadingAMinuteApart(deviceB, deviceC, deviceD);
 
-        await WhenDevicesHandledAReadingAMinuteApart(devices);
+            await WhenReceived(new RegisterDevice(deviceE));
 
-        await ThenOnlyTheseAreHeldInMemory(devices[^3..]);
+            await ThenNoLongerHeldInMemory(deviceB);
+            ThenStepStillRunning(typeof(Reindex), theReindex);
+            ThenInMemory(typeof(Device), deviceE);
+        }
+
+        [BobcatSpec]
+        public async Task a_paused_actor_is_not_dropped()
+        {
+            await GivenDevicesHandledAReadingAMinuteApart(deviceA, deviceB, deviceC);
+            await GivenPaused(typeof(Device), deviceA, "INC-4211");
+
+            await WhenReceived(new RegisterDevice(deviceD));
+
+            await ThenNoLongerHeldInMemory(deviceB);
+            ThenInMemory(typeof(Device), deviceA);
+            await ThenRegisteredAs(typeof(Device), deviceA, ActorStatus.Paused);
+        }
     }
 
-    [BobcatSpec(Rule = "A slot at its limit drops the actor that has been idle the longest")]
-    public async Task an_actor_dropped_by_the_limit_is_loaded_again_by_its_next_message()
+    [BobcatRule("A starting slot loads no more actors than its limit, the most recently active first")]
+    public class a_starting_slot_loads_up_to_its_limit(LoadedLimitSpecHost app) : a_limit_on_loaded_actors(app)
     {
-        await GivenDevicesHandledAReadingAMinuteApart(deviceA, deviceB, deviceC, deviceD);
-        await GivenNoLongerHeldInMemory(deviceA);
+        [BobcatSpec]
+        public async Task a_slot_with_8_registered_actors_and_a_limit_of_3_loads_the_3_most_recent()
+        {
+            var devices = Enumerable.Range(0, 8).Select(_ => Guid.NewGuid()).ToArray();
+            await GivenDevicesHandledAReadingAMinuteApart(devices);
+            await GivenRegisteredActiveInThisOrderOfActivity(devices[5], devices[1], devices[7], devices[0], devices[3],
+                devices[6], devices[2], devices[4]);
 
-        await WhenReceived(new DeviceReading(deviceA, 21.0));
+            await WhenTheSlotListenerStopsAndStarts(deviceA);
 
-        await ThenDeviceHandledReadings(deviceA, "20.5, 21");
-        ThenInMemory(typeof(Device), deviceA);
+            await ThenOnlyTheseAreHeldInMemory(devices[6], devices[2], devices[4]);
+        }
+
+        [BobcatSpec]
+        public async Task an_actor_the_slot_did_not_load_is_loaded_by_its_next_message()
+        {
+            await GivenDevicesHandledAReadingAMinuteApart(deviceA, deviceB, deviceC, deviceD);
+            await GivenRegisteredActiveInThisOrderOfActivity(deviceA, deviceB, deviceC, deviceD);
+            await GivenTheSlotRestarted(deviceA);
+            ThenNotInMemory(typeof(Device), deviceA);
+
+            await WhenReceived(new DeviceReading(deviceA, 21.0));
+
+            await ThenDeviceHandledReadings(deviceA, "20.5, 21");
+            ThenInMemory(typeof(Device), deviceA);
+        }
     }
 
-    [BobcatSpec(Rule = "An actor that is running, has messages waiting or is paused is never dropped by the limit")]
-    public async Task an_actor_with_a_message_running_is_not_dropped()
+    [BobcatRule("An actor dropped by the limit keeps its reminders")]
+    public class reminders_of_a_dropped_actor(LoadedLimitSpecHost app) : a_limit_on_loaded_actors(app)
     {
-        await GivenReceived(new StartReindex(theReindex));
-        await GivenStepRunning(theReindex, pages: 5, page: 2);
-        await GivenDevicesHandledAReadingAMinuteApart(deviceB, deviceC, deviceD);
+        [BobcatSpec]
+        public async Task a_dropped_actors_reminder_still_fires_and_loads_it_again()
+        {
+            GivenTheClockReads("09:00");
+            await GivenDevicesHandledAReadingAMinuteApart(deviceA, deviceB, deviceC, deviceD);
+            await GivenNoLongerHeldInMemory(deviceA);
 
-        await WhenReceived(new RegisterDevice(deviceE));
+            await WhenElapsed("15 minutes");
 
-        await ThenNoLongerHeldInMemory(deviceB);
-        ThenStepStillRunning(typeof(Reindex), theReindex);
-        ThenInMemory(typeof(Device), deviceE);
+            await ThenDeviceIsOffline(deviceA);
+            ThenInMemory(typeof(Device), deviceA);
+        }
     }
 
-    [BobcatSpec(Rule = "An actor that is running, has messages waiting or is paused is never dropped by the limit")]
-    public async Task a_paused_actor_is_not_dropped()
+    [BobcatRule("A passivation caused by the limit is counted apart from an idle one and a requested one")]
+    public class how_a_drop_is_counted(LoadedLimitSpecHost app) : a_limit_on_loaded_actors(app)
     {
-        await GivenDevicesHandledAReadingAMinuteApart(deviceA, deviceB, deviceC);
-        await GivenPaused(typeof(Device), deviceA, "INC-4211");
+        [BobcatSpec]
+        public async Task the_limit_shows_as_its_own_reason_on_the_passivation_count()
+        {
+            using var passivations = new PassivationReasons();
+            await GivenDevicesHandledAReadingAMinuteApart(deviceA, deviceB, deviceC);
 
-        await WhenReceived(new RegisterDevice(deviceD));
+            await WhenReceived(new RegisterDevice(deviceD));
 
-        await ThenNoLongerHeldInMemory(deviceB);
-        ThenInMemory(typeof(Device), deviceA);
-        await ThenRegisteredAs(typeof(Device), deviceA, ActorStatus.Paused);
+            await ThenPassivationCountedAs(passivations, "limit");
+        }
     }
 
-    [BobcatSpec(Rule = "A starting slot loads no more actors than its limit, the most recently active first")]
-    public async Task a_slot_with_8_registered_actors_and_a_limit_of_3_loads_the_3_most_recent()
+    [BobcatRule("With the eager load turned off, a starting slot loads none of its actors, and each one is loaded by its first message")]
+    public class without_the_eager_load(LoadedLimitSpecHost app) : a_limit_on_loaded_actors(app)
     {
-        var devices = Enumerable.Range(0, 8).Select(_ => Guid.NewGuid()).ToArray();
-        await GivenDevicesHandledAReadingAMinuteApart(devices);
-        await GivenRegisteredActiveInThisOrderOfActivity(devices[5], devices[1], devices[7], devices[0], devices[3],
-            devices[6], devices[2], devices[4]);
+        [BobcatSpec]
+        public async Task a_slot_without_the_eager_load_loads_each_actor_with_its_first_message()
+        {
+            await GivenDevicesHandledAReadingAMinuteApart(deviceA, deviceB);
+            GivenTheEagerLoadIsTurnedOff();
+            await GivenTheSlotRestarted(deviceA);
 
-        await WhenTheSlotListenerStopsAndStarts(deviceA);
+            await WhenReceived(new DeviceReading(deviceA, 21.0));
 
-        await ThenOnlyTheseAreHeldInMemory(devices[6], devices[2], devices[4]);
+            ThenInMemory(typeof(Device), deviceA);
+            ThenNotInMemory(typeof(Device), deviceB);
+            await ThenDeviceHandledReadings(deviceA, "20.5, 21");
+        }
     }
 
-    [BobcatSpec(Rule = "A starting slot loads no more actors than its limit, the most recently active first")]
-    public async Task an_actor_the_slot_did_not_load_is_loaded_by_its_next_message()
+    [BobcatRule(ABusyOrPausedActorIsKept)]
+    public class a_busy_actor_is_kept_planned(LoadedLimitSpecHost app) : a_limit_on_loaded_actors(app)
     {
-        await GivenDevicesHandledAReadingAMinuteApart(deviceA, deviceB, deviceC, deviceD);
-        await GivenRegisteredActiveInThisOrderOfActivity(deviceA, deviceB, deviceC, deviceD);
-        await GivenTheSlotRestarted(deviceA);
-        ThenNotInMemory(typeof(Device), deviceA);
-
-        await WhenReceived(new DeviceReading(deviceA, 21.0));
-
-        await ThenDeviceHandledReadings(deviceA, "20.5, 21");
-        ThenInMemory(typeof(Device), deviceA);
+        // Not built yet
+        [BobcatSpec(Pending = true)]
+        public void an_actor_with_messages_waiting_is_not_dropped()
+        {
+            // Given a slot that may keep at most 3 actors in memory, and runs one actor at a time
+            // And devices A, B and C are in memory, A handled its last message first
+            // And a reading for device A is waiting in its mailbox
+            // When device D, in the same slot, receives a reading
+            // Then device A is still held in memory
+            // And device B is not held in memory
+        }
     }
 
-    [BobcatSpec(Rule = "An actor dropped by the limit keeps its reminders")]
-    public async Task a_dropped_actors_reminder_still_fires_and_loads_it_again()
+    [BobcatRule(TheLongestIdleIsDropped)]
+    public class the_longest_idle_is_dropped_planned(LoadedLimitSpecHost app) : a_limit_on_loaded_actors(app)
     {
-        GivenTheClockReads("09:00");
-        await GivenDevicesHandledAReadingAMinuteApart(deviceA, deviceB, deviceC, deviceD);
-        await GivenNoLongerHeldInMemory(deviceA);
-
-        await WhenElapsed("15 minutes");
-
-        await ThenDeviceIsOffline(deviceA);
-        ThenInMemory(typeof(Device), deviceA);
-    }
-
-    [BobcatSpec(Rule = "A passivation caused by the limit is counted apart from an idle one and a requested one")]
-    public async Task the_limit_shows_as_its_own_reason_on_the_passivation_count()
-    {
-        using var passivations = new PassivationReasons();
-        await GivenDevicesHandledAReadingAMinuteApart(deviceA, deviceB, deviceC);
-
-        await WhenReceived(new RegisterDevice(deviceD));
-
-        await ThenPassivationCountedAs(passivations, "limit");
-    }
-
-    [BobcatSpec(Rule = "With the eager load turned off, a starting slot loads none of its actors, and each one is loaded by its first message")]
-    public async Task a_slot_without_the_eager_load_loads_each_actor_with_its_first_message()
-    {
-        await GivenDevicesHandledAReadingAMinuteApart(deviceA, deviceB);
-        GivenTheEagerLoadIsTurnedOff();
-        await GivenTheSlotRestarted(deviceA);
-
-        await WhenReceived(new DeviceReading(deviceA, 21.0));
-
-        ThenInMemory(typeof(Device), deviceA);
-        ThenNotInMemory(typeof(Device), deviceB);
-        await ThenDeviceHandledReadings(deviceA, "20.5, 21");
-    }
-
-    // Not built yet
-    [BobcatSpec(Pending = true, Rule = "An actor that is running, has messages waiting or is paused is never dropped by the limit")]
-    public void an_actor_with_messages_waiting_is_not_dropped()
-    {
-        // Given a slot that may keep at most 3 actors in memory, and runs one actor at a time
-        // And devices A, B and C are in memory, A handled its last message first
-        // And a reading for device A is waiting in its mailbox
-        // When device D, in the same slot, receives a reading
-        // Then device A is still held in memory
-        // And device B is not held in memory
-    }
-
-    [BobcatSpec(Pending = true, Rule = "A slot at its limit drops the actor that has been idle the longest")]
-    public void event_sourced_actors_count_toward_the_limit()
-    {
-        // Given a slot that may keep at most 3 actors in memory
-        // And event-sourced flights A, B and C are in memory, A handled its last message first
-        // When event-sourced flight D, in the same slot, receives a message
-        // Then flight D is held in memory
-        // And flight A is not held in memory
+        [BobcatSpec(Pending = true)]
+        public void event_sourced_actors_count_toward_the_limit()
+        {
+            // Given a slot that may keep at most 3 actors in memory
+            // And event-sourced flights A, B and C are in memory, A handled its last message first
+            // When event-sourced flight D, in the same slot, receives a message
+            // Then flight D is held in memory
+            // And flight A is not held in memory
+        }
     }
 
     // ---- steps -----------------------------------------------------------------------------
