@@ -392,7 +392,11 @@ public partial class NodeAgentController
                 node.LoadFactor = sampleLoad();
 
                 // Its peers deleted the row: the health check puts it back, and what was handed over until now ends
-                if (!await _persistence.MarkHealthCheckAsync(node, token)) noteEjection();
+                var existed = await _persistence.MarkHealthCheckAsync(node, token);
+
+                // GH-7105: a long drain is no gap
+                noteHeartbeatWritten();
+                if (!existed) noteEjection();
                 await Task.Delay(leavingInterval(), token);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)

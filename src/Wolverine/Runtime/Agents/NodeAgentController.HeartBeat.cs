@@ -121,6 +121,8 @@ public partial class NodeAgentController
         // would be a real cost on the thousands-of-agents nodes this whole fix is about.
         // GH-3959: the load sample rides the skeleton so capacity advertisement refreshes on EVERY
         // heartbeat — the leader must never place agents against a stale reading.
+        if (BeforeHeartbeatForTesting is { } hold) await hold(token);
+
         var load = sampleLoad();
         var skeleton = WolverineNode.For(_runtime.Options);
         skeleton.LoadFactor = load;
