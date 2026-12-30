@@ -220,6 +220,67 @@ public class unconfirmed_outgoing_7091 : IAsyncDisposable
         theStore.ReleasedOutgoing.ShouldBe([untenanted.Id]);
     }
 
+    // GH-7098. A context that keeps its messages after a failed commit, such as an IDbContextOutbox, may save again
+
+    [Fact]
+    public async Task does_not_release_what_the_context_took_back_to_send_itself()
+    {
+        var envelopes = new[] { envelopeTo(TheBroker), envelopeTo(TheBroker) };
+        theStore.IsDown = true;
+
+        var tracked = theUnconfirmed.Track(envelopes, theStore.Store);
+        tracked.ShouldNotBeNull();
+        theUnconfirmed.Withdraw(tracked).ShouldBeNull();
+        theUnconfirmed.Count.ShouldBe(0);
+
+        // Its second save stored the rows and is about to flush them
+        theStore.OutgoingOwners(envelopes, TheNode);
+        theStore.IsDown = false;
+
+        await waitUntilSettledAsync();
+        await Task.Delay(300.Milliseconds(), TestContext.Current.CancellationToken);
+        theStore.ReleasedOutgoing.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task does_not_release_what_was_taken_back_while_the_store_was_asked()
+    {
+        var envelope = envelopeTo(TheBroker);
+        theStore.OutgoingOwners([envelope], TheNode);
+        theStore.HoldAnswers();
+
+        var tracked = theUnconfirmed.Track([envelope], theStore.Store);
+        await theStore.WaitForQueryAsync();
+
+        // The answer that found the row is on its way
+        theUnconfirmed.Withdraw(tracked!).ShouldBeNull();
+        theStore.ReleaseAnswers();
+
+        await waitUntilSettledAsync();
+        await Task.Delay(300.Milliseconds(), TestContext.Current.CancellationToken);
+        theStore.ReleasedOutgoing.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task says_which_messages_it_released_before_they_were_taken_back()
+    {
+        var stored = envelopeTo(TheBroker);
+        var notStored = envelopeTo(TheBroker);
+        theStore.OutgoingOwners([stored], TheNode);
+
+        var tracked = theUnconfirmed.Track([stored, notStored], theStore.Store);
+        var deadline = DateTimeOffset.UtcNow.Add(15.Seconds());
+        while (theUnconfirmed.Count > 1 && DateTimeOffset.UtcNow < deadline)
+        {
+            await Task.Delay(5.Milliseconds(), TestContext.Current.CancellationToken);
+        }
+
+        // The recovery sends the first one, so the context must not
+        theUnconfirmed.Withdraw(tracked!).ShouldBe([stored.Id]);
+        theStore.ReleasedOutgoing.ShouldBe([stored.Id]);
+        theUnconfirmed.Count.ShouldBe(0);
+    }
+
     // The rows of one message database, and what was released in it
     private class FakeStore
     {
@@ -235,17 +296,24 @@ public class unconfirmed_outgoing_7091 : IAsyncDisposable
             Store.Inbox.Returns(inbox);
 
             ((IOutboxScheduledMessages)outbox).LoadClaimedOutgoingAsync(Arg.Any<Envelope[]>(), Arg.Any<int>())
-                .Returns(call =>
+                .Returns(async call =>
                 {
                     Interlocked.Increment(ref _queries);
                     if (IsDown) throw new TimeoutException("The store is down");
 
+                    Envelope[] found;
+                    var asked = call.Arg<Envelope[]>();
+                    var ownerId = call.Arg<int>();
                     lock (_locker)
                     {
-                        return Task.FromResult<IReadOnlyList<Envelope>>(call.Arg<Envelope[]>()
-                            .Where(x => _outgoing.TryGetValue(x.Id, out var owner) && owner == call.Arg<int>())
-                            .ToArray());
+                        found = asked.Where(x => _outgoing.TryGetValue(x.Id, out var owner) && owner == ownerId)
+                            .ToArray();
                     }
+
+                    _queried.TrySetResult();
+                    if (_held != null) await _held.Task;
+
+                    return (IReadOnlyList<Envelope>)found;
                 });
 
             outbox.DiscardAndReassignOutgoingAsync(Arg.Any<Envelope[]>(), Arg.Any<Envelope[]>(),
@@ -273,6 +341,17 @@ public class unconfirmed_outgoing_7091 : IAsyncDisposable
 
         public IMessageStore Store { get; } = Substitute.For<IMessageStore>();
         public volatile bool IsDown;
+
+        private volatile TaskCompletionSource? _held;
+        private readonly TaskCompletionSource _queried = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void HoldAnswers() => _held = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void ReleaseAnswers() => _held!.SetResult();
+
+        public Task WaitForQueryAsync() =>
+            _queried.Task.WaitAsync(15.Seconds(), TestContext.Current.CancellationToken);
+
         public int Queries => Volatile.Read(ref _queries);
         public HashSet<Guid> Incoming { get; } = [];
         public List<Guid> ReleasedOutgoing { get; } = [];

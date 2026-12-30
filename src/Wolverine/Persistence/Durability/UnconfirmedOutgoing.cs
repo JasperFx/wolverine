@@ -17,11 +17,17 @@ namespace Wolverine.Persistence.Durability;
 /// are released to any node, for the ordinary outbox and inbox recovery to pick up. A commit that really failed left no
 /// rows, and there is nothing to do.
 /// </para>
+/// <para>
+/// GH-7098. The same goes for the commit of an HTTP endpoint, and of an outbox the application enrolled itself. That
+/// outbox still holds its messages, and the application may try again with it, so what <see cref="Track" /> returns takes
+/// them back: see <see cref="Withdraw" />.
+/// </para>
 /// </summary>
 /// <remarks>
 /// <para>
 /// Nothing is sent twice by this: a message only gets here from an attempt that failed before its outgoing messages were
-/// flushed, so no sending agent and no local queue ever had it, and it is forgotten once it has been released. When
+/// flushed, so no sending agent and no local queue ever had it, and it is forgotten once it has been released. A context
+/// that does flush its messages after all withdraws them first, and leaves out any that were released already. When
 /// the node is ejected (<see cref="DurabilitySettings.OutboxFence" />) its rows are released by that path, so what is
 /// waiting here is dropped rather than released a second time from under whoever recovered it.
 /// </para>
@@ -76,12 +82,13 @@ internal sealed class UnconfirmedOutgoing
     /// Remember the durable messages of an attempt that failed with a transaction of its own (a Marten session, a
     /// DbContext and so on)
     /// </summary>
-    public void Track(IReadOnlyList<Envelope> envelopes, IMessageStore defaultStore)
+    /// <returns>What is being checked, for <see cref="Withdraw" />. Null when there is nothing to check</returns>
+    public IReadOnlyList<Item>? Track(IReadOnlyList<Envelope> envelopes, IMessageStore defaultStore)
     {
         var owner = _settings.OutgoingOwnerId;
 
         // Written for any node from the start, so already recoverable
-        if (owner == TransportConstants.AnyNode) return;
+        if (owner == TransportConstants.AnyNode) return null;
 
         List<Item>? items = null;
         foreach (var envelope in envelopes)
@@ -108,7 +115,7 @@ internal sealed class UnconfirmedOutgoing
                 Environment.TickCount64 + (long)CheckDelays[0].TotalMilliseconds));
         }
 
-        if (items == null) return;
+        if (items == null) return null;
 
         lock (_locker)
         {
@@ -122,12 +129,44 @@ internal sealed class UnconfirmedOutgoing
                         MaximumTracked);
                 }
 
-                return;
+                return null;
             }
 
             _items.AddRange(items);
             _loop ??= Task.Run(runAsync, CancellationToken.None);
         }
+
+        return items;
+    }
+
+    /// <summary>
+    /// GH-7098. The context that holds these messages is about to send them itself, or to have them checked again after
+    /// another failure. They are not released from here on
+    /// </summary>
+    /// <returns>
+    /// The ids of the messages that were released already, which the recovery sends, so the context must not. Null for none
+    /// </returns>
+    public HashSet<Guid>? Withdraw(IReadOnlyList<Item> items)
+    {
+        HashSet<Guid>? released = null;
+        lock (_locker)
+        {
+            foreach (var item in items)
+            {
+                if (item.IsReleased)
+                {
+                    (released ??= []).Add(item.Row.Id);
+                }
+                else
+                {
+                    item.IsWithdrawn = true;
+                }
+            }
+
+            _items.RemoveAll(x => x.IsWithdrawn);
+        }
+
+        return released;
     }
 
     // Runs only while there is something to check
@@ -205,7 +244,17 @@ internal sealed class UnconfirmedOutgoing
             var fence = Volatile.Read(ref _settings.OutboxFence);
             foreach (var item in batch.Where(x => x.Fence != fence)) settled.Add(item);
 
-            var stranded = batch.Where(x => !settled.Contains(x) && rows.Contains(x.Row.Id)).ToArray();
+            // From here on a message is either the recovery's to send or, when it was withdrawn, its context's. It stays
+            // the recovery's when the release fails, and is released again by the next check
+            Item[] stranded;
+            lock (_locker)
+            {
+                foreach (var item in batch.Where(x => x.IsWithdrawn)) settled.Add(item);
+
+                stranded = batch.Where(x => !settled.Contains(x) && rows.Contains(x.Row.Id)).ToArray();
+                foreach (var item in stranded) item.IsReleased = true;
+            }
+
             if (stranded.Length > 0)
             {
                 var envelopes = stranded.Select(x => x.Row).ToArray();
@@ -288,7 +337,7 @@ internal sealed class UnconfirmedOutgoing
         return tenantId.IsEmpty() ? tenanted.Main : await tenanted.GetDatabaseAsync(tenantId).ConfigureAwait(false);
     }
 
-    private sealed class Item(Envelope row, IMessageStore store, bool isIncoming, int ownerId, int fence, long dueAt)
+    internal sealed class Item(Envelope row, IMessageStore store, bool isIncoming, int ownerId, int fence, long dueAt)
     {
         public Envelope Row { get; } = row;
         public IMessageStore Store { get; } = store;
@@ -297,5 +346,9 @@ internal sealed class UnconfirmedOutgoing
         public int Fence { get; } = fence;
         public long DueAt { get; set; } = dueAt;
         public int Checks { get; set; }
+
+        // GH-7098. At most one of these is ever set, under the lock
+        public bool IsReleased { get; set; }
+        public bool IsWithdrawn { get; set; }
     }
 }
