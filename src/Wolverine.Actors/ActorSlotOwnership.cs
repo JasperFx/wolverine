@@ -370,16 +370,25 @@ internal sealed class ActorSlotOwnership
         return fired;
     }
 
-    // GH-6948. The skipped occurrence is gone from memory at once, and from the message store right after
+    /// <summary>
+    ///     GH-7112. How long a skipped occurrence that is being saved counts as a reminder in flight. The write itself is not
+    ///     bounded by this
+    /// </summary>
+    internal static readonly TimeSpan SkippedSaveLimit = 5.Seconds();
+
+    // GH-6948. The skipped occurrence is gone from memory at once, and from the message store right after. GH-7112: until
+    // that is done, or the actor's reminders have been read again because another node was first, it counts as in flight, so
+    // a test that lets time pass finds the stored reminder moved on
     private void skip(ActorReminder reminder, DateTimeOffset now)
     {
         var next = reminder.Policy?.Until is { } until && now > until ? null : reminder.Skipped(now);
-        if (!_slot.Reminders.ReplaceSkipped(reminder, next)) return;
+        var saving = actors.Store.Enabled;
+        if (!_slot.Reminders.ReplaceSkipped(reminder, next, saving)) return;
 
         _runtime.Logger.LogDebug("Skipped the occurrence of reminder {Reminder} of actor {Actor} due at {Due}",
             reminder.Name, reminder.ActorUri, reminder.DueAt);
 
-        if (!actors.Store.Enabled) return;
+        if (!saving) return;
 
         // Only if the stored reminder is still at the skipped occurrence: another node that owns the slot at the same time
         // may have moved it on, and this write must not set it back
@@ -388,7 +397,7 @@ internal sealed class ActorSlotOwnership
             : ActorReminderChange.Replace(next)) with { IfStillDueAt = reminder.NextDue };
 
         var generation = _slot.Generation;
-        _ = Task.Run(async () =>
+        var save = Task.Run(async () =>
         {
             try
             {
@@ -406,6 +415,9 @@ internal sealed class ActorSlotOwnership
                     reminder.Name, reminder.ActorUri);
             }
         });
+
+        // On real time: a test's clock does not move while the test waits for this
+        _ = _slot.Reminders.SavedAsync(save, SkippedSaveLimit, TimeProvider.System);
     }
 
     private async Task passivateIdleActorsAsync(CancellationToken token)

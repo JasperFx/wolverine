@@ -248,9 +248,11 @@ internal sealed class ActorSlotReminders
 
     /// <summary>
     ///     GH-6948. Replace a reminder taken as due with what is left of it after its occurrence was skipped, or forget it
-    ///     when nothing is left. Nothing changes if the reminder was replaced or removed meanwhile
+    ///     when nothing is left. Nothing changes if the reminder was replaced or removed meanwhile. With
+    ///     <paramref name="saving" /> the caller goes on to save the change, and it counts as in flight until
+    ///     <see cref="SavedAsync" /> is done with it
     /// </summary>
-    public bool ReplaceSkipped(ActorReminder taken, ActorReminder? next)
+    public bool ReplaceSkipped(ActorReminder taken, ActorReminder? next, bool saving = false)
     {
         lock (_locker)
         {
@@ -266,7 +268,32 @@ internal sealed class ActorSlotReminders
                 _entries[(taken.ActorUri, taken.Name)] = new Entry(next);
             }
 
+            if (saving) _saving++;
             return true;
+        }
+    }
+
+    // GH-7112. Skipped occurrences whose change is still being written to the message store. Under _locker
+    private int _saving;
+
+    /// <summary>
+    ///     GH-7112. A change that <see cref="ReplaceSkipped" /> counted as in flight is no longer, once
+    ///     <paramref name="save" /> has finished, however it ended. Nor is it after <paramref name="limit" />: a message
+    ///     store that does not answer must not make this slot look busy for good. Never throws
+    /// </summary>
+    public async Task SavedAsync(Task save, TimeSpan limit, TimeProvider time)
+    {
+        try
+        {
+            await save.WaitAsync(limit, time).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // Too late, or failed. Whoever started it has logged why it failed
+        }
+        finally
+        {
+            lock (_locker) _saving--;
         }
     }
 
@@ -307,13 +334,14 @@ internal sealed class ActorSlotReminders
     }
 
     /// <summary>
-    ///     GH-6410. Whether a delivered reminder's message has not finished yet
+    ///     GH-6410. Whether a delivered reminder's message has not finished yet, or (GH-7112) a skipped occurrence is still
+    ///     being saved
     /// </summary>
     public bool AnyInFlight
     {
         get
         {
-            lock (_locker) return _entries.Values.Any(x => x.InFlight);
+            lock (_locker) return _saving > 0 || _entries.Values.Any(x => x.InFlight);
         }
     }
 }
