@@ -1825,7 +1825,17 @@ What keeps a member out of the actor's saved state depends on where the actor is
 |---------|------------------|
 | The lightweight saga tables | The actor is saved with System.Text.Json: a field, a property that isn't public, and a property with `[JsonIgnore]` |
 | A Marten document, and the snapshot of an [event-sourced actor](#event-sourced-actors) | Whatever Marten's serializer leaves out. That's System.Text.Json unless you changed it, so the same three |
+| A Polecat or Fisher document, and the snapshot of an event-sourced actor in either one | The same three as Marten. Both use System.Text.Json |
+| RavenDB | A field that isn't public, and a property or field with Newtonsoft.Json's `[JsonIgnore]`. See the warning below |
+| CosmosDB, with the client's own serializer | A field or property that isn't public, and one with Newtonsoft.Json's `[JsonIgnore]`. See the warning below |
 | [EF Core](#actors-in-ef-core) | Whatever isn't mapped: a field, a property with `[NotMapped]`, or one you `Ignore()` in the model |
+
+::: warning
+The RavenDB and CosmosDB clients serialize with Newtonsoft.Json, not System.Text.Json. On an actor stored there,
+`[System.Text.Json.Serialization.JsonIgnore]` does nothing and the property is saved. Use
+`[Newtonsoft.Json.JsonIgnore]`. A public field is saved too, which System.Text.Json wouldn't do, and RavenDB saves even a
+private property.
+:::
 
 A private field is the simplest choice. It needs no attribute, and none of these storages saves it. That's how the
 kiosk above keeps its prices.
@@ -2085,6 +2095,39 @@ calls `OnActivated` for you: call it first.
 - **And** the kiosk `#kioskA`'s lifecycle methods and handlers ran in this order: `"OnActivated", "sold coffee"`
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/an_actors_on_passivating_method.cs' title='Specification source'>an_actors_on_passivating_method.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: An actor's OnPassivating method and the drain timeout of a handover -->
+**Rule: On a handover, OnPassivating is called until DrainTimeout runs out for the slot, and the actors whose turn had not come leave memory without it**
+
+*no more on passivating calls start once the drain timeout has run out*
+
+- **Given** the kiosks `#kioskA, #kioskB, #kioskC` have each sold a coffee, a minute apart
+- **And** the kiosk `#kioskA`'s OnPassivating never returns
+- **And** the kiosk `#kioskB`'s OnPassivating never returns
+- **And** the kiosk `#kioskC`'s OnPassivating never returns
+- **When** this node gives up the slot of the `Kiosk` `#kioskA`
+- **Then** OnPassivating was called for `1` of the kiosks `#kioskA, #kioskB, #kioskC`, and for none of the others
+- **And** the `Kiosk` `#kioskA` is not held in memory
+- **And** the `Kiosk` `#kioskB` is not held in memory
+- **And** the `Kiosk` `#kioskC` is not held in memory
+- **And** a warning says the slot was given up before OnPassivating had run for all `3` actors, because the drain timeout ran out
+
+*the slots next owner carries on with an actor that never had its on passivating*
+
+- **Given** the kiosks `#kioskA, #kioskB` have each sold a coffee, a minute apart
+- **And** the kiosk `#kioskA`'s OnPassivating never returns
+- **And** the kiosk `#kioskB`'s OnPassivating never returns
+- **And** this node has given up the slot of the `Kiosk` `#kioskA`
+- **And** the slot of the `Kiosk` `#kioskA` has its next owner
+- **When** `SellItem(KioskId: #kioskA, Item: "tea")` is received
+- **And** `SellItem(KioskId: #kioskB, Item: "tea")` is received
+- **Then** the kiosk `#kioskA`'s lifecycle methods and handlers ran in this order: `"OnActivated", "sold coffee", "OnActivated", "sold tea"`
+- **And** the kiosk `#kioskB`'s lifecycle methods and handlers ran in this order: `"OnActivated", "sold coffee", "OnActivated", "sold tea"`
+- **And** the kiosk `#kioskA` has stored the sales `coffee, tea`, and takings of `6.25`
+- **And** the kiosk `#kioskB` has stored the sales `coffee, tea`, and takings of `6.25`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/on_passivating_and_the_drain_timeout.cs' title='Specification source'>on_passivating_and_the_drain_timeout.cs</a></sup>
 <!-- endSpec -->
 
 <!-- spec: Lifecycle methods refused at startup -->
@@ -4350,6 +4393,48 @@ The rules for reminders as specifications:
 - **Then** the registry answers `NotFound`
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/reminder_controls.cs' title='Specification source'>reminder_controls.cs</a></sup>
+<!-- endSpec -->
+
+### Reminders in a Native AOT application <Badge type="tip" text="7.5" />
+
+A reminder's message is kept as JSON. Where reflection-based JSON is off, as it is in a Native AOT publish, Wolverine
+writes and reads that JSON with the source-generated context you gave `UseSystemTextJsonForSerialization()`, so the
+context has to list the messages of your reminders. See
+[JSON in a Native AOT application](/guide/aot#json-in-a-native-aot-application). Before 7.5, scheduling a reminder failed there.
+
+The stored JSON is the same either way. A reminder that one node stored can be delivered by any other, during a rolling
+upgrade too.
+
+<!-- spec: Actor reminders without reflection-based JSON -->
+**Rule: Where reflection-based JSON is off, a reminder's message is written and read with the application's source-generated context**
+
+*a reminder a handler schedules is delivered*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **When** `15 minutes` passes
+- **Then** the device `#theDevice` is marked offline
+- **And** the `Device` `#theDevice` has no `went-quiet` reminder
+
+*a reminder the actor type declares is delivered*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** `5 minutes` passes
+- **Then** the device `#theDevice` has run `5` health check(s)
+
+**Rule: An operator's controls need no JSON metadata from the application: Wolverine.Actors brings its own**
+
+*an operator cancels a reminder*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** an operator cancels the `health-check` reminder of the `Device` `#theDevice`
+- **Then** the registry answers `Accepted`
+- **And** the `Device` `#theDevice` has no `health-check` reminder
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/reminders_without_reflection_based_json.cs' title='Specification source'>reminders_without_reflection_based_json.cs</a></sup>
 <!-- endSpec -->
 
 ### Reminder Policies <Badge type="tip" text="7.5" />

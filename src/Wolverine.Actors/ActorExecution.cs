@@ -30,19 +30,19 @@ public static class ActorExecution
     /// </summary>
     public static ValueTask ActivateAsync(MessageContext context, Saga? actor, CancellationToken cancellation)
     {
-        if (actor is not IActorCopy copy || copy.Activated) return ValueTask.CompletedTask;
+        if (actor is not IActorCopy copy || copy.IsActivated()) return ValueTask.CompletedTask;
 
         if (context.Runtime is not WolverineRuntime { Actors: ActorRuntime actors } runtime ||
             actors.TypeFor(actor.GetType())?.Lifecycle is not { } lifecycle)
         {
-            copy.Activated = true;
+            copy.MarkActivated(true);
             return ValueTask.CompletedTask;
         }
 
         // An actor type with only OnPassivating: the copy still counts as activated, so OnPassivating runs for it
         if (!lifecycle.HasOnActivated)
         {
-            copy.Activated = true;
+            copy.MarkActivated(true);
             return ValueTask.CompletedTask;
         }
 
@@ -55,7 +55,7 @@ public static class ActorExecution
         await lifecycle.ActivatedAsync(runtime, actor, tenantId, cancellation).ConfigureAwait(false);
 
         // Only now: a copy whose OnActivated threw is never handed to a handler, and is not kept
-        copy.Activated = true;
+        copy.MarkActivated(true);
     }
 
     /// <summary>

@@ -52,6 +52,10 @@ public static class WolverineActorsExtensions
             options.RegisterMessageType(typeof(QueryActorProgress));
             options.RegisterMessageType(typeof(ActorProgressReport));
 
+            // GH-6942. Asking the other nodes for their deepest mailboxes
+            options.RegisterMessageType(typeof(QueryDeepestActorMailboxes));
+            options.RegisterMessageType(typeof(DeepestActorMailboxes));
+
             // GH-6405. Pausing or resuming an actor on the node that owns its slot, acknowledged
             options.RegisterMessageType(typeof(ApplyActorPause));
             options.RegisterMessageType(typeof(ActorPauseApplied));
@@ -94,8 +98,12 @@ internal sealed class ActorsFeature : IActorsFeature
 
     public ActorOptions Options { get; }
 
-    public IActorsRuntime Build(WolverineRuntime runtime, IServiceContainer container) =>
-        ActorRuntime.Build(runtime, container, Options);
+    public IActorsRuntime Build(WolverineRuntime runtime, IServiceContainer container)
+    {
+        // GH-7106. Before anything is read or written, and before the startup check of the JSON metadata
+        ActorsJsonContext.AppendTo(runtime.Options);
+        return ActorRuntime.Build(runtime, container, Options);
+    }
 
     public bool RunsLongRunningStep(HandlerChain chain) => ActorStep.IsRunBy(chain);
 

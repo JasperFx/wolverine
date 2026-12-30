@@ -186,6 +186,8 @@ internal sealed class ActorRuntime : IActorsRuntime
 
         var defaultTopology = actorOptions.Topology;
 
+        var reminderBodies = ActorReminderBodies.For(actorOptions);
+
         var types = new Dictionary<Type, ActorType>();
         foreach (var chain in actorChains)
         {
@@ -198,6 +200,7 @@ internal sealed class ActorRuntime : IActorsRuntime
 
                 type = new ActorType(chain.SagaType, topology)
                 {
+                    ReminderBodies = reminderBodies,
                     IdleTimeout = typeOptions.IdleTimeout,
                     ExpectProgressWithin = typeOptions.ExpectProgressWithin ?? actorOptions.ExpectProgressWithin,
 
@@ -686,11 +689,11 @@ internal sealed class ActorRuntime : IActorsRuntime
     /// </summary>
     internal async ValueTask RunOnPassivatingAsync(string identity, Saga? instance, CancellationToken token)
     {
-        if (instance is not IActorCopy { Activated: true } copy) return;
+        if (instance is not IActorCopy copy || !copy.IsActivated()) return;
         Saga actor = instance;
 
         // Whatever happens next, this copy is done
-        copy.Activated = false;
+        copy.MarkActivated(false);
 
         if (TypeFor(instance.GetType())?.Lifecycle is not { HasOnPassivating: true } lifecycle) return;
 
