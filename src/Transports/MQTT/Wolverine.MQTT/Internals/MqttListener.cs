@@ -30,6 +30,10 @@ internal class MqttListener : IListener, IReportConnectionState
     // stops at a number of unacknowledged messages, but it does not count QoS 0, which has no acknowledgement
     private int _handedBackAtMostOnce;
     private int _dropped;
+
+    // The listener that took over from this one. A handler that outlasts the drain hands its messages back after that,
+    // and nobody would ever ask this listener for them again. Guarded by _handedBack
+    private MqttListener? _successor;
     private readonly ILogger _logger;
     private readonly IReceiver _receiver;
     private readonly MqttTopic _topic;
@@ -157,9 +161,11 @@ internal class MqttListener : IListener, IReportConnectionState
 
     private void handBack(MqttEnvelope envelope)
     {
+        MqttListener? successor;
         lock (_handedBack)
         {
-            if (isAtMostOnce(envelope))
+            successor = _successor;
+            if (successor == null && isAtMostOnce(envelope))
             {
                 if (_handedBackAtMostOnce >= maximumHandedBackAtMostOnce)
                 {
@@ -170,7 +176,13 @@ internal class MqttListener : IListener, IReportConnectionState
                 _handedBackAtMostOnce++;
             }
 
-            _handedBack.Add(envelope);
+            if (successor == null) _handedBack.Add(envelope);
+        }
+
+        if (successor != null)
+        {
+            successor.defer(envelope);
+            return;
         }
 
         if (_logger.IsEnabled(LogLevel.Debug))
@@ -190,21 +202,31 @@ internal class MqttListener : IListener, IReportConnectionState
     ///     GH-7119. Messages this listener took over and could not pass on before it was stopped itself. They are older
     ///     than what it has handed back since, so they go in front, and the newest ones are dropped if that is too many.
     /// </summary>
-    private void handBackInFront(IReadOnlyList<MqttEnvelope> envelopes)
+    private void handBackInFront(MqttEnvelope[] envelopes)
     {
+        MqttListener? successor;
         lock (_handedBack)
         {
-            _handedBack.InsertRange(0, envelopes);
-            _handedBackAtMostOnce += envelopes.Count(isAtMostOnce);
+            successor = _successor;
+            if (successor == null) insertInFront(envelopes);
+        }
 
-            for (var i = _handedBack.Count - 1; i >= 0 && _handedBackAtMostOnce > maximumHandedBackAtMostOnce; i--)
-            {
-                if (!isAtMostOnce(_handedBack[i])) continue;
+        successor?.receiveInOrder(envelopes);
+    }
 
-                _handedBack.RemoveAt(i);
-                _handedBackAtMostOnce--;
-                _dropped++;
-            }
+    // Called with _handedBack locked
+    private void insertInFront(MqttEnvelope[] envelopes)
+    {
+        _handedBack.InsertRange(0, envelopes);
+        _handedBackAtMostOnce += envelopes.Count(isAtMostOnce);
+
+        for (var i = _handedBack.Count - 1; i >= 0 && _handedBackAtMostOnce > maximumHandedBackAtMostOnce; i--)
+        {
+            if (!isAtMostOnce(_handedBack[i])) continue;
+
+            _handedBack.RemoveAt(i);
+            _handedBackAtMostOnce--;
+            _dropped++;
         }
     }
 
@@ -235,18 +257,22 @@ internal class MqttListener : IListener, IReportConnectionState
     /// </summary>
     internal void TakeOverHandedBackMessages(MqttListener previous)
     {
-        previous.ReportDroppedMessages();
-
         MqttEnvelope[] envelopes;
         lock (previous._handedBack)
         {
+            previous._successor = this;
             envelopes = previous._handedBack.ToArray();
             previous._handedBack.Clear();
             previous._handedBackAtMostOnce = 0;
         }
 
-        if (envelopes.Length == 0) return;
+        previous.ReportDroppedMessages();
 
+        if (envelopes.Length > 0) receiveInOrder(envelopes);
+    }
+
+    private void receiveInOrder(MqttEnvelope[] envelopes)
+    {
         // On its own task, so that registering this listener does not wait for them
         _ = Task.Run(async () =>
         {

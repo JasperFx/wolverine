@@ -121,6 +121,44 @@ public class paused_listener_keeps_a_limited_number_7119
         _logger.Warnings.ShouldHaveSingleItem().ShouldStartWith("Dropped 14 QoS 0 messages");
     }
 
+    [Theory]
+    [InlineData(MqttQualityOfServiceLevel.AtMostOnce)]
+    [InlineData(MqttQualityOfServiceLevel.AtLeastOnce)]
+    public async Task a_message_that_comes_back_after_two_restarts_goes_to_the_newest_listener(
+        MqttQualityOfServiceLevel quality)
+    {
+        var first = await startAsync(new mqtt_defer_does_not_acknowledge_5770.RecordingReceiver());
+        await first.StopAsync();
+        var second = await startAsync(new mqtt_defer_does_not_acknowledge_5770.RecordingReceiver());
+        await second.StopAsync();
+        var receiver = new mqtt_defer_does_not_acknowledge_5770.RecordingReceiver();
+        await using var third = await startAsync(receiver);
+
+        await first.DeferAsync(message(1, quality));
+
+        await receiver.WaitForReceivesAsync(1);
+        numbers(receiver).ShouldBe([1]);
+    }
+
+    [Fact]
+    public async Task a_take_over_that_ends_after_the_next_restart_passes_the_rest_on()
+    {
+        var first = await startAsync(new mqtt_defer_does_not_acknowledge_5770.RecordingReceiver());
+        await first.StopAsync();
+        for (var i = 0; i < 20; i++) await first.DeferAsync(message(i));
+
+        var blocking = new BlockingReceiver(6);
+        var second = await startAsync(blocking);
+        await blocking.Reached.Task;
+        await second.StopAsync();
+        var receiver = new mqtt_defer_does_not_acknowledge_5770.RecordingReceiver();
+        await using var third = await startAsync(receiver);
+        blocking.Release.SetResult();
+
+        await receiver.WaitForReceivesAsync(14);
+        numbers(receiver).ShouldBe(Enumerable.Range(6, 14));
+    }
+
     private sealed class BlockingReceiver(int blocksAt) : IReceiver
     {
         private int _received;
