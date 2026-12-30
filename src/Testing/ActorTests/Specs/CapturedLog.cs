@@ -11,6 +11,9 @@ internal sealed class CapturedLog : ILoggerProvider
     public bool Has(LogLevel level, params string[] fragments) =>
         _messages.Any(x => x.Level == level && fragments.All(f => x.Message.Contains(f)));
 
+    public int Count(LogLevel level, params string[] fragments) =>
+        _messages.Count(x => x.Level == level && fragments.All(f => x.Message.Contains(f)));
+
     public void Clear() => _messages.Clear();
 
     public ILogger CreateLogger(string categoryName) => new Logger(this);

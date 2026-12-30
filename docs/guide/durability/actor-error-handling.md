@@ -165,46 +165,24 @@ where the actor's state is kept:
 | Actor state in | What a refused, broken or silent connection looks like | Rule |
 |----------------|--------------------------------------------------------|------|
 | Marten | `NpgsqlException`, or `MartenCommandException` around it | `OnTransientPostgresFailure()` |
-| PostgreSQL saga tables | `NpgsqlException` | `OnException(UnreachablePostgresql.Is)` |
-| EF Core on PostgreSQL | `NpgsqlException`, or `InvalidOperationException` around it. With `EnableRetryOnFailure()`, `RetryLimitExceededException` around it | `OnException(UnreachablePostgresql.Is)` |
+| PostgreSQL saga tables | `NpgsqlException` | `OnTransientPostgresqlFailure()` |
+| EF Core on PostgreSQL | `NpgsqlException`, or `InvalidOperationException` around it. With `EnableRetryOnFailure()`, `RetryLimitExceededException` around it | `OnTransientPostgresqlFailure()` |
 | SQL Server saga tables | `SqlException` | `OnTransientSqlServerFailure()` |
 | EF Core on SQL Server | `SqlException`, or `DbUpdateException` around it | `OnTransientSqlServerFailure()` |
 
-`UnreachablePostgresql` isn't part of Wolverine. It's a small class to copy into your own application.
-
-#### PostgreSQL without Marten
+#### PostgreSQL without Marten <Badge type="tip" text="7.5" />
 
 <!-- Jeremy to review -->
-`OnTransientPostgresFailure()` comes with `WolverineFx.Marten`, and it doesn't look inside the exceptions EF Core puts
-around an `NpgsqlException`. Without Marten, use this:
-
-<!-- snippet: sample_unreachable_postgresql_through_any_wrapper -->
-<a id='snippet-sample_unreachable_postgresql_through_any_wrapper'></a>
-```cs
-public static class UnreachablePostgresql
-{
-    // EF Core wraps what Npgsql throws, up to three deep, so look through every inner exception
-    public static bool Is(Exception? exception)
-    {
-        for (var e = exception; e != null; e = e.InnerException)
-        {
-            if (e is NpgsqlException { IsTransient: true }) return true;
-
-            // What the next command sees when the connection broke in the middle of a transaction
-            if (e is ObjectDisposedException { ObjectName: nameof(NpgsqlTransaction) }) return true;
-        }
-
-        return false;
-    }
-}
-```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/failures_of_an_unreachable_database_7092.cs#L199-L218' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_unreachable_postgresql_through_any_wrapper' title='Start of snippet'>anchor</a></sup>
-<!-- endSnippet -->
+`OnTransientPostgresqlFailure()` comes with `WolverineFx.Postgresql`, and looks through the exceptions EF Core puts around
+an `NpgsqlException`:
 
 ```csharp
-opts.Policies.OnException(UnreachablePostgresql.Is, "Unreachable PostgreSQL")
+opts.Policies.OnTransientPostgresqlFailure()
     .RetryWithCooldown(1.Seconds(), 2.Seconds(), 5.Seconds(), 10.Seconds(), 15.Seconds(), 30.Seconds());
 ```
+
+It matches the same failures as Marten's `OnTransientPostgresFailure()`, so an application with both packages needs only
+one of the two.
 
 #### SQL Server
 

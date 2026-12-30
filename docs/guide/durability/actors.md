@@ -528,6 +528,27 @@ builder.UseWolverine(opts =>
 });
 ```
 
+Each slot also [reads its reminders again](#reading-a-slots-reminders-again) once a minute, and that costs more here than
+on the other stores:
+
+* In RavenDB, every slot loads the reminders of all slots that run the same actor types, and picks out its own
+* In CosmosDB, every slot runs a query across all partitions, and each one is charged in request units
+
+If you have many reminders, set `ReminderReloadTime` to a longer interval, or to `TimeSpan.Zero` to turn it off:
+
+```cs
+opts.UseActors(actors =>
+{
+    actors.GlobalPartitioned(t => t.UseShardedRabbitQueues("actors", 8));
+
+    // The default is one minute
+    actors.ReminderReloadTime = TimeSpan.FromMinutes(15);
+});
+```
+
+A reminder that another node added, moved or deleted is then noticed that much later. The reminders that an actor's own
+messages schedule on the slot's node aren't affected.
+
 ::: details The specifications for RavenDB
 <!-- spec: Actors in a RavenDB message store -->
 **Rule: An actor type stored in RavenDB is accepted when the application starts**
@@ -1521,6 +1542,39 @@ If a message for an actor fails for any reason, Wolverine throws away the copy i
 message) loads the actor from the database again. If something outside the actor's mailbox changed the actor, the
 version check fails, the stale copy is thrown away, and Wolverine retries the message once against a fresh load.
 
+Completing an actor makes the same check <Badge type="tip" text="7.5" />. A message that calls `MarkCompleted()` on a
+stale copy is retried once against a fresh load, so nothing another node saved to the actor in the meantime is lost, and
+it isn't completed twice. If another node has completed the actor already, the message goes to your `NotFound` method,
+or fails with an `UnknownSagaException` if you don't have one, and the actor doesn't come back. Before 7.5, actors in the
+lightweight saga tables, in Marten, Polecat and Fisher documents and in CosmosDB could lose a change, be completed twice
+or come back that way. A saga that isn't an actor works as it always has: it's loaded by the message that completes it.
+
+<!-- spec: Completing an actor two nodes own -->
+**Rule: An actor is completed only by a copy of it that is up to date**
+
+*completing an actor does not lose what the other node saved*
+
+- **Given** `OpenAuction(AuctionId: #theAuction, ClosesInSeconds: 3600)` has already been received
+- **And** `PlaceBid(AuctionId: #theAuction, Amount: 100)` has already been received
+- **And** the other node has taken a bid of `250` for the auction `#theAuction`, which this node does not know
+- **When** `WithdrawAuction(AuctionId: #theAuction)` is received
+- **Then** the highest bidder of the withdrawn auction `#theAuction` was the one who bid `250`
+- **And** the auction `#theAuction` is not stored any more
+
+**Rule: An actor that is completed stays completed**
+
+*an actor the other node completed does not come back*
+
+- **Given** `OpenAuction(AuctionId: #theAuction, ClosesInSeconds: 3600)` has already been received
+- **And** `PlaceBid(AuctionId: #theAuction, Amount: 100)` has already been received
+- **And** the other node has closed the auction `#theAuction`, which this node does not know
+- **When** `PlaceBid(AuctionId: #theAuction, Amount: 300)` is received
+- **Then** the bid of `300` for the auction `#theAuction` was refused, because there is no such auction
+- **And** the auction `#theAuction` is not stored any more
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/completing_an_actor_two_nodes_own.cs' title='Specification source'>completing_an_actor_two_nodes_own.cs</a></sup>
+<!-- endSpec -->
+
 That one retry, on the first attempt, is the only error handling Wolverine adds to an actor's messages, apart from an
 [ask](#asking-an-actor-through-its-mailbox), whose failure goes back to the caller. After it, your
 own error handling for a `ConcurrencyException` decides, as it does for any other message. Without a rule of your own,
@@ -2439,6 +2493,14 @@ To turn it off, say so:
 ```cs
 opts.Durability.FenceExclusiveDatabaseQueueListeners = false;
 ```
+
+::: tip The setting reads `false` when you haven't set it
+`FenceExclusiveDatabaseQueueListeners` is about *every* exclusive listener on a database queue, and for those the default
+is still off. So if you print your settings without having set it, you'll see `false`, even though your actor slots
+are fenced. Setting it to `false` yourself is what turns the fence off for the actor slots too, and setting it to
+`true` also fences your other exclusive database queue listeners. To see what a running slot really does, look at
+[who holds the lock](#who-holds-the-lock).
+:::
 
 If you do, give your actors a rule for the conflicts a hung node causes. After an actor's one retry for a version
 conflict, your own error handling for a `ConcurrencyException` decides, and without a rule a message that loses its
@@ -3513,6 +3575,9 @@ opts.UseActors(actors =>
 * The message that used up the budget has already gone where its error handling sent it. Parking holds what comes after
 * A parked actor only resumes through `IActorRegistry.ResumeAsync()`, from your code, CritterWatch or the MCP tools,
   which also clears its parked flag. There's no automatic resume yet
+* An actor is normally registered by its first successful message. One that is parked before that, because its first
+  messages all failed, is registered when it is parked, so it can be resumed like any other. If the parking can't be
+  written to the registry right away, Wolverine keeps trying, and a resume waits for it
 * An ask to a parked actor is refused at once with `ActorAskRefusal.Parked`, and isn't kept
 * A parked actor still counts its held messages toward its slot's buffering limits, so give the actor type a
   [mailbox limit](#mailbox-limits) too. Off by default. An actor type declared with `[Actor(Pausable = false)]` can't
@@ -3663,7 +3728,7 @@ opts.UseActors(actors =>
     // A device's mailbox holds at most 500 waiting messages. Anything beyond that is dead-lettered
     actors.ForActor<Device>(x => x.MailboxLimit(500, ActorMailboxOverflow.DeadLetter));
 
-    // Only the latest gauge reading matters
+    // Losing a gauge reading does no harm: the next one is on its way
     actors.ForActor<Gauge>(x => x.MailboxLimit(50, ActorMailboxOverflow.Discard));
 
     // A full mailbox means something is wrong with the pump: park it
@@ -3674,10 +3739,11 @@ opts.UseActors(actors =>
 | Policy | What happens to a message that arrives at a full mailbox |
 |--------|-------------------------------------------------------------|
 | `DeadLetter` | It goes to the dead letter queue with an `ActorMailboxFullException` |
-| `Discard` | It's dropped, logged and counted |
+| `Discard` | It's dropped, logged and counted. The older messages in the mailbox stay |
 | `Park` | It's kept, and the actor is [parked](#parking-a-broken-actor): the limit is a trip wire |
 
-* A mailbox has no limit unless you set one, and there's no default limit yet
+* A mailbox has no limit unless you set one. Most applications don't need one, see
+  [When to Set a Limit](#when-to-set-a-limit)
 * The messages that were accepted keep their order, whatever the policy
 * Under `DeadLetter` and `Discard`, a message over the limit is settled at once and never counts toward the slot's
   buffering limit, so the slot's other actors keep going. Under `Park` it is kept, and counts like any other held message
@@ -3937,7 +4003,8 @@ opts.UseActors(actors =>
 
 ### A Limit on the Actors a Slot Keeps in Memory <Badge type="tip" text="7.5" />
 
-`MaxLoadedActorsPerSlot` caps how many actors one slot keeps in memory. It's off by default:
+`MaxLoadedActorsPerSlot` caps how many actors one slot keeps in memory. It's off by default, and most applications
+can leave it off, see [When to Set a Limit](#when-to-set-a-limit):
 
 ```cs
 opts.UseActors(actors =>
@@ -4090,6 +4157,80 @@ first message instead, which spreads the reads out over time.
 <!-- endSpec -->
 :::
 
+### When to Set a Limit <Badge type="tip" text="7.5" /> {#when-to-set-a-limit}
+
+<!-- Jeremy to review -->
+Four settings bound how much actor work a node takes on, and their names are easy to mix up:
+
+| Setting | What it bounds | Default |
+|---------|----------------|---------|
+| `MaxConcurrentActorsPerSlot` | Actors *running* at the same moment in one slot | 50 |
+| `MaxConcurrentActorMessagesPerNode` | Actor messages *running* at the same moment on one node, over all its slots | sized from the [connection pool](#concurrency-and-the-connection-pool) |
+| `MaxLoadedActorsPerSlot` | Actors *in memory* in one slot, busy or not | off |
+| `MailboxLimit()` | Messages *waiting* for one actor | off |
+
+The first two protect your database, and you can leave them alone. The last two are off because most applications don't
+need them, and because the right number depends on your actors:
+
+* **Actors in memory are cheap.** On our own rig, 100,000 small actors took about 1.3 KB of memory each, and a new node
+  had them all loaded in 5.2 seconds. That's roughly 130 MB. A limit that's too low costs you a lot more than that,
+  because every actor it drops has to be read from the database again for its next message
+* **Waiting messages are already bounded.** A slot's listener stops reading its queue when more than 1,000 messages are
+  waiting in the slot, and starts again at 500. The rest stay safely in the queue. A mailbox limit doesn't
+  wait like that. It turns messages away
+
+#### How Many Actors in Memory
+
+Start with `IdleTimeout`. If nobody talks to an actor for ten minutes, let it go, and you may never need a hard limit.
+
+Set `MaxLoadedActorsPerSlot` when you have more registered actors than fit in memory, and `IdleTimeout` on its own isn't
+enough: too many of them are active within the timeout, or a burst of traffic wakes up all of them at once. To
+find the number:
+
+1. **Measure how big one of your actors is.** Load a known number of them on a test node, 10,000 say, and
+   compare the size of the managed heap before and after (`dotnet-counters` shows it). Our 1.3 KB is for an actor with almost no state. One
+   that holds a list of 500 readings is a different story, so measure your own
+2. **Decide how much memory a node may spend on actors.** Leave room for everything else the node does
+3. **Divide by the most slots one node may have to own**, and count that for the day a node is missing. With 8 slots on
+   3 nodes, a node owns 3 of them at the most, but 4 when one of the nodes is gone
+
+With 2 GB for actors, 20 KB for each of them, and 4 slots on a node, that's 2 GB / 20 KB / 4 = 25,000 actors per slot.
+
+Then watch it. `wolverine.actors.loaded` counts the actors in memory, and the limit counts the actors it drops
+under the reason `limit` on `wolverine.actors.passivations`. A few of those are the limit doing its job. If they keep
+coming, and `wolverine.actors.activations` goes up along with them, the same actors are being dropped and
+loaded over and over. The limit is then lower than the number of actors that are really in use, so raise it, or add nodes.
+
+Don't set it when most of your actors are busy most of the time. An actor that's running, has messages waiting or is
+paused is never dropped, so the limit can't help you there. More nodes can.
+
+#### How Many Messages in a Mailbox
+
+Set a `MailboxLimit()` when one actor can get so many messages that it holds up the other actors in its slot: a device
+that goes haywire and reports a thousand times a second, for example. To find the number:
+
+1. **Set `DeepMailboxWarning` first**, and no limit. It turns nothing away. It logs a warning with the actor's identity, and counts it in
+   `wolverine.actors.mailbox.deep`, each time a mailbox reaches that many messages. 100 is a fair place to start:
+
+   ```cs
+   opts.UseActors(actors =>
+   {
+       actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues("actors", 8));
+       actors.DeepMailboxWarning = 100;
+   });
+   ```
+
+2. **Look at what's normal.** `wolverine.actors.mailbox.depth_at_enqueue` shows, for each actor type, how many messages were already
+   waiting when the next one arrived. Look at the highest values over a few busy days, not at the average
+3. **Pick a number well above your worst normal burst, and well below 1,000**, where the listener stops for the
+   whole slot. If a busy actor sometimes has 60 messages waiting, 300 is fine
+
+Don't use it to slow a sender down. With the default, `DeadLetter`, everything over the limit goes to the dead letter
+queue, and those are often perfectly good messages that only came too fast. Use `Discard` only if you can lose a message
+without any harm, because it's gone for good. And note *which* message it drops: the one that just arrived, not the oldest
+one in the mailbox. If the actor is simply too slow for its normal traffic, a limit won't fix that either. Split it into
+several actors, or make its handler faster.
+
 ### Purging Tenants and Declaring Well-Known Actors <Badge type="tip" text="7.0" />
 
 `PurgeTenantAsync(tenantId)` forgets every actor of one tenant <Badge type="tip" text="7.0" />: their registry rows and
@@ -4167,8 +4308,8 @@ any saga.
 
 ### Reminders While Two Nodes Own a Slot <Badge type="tip" text="7.5" /> {#reminders-while-two-nodes-own-a-slot}
 
-A slot reads its actors' reminders from the message store once, when it starts on a node, and delivers them from memory
-after that. When a [node that hung](#a-node-that-hangs) wakes up while another node has its slot, both of them hold the
+A slot reads its actors' reminders from the message store when it starts on a node, and delivers them from memory after
+that. When a [node that hung](#a-node-that-hangs) wakes up while another node has its slot, both of them hold the
 same reminders for as long as that lasts, and both deliver the ones that come due.
 
 Since 7.5, each occurrence of a reminder is still only handled once. The transaction that saves what the reminder's
@@ -4178,8 +4319,9 @@ retried or dead-lettered, and it doesn't count against the actor's failure budge
 delivery of reminder". An actor that completes on a reminder is completed only once for the same reason. Before 7.5 the
 second node retried its delivery against the state the first one had saved, and handled the same occurrence again.
 
-After a version conflict, and after a reminder that didn't move on, the slot reads that actor's reminders again. That's
-how it finds out about a reminder the other node scheduled, moved or cancelled.
+After a version conflict, and after a reminder that didn't move on, the slot reads that actor's reminders again. And
+about once a minute it [reads all of its reminders again](#reading-a-slots-reminders-again). That's how it finds out
+about a reminder the other node scheduled, moved or cancelled.
 
 What's left to know about:
 
@@ -4188,10 +4330,8 @@ What's left to know about:
 * Where the actor's own transaction can't reach the reminder table, the reminder is moved on right after the commit
   instead, and that's too late to drop the second delivery. That's the case for an actor in a tenant's own database, and
   for a CosmosDB message store. The stored reminder still isn't set back by the second node
-* A reminder the other node scheduled is only found once a message of that actor runs into a version conflict, or one of
-  its reminders doesn't move on. If neither happens, the reminder stays in the message store and fires when the slot next
-  starts. The same goes for a reminder scheduled by an actor message run with `InvokeAsync()` on a node that doesn't own
-  the actor
+* Until the slot has read its reminders again, about a minute at most by default, a reminder the other node scheduled
+  isn't known here, so one that's due sooner than that fires late
 
 <!-- spec: Reminders of an actor two nodes own -->
 **Rule: One occurrence of a reminder is handled once, by the node that is first to commit**
@@ -4247,6 +4387,111 @@ What's left to know about:
 - **And** the `Auction` `#theAuction` has no `last-call` reminder
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/reminders_of_an_actor_two_nodes_own.cs' title='Specification source'>reminders_of_an_actor_two_nodes_own.cs</a></sup>
+<!-- endSpec -->
+
+### Reading a Slot's Reminders Again <Badge type="tip" text="7.5" /> {#reading-a-slots-reminders-again}
+
+The node that owns a slot reads all of the slot's reminders from the message store again about once a minute. It takes
+over what someone else added, moved or deleted there since:
+
+* another node that [owned the slot at the same time](#reminders-while-two-nodes-own-a-slot)
+* an actor message run with `InvokeAsync()` on a node that doesn't own the actor. The message runs on that node, and the
+  reminder it scheduled fires on the node that does own the actor
+
+A change one of the actor's own messages made wins over what was read, a delivery that's on its way isn't disturbed, and
+a failed reminder keeps waiting for its `ReminderRetryDelay`. A reminder that this node changed in the 30 seconds before
+a read is left for the next one, because the message store may not have that change yet. If the message store can't be
+reached, the slot goes on with the reminders it has and logs one warning.
+
+Every read loads all of the slot's reminders, so its cost grows with their number. Consider a longer interval when your
+slots hold tens of thousands of reminders each, or when you have many reminders in RavenDB or CosmosDB: with RavenDB
+every slot loads the reminders of all slots, and CosmosDB charges request units for every read. See
+[Actors in RavenDB and CosmosDB](#actors-in-ravendb-and-cosmosdb).
+
+`ReminderReloadTime` changes the interval, and `TimeSpan.Zero` turns it off:
+
+```cs
+opts.UseActors(actors =>
+{
+    // The default is one minute
+    actors.ReminderReloadTime = TimeSpan.FromMinutes(5);
+});
+```
+
+Before 7.5 a slot read its reminders only when it started, so a reminder like that didn't fire until the slot started
+again.
+
+<!-- spec: A slot reads its reminders again -->
+**Rule: The node that owns a slot reads the slot's reminders again every ReminderReloadTime, 1 minute by default**
+
+*a reminder another writer scheduled fires*
+
+- **Given** the application's clock reads `09:00`
+- **And** `OpenAuction(AuctionId: #theAuction, ClosesInSeconds: 3600)` has already been received
+- **And** another writer has scheduled a last call of the auction `#theAuction` in `10 minutes`
+- **And** `1 minute` has passed, and the slot of the auction `#theAuction` has read its reminders again
+- **When** `9 minutes` passes
+- **Then** the auction `#theAuction` has made `1` last call(s)
+
+*a reminder another writer cancelled is forgotten*
+
+- **Given** the application's clock reads `09:00`
+- **And** `OpenAuction(AuctionId: #theAuction, ClosesInSeconds: 3600)` has already been received
+- **And** another writer has cancelled the `check` reminder of the auction `#theAuction`
+- **When** `1 minute` passes, and the slot of the auction `#theAuction` reads its reminders again
+- **Then** the slot only knows these reminders of the auction `#theAuction`: `close`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_slot_reads_its_reminders_again.cs' title='Specification source'>a_slot_reads_its_reminders_again.cs</a></sup>
+<!-- endSpec -->
+
+<!-- spec: A reminder scheduled with InvokeAsync() on another node -->
+**Rule: A reminder scheduled by an actor message that was run with InvokeAsync() on a node that does not own the actor fires on the node that does**
+
+*the owner finds it within a minute*
+
+- **Given** node `one` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `one`
+- **And** `DimLater(BeaconId: #theBeacon)` has been invoked on node `two`
+- **And** node `two` has stopped, and node `one` has started its slot
+- **And** `1 minute` has passed, and node `one` has read the reminders of its slots again
+- **When** `15 minutes` later, the slots of node `one` look for due reminders
+- **Then** the beacon `#theBeacon` was dimmed on node `one`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/TwoNodes/a_reminder_scheduled_on_another_node.cs' title='Specification source'>a_reminder_scheduled_on_another_node.cs</a></sup>
+<!-- endSpec -->
+
+### When a Slot Can't Read Its Reminders <Badge type="tip" text="7.5" /> {#when-a-slot-cant-read-its-reminders}
+
+If the message store can't be reached when a slot starts, the slot goes to work without its reminders and keeps trying
+to read them until it can: half a second after the first failure, twice as long after each one that follows, and never
+more than 30 seconds apart. Whatever is overdue by then fires. A reminder that an actor schedules, moves or cancels in
+the meantime isn't undone by what the slot reads afterwards.
+
+The first failure is logged as an error, the ones after it only at the debug level, and an information message says when
+the reminders are loaded. Before 7.5 the slot tried only once, and its reminders didn't fire until the slot moved to
+another node or its node was restarted.
+
+<!-- spec: A slot that cannot read its reminders -->
+**Rule: A slot that cannot read its reminders when it starts tries again until it can**
+
+*a reminder fires once the message store is back*
+
+- **Given** the application's clock reads `09:00`
+- **And** `OpenAuction(AuctionId: #theAuction, ClosesInSeconds: 3600)` has already been received
+- **And** the slot of the auction `#theAuction` has started again, and could not read its reminders
+- **And** the message store has answered the slot of the auction `#theAuction` since
+- **When** `1 minute` passes
+- **Then** the auction `#theAuction` has been checked `1` time(s)
+
+*its actors go on handling messages meanwhile*
+
+- **Given** the application's clock reads `09:00`
+- **And** `OpenAuction(AuctionId: #theAuction, ClosesInSeconds: 3600)` has already been received
+- **And** the slot of the auction `#theAuction` has started again, and could not read its reminders
+- **When** `PlaceBid(AuctionId: #theAuction, Amount: 100)` is received
+- **Then** the highest bid for the auction `#theAuction` is `100`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_slot_that_cannot_read_its_reminders.cs' title='Specification source'>a_slot_that_cannot_read_its_reminders.cs</a></sup>
 <!-- endSpec -->
 
 ### Reminders follow the application's clock <Badge type="tip" text="7.0" />
@@ -5758,22 +6003,89 @@ Everything else on `UseActors()` has a default you rarely need to change:
 | `PassivationPollingTime`     | 30 seconds | How often a slot looks for actors that have sat idle longer than their type's `IdleTimeout`      |
 | `OnPassivatingTimeout` <Badge type="tip" text="7.5" /> | 5 seconds | How long an actor's `OnPassivating` method gets before Wolverine stops waiting for it. See [`OnActivated` and `OnPassivating`](#onactivated-and-onpassivating) |
 | `LoadBatchSize`              | 100        | How many registered actors a slot loads into memory at a time when it starts                    |
-| `MaxLoadedActorsPerSlot` <Badge type="tip" text="7.5" /> | none | How many actors one slot keeps in memory. See [the limit](#a-limit-on-the-actors-a-slot-keeps-in-memory) |
+| `MaxLoadedActorsPerSlot` <Badge type="tip" text="7.5" /> | none | How many actors one slot keeps in memory. See [the limit](#a-limit-on-the-actors-a-slot-keeps-in-memory) and [when to set it](#when-to-set-a-limit) |
 | `EagerLoad` <Badge type="tip" text="7.5" /> | `true` | Whether a slot loads its registered actors into memory as it starts |
 | `RefuseLayoutMismatch` <Badge type="tip" text="7.5" /> | `false` | Whether a node that disagrees with the recorded topology layout, while another node is alive, refuses to start. See [the layout check](#nodes-agree-on-a-topologys-layout) |
 | `ReloadOnEveryMessage` <Badge type="tip" text="7.5" /> | `false` | A testing switch: keep no actor in memory between messages, so every message loads its actor from storage. Logs a warning outside `Development`. See [testing actors](#testing-actors) |
 | `ReminderPollingTime`        | 1 second   | How often a slot looks for reminders that have come due, which is also a reminder's resolution  |
+| `ReminderReloadTime` <Badge type="tip" text="7.5" /> | 1 minute | How often the node that owns a slot reads the slot's reminders from the message store again, to find the ones another writer changed. `TimeSpan.Zero` turns it off. See [reading a slot's reminders again](#reading-a-slots-reminders-again) |
 | `ReminderRetryDelay`         | 30 seconds | How long after a failed reminder message the reminder is delivered again                         |
 | `MaxRemindersPerPoll` <Badge type="tip" text="7.5" /> | none | How many due reminders one slot delivers at each poll, the earliest first. See [reminder policies](#reminder-policies) |
 | `ExpectProgressWithin`       | none       | The default for how long a [long-running step](#long-running-work) may go without reporting progress |
-| `DefaultAskTimeout` | 5 seconds | How long `AskActorAsync()` waits for an answer when the caller names no timeout. 10 seconds more for an actor on another node over the database control queue |
-| `MaxAskChainLength` | 8 | The most actors one chain of asks may span, the actor asked included |
-| `DeepMailboxWarning` | none | Log a warning, and count it, when an actor's mailbox reaches this many waiting messages |
-| `ControlLane` | `false` | Whether Wolverine's own controls wait only for the message that is running |
+| `DefaultAskTimeout` <Badge type="tip" text="7.5" /> | 5 seconds | How long `AskActorAsync()` waits for an answer when the caller names no timeout. 10 seconds more for an actor on another node over the database control queue |
+| `MaxAskChainLength` <Badge type="tip" text="7.5" /> | 8 | The most actors one chain of asks may span, the actor asked included |
+| `DeepMailboxWarning` <Badge type="tip" text="7.5" /> | none | Log a warning, and count it, when an actor's mailbox reaches this many waiting messages. See [when to set a limit](#when-to-set-a-limit) |
+| `ControlLane` <Badge type="tip" text="7.5" /> | `false` | Whether Wolverine's own controls wait only for the message that is running |
 
 And per actor type, through `ForActor<T>(x => ...)`: `IdleTimeout`, `KeepCompletedFor`, `ExpectProgressWithin`,
 `MaxConcurrentActorsPerSlot`, `MaxLoadedActorsPerSlot` <Badge type="tip" text="7.5" />, `GlobalPartitioned(...)` for
-slots of its own, `OnlyOnNodesWith()`, `PlaceBy()` / `PlaceWith<T>()`, `MailboxLimit()` and `ParkAfter()`.
+slots of its own, [`OnlyOnNodesWith()`](#keeping-slots-to-some-nodes) <Badge type="tip" text="7.5" />,
+[`PlaceBy()` / `PlaceWith<T>()`](#placing-related-actors-together) <Badge type="tip" text="7.5" />,
+[`MailboxLimit()`](#mailbox-limits) <Badge type="tip" text="7.5" /> and [`ParkAfter()`](#parking-a-broken-actor) <Badge type="tip" text="7.5" />.
+
+### How Often a Slot Reads Its Database Queue <Badge type="tip" text="7.5" /> {#how-often-a-slot-reads-its-database-queue}
+
+<!-- Jeremy to review -->
+A message to an actor on the node that sent it skips the queue, and takes about half a millisecond. A message to an actor
+on *another* node goes through the slot's queue, and a database queue is polled: the message sits in the table until the
+slot's owner reads it again.
+
+Since 7.5, the queue of an actor slot is read **every 250 milliseconds** by default on PostgreSQL, SQL Server, MySQL and
+Oracle, so a message from another node waits an eighth of a second on average and a quarter at worst. Before 7.5 a slot
+was read every 5 seconds, like any other database queue. In Wolverine's performance rig, at 250 messages a second between
+two nodes, that came to this on PostgreSQL:
+
+| Slots | Median | Slowest 1% |
+|---|---|---|
+| PostgreSQL queues, read every 5 seconds | 2,510 ms | 4,953 ms |
+| PostgreSQL queues with `EnableQueueNotifications()` | 2.4 ms | 4.9 ms |
+
+Only the queues of actor slots changed. Your other database queues still wait for
+`opts.Durability.ScheduledJobPollingTime`, and so do three things about the slots themselves: the look for scheduled
+messages, the next try for a slot whose lock another node holds, and SQLite queues, whose actors run on a single node
+anyway.
+
+**What it costs.** @COST@ A database per tenant multiplies that, since each slot has a queue in every tenant's database.
+
+**To change it**, set the interval on the slots' queues. Yours wins, wherever you set it. It's then also used for the
+slot's scheduled messages, unless you give those their own with `ScheduledMessagePollingInterval()`, and for the next try
+for a lock that another node holds.
+
+```cs
+opts.UseActors(actors =>
+{
+    actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues("actors", 8, slots =>
+        slots.ConfigureListening(x => x.PollingInterval(2.Seconds()))));
+});
+```
+
+A longer interval makes sense when your nodes rarely send messages to each other's actors, or when you have a lot of
+slots or tenant databases and the reads show up in your database's load.
+
+::: warning
+Raising `opts.Durability.ScheduledJobPollingTime` does **not** slow the actor slots down. If you raised it to spare your
+database, the slots are now read every 250 milliseconds anyway, and you have to set the interval on their queues as
+shown above. A `ScheduledJobPollingTime` *under* 250 milliseconds does count: the slots are then read that often.
+:::
+
+**To make it faster on PostgreSQL**, turn on
+[queue notifications](/guide/durability/postgresql#queue-notifications-with-listen-notify) rather than polling even more
+often. A message then wakes the slot's owner as it's written, so the queue is only read every
+`ScheduledJobPollingTime` in between, 5 seconds by default, in case a notification gets lost. An interval you set on the
+slots' queues still wins. If a node loses the connection it listens on, it reads its slots every 250 milliseconds until
+that connection is back.
+
+Turn notifications on for every node, because it's the *sender* that notifies. A message from a node without them, or
+through a connection pooler that doesn't deliver notifications, can wait for up to 5 seconds. Notifications also cost one
+more open connection for each database on each node, so read about the
+[downsides](/guide/durability/postgresql#the-downsides) first. On the other databases, a message broker for the slots
+does the same job.
+
+<!-- spec: Actors on a cluster of two nodes/messages from another node arrive within moments -->
+<!-- endSpec -->
+
+<!-- spec: Actors on a cluster of two nodes with queue notifications/a message from another node wakes the slots owner -->
+<!-- endSpec -->
 
 ### Concurrency and the Connection Pool <Badge type="tip" text="7.5" /> {#concurrency-and-the-connection-pool}
 
@@ -5904,14 +6216,13 @@ hold up:
 A message to an actor that lives on the node that sent it skips the queue, and took about half a millisecond. A message
 to an actor on *another* node goes through the slot's queue, and there the kind of queue matters a lot.
 
-The database backed queues are polled. After a read that didn't fill a whole batch, the listener waits for its polling
-interval, which is 5 seconds unless you change it. So on PostgreSQL queues with only moderate traffic, a message to an
-actor on another node took **2.5 seconds** at the median and up to 5 seconds at worst. If that's too slow for you:
+The database backed queues are polled. When this was measured, a quiet slot read its queue every 5 seconds, so a message to
+an actor on another node took **2.5 seconds** at the median and up to 5 seconds at worst. Since 7.5 <Badge type="tip" text="7.5" />
+an actor slot on a PostgreSQL, SQL Server, MySQL or Oracle queue reads it every 250 milliseconds. What that costs, how to
+change it and what queue notifications do is in
+[how often a slot reads its database queue](#how-often-a-slot-reads-its-database-queue).
 
-* On PostgreSQL, turn on [queue notifications](/guide/durability/postgresql#queue-notifications-with-listen-notify). The same messages then
-  took 2.4 ms at the median. This costs an extra open connection for each database on each node, so read about the
-  downsides first.
-* Or use a message broker for the slots, which delivers messages as they arrive instead of polling for them.
+If you need less than that, use a message broker for the slots, which delivers messages as they arrive.
 
 ## Describing Actor Types <Badge type="tip" text="7.0" />
 

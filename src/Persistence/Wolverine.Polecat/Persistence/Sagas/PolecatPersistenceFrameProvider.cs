@@ -384,7 +384,10 @@ internal partial class PolecatPersistenceFrameProvider : IPersistenceFrameProvid
         // GH-5658: the loaded revision + 1, captured by LoadDocumentFrame
         if (saga.VariableType.CanBeCastTo<IRevisioned>())
         {
-            return new UpdateSagaRevisionFrame(saga);
+            // GH-7110: the copy of an actor its slot holds may be of one another node has completed since
+            return Wolverine.Actors.ActorTypes.IsActorType(saga.VariableType)
+                ? new WriteActorRevisionFrame(saga, false)
+                : new UpdateSagaRevisionFrame(saga);
         }
 
         return new DocumentSessionOperationFrame(saga, nameof(IDocumentSession.Update));
@@ -412,6 +415,12 @@ internal partial class PolecatPersistenceFrameProvider : IPersistenceFrameProvid
 
     public Frame DetermineDeleteFrame(Variable sagaId, Variable saga, IServiceContainer container)
     {
+        // GH-7110: completing an actor from a stale copy is a conflict, as saving one is
+        if (saga.VariableType.CanBeCastTo<IRevisioned>() && Wolverine.Actors.ActorTypes.IsActorType(saga.VariableType))
+        {
+            return new WriteActorRevisionFrame(saga, true);
+        }
+
         return new DocumentSessionOperationFrame(saga, nameof(IDocumentSession.Delete));
     }
 

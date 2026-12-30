@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.Extensions.Hosting;
 using ImTools;
 using JasperFx;
@@ -125,19 +126,80 @@ internal sealed class ActorRuntime : IActorsRuntime
 
         if (!Store.Enabled) return;
 
+        var recorded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _parksBeingRecorded[activation.ActorUri] = recorded.Task;
+
         _ = Task.Run(async () =>
         {
             try
             {
-                await Store.ParkAsync(activation.ActorUri, reason, Clock.GetUtcNow(), Runtime.Cancellation)
-                    .ConfigureAwait(false);
+                await recordParkingAsync(activation, reason, Runtime.Cancellation).ConfigureAwait(false);
             }
-            catch (Exception e)
+            catch (OperationCanceledException) when (Runtime.Cancellation.IsCancellationRequested)
             {
-                Runtime.Logger.LogError(e, "Could not record that actor {Actor} is parked", activation.ActorUri);
+                // The host is stopping
+            }
+            finally
+            {
+                _parksBeingRecorded.TryRemove(new KeyValuePair<string, Task>(activation.ActorUri, recorded.Task));
+                recorded.SetResult();
             }
         });
     }
+
+    private static readonly TimeSpan[] ParkingRetryPauses =
+        [250.Milliseconds(), 1.Seconds(), 5.Seconds(), 15.Seconds(), 30.Seconds()];
+
+    // Only the registry row lets a parked actor be resumed, so a write that fails is tried again for as long as the actor
+    // is parked here. Once its slot moved on, the next owner decides for itself
+    private async Task recordParkingAsync(ActorActivation activation, string reason, CancellationToken token)
+    {
+        for (var attempt = 0; isParkedHere(activation); attempt++)
+        {
+            try
+            {
+                if (await Store.ParkAsync(activation.ActorUri, reason, Clock.GetUtcNow(), token).ConfigureAwait(false)) return;
+
+                // An actor is registered by its first successful message, and this one may never have had one
+                if (activation.PurgedWhileRunning ||
+                    !TryResolve(activation.ActorUri, out var type, out var id, out var tenantId)) return;
+
+                await Store.RegisterAsync(type.RecordFor(activation.ActorUri, id, tenantId, Clock.GetUtcNow()), token)
+                    .ConfigureAwait(false);
+                await Store.ParkAsync(activation.ActorUri, reason, Clock.GetUtcNow(), token).ConfigureAwait(false);
+
+                if (activation.PurgedWhileRunning) await ForgetRegistrationAsync(activation, token).ConfigureAwait(false);
+                return;
+            }
+            catch (Exception e) when (!token.IsCancellationRequested)
+            {
+                var pause = ParkingRetryPauses[Math.Min(attempt, ParkingRetryPauses.Length - 1)];
+                Runtime.Logger.LogError(e,
+                    "Could not record that actor {Actor} is parked, so it cannot be resumed yet. Trying again in {Pause}",
+                    activation.ActorUri, pause);
+
+                // Real time, not the application's clock: this waits for the database
+                await Task.Delay(pause, token).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private bool isParkedHere(ActorActivation activation)
+    {
+        return activation.IsParked && TryResolve(activation.ActorUri, out var type, out _, out var tenantId) &&
+               SlotFor(type, activation.ActorUri, tenantId) is { IsOwned: true } slot &&
+               slot.TryFind(activation.ActorUri, out var current) && ReferenceEquals(current, activation);
+    }
+
+    // Actor uri -> the write of its parking to the registry row, while that runs. Only a parking and a resume touch it
+    private readonly ConcurrentDictionary<string, Task> _parksBeingRecorded = new();
+
+    /// <summary>
+    ///     An actor parks in memory at once and on its registry row a moment later. Wait for the row when this node is
+    ///     writing it right now, so a resume does not read a row that still says the actor runs
+    /// </summary>
+    internal Task ParkRecordedAsync(string actorUri, CancellationToken token) =>
+        _parksBeingRecorded.TryGetValue(actorUri, out var recorded) ? recorded.WaitAsync(token) : Task.CompletedTask;
 
     public DeliveryOptions? AddressReply(Envelope incoming, Type messageType, DeliveryOptions? options)
     {
@@ -540,7 +602,7 @@ internal sealed class ActorRuntime : IActorsRuntime
         try
         {
             var stored = await Store.RemindersForAsync(actorUri, token).ConfigureAwait(false);
-            slot.Reminders.Refresh(actorUri, stored, stillApplies);
+            slot.Reminders.Refresh(actorUri, stored, stillApplies, Store.ReminderDueTolerance);
             return true;
         }
         catch (Exception e)

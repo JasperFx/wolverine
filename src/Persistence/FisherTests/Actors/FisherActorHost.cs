@@ -16,7 +16,7 @@ namespace FisherTests.Actors;
 internal static class FisherActorHost
 {
     public static FisherTestDatabase Configure(WolverineOptions opts, string prefix, string slots, int slotCount,
-        Action<ActorOptions>? configure = null)
+        Action<ActorOptions>? configure = null, Action<StoreOptions>? configureStore = null)
     {
         var database = Servers.CreateDatabase(prefix);
 
@@ -26,6 +26,7 @@ internal static class FisherActorHost
             {
                 m.Connection(database.ConnectionString);
                 m.AutoCreateSchemaObjects = AutoCreate.All;
+                configureStore?.Invoke(m);
             })
             .ApplyAllDatabaseChangesOnStartup()
             .IntegrateWithWolverine();

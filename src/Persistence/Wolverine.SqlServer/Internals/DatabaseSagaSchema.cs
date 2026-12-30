@@ -41,6 +41,10 @@ public class DatabaseSagaSchema<TId, TSaga> : IDatabaseSagaSchema<TId, TSaga> wh
     private readonly string _deleteSql;
     private readonly string _loadSql;
 
+    // GH-7110. An actor kept in memory can have been changed by another node since. Completing it from such a copy is
+    // refused, like an update from one. Any other saga was loaded by the message that completes it
+    private readonly bool _deleteChecksVersion;
+
     public DatabaseSagaSchema(SagaTableDefinition definition, DatabaseSettings settings)
     {
         _settings = settings;
@@ -52,6 +56,8 @@ public class DatabaseSagaSchema<TId, TSaga> : IDatabaseSagaSchema<TId, TSaga> wh
         _loadSql = $"select body, version, last_modified from {settings.SchemaName}.{definition.TableName} where {DatabaseConstants.Id} = @id";
 
         _deleteSql = $"delete from {settings.SchemaName}.{definition.TableName} where id = @id";
+        _deleteChecksVersion = Wolverine.Actors.ActorTypes.IsActorType(typeof(TSaga));
+        if (_deleteChecksVersion) _deleteSql += $" and {DatabaseConstants.Version} = @version";
         
         var table = new Table(new DbObjectName(settings.SchemaName!, definition.TableName));
         if (typeof(TId) == typeof(string) && definition.UseNVarCharForStringId)
@@ -148,10 +154,14 @@ public class DatabaseSagaSchema<TId, TSaga> : IDatabaseSagaSchema<TId, TSaga> wh
     public async Task DeleteAsync(TSaga saga, DbTransaction transaction, CancellationToken cancellationToken)
     {
         await ensureStorageExistsAsync(cancellationToken);
-        await transaction
-            .CreateCommand(_deleteSql)
-            .With("id", IdSource(saga)!)
-            .ExecuteNonQueryAsync(cancellationToken);
+        var id = IdSource(saga);
+        var cmd = transaction.CreateCommand(_deleteSql).With("id", id!);
+        if (_deleteChecksVersion) cmd.With("version", saga.Version);
+
+        var count = await cmd.ExecuteNonQueryAsync(cancellationToken);
+        if (_deleteChecksVersion && count == 0)
+            throw new SagaConcurrencyException(
+                $"Actor of type {saga.GetType().FullNameInCode()} and id {id} cannot be completed because it was changed or completed since this copy of it was loaded");
     }
 
     public async Task<TSaga?> LoadAsync(TId id, DbTransaction tx, CancellationToken cancellationToken)

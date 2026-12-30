@@ -32,12 +32,25 @@ internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth, IFe
     private string _moveScheduledToReadyQueueSql = null!;
     private readonly string _deleteExpiredSql;
     private readonly TimeSpan _pollingInterval;
+
+    // GH-7113: an actor slot reads its queue often, but a node waiting for the slot's lock does not
+    private readonly TimeSpan _lockRetryInterval;
     private readonly TimeSpan _scheduledPollingInterval;
 
     /// <summary>
     ///     The resolved interval between passes of the scheduled message loop
     /// </summary>
     internal TimeSpan ScheduledPollingInterval => _scheduledPollingInterval;
+
+    /// <summary>
+    ///     The resolved interval between reads of the queue while it does not fill a batch
+    /// </summary>
+    internal TimeSpan PollingInterval => _pollingInterval;
+
+    /// <summary>
+    ///     The resolved interval between attempts to take the queue's lock while another node holds it
+    /// </summary>
+    internal TimeSpan LockRetryInterval => _lockRetryInterval;
 
     // GH-5893: lets a test see whether StopAsync waited for the scheduled-message worker
     internal Task? ScheduledWorker => _scheduledTask;
@@ -95,8 +108,8 @@ internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth, IFe
         _databaseName = databaseName;
         _logger = runtime.LoggerFactory.CreateLogger<SqlServerQueueListener>();
         _settings = runtime.DurabilitySettings;
-        _pollingInterval = queue.PollingInterval ?? _settings.ScheduledJobPollingTime;
-        _scheduledPollingInterval = queue.ScheduledMessagePollingInterval ?? _pollingInterval;
+        (_pollingInterval, _lockRetryInterval, _scheduledPollingInterval) = DatabaseQueuePolling.For(queue,
+            queue.PollingInterval, queue.ScheduledMessagePollingInterval, _settings);
 
         _sender = new SqlServerQueueSender(queue, database, databaseName);
 
@@ -335,11 +348,27 @@ internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth, IFe
 
         var popped = await popAsync(token);
 
+        // GH-6331: another session holds the queue's lock, so nothing was read. GH-7113: tried again after the interval the
+        // application polls at, which for an actor slot is longer than the one it reads its queue at
+        if (popped == null)
+        {
+            await _loop!.WaitForWakeupOrTimeoutAsync(_lockRetryInterval, token);
+            return true;
+        }
+
         // GH-6777: a batch of nothing but discarded duplicates is not an idle queue, so it does not wait the
         // polling interval
         if (popped.RowCount == 0)
         {
-            return false;
+            if (CatchUp is not { IsCaughtUp: false } || _pollingInterval <= GlobalPartitionCatchUp.ReadAgainAfter)
+            {
+                return false;
+            }
+
+            // GH-7108: a slot still catching up is sent its messages through the queue, so it reads again soon after an
+            // empty read
+            await _loop!.WaitForWakeupOrTimeoutAsync(GlobalPartitionCatchUp.ReadAgainAfter, token);
+            return true;
         }
 
         if (popped.Envelopes.Count > 0)
@@ -350,7 +379,8 @@ internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth, IFe
         return true;
     }
 
-    private async Task<PoppedBatch> popAsync(CancellationToken token)
+    // Null when nothing was read because this node does not hold the queue's lock
+    private async Task<PoppedBatch?> popAsync(CancellationToken token)
     {
         if (_fence == null)
         {
@@ -362,7 +392,7 @@ internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth, IFe
         // GH-6331. No lock, no poll: another session holds it, most likely the node that owned this listener
         // before, and it may still be reading the queue. The loop's idle delay paces the next attempt.
         var connection = await _fence.EnterAsync(token);
-        if (connection == null) return PoppedBatch.Empty;
+        if (connection == null) return null;
 
         Exception? failure = null;
         try

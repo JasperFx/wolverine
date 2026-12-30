@@ -12,15 +12,26 @@ internal sealed class ActorSlotReminders
 {
     private readonly object _locker = new();
     private readonly Dictionary<(string Uri, string Name), Entry> _entries = new();
+    private readonly Func<DateTimeOffset> _now;
+
+    /// <param name="now">The application's clock, the system's when there is none</param>
+    public ActorSlotReminders(Func<DateTimeOffset>? now = null)
+    {
+        _now = now ?? (static () => DateTimeOffset.UtcNow);
+    }
 
     private sealed class Entry
     {
-        public Entry(ActorReminder reminder)
+        public Entry(ActorReminder reminder, DateTimeOffset? changedAt = null)
         {
             Reminder = reminder;
+            ChangedAt = changedAt;
         }
 
         public ActorReminder Reminder { get; }
+
+        // GH-7109. When this node put the reminder here, or null for one read from the message store
+        public DateTimeOffset? ChangedAt { get; }
         public bool InFlight { get; set; }
         public DateTimeOffset? RetryAt { get; set; }
 
@@ -36,11 +47,34 @@ internal sealed class ActorSlotReminders
         }
     }
 
-    // What changed since the slot started, while its reminders are still being read from the message store. Null once
-    // they are loaded. Under _locker
+    // What changed while the slot's reminders are being read from the message store. Null while they are not. Under
+    // _locker
     private ChangedWhileLoading? _changed;
 
-    private sealed class ChangedWhileLoading
+    /// <summary>
+    ///     GH-7109. How long a change this node made to a reminder is trusted over what the message store says. The slot's
+    ///     memory can be ahead of the store for a moment: a skipped occurrence is saved in the background, the rows of a
+    ///     completed actor or a purged tenant are deleted right after, and a store can be slow to show what was written
+    /// </summary>
+    internal static readonly TimeSpan TrustedFor = TimeSpan.FromSeconds(30);
+
+    // GH-7109. The removals of the last TrustedFor, oldest first. A reminder that was changed carries its time itself.
+    // Under _locker
+    private readonly Queue<(DateTimeOffset At, string? Uri, string? Name, string? Tenant)> _removed = new();
+
+    private void removed(string? uri, string? name, string? tenant)
+    {
+        var now = _now();
+        forgetOldRemovals(now);
+        _removed.Enqueue((now, uri, name, tenant));
+    }
+
+    private void forgetOldRemovals(DateTimeOffset now)
+    {
+        while (_removed.TryPeek(out var oldest) && oldest.At < now - TrustedFor) _removed.Dequeue();
+    }
+
+    internal sealed class ChangedWhileLoading
     {
         public readonly HashSet<(string Uri, string Name)> Reminders = [];
         public readonly HashSet<string> Actors = [];
@@ -65,10 +99,16 @@ internal sealed class ActorSlotReminders
         }
     }
 
-    public void Load(IEnumerable<ActorReminder> reminders)
+    /// <summary>
+    ///     Take over the reminders read from the message store, unless <paramref name="stillApplies" />, asked under the
+    ///     lock, says no: the slot moved on, or was cleared, since they were read. False when it did
+    /// </summary>
+    public bool Load(IEnumerable<ActorReminder> reminders, Func<bool>? stillApplies = null)
     {
         lock (_locker)
         {
+            if (stillApplies != null && !stillApplies()) return false;
+
             var changed = _changed;
             _changed = null;
             if (changed == null) _entries.Clear();
@@ -78,47 +118,97 @@ internal sealed class ActorSlotReminders
                 if (changed != null && changed.Covers(reminder)) continue;
                 _entries[(reminder.ActorUri, reminder.Name)] = new Entry(reminder);
             }
+
+            return true;
         }
     }
 
     /// <summary>
-    ///     GH-7105. As <see cref="BeginLoad" />, for a slot that already holds reminders and keeps them until they are read
+    ///     GH-7109. The owner of the slot is about to read all of its reminders again, while it goes on working with the
+    ///     ones it holds. Pass what this returns to <see cref="Reload" />, or to <see cref="EndReload" /> when they could not
+    ///     be read. What this node changes until then, or changed so shortly before that the store may not have it yet, wins
+    ///     over what is read
     /// </summary>
-    public void BeginReload()
-    {
-        lock (_locker) _changed = new ChangedWhileLoading();
-    }
-
-    /// <summary>
-    ///     GH-7105. Make this slot's reminders the ones in the message store. One that is still at the same occurrence is left
-    ///     alone, with its retry time and a delivery that is on its way, and so is one that changed here meanwhile
-    /// </summary>
-    public void Reload(IReadOnlyList<ActorReminder> stored)
+    /// <param name="trustedFor">
+    ///     How recent a change of this node has to be to win, <see cref="TrustedFor" /> by default. GH-7105: zero after this
+    ///     node was out of touch, when another owner may have changed the same reminder since
+    /// </param>
+    public ChangedWhileLoading BeginReload(TimeSpan? trustedFor = null)
     {
         lock (_locker)
         {
-            var changed = _changed;
-            _changed = null;
+            var now = _now();
+            var trustedSince = now - (trustedFor ?? TrustedFor);
+            var changed = new ChangedWhileLoading();
 
-            var names = stored.Select(x => (x.ActorUri, x.Name)).ToHashSet();
-            foreach (var gone in _entries.Where(x => !names.Contains(x.Key) && changed?.Covers(x.Value.Reminder) != true).ToArray())
+            forgetOldRemovals(now);
+            foreach (var (at, uri, name, tenant) in _removed)
             {
-                _entries.Remove(gone.Key);
+                if (at < trustedSince) continue;
+
+                if (tenant != null) changed.Tenants.Add(tenant);
+                else if (name != null) changed.Reminders.Add((uri!, name));
+                else changed.Actors.Add(uri!);
             }
 
-            foreach (var reminder in stored)
+            foreach (var (key, entry) in _entries)
             {
-                if (changed?.Covers(reminder) == true) continue;
-
-                var key = (reminder.ActorUri, reminder.Name);
-                if (_entries.TryGetValue(key, out var entry) && isSame(entry.Reminder, reminder)) continue;
-
-                _entries[key] = new Entry(reminder);
+                if (entry.ChangedAt >= trustedSince) changed.Reminders.Add(key);
             }
+
+            return _changed = changed;
         }
     }
 
-    /// <summary>The slot has read its reminders, or will not: there is nothing left to guard against</summary>
+    /// <summary>
+    ///     GH-7109. Make the reminders read from the message store the ones this slot holds: another writer may have added,
+    ///     moved or deleted some. A reminder that is still at the same occurrence is left alone, with its retry time and a
+    ///     delivery that is on its way, as <see cref="Refresh" /> does. How many reminders were different, or null, and
+    ///     nothing changes, when the slot was given up, cleared or started again since <paramref name="reading" /> began
+    /// </summary>
+    public int? Reload(ChangedWhileLoading reading, IReadOnlyList<ActorReminder> stored, TimeSpan? dueTolerance = null)
+    {
+        var names = stored.Select(x => (x.ActorUri, x.Name)).ToHashSet();
+        lock (_locker)
+        {
+            if (!ReferenceEquals(_changed, reading)) return null;
+            _changed = null;
+
+            var gone = _entries.Where(x => !names.Contains(x.Key) && !reading.Covers(x.Value.Reminder))
+                .Select(x => x.Key).ToArray();
+            foreach (var key in gone) _entries.Remove(key);
+
+            var different = gone.Length;
+            foreach (var reminder in stored)
+            {
+                if (reading.Covers(reminder)) continue;
+
+                var key = (reminder.ActorUri, reminder.Name);
+                if (_entries.TryGetValue(key, out var entry) && isSame(entry.Reminder, reminder, dueTolerance)) continue;
+
+                _entries[key] = new Entry(reminder);
+                different++;
+            }
+
+            return different;
+        }
+    }
+
+    /// <summary>
+    ///     GH-7109. The reminders could not be read again. The slot keeps the ones it holds
+    /// </summary>
+    public void EndReload(ChangedWhileLoading reading)
+    {
+        lock (_locker)
+        {
+            if (ReferenceEquals(_changed, reading)) _changed = null;
+        }
+    }
+
+    /// <summary>
+    ///     The slot will not read its reminders, so there is nothing to guard against. Not for a read that failed and is
+    ///     tried again (GH-7111): what changes until it succeeds has to win over it too
+    /// </summary>
     public void EndLoad()
     {
         lock (_locker) _changed = null;
@@ -127,13 +217,18 @@ internal sealed class ActorSlotReminders
     /// <summary>
     ///     Make this slot's reminders of one actor the ones <paramref name="stored" /> in the message store, after another
     ///     writer may have changed them, unless <paramref name="stillApplies" />, asked under the lock, says no. A reminder
-    ///     that is still at the same occurrence is left alone, with its retry time and a delivery that is on its way
+    ///     that is still at the same occurrence is left alone, with its retry time and a delivery that is on its way. A
+    ///     store that rounds due times off says by how much in <paramref name="dueTolerance" />
     /// </summary>
-    public bool Refresh(string actorUri, IReadOnlyList<ActorReminder> stored, Func<bool> stillApplies)
+    public bool Refresh(string actorUri, IReadOnlyList<ActorReminder> stored, Func<bool> stillApplies,
+        TimeSpan? dueTolerance = null)
     {
         lock (_locker)
         {
             if (!stillApplies()) return false;
+
+            // The slot may still be reading all of its reminders, from before this
+            _changed?.Actors.Add(actorUri);
 
             foreach (var key in _entries.Keys.Where(x => x.Uri == actorUri && stored.All(s => s.Name != x.Name)).ToArray())
             {
@@ -143,7 +238,7 @@ internal sealed class ActorSlotReminders
             foreach (var reminder in stored)
             {
                 if (_entries.TryGetValue((actorUri, reminder.Name), out var entry) &&
-                    isSame(entry.Reminder, reminder)) continue;
+                    isSame(entry.Reminder, reminder, dueTolerance)) continue;
 
                 _entries[(actorUri, reminder.Name)] = new Entry(reminder);
             }
@@ -152,13 +247,31 @@ internal sealed class ActorSlotReminders
         }
     }
 
-    private static bool isSame(ActorReminder held, ActorReminder stored) =>
-        ActorReminderChange.IsSameOccurrence(held.NextDue, stored.NextDue) && held.MessageType == stored.MessageType &&
-        held.Body == stored.Body && held.Cron == stored.Cron && held.Interval.HasValue == stored.Interval.HasValue;
+    private static bool isSame(ActorReminder held, ActorReminder stored, TimeSpan? dueTolerance) =>
+        ActorReminderChange.IsSameOccurrence(held.NextDue, stored.NextDue, dueTolerance) && held.MessageType == stored.MessageType &&
+        held.Body == stored.Body && held.Cron == stored.Cron && milliseconds(held.Interval) == milliseconds(stored.Interval) &&
+        hasSamePolicy(held, stored);
+
+    // As the message stores keep it
+    private static long? milliseconds(TimeSpan? interval) => (long?)interval?.TotalMilliseconds;
+
+    private static bool hasSamePolicy(ActorReminder held, ActorReminder stored)
+    {
+        if (held.Policy == null && stored.Policy == null) return held.Fired == stored.Fired;
+
+        return ActorReminderPolicy.Write(held.Policy, held.Fired) == ActorReminderPolicy.Write(stored.Policy, stored.Fired);
+    }
 
     public void Clear()
     {
-        lock (_locker) _entries.Clear();
+        lock (_locker)
+        {
+            _entries.Clear();
+            _removed.Clear();
+
+            // What changed before counts for nothing now, but a read still to come has to be guarded from here on
+            if (_changed != null) _changed = new ChangedWhileLoading();
+        }
     }
 
     public ActorReminder? Find(string actorUri, string name)
@@ -194,11 +307,12 @@ internal sealed class ActorSlotReminders
                 _changed?.Reminders.Add((change.ActorUri, change.Name));
                 if (change.Upsert is { } reminder)
                 {
-                    _entries[(change.ActorUri, change.Name)] = new Entry(reminder);
+                    _entries[(change.ActorUri, change.Name)] = new Entry(reminder, _now());
                 }
                 else
                 {
                     _entries.Remove((change.ActorUri, change.Name));
+                    removed(change.ActorUri, change.Name, null);
                 }
             }
 
@@ -211,6 +325,7 @@ internal sealed class ActorSlotReminders
         lock (_locker)
         {
             _changed?.Actors.Add(actorUri);
+            removed(actorUri, null, null);
             foreach (var key in _entries.Keys.Where(x => x.Uri == actorUri).ToArray())
             {
                 _entries.Remove(key);
@@ -255,6 +370,7 @@ internal sealed class ActorSlotReminders
         lock (_locker)
         {
             _changed?.Tenants.Add(tenantId);
+            removed(null, null, tenantId);
             var keys = _entries.Where(x => x.Value.Reminder.TenantId == tenantId).Select(x => x.Key).ToArray();
             foreach (var key in keys) _entries.Remove(key);
             return keys.Length;
@@ -281,25 +397,54 @@ internal sealed class ActorSlotReminders
 
     /// <summary>
     ///     GH-6948. Replace a reminder taken as due with what is left of it after its occurrence was skipped, or forget it
-    ///     when nothing is left. Nothing changes if the reminder was replaced or removed meanwhile
+    ///     when nothing is left. Nothing changes if the reminder was replaced or removed meanwhile. With
+    ///     <paramref name="saving" /> the caller goes on to save the change, and it counts as in flight until
+    ///     <see cref="SavedAsync" /> is done with it
     /// </summary>
-    public bool ReplaceSkipped(ActorReminder taken, ActorReminder? next)
+    public bool ReplaceSkipped(ActorReminder taken, ActorReminder? next, bool saving = false)
     {
         lock (_locker)
         {
             if (!_entries.TryGetValue((taken.ActorUri, taken.Name), out var entry) ||
                 !ReferenceEquals(entry.Reminder, taken)) return false;
 
+            _changed?.Reminders.Add((taken.ActorUri, taken.Name));
             if (next == null)
             {
                 _entries.Remove((taken.ActorUri, taken.Name));
+                removed(taken.ActorUri, taken.Name, null);
             }
             else
             {
-                _entries[(taken.ActorUri, taken.Name)] = new Entry(next);
+                _entries[(taken.ActorUri, taken.Name)] = new Entry(next, _now());
             }
 
+            if (saving) _saving++;
             return true;
+        }
+    }
+
+    // GH-7112. Skipped occurrences whose change is still being written to the message store. Under _locker
+    private int _saving;
+
+    /// <summary>
+    ///     GH-7112. A change that <see cref="ReplaceSkipped" /> counted as in flight is no longer, once
+    ///     <paramref name="save" /> has finished, however it ended. Nor is it after <paramref name="limit" />: a message
+    ///     store that does not answer must not make this slot look busy for good. Never throws
+    /// </summary>
+    public async Task SavedAsync(Task save, TimeSpan limit, TimeProvider time)
+    {
+        try
+        {
+            await save.WaitAsync(limit, time).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // Too late, or failed. Whoever started it has logged why it failed
+        }
+        finally
+        {
+            lock (_locker) _saving--;
         }
     }
 
@@ -340,13 +485,14 @@ internal sealed class ActorSlotReminders
     }
 
     /// <summary>
-    ///     GH-6410. Whether a delivered reminder's message has not finished yet
+    ///     GH-6410. Whether a delivered reminder's message has not finished yet, or (GH-7112) a skipped occurrence is still
+    ///     being saved
     /// </summary>
     public bool AnyInFlight
     {
         get
         {
-            lock (_locker) return _entries.Values.Any(x => x.InFlight);
+            lock (_locker) return _saving > 0 || _entries.Values.Any(x => x.InFlight);
         }
     }
 }

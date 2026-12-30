@@ -292,6 +292,11 @@ public class NullMessageStore : IMessageStore, IMessageInbox, IMessageOutbox, IM
         return Task.CompletedTask;
     }
 
+    public Task ReleaseClaimedIncomingAsync(int ownerId, IReadOnlyList<Envelope> incoming)
+    {
+        return Task.CompletedTask;
+    }
+
     public Task<IReadOnlyList<Envelope>> TryClaimIncomingAsync(int ownerId, IReadOnlyList<Envelope> incoming)
     {
         return Task.FromResult<IReadOnlyList<Envelope>>(Array.Empty<Envelope>());

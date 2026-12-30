@@ -4,8 +4,6 @@ using Bobcat.Xunit;
 using JasperFx.Core;
 using Wolverine;
 using Wolverine.Actors;
-using Wolverine.Persistence.Sagas;
-using Wolverine.Runtime;
 using Wolverine.Tracking;
 using Wolverine.Util;
 
@@ -16,14 +14,8 @@ namespace ActorTests.Specs;
 // one-time reminders fired twice, an actor completed twice, and reminders that never fired. The other node is played by
 // what it does to the message store here, behind the back of this one
 [BobcatFeature("Reminders of an actor two nodes own")]
-public class reminders_of_an_actor_two_nodes_own(TwoOwnersSpecHost app) : ActorSpec(app), IClassFixture<TwoOwnersSpecHost>
+public class reminders_of_an_actor_two_nodes_own(TwoOwnersSpecHost app) : TwoOwnersSpec(app), IClassFixture<TwoOwnersSpecHost>
 {
-    private readonly Guid theAuction = Guid.NewGuid();
-
-    private IActorStore theStore => App.Host.GetRuntime().Storage.Actors;
-
-    private string theUri => UriOf(typeof(Auction), theAuction).ToString();
-
     [BobcatSpec(Rule = "One occurrence of a reminder is handled once, by the node that is first to commit")]
     public async Task an_occurrence_the_other_node_handled_is_not_handled_again()
     {
@@ -103,19 +95,6 @@ public class reminders_of_an_actor_two_nodes_own(TwoOwnersSpecHost app) : ActorS
             [ActorReminderChange.Replace(check.AfterFiring(check.NextDue)!)], CancellationToken.None);
     }
 
-    [Given("the other node has closed the auction {id}, which this node does not know")]
-    public async Task GivenTheOtherNodeClosed(Guid id)
-    {
-        var storage = await SagaSupport<Guid, Auction>.EnrollAndFetchSagaStorage(new MessageContext(theRuntime));
-        await using (storage)
-        {
-            await storage.DeleteAsync((await storage.LoadAsync(id, CancellationToken.None))!, CancellationToken.None);
-            await storage.SaveChangesAsync(CancellationToken.None);
-        }
-
-        await theStore.CompleteAsync(theUri, Clock.GetUtcNow(), null, CancellationToken.None);
-    }
-
     [Given("the other node has scheduled a last call of the auction {id} in {time}, which this node does not know")]
     public async Task GivenTheOtherNodeScheduledALastCall(Guid id, string time)
     {
@@ -131,18 +110,6 @@ public class reminders_of_an_actor_two_nodes_own(TwoOwnersSpecHost app) : ActorS
                 Interval = null
             })
         ], CancellationToken.None);
-    }
-
-    private async Task savedByTheOtherNodeAsync(Guid id, Action<Auction> change)
-    {
-        var storage = await SagaSupport<Guid, Auction>.EnrollAndFetchSagaStorage(new MessageContext(theRuntime));
-        await using (storage)
-        {
-            var auction = (await storage.LoadAsync(id, CancellationToken.None))!;
-            change(auction);
-            await storage.UpdateAsync(auction, CancellationToken.None);
-            await storage.SaveChangesAsync(CancellationToken.None);
-        }
     }
 
     // ---- this node -------------------------------------------------------------------------

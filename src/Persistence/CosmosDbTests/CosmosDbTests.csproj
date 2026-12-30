@@ -49,4 +49,11 @@
       <ProjectReference Include="..\..\Transports\RabbitMQ\Wolverine.RabbitMQ\Wolverine.RabbitMQ.csproj" />
     </ItemGroup>
 
+    <ItemGroup>
+        <!-- GH-7110: what a stale copy of an actor may do to the stored one, the same for every store -->
+        <Compile Include="..\..\Testing\StaleActorCopies\a_stale_copy_of_an_actor.cs">
+            <Link>StaleActorCopies\a_stale_copy_of_an_actor.cs</Link>
+        </Compile>
+    </ItemGroup>
+
 </Project>

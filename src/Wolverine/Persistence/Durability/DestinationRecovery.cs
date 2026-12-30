@@ -131,7 +131,7 @@ internal static class DestinationRecovery
                         skipped, destination);
                 }
 
-                if (!await admitAsync(store, destination, circuit, toEnqueue, logger, t).ConfigureAwait(false))
+                if (!await admitAsync(store, destination, circuit, toEnqueue, settings, logger, t).ConfigureAwait(false))
                 {
                     return RecoveryPage.Halt(pageSize, loaded);
                 }
@@ -196,13 +196,13 @@ internal static class DestinationRecovery
     // One envelope at a time, so that a failure or a stop part way through releases only what the listener never took.
     // Releasing an envelope it had already taken would run it twice
     private static async Task<bool> admitAsync(IMessageStore store, Uri destination, IListenerCircuit circuit,
-        IReadOnlyList<Envelope> claimed, ILogger logger, CancellationToken token)
+        IReadOnlyList<Envelope> claimed, DurabilitySettings settings, ILogger logger, CancellationToken token)
     {
         for (var i = 0; i < claimed.Count; i++)
         {
             if (token.IsCancellationRequested)
             {
-                await releaseIncomingAsync(store, destination, rest(claimed, i), logger).ConfigureAwait(false);
+                await RecoveredInboxRelease.ReleaseAsync(store, destination, rest(claimed, i), settings, logger).ConfigureAwait(false);
                 return false;
             }
 
@@ -221,27 +221,12 @@ internal static class DestinationRecovery
                     "Error trying to enqueue {Count} recovered messages into the listener for {Destination}. Releasing them back to any node so that they are recovered on a later sweep",
                     claimed.Count - i, destination);
 
-                await releaseIncomingAsync(store, destination, rest(claimed, i), logger).ConfigureAwait(false);
+                await RecoveredInboxRelease.ReleaseAsync(store, destination, rest(claimed, i), settings, logger).ConfigureAwait(false);
                 return false;
             }
         }
 
         return true;
-    }
-
-    private static async Task releaseIncomingAsync(IMessageStore store, Uri destination,
-        IReadOnlyList<Envelope> envelopes, ILogger logger)
-    {
-        try
-        {
-            await store.ReassignIncomingAsync(TransportConstants.AnyNode, envelopes).ConfigureAwait(false);
-        }
-        catch (Exception e)
-        {
-            logger.LogError(e,
-                "Error trying to release {Count} un-enqueued messages for {Destination} back to any node",
-                envelopes.Count, destination);
-        }
     }
 
     /// <summary>

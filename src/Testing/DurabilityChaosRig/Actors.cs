@@ -420,7 +420,13 @@ public class ChaosReminderActor : Actor, IRevisioned
     public bool Started { get; set; }
     public long Ticks { get; set; }
     public long Armed { get; set; }
-    public long Fired { get; set; }
+
+    /// <summary>
+    ///     The numbers of the one-time reminders that are armed and have not fired yet. Not a count of firings: one that
+    ///     fired twice made up for one that had not fired, and the actor completed with a reminder still out, which the
+    ///     ledger then reported as lost. A second firing shows as a second "once" row of its number
+    /// </summary>
+    public List<long> Outstanding { get; set; } = [];
 
     public void StartOrHandle(KickReminders kick, IDocumentSession session, Envelope envelope)
     {
@@ -442,7 +448,7 @@ public class ChaosReminderActor : Actor, IRevisioned
         if (ChaosActors.Stopping)
         {
             // Wait for the one-time reminders that are still out; the next tick looks again
-            if (Fired < Armed) return;
+            if (Outstanding.Count > 0) return;
 
             session.Store(ActorEntry.For("retired", Id, Ticks, envelope, extra: Armed));
             MarkCompleted();
@@ -450,6 +456,7 @@ public class ChaosReminderActor : Actor, IRevisioned
         }
 
         Armed++;
+        Outstanding.Add(Armed);
         session.Store(ActorEntry.For("armed", Id, Armed, envelope));
         ScheduleReminder($"once-{Armed}", new OnceFired(Armed),
             DateTimeOffset.UtcNow.AddMilliseconds(Random.Shared.Next(500, 3000)));
@@ -459,7 +466,7 @@ public class ChaosReminderActor : Actor, IRevisioned
     {
         var started = DateTimeOffset.UtcNow;
 
-        Fired++;
+        Outstanding.Remove(fired.Number);
         session.Store(ActorEntry.For("once", Id, fired.Number, envelope));
         await ActorLedger.RecordRunAsync("once", Id, started);
     }

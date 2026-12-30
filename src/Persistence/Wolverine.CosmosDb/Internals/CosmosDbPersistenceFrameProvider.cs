@@ -187,7 +187,7 @@ public class CosmosDbPersistenceFrameProvider : IPersistenceFrameProvider, IActo
     public Frame DetermineDeleteFrame(Variable sagaId, Variable saga, IServiceContainer container)
     {
         return new CosmosDbDeleteDocumentFrame(sagaId, saga, PartitionsById(saga.VariableType, container),
-            LoadDocumentFrame.UsesOptimisticConcurrency(saga));
+            LoadDocumentFrame.UsesOptimisticConcurrency(saga), isActor(saga));
     }
 
     public Frame DetermineStoreFrame(Variable saga, IServiceContainer container)
@@ -331,16 +331,21 @@ internal static class CosmosDbConcurrency
             $"requestOptions = {typeof(ItemRequestOptions).FSharpName()}(IfMatchEtag = {etagVariable})";
     }
 
-    public static void WriteCatchBlock(ISourceWriter writer, Type sagaType, string identityExpression)
+    /// <param name="orGone">
+    ///     GH-7110. A document that is not there any more counts too: another node completed the actor whose copy this is
+    /// </param>
+    public static void WriteCatchBlock(ISourceWriter writer, Type sagaType, string identityExpression,
+        bool orGone = false)
     {
         writeCatchBlock(writer, sagaType, identityExpression, nameof(HttpStatusCode.PreconditionFailed),
-            UpdateComment, UpdateViolation);
+            UpdateComment, UpdateViolation, orGone);
     }
 
-    public static void WriteFSharpCatchBlock(ISourceWriter writer, Type sagaType, string identityExpression)
+    public static void WriteFSharpCatchBlock(ISourceWriter writer, Type sagaType, string identityExpression,
+        bool orGone = false)
     {
         writeFSharpCatchBlock(writer, sagaType, identityExpression, nameof(HttpStatusCode.PreconditionFailed),
-            UpdateComment, UpdateViolation);
+            UpdateComment, UpdateViolation, orGone);
     }
 
     public static void WriteConflictCatchBlock(ISourceWriter writer, Type sagaType, string identityExpression)
@@ -356,10 +361,11 @@ internal static class CosmosDbConcurrency
     }
 
     private static void writeCatchBlock(ISourceWriter writer, Type sagaType, string identityExpression,
-        string statusCode, string comment, string violation)
+        string statusCode, string comment, string violation, bool orGone = false)
     {
+        var gone = orGone ? " || e.StatusCode == System.Net.HttpStatusCode.NotFound" : "";
         writer.Write(
-            $"BLOCK:catch ({typeof(CosmosException).FullNameInCode()} e) when (e.StatusCode == System.Net.HttpStatusCode.{statusCode})");
+            $"BLOCK:catch ({typeof(CosmosException).FullNameInCode()} e) when (e.StatusCode == System.Net.HttpStatusCode.{statusCode}{gone})");
         writer.WriteComment(comment);
         writer.Write(
             $"throw new {typeof(SagaConcurrencyException).FullNameInCode()}($\"Saga of type {sagaType.FullNameInCode()} and id {{{identityExpression}}} {violation}\", e);");
@@ -367,10 +373,11 @@ internal static class CosmosDbConcurrency
     }
 
     private static void writeFSharpCatchBlock(ISourceWriter writer, Type sagaType, string identityExpression,
-        string statusCode, string comment, string violation)
+        string statusCode, string comment, string violation, bool orGone = false)
     {
+        var gone = orGone ? " || e.StatusCode = System.Net.HttpStatusCode.NotFound" : "";
         writer.Write(
-            $"BLOCK:with :? {typeof(CosmosException).FSharpName()} as e when e.StatusCode = System.Net.HttpStatusCode.{statusCode} ->");
+            $"BLOCK:with :? {typeof(CosmosException).FSharpName()} as e when e.StatusCode = System.Net.HttpStatusCode.{statusCode}{gone} ->");
         writer.WriteComment(comment);
         writer.Write(
             $"raise ({typeof(SagaConcurrencyException).FSharpName()}(sprintf \"Saga of type {sagaType.FullNameInCode()} and id %O {violation}\" {identityExpression}, e))");
@@ -559,12 +566,14 @@ internal class CosmosDbDeleteDocumentFrame : AsyncFrame
     private readonly Variable _sagaId;
     private readonly Variable _saga;
     private readonly bool _optimisticConcurrency;
+    private readonly bool _isActor;
     private readonly bool _partitionById;
     private Variable? _container;
 
     public CosmosDbDeleteDocumentFrame(Variable sagaId, Variable saga, bool partitionById = false,
-        bool optimisticConcurrency = false)
+        bool optimisticConcurrency = false, bool isActor = false)
     {
+        _isActor = isActor;
         _sagaId = sagaId;
         _saga = saga;
         _partitionById = partitionById;
@@ -593,7 +602,7 @@ internal class CosmosDbDeleteDocumentFrame : AsyncFrame
             writer.Write(
                 $"await {_container!.Usage}.DeleteItemAsync<{_saga.VariableType.FullNameInCode()}>({_sagaId.Usage}, {partition}, {CosmosDbConcurrency.RequestOptions(etag)}).ConfigureAwait(false);");
             writer.FinishBlock();
-            CosmosDbConcurrency.WriteCatchBlock(writer, _saga.VariableType, _sagaId.Usage);
+            CosmosDbConcurrency.WriteCatchBlock(writer, _saga.VariableType, _sagaId.Usage, _isActor);
         }
         else
         {
@@ -618,7 +627,7 @@ internal class CosmosDbDeleteDocumentFrame : AsyncFrame
                 $"let! _ = {_container!.FSharpUsage}.DeleteItemAsync<{_saga.VariableType.FSharpName()}>({_sagaId.FSharpUsage}, {partition}, {CosmosDbConcurrency.FSharpRequestOptions(etag)})");
             writer.Write("()");
             writer.FinishBlock();
-            CosmosDbConcurrency.WriteFSharpCatchBlock(writer, _saga.VariableType, _sagaId.FSharpUsage);
+            CosmosDbConcurrency.WriteFSharpCatchBlock(writer, _saga.VariableType, _sagaId.FSharpUsage, _isActor);
         }
         else
         {

@@ -243,3 +243,56 @@ internal class UpdateSagaRevisionFrame : SyncFrame
         Next?.GenerateFSharpCode(method, writer);
     }
 }
+
+/// <summary>
+///     GH-7110. Saves an actor, or deletes a completed one, against the revision its copy was loaded or last saved at. The
+///     commit fails with a <see cref="JasperFx.ConcurrencyException" /> when the document was changed since, and also when
+///     it is gone.
+///     <para>
+///         <c>UpdateRevision()</c>, which a saga is saved with, inserts a document that is not there, so an actor another
+///         node had completed came back. <c>Update()</c> never inserts. Polecat has no delete with an expected revision yet, so
+///         a completed actor is updated first, for the same check, and deleted in the same transaction
+///     </para>
+/// </summary>
+internal class WriteActorRevisionFrame : SyncFrame
+{
+    private readonly Variable _actor;
+    private readonly bool _isCompleted;
+    private Variable? _session;
+
+    public WriteActorRevisionFrame(Variable actor, bool isCompleted)
+    {
+        _actor = actor;
+        _isCompleted = isCompleted;
+    }
+
+    private string comment => _isCompleted
+        ? "Delete the completed actor's document. The update before it fails the commit unless the document is still at the revision of this copy"
+        : "Update the actor's document if it is still there, and still at the revision of this copy";
+
+    public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
+    {
+        _session = chain.FindVariable(typeof(IDocumentSession));
+        yield return _session;
+    }
+
+    public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteLine("");
+        writer.WriteComment(comment);
+        writer.Write($"{_actor.Usage}.{nameof(IRevisioned.Version)} = {LoadDocumentFrame.ExpectedSagaRevision};");
+        writer.Write($"{_session!.Usage}.{nameof(IDocumentOperations.Update)}({_actor.Usage});");
+        if (_isCompleted) writer.Write($"{_session.Usage}.{nameof(IDocumentOperations.Delete)}({_actor.Usage});");
+        Next?.GenerateCode(method, writer);
+    }
+
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteLine("");
+        writer.WriteComment(comment);
+        writer.WriteLine($"{_actor.FSharpUsage}.{nameof(IRevisioned.Version)} <- {LoadDocumentFrame.ExpectedSagaRevision}");
+        writer.WriteLine($"{_session!.FSharpUsage}.{nameof(IDocumentOperations.Update)}({_actor.FSharpUsage})");
+        if (_isCompleted) writer.WriteLine($"{_session.FSharpUsage}.{nameof(IDocumentOperations.Delete)}({_actor.FSharpUsage})");
+        Next?.GenerateFSharpCode(method, writer);
+    }
+}
