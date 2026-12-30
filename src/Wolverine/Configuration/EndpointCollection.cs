@@ -229,9 +229,9 @@ public class EndpointCollection : IEndpointCollection
                 LastQueueActivityAt: listener.LastQueueActivityAt,
                 LastMessageSentAt: null,
                 SenderLatched: false,
-                // GH-4199: only report the buffering ceiling on the modes that actually enforce it. Inline and
-                // NativeAck build no BackPressureAgent, so filling this in there hands an operator headroom
-                // that does not exist -- invisible until GH-4186 made QueueCount real for those two modes.
+                // GH-4199: only report the buffering ceiling where it is actually enforced. Inline, and NativeAck
+                // on a broker with a limit of its own, build no BackPressureAgent, so filling this in there hands
+                // an operator headroom that does not exist -- invisible until GH-4186 made QueueCount real for those two modes.
                 BufferLimit: listener.Endpoint.ShouldEnforceBackPressure()
                     ? listener.Endpoint.BufferingLimits?.Maximum
                     : null,

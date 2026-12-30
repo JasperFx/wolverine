@@ -232,8 +232,8 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         get
         {
             // GH-4186. The change-detection heuristic has exactly one writer, and that writer is
-            // BackPressureAgent -- which deliberately does not run for Inline or NativeAck endpoints. For those
-            // two the fallback below would return the construction timestamp forever, so prefer whatever the
+            // BackPressureAgent -- which does not run for Inline endpoints, nor for most NativeAck ones. For those
+            // the fallback below would return the construction timestamp forever, so prefer whatever the
             // receiver stamped on receipt when it is the more recent of the two.
             if (_receiver is IHasQueueDepth { LastReceivedAt: { } received } && received > _lastQueueCountChangeAt)
             {
@@ -837,6 +837,8 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
 
     // GH-5926. The listener back pressure paused in place, still held as Listener, until it is resumed or stopped
     private IPausesForBackPressure? _pausedInPlace;
+
+    internal bool IsPausedInPlace => _pausedInPlace != null;
 
     // Called with _semaphore held
     private async ValueTask<bool> tryPauseInPlaceAsync(IListener listener)

@@ -59,7 +59,7 @@ opts.ListenToSqsQueue("webhooks")
     .MaximumParallelMessages(10);
 ```
 
-Two SQS-specific things follow.
+Three SQS-specific things follow.
 
 **The visibility timeout is renewed for you, unconditionally.** Unlike RabbitMQ, where an
 unacknowledged delivery lives until the channel closes, an unsettled SQS message is on a clock.
@@ -69,6 +69,19 @@ delivery still sitting in a lane, without consulting `ExtendVisibilityWhileHandl
 only applies to `Inline` endpoints, where it is on by default since 7.0). Both need the
 `sqs:ChangeMessageVisibility` IAM permission. Idle lanes cost nothing, and `MaximumVisibilityExtension` is
 still the ceiling. See [Performance and Throughput](/guide/messaging/transports/sqs/performance).
+
+**`BufferingLimits` limit how many messages one listener holds.** <Badge type="tip" text="7.5" /> A receive returns at
+most 10 messages, but SQS doesn't limit how many a consumer has received and not deleted yet. So above 1,000 messages the
+listener stops receiving, and at 500 it goes on. It still handles and deletes the messages it holds, and renews their
+visibility timeout. Before 7.5 it went on receiving until its memory block of 10,000 messages was full. If your handlers
+finish 500 messages in less time than SQS takes to deliver more, raise the limits:
+
+```csharp
+opts.ListenToSqsQueue("webhooks", q => q.BufferingLimits = new BufferingLimits(5000, 2500))
+    .ProcessInParallelWithNativeAcks();
+```
+
+See [What limits how many messages a listener holds](/guide/messaging/listeners#what-limits-how-many-messages-a-listener-holds).
 
 **`MaxNumberOfMessages` is the prefetch equivalent, and it defaults *down* here.** Instead of
 the usual 10, a native-ack endpoint receives twice the number of lanes that can be busy at once

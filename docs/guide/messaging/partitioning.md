@@ -1100,7 +1100,7 @@ Concretely you are trading:
 | Duplicates | suppressed by inbox dedup | possible; handlers must tolerate them |
 | Outbox atomicity with handler side effects | yes | no |
 | Recovery of stranded messages | inbox recovery | broker redelivery |
-| Back pressure | in-process listener circuit | the broker's prefetch window |
+| Back pressure | in-process listener circuit | the broker's prefetch window, or [`BufferingLimits`](/guide/messaging/listeners#what-limits-how-many-messages-a-listener-holds) where it has none |
 
 Because there is no inbox, there is also no inbox dedup and no outbox atomicity between a handler's database
 work and the messages it publishes. Handlers must be idempotent.

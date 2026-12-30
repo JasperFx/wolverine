@@ -11,7 +11,7 @@ using Wolverine.Transports.Sending;
 namespace Wolverine.AzureServiceBus.Internal;
 
 public class BatchedAzureServiceBusListener : IListener, ISupportDeadLetterQueue, ISupportNativeScheduling,
-    IReportConnectionState, ISupportLeaseRenewal
+    IReportConnectionState, ISupportLeaseRenewal, IPausesForBackPressure
 {
     private readonly CancellationTokenSource _cancellation = new();
 
@@ -28,6 +28,7 @@ public class BatchedAzureServiceBusListener : IListener, ISupportDeadLetterQueue
     private readonly ISender _requeue;
     private readonly Task _task;
     private readonly IReceiver _wolverineReceiver;
+    private readonly ReceivePause _pause = new();
     private int _disposed;
 
     public BatchedAzureServiceBusListener(AzureServiceBusEndpoint endpoint, ILogger logger,
@@ -66,6 +67,22 @@ public class BatchedAzureServiceBusListener : IListener, ISupportDeadLetterQueue
     public IHandlerPipeline? Pipeline => _wolverineReceiver.Pipeline;
 
     public TransportConnectionState ConnectionState => _connectionState;
+
+    // GH-7118. Only a native ack listener: it settles each message once it is handled, so stopping the listener would
+    // hand its backlog back to Azure Service Bus. The other modes settle on receipt and are stopped as before
+    bool IPausesForBackPressure.PausesForBackPressure => _endpoint.Mode == EndpointMode.NativeAck;
+
+    ValueTask IPausesForBackPressure.PauseForBackPressureAsync()
+    {
+        _pause.Pause();
+        return ValueTask.CompletedTask;
+    }
+
+    ValueTask IPausesForBackPressure.ResumeAfterBackPressureAsync()
+    {
+        _pause.Resume();
+        return ValueTask.CompletedTask;
+    }
 
     public ValueTask CompleteAsync(Envelope envelope)
     {
@@ -283,6 +300,8 @@ public class BatchedAzureServiceBusListener : IListener, ISupportDeadLetterQueue
         {
             try
             {
+                await _pause.WaitWhilePausedAsync(token);
+
                 var messages = await _receiver
                     .ReceiveMessagesAsync(_endpoint.MaximumMessagesToReceive,
                         _endpoint.MaximumWaitTime, token);

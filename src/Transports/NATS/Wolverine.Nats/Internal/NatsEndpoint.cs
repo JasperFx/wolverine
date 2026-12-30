@@ -292,6 +292,15 @@ public class NatsEndpoint : Endpoint<INatsEnvelopeMapper, NatsEnvelopeMapper>, I
     }
 
     /// <summary>
+    /// GH-7118. The <c>MaxAckPending</c> this endpoint asks for. Null for core NATS, for a mode that leaves the server's
+    /// default alone, and for -1, which switches the limit off. Every node that shares a consumer shares this limit
+    /// </summary>
+    public override int? InFlightLimit =>
+        UseJetStream && _transport.Configuration.EnableJetStream && EffectiveMaxAckPending is > 0
+            ? EffectiveMaxAckPending
+            : null;
+
+    /// <summary>
     /// Suffix appended to the destination subject to form the NATS JetStream scheduling subjects for native
     /// scheduled sends: each scheduled message gets its own <c>{subject}{suffix}.{envelope id}</c>. The stream
     /// has to cover those subjects, e.g. with a <c>prefix.&gt;</c> subject, or <c>{subject}.scheduled.&gt;</c>

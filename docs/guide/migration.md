@@ -12,6 +12,13 @@
   a message redelivered across the upgrade gets a new identity once, and can be handled a second time. Drain those
   listeners before you deploy if that matters to you. Names that were already all lower case change nothing.
   <!-- Jeremy to review -->
+* **Native-ack listeners on Amazon SQS, Redis Streams and Pulsar pause at 1,000 messages.** So do those on Azure Service
+  Bus with `PrefetchCount(0)`. These brokers don't limit how many unacknowledged messages a listener holds, and before
+  7.5 such a listener took up to 10,000 into memory. Now the endpoint's `BufferingLimits` apply: it stops receiving above
+  1,000 and goes on at 500. It keeps its connection, and still handles, acknowledges and renews the messages it holds, so
+  the pause redelivers nothing. If a listener needs more messages in memory to keep up its throughput, raise its
+  `BufferingLimits`. See
+  [What limits how many messages a listener holds](/guide/messaging/listeners#what-limits-how-many-messages-a-listener-holds).
 
 ## Key Changes in 7.4
 

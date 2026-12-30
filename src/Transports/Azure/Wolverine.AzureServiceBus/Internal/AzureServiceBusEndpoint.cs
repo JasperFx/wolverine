@@ -74,6 +74,16 @@ public abstract class AzureServiceBusEndpoint : Endpoint<IAzureServiceBusEnvelop
     public bool NativeScheduledCancellationDisabled { get; set; }
 
     /// <summary>
+    /// GH-4199. With prefetch on, <see cref="PrefetchCount"/> is a limit on unsettled deliveries: the Azure Service Bus
+    /// client asks for more messages only once some of those it received earlier are settled (GH-7118). Zero means prefetch is
+    /// disabled, which is no limit at all, so report null.
+    /// </summary>
+    public override int? InFlightLimit => PrefetchCount > 0 ? PrefetchCount : null;
+
+    // GH-7118: see InFlightLimit
+    internal override bool BrokerLimitsUnsettledDeliveries => PrefetchCount > 0;
+
+    /// <summary>
     ///     The number of messages that the underlying Azure Service Bus receiver eagerly buffers
     ///     on the client ahead of any ReceiveMessagesAsync() calls. Falls back to the transport-wide
     ///     default (see AzureServiceBusTransport.PrefetchCount) unless explicitly set on this
@@ -82,14 +92,6 @@ public abstract class AzureServiceBusEndpoint : Endpoint<IAzureServiceBusEnvelop
     ///     buffer, so an oversized prefetch combined with slow handlers leads to lock-lost
     ///     redeliveries.
     /// </summary>
-    /// <summary>
-    /// GH-4199. Azure Service Bus prefetch is a client-side buffer rather than a hard cap on unsettled
-    /// deliveries, but it is still the bound an operator tunes and the one that governs how many messages can
-    /// be sitting on this endpoint ahead of the handlers. Zero means prefetch is disabled, which is no ceiling
-    /// at all, so report null rather than a denominator of nothing.
-    /// </summary>
-    public override int? InFlightLimit => PrefetchCount > 0 ? PrefetchCount : null;
-
     public int PrefetchCount
     {
         get

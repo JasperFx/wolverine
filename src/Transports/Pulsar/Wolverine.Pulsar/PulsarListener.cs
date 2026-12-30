@@ -13,7 +13,8 @@ using Wolverine.Transports;
 
 namespace Wolverine.Pulsar;
 
-internal class PulsarListener : IListener, ISupportDeadLetterQueue, ISupportNativeScheduling, IReportConnectionState
+internal class PulsarListener : IListener, ISupportDeadLetterQueue, ISupportNativeScheduling, IReportConnectionState,
+    IPausesForBackPressure
 {
     // GH-4100: how long a failed receiving loop waits before re-entering Messages(). Long enough that a
     // permanently faulted consumer logs at a readable rate, short enough that a transient fault costs
@@ -48,6 +49,9 @@ internal class PulsarListener : IListener, ISupportDeadLetterQueue, ISupportNati
     private readonly BatchingChannel<Envelope>? _batching;
     private readonly Block<Envelope[]>? _batchFlush;
     private readonly ILogger _logger;
+
+    // GH-7118. Shared by the loops of the primary and the retry letter consumer
+    private readonly ReceivePause _pause = new();
     private readonly Schemas.IPulsarMessageCodec? _codec;
     private IProducer<ReadOnlySequence<byte>>? _retryLetterQueueProducer;
     private IProducer<ReadOnlySequence<byte>>? _dlqProducer;
@@ -61,6 +65,22 @@ internal class PulsarListener : IListener, ISupportDeadLetterQueue, ISupportNati
     private volatile TransportConnectionState _connectionState = TransportConnectionState.Disconnected;
 
     public TransportConnectionState ConnectionState => _connectionState;
+
+    // GH-7118. Only a native ack listener: it settles each message once it is handled, so stopping the listener would
+    // hand its backlog back to the broker. The other modes settle on receipt and are stopped as before
+    bool IPausesForBackPressure.PausesForBackPressure => _endpoint.Mode == EndpointMode.NativeAck;
+
+    ValueTask IPausesForBackPressure.PauseForBackPressureAsync()
+    {
+        _pause.Pause();
+        return ValueTask.CompletedTask;
+    }
+
+    ValueTask IPausesForBackPressure.ResumeAfterBackPressureAsync()
+    {
+        _pause.Resume();
+        return ValueTask.CompletedTask;
+    }
 
     public PulsarListener(IWolverineRuntime runtime, PulsarEndpoint endpoint, IReceiver receiver,
         PulsarTransport transport,
@@ -266,6 +286,10 @@ internal class PulsarListener : IListener, ISupportDeadLetterQueue, ISupportNati
             {
                 await foreach (var message in consumer.Messages(token))
                 {
+                    // GH-7118. While this waits, DotPulsar's receiver queue fills up and then the broker stops
+                    // sending. Cancelled here, the message goes back to the broker unacknowledged
+                    await _pause.WaitWhilePausedAsync(token);
+
                     try
                     {
                         await handleAsync(message);

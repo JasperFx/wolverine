@@ -971,6 +971,9 @@ public class AmazonSqsQueue : Endpoint, IBrokerQueue, IMassTransitInteropEndpoin
     /// </summary>
     protected override bool supportsNativeAck => true;
 
+    // GH-7118: a receive returns at most 10 messages, but nothing limits how many of them a consumer holds
+    internal override bool BrokerLimitsUnsettledDeliveries => false;
+
     // GH-6682 (jasperfx#1442): a message is deleted only once it is handled; one that is not reappears when its
     // visibility timeout runs out
     internal override bool RedeliversUnacknowledged => true;

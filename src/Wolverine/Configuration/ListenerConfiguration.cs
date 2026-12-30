@@ -438,8 +438,9 @@ public class ListenerConfiguration<TSelf, TEndpoint> : DelayedEndpointConfigurat
     /// </para>
     ///
     /// <para>
-    /// Back pressure is the broker's prefetch window rather than <see cref="BufferingLimits"/>, and the ordering
-    /// guarantee is that messages sharing a group id never run concurrently -- NOT that they run in original
+    /// Back pressure is the broker's prefetch window where it has one. On Amazon SQS, Redis Streams, Pulsar and Azure
+    /// Service Bus with prefetch switched off, which have none, it is <see cref="BufferingLimits"/> (GH-7118). The
+    /// ordering guarantee is that messages sharing a group id never run concurrently -- NOT that they run in original
     /// delivery order, which no native-ack retry scheme can promise. Use the durable inbox if you need that.
     /// </para>
     /// </summary>

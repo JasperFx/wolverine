@@ -130,10 +130,16 @@ the durable inbox.
 
 Three consequences follow from never acking at receipt, and all three are the point rather than side effects:
 
-* **Back pressure is the broker's prefetch window**, not `BufferingLimits`. The broker stops delivering once
-  its unacked ceiling is reached, so no `BackPressureAgent` is created. On RabbitMQ the prefetch default
+* **Back pressure is the broker's prefetch window, where the broker has one.** RabbitMQ, NATS JetStream, Google
+  Cloud Pub/Sub and Azure Service Bus with prefetch stop delivering once the listener holds a set number of
+  unacknowledged messages, so `BufferingLimits` are not used there. On RabbitMQ the prefetch default
   covers every lane that can be busy at once -- the partition slot count when group-partitioned, otherwise
   `MaximumParallelMessages` -- doubled so a lane never starves.
+  <br/><Badge type="tip" text="7.5" /> Amazon SQS, Redis Streams, Pulsar and Azure Service Bus with
+  `PrefetchCount(0)` have no such limit. On those, `BufferingLimits` apply: above 1,000 messages the listener stops
+  receiving, and at 500 it goes on. It keeps its connection meanwhile, and goes on handling, acknowledging and
+  renewing the messages it holds, so none of them is redelivered because of the pause. See
+  [What limits how many messages a listener holds](#what-limits-how-many-messages-a-listener-holds).
 * **A dying node loses nothing.** Anything queued but not yet completed is still unacknowledged, so closing
   the channel or crashing hands every one of those deliveries back to the broker.
 * **Shutdown redelivers, but redelivery is not the same as duplicate execution.** Graceful drain finishes the
@@ -398,17 +404,20 @@ ordinary ones are the wrong numbers on these two modes.
 
 ### The depth needs the right ceiling
 
-`QueueCount` is real for `Inline` and `NativeAck` -- but `BufferLimit` is **null** on both, and that is
-deliberate rather than missing. Neither mode builds a `BackPressureAgent`, so nothing enforces
-`BufferingLimits` there even if you set it; reporting it would render as `234 of 1,000` and offer headroom
-that does not exist.
+`QueueCount` is real for `Inline` and `NativeAck` -- but `BufferLimit` is **null** on `Inline`, and on `NativeAck`
+where the broker has a limit of its own. That is deliberate rather than missing. No `BackPressureAgent` is built
+there, so nothing enforces `BufferingLimits` even if you set it; reporting it would render as `234 of 1,000` and
+offer headroom that does not exist. A `NativeAck` listener on Amazon SQS, Redis Streams, Pulsar or Azure Service Bus
+with `PrefetchCount(0)` does enforce `BufferingLimits`, so it reports `BufferLimit` <Badge type="tip" text="7.5" />.
 
-The ceiling that *does* bound these modes is the broker's prefetch window, reported as `InFlightLimit`:
+The ceiling that bounds the others is the broker's prefetch window, reported as `InFlightLimit`:
 
 | Transport | `InFlightLimit` |
 | --- | --- |
 | RabbitMQ | `PreFetchCount` -- a genuine cap on unacknowledged deliveries, applied with `BasicQosAsync` |
 | Azure Service Bus | `PrefetchCount`, or null when prefetch is disabled |
+| NATS JetStream <Badge type="tip" text="7.5" /> | `MaxAckPending`, when Wolverine or you set it. Nodes that share a consumer share this limit |
+| Google Cloud Pub/Sub <Badge type="tip" text="7.5" /> | `MaxOutstandingMessages`, for `Inline` and `NativeAck` |
 | Everything else | null |
 
 Null means *this transport has no such ceiling*, which is a real answer. Render the depth without a
@@ -535,6 +544,48 @@ Or set a global default for all listening endpoints using a policy:
 opts.Policies.AllListeners(x => x.MaximumParallelMessages = 5);
 ```
 
+## What limits how many messages a listener holds <Badge type="tip" text="7.5" /> {#what-limits-how-many-messages-a-listener-holds}
+
+A listener that receives faster than its handlers work has to stop receiving at some point, or its messages fill the
+memory. What stops it depends on the endpoint mode and, for `Inline` and `NativeAck`, on the broker.
+
+| Mode | What limits it |
+| --- | --- |
+| `BufferedInMemory`, `Durable` | `BufferingLimits`, on every transport: receiving stops above `Maximum` (1,000) and goes on at `Restart` (500) |
+| `Inline` | Each listener handles one message at a time, unless you raise the transport's own concurrency. The broker's client may hold more messages, such as RabbitMQ's prefetch |
+| `NativeAck` | The broker's limit on unacknowledged messages, or else `BufferingLimits`. See the next table |
+
+For a `NativeAck` listener:
+
+| Transport | Limit | If you switch that limit off |
+| --- | --- | --- |
+| RabbitMQ | `PreFetchCount` | With 0 there is no limit but the memory block of 10,000 messages |
+| NATS JetStream | `MaxAckPending` | With -1 there is no limit but the memory block of 10,000 messages |
+| Google Cloud Pub/Sub | `MaxOutstandingMessages` and `MaxOutstandingByteCount`, whichever comes first | -- |
+| Azure Service Bus | `PrefetchCount` | With 0 `BufferingLimits` apply |
+| Amazon SQS, Redis Streams, Pulsar | `BufferingLimits` | -- |
+
+`BufferingLimits` count messages, not bytes. Lower them if your messages are large. They are checked every two seconds,
+so a fast listener can go over `Maximum` by what it receives in that time. Messages that wait in a
+[batch](/guide/handlers/batching) count too.
+
+To set them for a `NativeAck` listener, name the limits first and the mode last. The last mode wins, and the limits stay:
+
+```csharp
+opts.ListenToSqsQueue("webhooks")
+    .BufferedInMemory(new BufferingLimits(5000, 2500))
+    .ProcessInParallelWithNativeAcks();
+```
+
+When `BufferingLimits` stop a `NativeAck` listener, or a buffered Kafka or Azure Event Hubs listener, it only pauses. It keeps its connection
+and goes on settling what it holds. In every other case the listener is closed and started again later.
+
+::: warning Core NATS loses messages while it is paused
+Core NATS keeps nothing for a subscriber that is not there. When `BufferingLimits` stop a core NATS listener, the
+messages published meanwhile are lost, unless another member of the same queue group receives them. Use JetStream if you
+can't lose messages.
+:::
+
 ## Which settings apply in which mode
 
 Several listener settings only mean something for a mode that has a *local execution block* -- the in-memory
@@ -546,7 +597,7 @@ callback. Settings that size or shard that block therefore do nothing on an `Inl
 | --- | --- | --- | --- | --- |
 | `MaximumParallelMessages(n)` / `Sequential()` | ignored (warns) | ✔️ | ✔️ | ✔️ |
 | `PartitionProcessingByGroupId(slots)` | **throws at startup** | ✔️ | ✔️ | ✔️ |
-| `BufferedInMemory(limits)` / `UseDurableInbox(limits)` back pressure | ignored (warns) | n/a -- broker prefetch | ✔️ | ✔️ |
+| `BufferedInMemory(limits)` / `UseDurableInbox(limits)` back pressure | ignored (warns) | [only where the broker has no limit](#what-limits-how-many-messages-a-listener-holds) | ✔️ | ✔️ |
 | `ListenerCount(n)` | ✔️ | ✔️ | ✔️ | ✔️ |
 | `ListenWithStrictOrdering()` / `ListenOnlyAtLeader()` | ✔️ (exclusivity only) | ✔️ | ✔️ | ✔️ |
 | `ExclusiveNodeWithParallelism(n)` | ✔️ exclusivity, parallelism ignored (warns) | ✔️ | ✔️ | ✔️ |
