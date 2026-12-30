@@ -362,7 +362,8 @@ reconciliation sweep (`opts.Durability.LocalAgentReconciliationThreshold`) sorts
   is and the local copy is stopped.
 * A node holding a shard stopped on `ProgressionOutOfOrder` asks every other live node whether it runs that shard.
   When every node answers that it doesn't, and no other node's assignment row claims it, the node restarts the
-  shard. It waits at least `HealthCheckPollingTime` after the failure first, doubling that for each further attempt,
+  shard. <Badge type="tip" text="7.5" /> A node that is still starting the shard, or has it queued to start, counts as
+  one that runs it. It waits at least `HealthCheckPollingTime` after the failure first, doubling that for each further attempt,
   and gives up after three restarts that end in the same failure, at which point the shard is left alone for you to
   look at. The count starts over once the shard has run cleanly for `TransientFailureRestartMaxBackoff`. Every
   restart is logged as a warning, and CritterWatch is told about it the same way as the transient-failure restarts

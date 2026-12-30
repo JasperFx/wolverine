@@ -1292,7 +1292,11 @@ public class DurabilitySettings : IDescribeMyself
 
     /// <summary>
     /// Age of health check data before a node is considered to be "stale" or dormant and
-    /// will be recovered by the durability agent
+    /// will be recovered by the durability agent.
+    ///
+    /// <para>GH-7104 (7.5). A node that could not write its own health check for nearly this long, because the message store
+    /// was down or because it was frozen itself, does not count the silence of the other nodes in that time. They get one
+    /// more <see cref="HealthCheckPollingTime" /> to write theirs.</para>
     /// </summary>
     public TimeSpan StaleNodeTimeout { get; set; } = 1.Minutes();
 
@@ -1631,6 +1635,11 @@ public class DurabilitySettings : IDescribeMyself
     ///     <para>The node that starts or stops an agent waits no longer than this for that one agent either, and then goes
     ///     on with the others. A start that is still out after this long times
     ///     <see cref="MaxAgentStartFailuresBeforeRelease" /> is released to another node, as one that keeps failing is.</para>
+    ///
+    ///     <para>GH-7103 (7.5). This is not how long a start command that got lost costs. A node also says what it is
+    ///     starting or has queued to start, and an agent it knows nothing about on two polls in a row
+    ///     (<see cref="AgentProgressPollInterval" />) is not waited for any longer. The leader starts it again once
+    ///     twice the <see cref="CheckAssignmentPeriod" /> has passed since the first command.</para>
     /// </summary>
     public TimeSpan AgentProgressStallTimeout { get; set; } = 5.Minutes();
 

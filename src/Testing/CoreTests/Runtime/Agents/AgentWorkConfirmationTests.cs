@@ -18,7 +18,7 @@ public class AgentWorkConfirmationTests
         CancellationToken cancellation = default)
     {
 #pragma warning disable VSTHRD003
-        return AgentWorkConfirmation.AwaitCoreAsync(queryRunning, workReply, requested, direction,
+        return AgentWorkConfirmation.AwaitCoreAsync(async uris => new AgentPresenceReport(await queryRunning(uris)), workReply, requested, direction,
             pollInterval: 25.Milliseconds(), stallTimeout ?? 60.Seconds(), NullLogger.Instance, cancellation);
 #pragma warning restore VSTHRD003
     }

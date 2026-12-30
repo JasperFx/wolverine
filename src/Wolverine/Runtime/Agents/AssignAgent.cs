@@ -25,7 +25,8 @@ internal record AssignAgent(Uri AgentUri, NodeDestination Destination) : IAgentC
             // 215s) can never beat the fixed acknowledgement window. Racing it against presence polling
             // lets a slow-but-happening start be confirmed by observation instead of failed by the clock.
             var confirmed = await AgentWorkConfirmation.AwaitAsync(runtime, Destination, [AgentUri],
-                startRemotelyAsync(runtime), AgentPresenceDirection.Running, cancellationToken);
+                startRemotelyAsync(runtime), AgentPresenceDirection.Running, cancellationToken,
+                sentToDestination: true);
 
             if (confirmed.Length == 0)
             {
