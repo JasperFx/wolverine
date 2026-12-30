@@ -686,7 +686,48 @@ internal class DurableLocalQueue : ISendingAgent, IListenerCircuit, ILocalQueue,
         }
 
         if (receiver != null)
+            await drainOnceAsync(receiver);
+    }
+
+    // GH-7137. The listener of a global partition slot drains this queue when it stops, and a shutdown then drains every
+    // local queue. A receiver whose handler outlasted the drain timeout is not waited for a second time. A queue that was
+    // started again since has a new receiver
+    private DurableReceiver? _drainedReceiver;
+    private TaskCompletionSource _drain = new();
+
+    private async Task drainOnceAsync(DurableReceiver receiver)
+    {
+        var drain = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task? running = null;
+        lock (_receiverLock)
+        {
+            if (_drainedReceiver == receiver)
+            {
+                running = _drain.Task;
+            }
+            else
+            {
+                _drainedReceiver = receiver;
+                _drain = drain;
+            }
+        }
+
+        if (running != null)
+        {
+#pragma warning disable VSTHRD003 // the same drain, started by the other caller
+            await running;
+#pragma warning restore VSTHRD003
+            return;
+        }
+
+        try
+        {
             await receiver.DrainAsync();
+        }
+        finally
+        {
+            drain.TrySetResult();
+        }
     }
 
     // F6. While paused there is no receiver. What is enqueued meanwhile -- a batch carrier above all, whose members'

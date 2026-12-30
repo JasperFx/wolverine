@@ -8,7 +8,7 @@ using Wolverine.Runtime;
 
 namespace Wolverine.Transports.Sending;
 
-internal class BufferedSendingAgent : SendingAgent
+internal class BufferedSendingAgent : SendingAgent, IDrainsAtShutdown
 {
     // Failed batches are set aside from the sender's callbacks, which run concurrently when the endpoint sends batches in
     // parallel, and taken back out by a replay on another thread
@@ -38,6 +38,29 @@ internal class BufferedSendingAgent : SendingAgent
     }
 
     public override bool IsDurable => false;
+
+    bool IDrainsAtShutdown.IsSending => IsSending;
+
+    bool IDrainsAtShutdown.TryResumeForLastAttempt() => TryResumeForLastAttempt();
+
+    bool IDrainsAtShutdown.HasGivenUp { get; set; }
+
+    void IDrainsAtShutdown.FlushBatches() => ShutdownDrain.FlushBatches(_sender);
+
+    void IDrainsAtShutdown.WarnAboutUnsentMessages()
+    {
+        Envelope[] held;
+        lock (_queueLock)
+        {
+            held = _queued.Concat(scheduledRetries.Waiting).Where(x => !x.IsExpired()).ToArray();
+        }
+
+        var unsent = QueueDepth;
+        _warnedAboutUnsent = held.Length + unsent > 0;
+
+        ShutdownDrain.LogUnsent(_logger, Destination, held.Length + unsent, held.Length,
+            [..held, ..unsent > 0 ? ShutdownDrain.UnsentInBatches(_sender) : []]);
+    }
 
     public override Task EnqueueForRetryAsync(OutgoingMessageBatch batch)
     {

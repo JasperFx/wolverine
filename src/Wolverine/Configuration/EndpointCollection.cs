@@ -989,6 +989,48 @@ public class EndpointCollection : IEndpointCollection
         }));
     }
 
+    /// <summary>
+    ///     Wait until the senders without an outbox have sent what they hold in memory, all of them at the same time. A
+    ///     durable sender is left out: its messages are in the outbox. So are Wolverine's own control endpoints: a command
+    ///     for a node that has gone is no loss, and waiting for that node would only hold up this one
+    /// </summary>
+    internal async Task DrainSendersAsync(CancellationToken cancellation)
+    {
+        // GH-7145. The node gives up its outbox rows after this, and then somebody else sends them
+        foreach (var durable in _senders.Enumerate().Select(x => x.Value).OfType<DurableSendingAgent>())
+        {
+            durable.StopScheduledRetries();
+        }
+
+        await Task.WhenAll(sendersToDrain().Select(async agent =>
+        {
+            try
+            {
+                await ShutdownDrain.DrainAsync(agent, cancellation);
+            }
+            catch (Exception e)
+            {
+                _runtime.Logger.LogError(e, "Failed to 'drain' outgoing messages in the sender to {Uri}",
+                    ((ISendingAgent)agent).Destination);
+            }
+        }));
+    }
+
+    /// <summary>
+    ///     One warning for each sender that still holds messages when nothing will be sent any more
+    /// </summary>
+    internal void WarnAboutUnsentMessages()
+    {
+        foreach (var agent in sendersToDrain()) agent.WarnAboutUnsentMessages();
+    }
+
+    private IDrainsAtShutdown[] sendersToDrain()
+    {
+        return _senders.Enumerate().Select(x => x.Value)
+            .Where(x => x.Endpoint is not { Role: EndpointRole.System })
+            .OfType<IDrainsAtShutdown>().ToArray();
+    }
+
     internal void StoreSendingAgent(ISendingAgent agent)
     {
         // GH-6528. Under the same lock as GetOrBuildSendingAgent(), so neither write can lose the other's
