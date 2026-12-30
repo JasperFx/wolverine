@@ -507,8 +507,10 @@ receive the copy.
 The read batch size is this transport's prefetch equivalent, and in this mode it defaults to twice the number of lanes
 that can be busy at once -- the partition slot count when `PartitionProcessingByGroupId()` is used, otherwise
 `MaximumParallelMessages()` -- instead of the usual 10. `BatchSize()` still overrides it. Note that unlike RabbitMQ's
-prefetch, it does not cap how many entries can be unacknowledged: the bounded execution block is what applies back
-pressure, and the consumer loop stops reading once that block is full.
+prefetch, it does not cap how many entries can be unacknowledged. The listener's `BufferingLimits` do that
+<Badge type="tip" text="7.5" />: above 1,000 messages it stops reading, and at 500 it goes on, while it still handles and
+acknowledges the entries it holds. See
+[What limits how many messages a listener holds](/guide/messaging/listeners#what-limits-how-many-messages-a-listener-holds).
 
 ## Deleting Stream Entries on Ack
 

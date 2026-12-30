@@ -115,6 +115,9 @@ public class RedisStreamEndpoint : Endpoint<IRedisEnvelopeMapper, RedisEnvelopeM
     /// </summary>
     protected override bool supportsNativeAck => true;
 
+    // GH-7118: BatchSize is how many entries one read returns. Redis does not limit how many stay pending
+    internal override bool BrokerLimitsUnsettledDeliveries => false;
+
     // GH-6682 (jasperfx#1442): an unacknowledged entry stays pending, but comes back only when a consumer runs
     // XAUTOCLAIM, which EnableAutoClaim() turns on
     internal override bool RedeliversUnacknowledged => AutoClaimEnabled;
@@ -144,8 +147,7 @@ public class RedisStreamEndpoint : Endpoint<IRedisEnvelopeMapper, RedisEnvelopeM
                 //
                 // Note what this is NOT: unlike RabbitMQ's PreFetchCount it does not cap the unacked window.
                 // Redis has no unacked ceiling, and the consumer loop polls again the moment it has posted a
-                // batch, so what bounds the in-flight set is the bounded execution block -- the loop's
-                // ReceivedAsync await stops pulling entries once the block's channel is full.
+                // batch, so what bounds the in-flight set is back pressure by BufferingLimits (GH-7118).
                 var lanes = GroupShardingSlotNumber.HasValue
                     ? Math.Max((int)GroupShardingSlotNumber.Value, MaxDegreeOfParallelism)
                     : MaxDegreeOfParallelism;

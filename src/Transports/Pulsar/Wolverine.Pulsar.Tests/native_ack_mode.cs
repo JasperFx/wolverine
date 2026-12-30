@@ -182,8 +182,8 @@ public class native_ack_mode : IAsyncLifetime
 
         endpoint.Mode.ShouldBe(EndpointMode.NativeAck);
 
-        // The broker's delivery window is the back pressure for this mode, so no BackPressureAgent
-        endpoint.ShouldEnforceBackPressure().ShouldBeFalse();
+        // GH-7118: Pulsar's receiver queue refills as the listener empties it, so the BufferingLimits apply
+        endpoint.ShouldEnforceBackPressure().ShouldBeTrue();
     }
 
     [Fact]

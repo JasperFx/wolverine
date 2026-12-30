@@ -90,7 +90,8 @@ next delivery. Override with `.PreFetchCount(...)` on the listener.
 For a NativeAck endpoint the prefetch window **is** the back pressure, since nothing is acked until a handler
 succeeds: the broker simply stops delivering once the unacked ceiling is reached. That is also the bound on
 how many deliveries a dying node hands back, so raising it trades smoother throughput for more redelivery
-after a crash or a rolling deploy. For Inline endpoints prefetch mostly just hides network
+after a crash or a rolling deploy. `PreFetchCount(0)` switches the limit off, and Wolverine doesn't replace it with
+`BufferingLimits`, so the listener then takes up to 10,000 messages into memory. For Inline endpoints prefetch mostly just hides network
 latency between messages; for Buffered/Durable it controls how far the broker can run ahead of
 your workers -- higher values smooth throughput at the cost of more unacked messages redelivered
 if the node dies.

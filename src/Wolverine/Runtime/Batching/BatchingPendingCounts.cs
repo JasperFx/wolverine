@@ -81,6 +81,7 @@ public class BatchingPendingCounts
         foreach (var member in batchEnvelope.Batch)
         {
             Decrement(member.Listener?.Address);
+            member.ReleaseBatchPlace();
         }
 
         if (batchEnvelope.BatchPipelineCounted && findPipeline(batchEnvelope) is { } pipeline)
@@ -102,6 +103,7 @@ public class BatchingPendingCounts
         foreach (var member in members)
         {
             Decrement(member.Listener?.Address);
+            member.ReleaseBatchPlace();
         }
 
         if (batchEnvelope.BatchPipelineCounted && findPipeline(batchEnvelope) is { } pipeline)

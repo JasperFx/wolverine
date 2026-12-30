@@ -43,6 +43,43 @@ Most applications need no code change. Look at these before you upgrade:
   [When a Commit Reports an Error](/guide/durability/#commit-reports-an-error-but-went-through).
 * **RavenDB builds a new index** for the inbox at the first start. If your inbox is large, deploy the index ahead of the
   new version. See [The inbox ownership index](/guide/durability/ravendb#the-inbox-ownership-index).
+* **A listener that waits for its inbox database reports `Paused`.** Before 7.5 its `ListeningStatus` was `Stopped`. If you
+  have code, a dashboard or an alert that looks for `Stopped` to notice a database outage, look for `Paused` as well. The
+  [listener health check](/guide/health-checks#listener-status-mapping) reports a paused listener as `Degraded`, and
+  `Unhealthy` when every listener is paused or stopped. See
+  [the durable inbox](/guide/durability/) for what happens during the outage.
+  <!-- Jeremy to review -->
+* **Native-ack listeners on Amazon SQS, Redis Streams and Pulsar pause at 1,000 messages.** So do those on Azure Service
+  Bus with `PrefetchCount(0)`. These brokers don't limit how many unacknowledged messages a listener holds, and before
+  7.5 such a listener took up to 10,000 into memory. Now the endpoint's `BufferingLimits` apply: it stops receiving above
+  1,000 and goes on at 500. It keeps its connection, and still handles, acknowledges and renews the messages it holds, so
+  the pause redelivers nothing. If a listener needs more messages in memory to keep up its throughput, raise its
+  `BufferingLimits`. See
+  [What limits how many messages a listener holds](/guide/messaging/listeners#what-limits-how-many-messages-a-listener-holds).
+* **Inline and native-ack listeners limit how many messages wait in batches.** Messages batched with
+  `BatchMessagesOf<T>()` are acknowledged when they enter their batch, so the broker's own limit didn't see them, and
+  slow batches could fill the memory. Now the listener's `BufferingLimits` apply on every transport: with 1,000 messages
+  in batches, the next one waits, unacknowledged, until a batch is finished. Messages of other types behind it on the
+  same listener wait too. Raise `BufferingLimits` for large batches, or give the batched messages a listener of their
+  own. A crash still loses the messages that wait in a batch on these listeners, as before, so use the durable inbox
+  if you can't lose messages. See
+  [How many messages wait in batches](/guide/handlers/batching#how-many-messages-wait-in-batches).
+* **Batched messages from SignalR clients have a limit.** If you batch messages that arrive over the SignalR transport, at
+  most 1,000 of them can be in batches at once. Until now there was no limit. At the limit the next message waits, and in
+  the default buffered mode so do the other messages that clients send to the hub. Raise the limit with
+  `UseSignalR().BufferedInMemory(new BufferingLimits(5000, 2500))`, or use `ProcessInline()` so that only the connection
+  that sends the batched messages waits. See
+  [Batching Messages from Clients](/guide/messaging/transports/signalr#batching-messages-from-clients).
+* **MQTT connections have a Receive Maximum of 10,000.** So far Wolverine didn't name one, so an MQTT 5 broker could send
+  up to 65,535 messages that weren't acknowledged yet, and a paused listener kept them all in memory. Mosquitto allowed
+  only 20 for a client that named no number, and now follows the 10,000 too. If you have set `WithReceiveMaximum()`
+  yourself, nothing changes. The limit counts for the whole connection. A paused listener that
+  reaches it also holds up the other topics on that connection.
+* **A paused MQTT listener keeps a limited number of messages at quality of service 0.** That is its
+  `BufferingLimits.Maximum`, 1,000 by default. It drops newer ones and logs how many. See
+  [While a Listener Is Paused](/guide/messaging/transports/mqtt#while-a-listener-is-paused).
+* **Buffered Kafka listeners with a cluster per tenant pause instead of closing.** At its `BufferingLimits` such a
+  listener now keeps its consumers and their partitions, as one with a single cluster already did.
 
 These change by themselves, and you might notice them:
 

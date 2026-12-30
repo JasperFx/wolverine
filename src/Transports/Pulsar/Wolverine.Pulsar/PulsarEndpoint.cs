@@ -148,8 +148,8 @@ public class PulsarEndpoint : Endpoint<IPulsarEnvelopeMapper, PulsarEnvelopeMapp
     ///     group-partitioned, <see cref="Endpoint.MaxDegreeOfParallelism"/> otherwise -- doubled so a lane is never
     ///     starved waiting on the next delivery. It is NOT an unacked-message ceiling the way RabbitMQ's prefetch
     ///     is: Pulsar's flow-control permits are replenished as the receive loop drains the client queue, not as
-    ///     messages are acked, so what actually bounds the in-memory execution block is the block's own bounded
-    ///     capacity back-pressuring the receive loop. What this bounds is the buffer of prefetched-but-unstarted
+    ///     messages are acked, so what bounds the in-memory execution block is back pressure by
+    ///     <see cref="Endpoint.BufferingLimits"/> (GH-7118). What this bounds is the buffer of prefetched-but-unstarted
     ///     deliveries, which under this mode is pure redelivery cost when the node dies -- and DotPulsar's default
     ///     of 1000 makes that cost roughly two orders of magnitude larger than it needs to be.
     ///     </para>
@@ -273,6 +273,10 @@ public class PulsarEndpoint : Endpoint<IPulsarEnvelopeMapper, PulsarEnvelopeMapp
     /// </para>
     /// </summary>
     protected override bool supportsNativeAck => true;
+
+    // GH-7118: the receiver queue refills as the receive loop empties it, not as messages are acknowledged. The broker's
+    // own maxUnackedMessagesPerConsumer is 50,000 by default, and only for shared subscriptions
+    internal override bool BrokerLimitsUnsettledDeliveries => false;
 
     // GH-6682 (jasperfx#1442): a subscription redelivers what it has not acknowledged. Not a hot-tail Reader, which has
     // no cursor, nor a non-persistent topic, which keeps nothing for a consumer that went away

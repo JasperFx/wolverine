@@ -117,6 +117,14 @@ public interface IListenerConfiguration<T> : IEndpointConfiguration<T>
     T ProcessInParallelWithNativeAcks();
 
     /// <summary>
+    /// The same as <see cref="ProcessInParallelWithNativeAcks()"/>, with the limits on how many messages the listener
+    /// holds. They apply where the broker does not limit unacknowledged messages itself (Amazon SQS, Redis Streams,
+    /// Pulsar, Azure Service Bus without prefetch), and on every broker to messages that wait in batches. Anywhere else
+    /// Wolverine logs a warning at startup: set the broker's own limit, such as the prefetch count, instead
+    /// </summary>
+    T ProcessInParallelWithNativeAcks(BufferingLimits limits);
+
+    /// <summary>
     /// GH-3710. Opt in to a bounded, in-memory guard that drops -- and immediately settles -- a redelivery
     /// of a message id this process has already handled on this endpoint within the window. The non-durable
     /// analogue of the durable inbox's duplicate detection, for <c>ProcessInParallelWithNativeAcks()</c>,

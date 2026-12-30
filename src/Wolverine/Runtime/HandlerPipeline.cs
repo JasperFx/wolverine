@@ -5,6 +5,7 @@ using Microsoft.Extensions.ObjectPool;
 using Wolverine.Configuration;
 using Wolverine.ErrorHandling;
 using Wolverine.Logging;
+using Wolverine.Runtime.Batching;
 using Wolverine.Runtime.Handlers;
 using Wolverine.Runtime.Serialization;
 using Wolverine.Runtime.Serialization.Encryption;
@@ -68,7 +69,17 @@ public class HandlerPipeline : IHandlerPipeline
 
     internal CancellationToken Stopping => Volatile.Read(ref _stopping).Token;
 
-    internal Task SignalStoppingAsync() => Volatile.Read(ref _stopping).CancelAsync();
+    internal async Task SignalStoppingAsync()
+    {
+        await StopWaitingForBatchesAsync().ConfigureAwait(false);
+        await Volatile.Read(ref _stopping).CancelAsync().ConfigureAwait(false);
+    }
+
+    // GH-7118. Cancelled when the listener that owns this pipeline stops for any reason, a pause from inside the
+    // pipeline included: a message that waits for room in a batch goes back to the broker then
+    private CancellationTokenSource _batchWaits = new();
+
+    internal Task StopWaitingForBatchesAsync() => Volatile.Read(ref _batchWaits).CancelAsync();
 
     /// <summary>
     /// GH-5257. A listener can be stopped and started again with the same pipeline, so a restart needs a
@@ -79,6 +90,11 @@ public class HandlerPipeline : IHandlerPipeline
         if (Volatile.Read(ref _stopping).IsCancellationRequested)
         {
             Volatile.Write(ref _stopping, new CancellationTokenSource());
+        }
+
+        if (Volatile.Read(ref _batchWaits).IsCancellationRequested)
+        {
+            Volatile.Write(ref _batchWaits, new CancellationTokenSource());
         }
     }
 
@@ -512,6 +528,59 @@ public class HandlerPipeline : IHandlerPipeline
             return new MoveToErrorQueue(e);
         }
 
+        // GH-7118. Nothing else limits how many messages of such a listener wait in batches
+        if (_endpoint is { LimitsMessagesInBatches: true } &&
+            _graph.BatchFor(envelope.Message!.GetType()) is { } batch)
+        {
+            return await enterBatchAsync(executor, batch, context, envelope).ConfigureAwait(false);
+        }
+
         return await executor.ExecuteAsync(context, _cancellation).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// GH-7118. Wait for room before the message enters its batch, which acknowledges it. Out here rather than in the
+    /// batch's own handler, because the execution timeout, the retries and the metrics would take the wait for a slow or
+    /// failed handler
+    /// </summary>
+    private async ValueTask<IContinuation> enterBatchAsync(IExecutor executor, BatchingOptions batch,
+        MessageContext context, Envelope envelope)
+    {
+        var entering = _endpoint.BatchMemberLimit.TryEnterAsync(envelope, batch, Volatile.Read(ref _batchWaits).Token,
+            _cancellation);
+
+        if (!entering.IsCompleted) logWaitingForBatches();
+
+        if (!await entering.ConfigureAwait(false))
+        {
+            // A buffered receiver answers a defer by queueing the message again, right back to this wait
+            return _endpoint.Mode == EndpointMode.BufferedInMemory
+                ? HandBackBatchMember.ToListener
+                : HandBackBatchMember.Instance;
+        }
+
+        try
+        {
+            return await executor.ExecuteAsync(context, _cancellation).ConfigureAwait(false);
+        }
+        finally
+        {
+            // It failed on the way in, or this endpoint runs another handler for this message type
+            if (!envelope.InBatch) envelope.ReleaseBatchPlace();
+        }
+    }
+
+    private long _lastBatchWaitLogged = long.MinValue / 2;
+
+    // At most once a minute. A listener that is faster than its batches waits all the time
+    private void logWaitingForBatches()
+    {
+        var now = Environment.TickCount64;
+        var last = Interlocked.Read(ref _lastBatchWaitLogged);
+        if (now - last < 60_000 || Interlocked.CompareExchange(ref _lastBatchWaitLogged, now, last) != last) return;
+
+        _runtime.Logger.LogInformation(
+            "The listener at {Uri} has {Maximum} messages in batches that are not finished, so the next ones wait, unacknowledged, until there is room. Raise the listener's BufferingLimits if its batches need more messages in memory",
+            _endpoint.Uri, _endpoint.BatchMemberLimit.Maximum);
     }
 }

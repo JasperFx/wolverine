@@ -594,6 +594,40 @@ left unacknowledged and not held, so the broker resends it the next time the ses
 held message whose topic still has no listener once the application has started is acknowledged and discarded with a
 warning, the same as a message for a topic nothing listens to.
 
+## While a Listener Is Paused <Badge type="tip" text="7.5" /> {#while-a-listener-is-paused}
+
+Back pressure, a circuit breaker, an error policy or a person can pause a listener. Wolverine stays subscribed to the
+topic then, because a broker doesn't keep messages for a topic that nobody is subscribed to. What happens to a message
+that arrives during the pause depends on its quality of service:
+
+| Quality of service | During the pause |
+|---|---|
+| 0 (`AtMostOnce`) | Wolverine keeps up to `BufferingLimits.Maximum` messages (1,000 by default) for the listener and drops newer ones. When the listener goes on, it logs a warning with the number of dropped messages |
+| 1 (`AtLeastOnce`, the default) and 2 (`ExactlyOnce`) | Wolverine keeps the messages unacknowledged until the listener goes on. The broker stops sending when it has reached the limit on unacknowledged messages, and keeps the rest itself |
+
+The limit for quality of service 1 and 2 is the MQTT 5 *Receive Maximum*. Wolverine asks for 10,000 when it connects.
+Brokers may use a lower limit of their own. To change what Wolverine asks for:
+
+```csharp
+opts.UseMqtt(mqtt => mqtt.WithClientOptions(client =>
+{
+    client.WithTcpServer("localhost");
+    client.WithReceiveMaximum(5000);
+}));
+```
+
+::: warning The limit counts for the whole connection
+Once 10,000 messages of a paused topic are waiting without an acknowledgement, the broker sends nothing more at quality
+of service 1 and 2 on that connection. That holds up the other topics, and the topic for replies too, so a request with
+`InvokeAsync<T>()` can time out. If a listener is paused often or for long, give it a connection of its own with
+[a named broker](#connecting-to-multiple-mqtt-brokers), even if it is the same broker.
+:::
+
+A broker doesn't keep an unlimited number of messages for a client either. Mosquitto, for example, queues 1,000
+messages plus the Receive Maximum, so 11,000 with Wolverine's default. The 1,000 is Mosquitto's own default
+(`max_queued_messages`). After that it drops new messages, at quality of service 1 and 2 as well, and writes "Outgoing
+messages are being dropped" to its log. For long pauses, raise the broker's limit.
+
 ## Clearing Out Retained Messages
 
 MQTT brokers allow you to publish retained messages to a topic, meaning that the last message will always be retained by the 

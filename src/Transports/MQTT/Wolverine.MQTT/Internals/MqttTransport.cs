@@ -235,6 +235,7 @@ public class MqttTransport : TransportBase<MqttTopic>, IAsyncDisposable, IDescri
         startSubscribing(Client);
         trackListenerStartup(runtime);
 
+        applyReceiveMaximum(Options.ClientOptions);
         await Client.StartAsync(Options);
 
         // Broker-per-tenant (GH-3307): each tenant gets its own dedicated managed client, connected to the
@@ -330,9 +331,22 @@ public class MqttTransport : TransportBase<MqttTopic>, IAsyncDisposable, IDescri
         // tenant's own connection is started.
         startSubscribing(client);
 
+        applyReceiveMaximum(options.ClientOptions);
         await client.StartAsync(options);
 
         return client;
+    }
+
+    /// <summary>
+    /// GH-7119. How many QoS 1 and 2 messages the broker may have sent on one connection without an acknowledgement, if
+    /// the application names no Receive Maximum of its own. MQTT would allow 65,535, and they all stay in memory
+    /// </summary>
+    internal const ushort DefaultReceiveMaximum = 10_000;
+
+    private static void applyReceiveMaximum(MqttClientOptions options)
+    {
+        // 0 is "not set". The protocol does not allow it as a value
+        if (options.ReceiveMaximum == 0) options.ReceiveMaximum = DefaultReceiveMaximum;
     }
 
     // GH-3588: the authentication method name is broker specific. It defaults to "OAUTH2-JWT", but brokers like
@@ -647,6 +661,12 @@ public class MqttTransport : TransportBase<MqttTopic>, IAsyncDisposable, IDescri
             foreach (var refresher in tenantRefreshers)
             {
                 refresher.Stop();
+            }
+
+            // GH-7119. A listener that is still paused has nobody to take over from it
+            foreach (var listener in _clientGroups.Enumerate().SelectMany(x => x.Value.Listeners))
+            {
+                listener.ReportDroppedMessages();
             }
 
             if (Client is not null)

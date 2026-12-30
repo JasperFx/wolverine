@@ -555,6 +555,14 @@ The probe only tests the **main** store. It used to run across every active tena
 unrelated tenant's outage could hold a listener paused for the entire time that tenant was down, even though
 the main store had been healthy the whole while.
 
+<!-- Jeremy to review -->
+The listener reports `Paused` while it waits, and `Accepting` once it is back. <Badge type="tip" text="7.5" /> Before 7.5
+it reported `Stopped`.
+
+The slots of a [globally partitioned topology](/guide/messaging/partitioning#when-the-inbox-is-unavailable) pause like any
+other listener. <Badge type="tip" text="7.5" /> Before 7.5 they didn't, and each message went round between the broker and
+your application until the database was back.
+
 ### What the redelivery costs you
 
 A deferred envelope goes straight back to the broker and comes straight back to you. There's no delay anywhere

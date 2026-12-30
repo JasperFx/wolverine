@@ -34,6 +34,21 @@ internal class DurableLocalQueue : ISendingAgent, IListenerCircuit, ILocalQueue,
     private readonly object _receiverLock = new();
     private List<Envelope>? _heldWhilePaused;
 
+    // GH-7102. On a global partition's companion queue, what the slot's listener delivered while this queue was paused or
+    // being rebuilt, in the order it arrived. The slot listens on during such a pause. Guarded by _receiverLock
+    private readonly LinkedList<(IListener Listener, Envelope Envelope)> _heldDeliveries = new();
+
+    // GH-7102. True from the first held delivery until the last one was handed on, so that what arrives meanwhile lines up
+    // behind them. Written under _receiverLock
+    private volatile bool _holdsDeliveries;
+
+    // GH-7102. Set by a drain and cleared by the next start: this node is stopping, or has given its slot up, so nothing is
+    // held any more and no pause may bring the queue back by itself. Written under _receiverLock
+    private volatile bool _drained;
+
+    // GH-7102. The receiver that a pause or a fault took away last. It hands back the rows of deliveries that never ran
+    private DurableReceiver? _takenAway;
+
     // Serializes StartAsync against itself. Only StartAsync takes it, so a pause raised from a handler still running
     // in the drain a start is waiting for can never wait on it.
     private readonly SemaphoreSlim _startLock = new(1, 1);
@@ -132,7 +147,10 @@ internal class DurableLocalQueue : ISendingAgent, IListenerCircuit, ILocalQueue,
         _receiver?.Latch();
     }
 
-    int IListenerCircuit.QueueCount => _receiver?.QueueCount ?? 0;
+    int IListenerCircuit.QueueCount => queueCount;
+
+    // GH-7102. The held deliveries count, or a slot reading a database queue would never see back pressure during a pause
+    private int queueCount => (_receiver?.QueueCount ?? 0) + _heldDeliveries.Count;
 
     async Task IListenerCircuit.EnqueueDirectlyAsync(IEnumerable<Envelope> envelopes)
     {
@@ -196,6 +214,7 @@ internal class DurableLocalQueue : ISendingAgent, IListenerCircuit, ILocalQueue,
 
             receiver = _receiver;
             _receiver = null;
+            _takenAway = receiver ?? _takenAway;
         }
 
         if (receiver != null)
@@ -219,8 +238,9 @@ internal class DurableLocalQueue : ISendingAgent, IListenerCircuit, ILocalQueue,
 
         lock (_receiverLock)
         {
-            // A start since this pause took the receiver has resumed the queue, so this pause no longer applies
-            if (!_paused) return;
+            // A start since this pause took the receiver has resumed the queue, so this pause no longer applies. Nor does it
+            // after a drain (GH-7102): only an explicit start ends that
+            if (!_paused || _drained) return;
 
             // A second pause while paused -- a sibling handler failing the same way -- restarts the clock instead of
             // leaving two restarters behind. Installed before Paused is published: a subscriber that resumes the
@@ -374,6 +394,7 @@ internal class DurableLocalQueue : ISendingAgent, IListenerCircuit, ILocalQueue,
 
             Latched = false;
             _paused = false;
+            _drained = false;
             _restarter?.Dispose();
             _restarter = null;
 
@@ -385,6 +406,8 @@ internal class DurableLocalQueue : ISendingAgent, IListenerCircuit, ILocalQueue,
         {
             foreach (var envelope in held) await receiver.EnqueueAsync(envelope);
         }
+
+        await receiveHeldDeliveriesAsync(receiver);
     }
 
     /// <summary>
@@ -420,6 +443,7 @@ internal class DurableLocalQueue : ISendingAgent, IListenerCircuit, ILocalQueue,
     private void replaceFaultedReceiver(DurableReceiver faulted)
     {
         _receiver = null;
+        _takenAway = faulted;
         Latched = true;
 
         _logger.LogWarning(
@@ -457,7 +481,7 @@ internal class DurableLocalQueue : ISendingAgent, IListenerCircuit, ILocalQueue,
             try
             {
                 // A pause since then owns the restart, through its Restarter
-                if (_receiver == null && !_paused) await startQueueAsync();
+                if (_receiver == null && !_paused && !_drained) await startQueueAsync();
             }
             catch (Exception e)
             {
@@ -495,21 +519,164 @@ internal class DurableLocalQueue : ISendingAgent, IListenerCircuit, ILocalQueue,
         }
     }
 
-    ValueTask IReceiver.ReceivedAsync(IListener listener, Envelope[] messages)
+    async ValueTask IReceiver.ReceivedAsync(IListener listener, Envelope[] messages)
     {
-        return _receiver!.ReceivedAsync(listener, messages);
+        foreach (var envelope in messages) await receiveAsync(listener, envelope);
     }
 
     ValueTask IReceiver.ReceivedAsync(IListener listener, Envelope envelope)
     {
-        return _receiver!.ReceivedAsync(listener, envelope);
+        return receiveAsync(listener, envelope);
+    }
+
+    /// <summary>
+    /// GH-7102. A delivery from the listener of a global partition slot, which this queue is the companion of. An error
+    /// policy or the circuit breaker can pause this queue alone, when the message that failed took the local shortcut, and
+    /// the slot's listener receives on. There is no receiver during the pause, so every delivery used to throw: a broker got
+    /// it back and delivered it again at once, for the whole pause, and a database queue's message, which is in the inbox
+    /// by then, was left there owned by this node and never ran.
+    /// </summary>
+    private async ValueTask receiveAsync(IListener listener, Envelope envelope)
+    {
+        while (true)
+        {
+            var receiver = receiverOrHold(listener, envelope, out var givenUp);
+            if (givenUp)
+            {
+                await handBackAsync(listener, envelope);
+                return;
+            }
+
+            // Held, or received. Otherwise a pause latched the receiver in between, so look again
+            if (receiver == null || await receiver.TryReceiveAsync(listener, envelope)) return;
+        }
+    }
+
+    private DurableReceiver? receiverOrHold(IListener listener, Envelope envelope, out bool givenUp)
+    {
+        givenUp = false;
+
+        var receiver = _receiver;
+        if (receiver is { HasFaulted: false } && !Latched && !_holdsDeliveries && !_drained) return receiver;
+
+        lock (_receiverLock)
+        {
+            givenUp = isGivenUp();
+            if (givenUp) return null;
+
+            // Nothing else notices it: the slot's listener only sees the bridge in front of this queue
+            if (_receiver is { HasFaulted: true } faulted) replaceFaultedReceiver(faulted);
+
+            if (_receiver != null && !_holdsDeliveries) return _receiver;
+
+            // The drain of the pause releases every row this node owns at the slot's address, and the slot's own recovery
+            // may then bring a message that is already held
+            if (!envelope.WasPersistedInInbox || _heldDeliveries.All(x => x.Envelope.Id != envelope.Id))
+            {
+                _heldDeliveries.AddLast((listener, envelope));
+            }
+
+            _holdsDeliveries = true;
+            return null;
+        }
+    }
+
+    // A pause and a rebuild take the receiver out as they latch. Latched with its receiver in place, the queue is being stopped
+    private bool isGivenUp() => _drained || (Latched && _receiver != null);
+
+    private async Task receiveHeldDeliveriesAsync(DurableReceiver receiver)
+    {
+        while (true)
+        {
+            (IListener Listener, Envelope Envelope) next;
+            lock (_receiverLock)
+            {
+                // Paused again, and the next start goes on from here. Or drained, which handed the rest back
+                if (!ReferenceEquals(_receiver, receiver)) return;
+
+                if (_heldDeliveries.First == null)
+                {
+                    _holdsDeliveries = false;
+                    return;
+                }
+
+                next = _heldDeliveries.First.Value;
+                _heldDeliveries.RemoveFirst();
+            }
+
+            try
+            {
+                if (await receiver.TryReceiveAsync(next.Listener, next.Envelope)) continue;
+            }
+            catch (Exception e)
+            {
+                // The rest still has to be received, or nothing that arrives from now on ever is
+                _logger.LogError(e, "Error receiving message {MessageId}, which was held while {Uri} was paused",
+                    next.Envelope.Id, Uri);
+                await handBackAsync(next.Listener, next.Envelope, listenerIsClosing: false);
+                continue;
+            }
+
+            bool givenUp;
+            lock (_receiverLock)
+            {
+                givenUp = isGivenUp();
+                if (!givenUp)
+                {
+                    _heldDeliveries.AddFirst(next);
+                    _holdsDeliveries = true;
+                }
+            }
+
+            if (givenUp) await handBackAsync(next.Listener, next.Envelope);
+        }
+    }
+
+    /// <summary>
+    /// GH-7102. A delivery that will not run on this node, which is stopping or has given the slot up. A message that is in
+    /// the inbox goes to whichever node recovers it. Any other goes back to the broker: with the listener as it closes where
+    /// the transport supports that, which keeps its place in the queue, and deferred everywhere else.
+    /// </summary>
+    private async ValueTask handBackAsync(IListener listener, Envelope envelope, bool listenerIsClosing = true)
+    {
+        try
+        {
+            if (envelope.WasPersistedInInbox)
+            {
+                envelope.Destination ??= listener.Address;
+                (_receiver ?? _takenAway)?.HandBackRow(envelope);
+            }
+            else if (!listenerIsClosing || listener is not ISupportDelayedRequeue)
+            {
+                await listener.DeferAsync(envelope);
+            }
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e, "Error handing back message {MessageId} from {Listener}", envelope.Id, listener.Address);
+        }
     }
 
     async ValueTask IReceiver.DrainAsync()
     {
-        var receiver = _receiver;
+        DurableReceiver? receiver;
+        (IListener Listener, Envelope Envelope)[] held;
+        lock (_receiverLock)
+        {
+            // GH-7102. The end of a pause must not start this queue again on a node that has given up its slot
+            _drained = true;
+            _restarter?.Dispose();
+            _restarter = null;
+
+            receiver = _receiver;
+            held = _heldDeliveries.ToArray();
+            _heldDeliveries.Clear();
+            _holdsDeliveries = false;
+        }
 
         receiver?.Latch();
+
+        foreach (var (listener, envelope) in held) await handBackAsync(listener, envelope);
 
         // GH-4662 removed the store-and-enqueue RetryBlock -- the write is awaited by its caller now --
         // so the coalescer is the only thing left here that can hold a started flush.
@@ -577,7 +744,7 @@ internal class DurableLocalQueue : ISendingAgent, IListenerCircuit, ILocalQueue,
         return receiver == null ? ValueTask.CompletedTask : receiver.EnqueueAsync(envelope);
     }
 
-    int IHasQueueDepth.QueueCount => _receiver?.QueueCount ?? 0;
+    int IHasQueueDepth.QueueCount => queueCount;
 
     public Uri Destination { get; }
 

@@ -1292,7 +1292,7 @@ public partial class WolverineRuntime
         var hasMessageStore = Storage.GetType() != typeof(NullMessageStore) || Stores.HasAnyAncillaryStores();
 
         ListenerConfigurationValidator.AssertValid(listeners, Logger, requeuePoliciesConfigured,
-            Handlers.AnyPausePolicies(), hasMessageStore);
+            Handlers.AnyPausePolicies(), hasMessageStore, Options.BatchDefinitions.Count > 0);
 
         // GH-5139. Needs the compiled endpoints above, because endpoint policies are what settle the durable mode.
         // A warning rather than a startup failure: the envelope ids only collide when the BROKER copies one message

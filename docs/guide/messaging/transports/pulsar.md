@@ -597,8 +597,10 @@ opts.ListenToPulsarTopic("persistent://public/default/webhooks")
 
 Note what this does and does not bound. Pulsar replenishes flow-control permits as the receive loop
 drains the client-side queue, *not* as messages are acknowledged, so the receiver queue is not an
-unacked-message ceiling the way RabbitMQ's prefetch is. What actually applies back pressure is the
-execution block's own bounded capacity throttling the receive loop. What the receiver queue bounds is
+unacked-message ceiling the way RabbitMQ's prefetch is. What applies back pressure is the listener's
+`BufferingLimits` <Badge type="tip" text="7.5" />: above 1,000 messages it stops receiving, and at 500 it goes on, while
+it still handles and acknowledges the messages it holds. See
+[What limits how many messages a listener holds](/guide/messaging/listeners#what-limits-how-many-messages-a-listener-holds). What the receiver queue bounds is
 the buffer of prefetched-but-unstarted deliveries -- which under this mode is pure redelivery cost
 when a node dies, and DotPulsar's default of 1000 makes that cost far larger than it needs to be.
 

@@ -192,7 +192,7 @@ out to every one of them and each runs independently.
 
 ::: warning
 **A durable (persistent) listener is required for guaranteed delivery of batched processing.** With an
-inline or buffered listener, the individual messages are settled (acknowledged / marked handled) *before*
+inline, native-ack or buffered listener, the individual messages are settled (acknowledged / marked handled) *before*
 the batch they belong to actually runs, so a process crash while a batch is still accumulating loses those
 messages. If you cannot afford to lose messages, batch behind a [durable inbox](/guide/durability/).
 :::
@@ -206,6 +206,7 @@ timing. This differs by [endpoint mode](/guide/messaging/listeners):
 |---|---|---|
 | **Durable** | *After* the batch succeeds -- members are held `InBatch` and only marked handled in the message store once the batch message completes | Members are recovered from the inbox and reprocessed -- **no loss** |
 | **Inline** | The moment each message is absorbed into the batcher -- *before* the batch runs | Accumulated members are already settled and are **lost** |
+| **NativeAck** | The moment each message is absorbed into the batcher -- *before* the batch runs | Accumulated members are already settled and are **lost** |
 | **Buffered** | At receipt -- *before* the batch runs | Accumulated members are already settled and are **lost** |
 
 In other words, deferred settlement is exactly what makes batching loss-proof, and the durable inbox is the
@@ -216,8 +217,8 @@ inbox already solves the loss problem uniformly across every transport.
 The mechanics: a batched member is flagged `Envelope.InBatch = true` when it enters the batcher. On a durable
 listener, `DurableReceiver.CompleteAsync` early-returns for any `InBatch` envelope, so the member stays
 un-settled in the message store; only when the assembled batch message completes are all of its members marked
-handled together. On inline and buffered listeners there is no inbox to defer to, so the member is settled as
-soon as the batching handler absorbs it.
+handled together. On inline, native-ack and buffered listeners there is no inbox to defer to, so the member is settled
+no later than when the batching handler absorbs it.
 
 It's the listener the messages arrive on that matters here, not the local queue the batches run on. If your
 messages come in through a durable listener but the batches execute on the default, buffered local queue for
@@ -238,22 +239,47 @@ if you're using `InboxStaleTime`, the row's clock keeps running for as long as t
 queue is paused or stopped with a batch retry still waiting, the members' rows are handed back so another pass can
 pick them up rather than leaving them stuck on a live node.
 
-### The lock window caveat (lock-based transports)
+### How many messages wait in batches <Badge type="tip" text="7.5" /> {#how-many-messages-wait-in-batches}
 
-On transports that hand out a time-bounded lock or lease per message -- Azure Service Bus peek-lock, Amazon SQS
-visibility timeout, and similar -- the **accumulation window plus the batch processing time must fit inside that
-lock duration**. Wolverine's broker listeners do not renew these locks for messages that are sitting inside a
-batch waiting to be flushed.
+The endpoint the messages arrive on limits how many of them can be in batches at once, from when a message enters its
+batch until that batch is finished. The limit is the listener's `BufferingLimits` (1,000 / 500 by default).
 
-If your `TriggerTime` (or the time to fill a `BatchSize` worth of messages) approaches or exceeds the broker's
-lock/visibility window, the broker will consider the lock expired and **redeliver** those messages while they
-are still buffered. The symptoms are silent duplicate processing and a `DeliveryCount` that climbs toward the
-dead-letter threshold, with nothing logged by Wolverine to explain it. Guidance:
+| Endpoint mode | At the limit |
+|---|---|
+| **Durable**, **Buffered** | The listener stops receiving, and goes on when it is down to `BufferingLimits.Restart` |
+| **Inline**, **NativeAck** | The next message waits in front of its batch, still unacknowledged, until a batch is finished. The broker then stops sending when its own limit on unacknowledged messages is reached |
+| **Buffered** on SignalR | The next message waits in front of its batch, see [Batching Messages from Clients](/guide/messaging/transports/signalr#batching-messages-from-clients) |
+| Local queues | There is no limit |
 
-- Keep `TriggerTime` comfortably below the transport's lock/visibility duration (leaving headroom for the batch
-  handler's own execution time), **or**
-- Use a durable listener, where members are pulled from the persistent inbox rather than held under a broker
-  lock, so the accumulation window is no longer bounded by the broker lease.
+::: warning
+On a buffered or durable database queue with a database per tenant, messages that wait in batches don't count towards
+`BufferingLimits` yet, so nothing limits them. The same is true for a named Amazon SQS broker with an account per tenant.
+:::
+
+A few things to know for an inline or native-ack listener:
+
+- **Other messages wait too.** A message that waits holds its place in the listener, so messages of other types behind it
+  on the same listener wait as well. Give the batched messages a listener of their own if that is a problem.
+- **The limit is never smaller than your batches.** If the batch sizes of the message types that a listener batches add
+  up to more than `BufferingLimits.Maximum`, that sum is the limit. A batch can always fill up. For good throughput
+  allow several batches: with a large `BatchSize`, raise `BufferingLimits`.
+- **Locks are renewed while a native-ack message waits.** An inline message that waits is protected as it is during a
+  slow handler, such as by `ExtendVisibilityWhileHandling()` on Amazon SQS.
+- **A stop ends the wait at once.** The message goes back to the broker unacknowledged, and no attempt is counted.
+  SignalR, gRPC and core NATS can't deliver a message a second time, so there a message that is waiting when the listener
+  stops is lost.
+- **Don't wait in a batch handler for a reply that comes in through the same listener.** At the limit, the reply can't
+  get past the messages that wait for this batch, so the handler waits until its timeout.
+
+To raise the limits:
+
+```csharp
+opts.ListenToRabbitQueue("readings")
+    .ProcessInParallelWithNativeAcks(new BufferingLimits(5000, 2500));
+```
+
+For an inline listener, call `BufferedInMemory(new BufferingLimits(5000, 2500))` and then `ProcessInline()`. The last call
+that sets the mode wins.
 
 ## What about durable messaging ("inbox")?
 

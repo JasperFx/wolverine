@@ -7,7 +7,7 @@ namespace ActorTests;
 public class actor_slot_reminders
 {
     private static readonly DateTimeOffset Nine = new(2027, 3, 1, 9, 0, 0, TimeSpan.Zero);
-    private readonly ActorSlotReminders theReminders = new();
+    private readonly ActorSlotReminders theReminders = new(() => Nine);
 
     private static ActorReminder reminder(string name, int minutes, string actor = "actor://device/a",
         string? tenant = null) => new()
