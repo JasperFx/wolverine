@@ -428,6 +428,19 @@ public class EndpointCollection : IEndpointCollection
         return _listeners.TryFind(uri, out var agent) ? agent : null;
     }
 
+    /// <summary>
+    /// GH-7102. The agent that owns the listener a delivery came in through, by that listener's own address. A listener for
+    /// one tenant's database or broker reports an address of its own, which is not the one its agent is registered under.
+    /// </summary>
+    internal IListeningAgent? FindListeningAgentForDelivery(Uri listenerAddress)
+    {
+        var agent = FindListeningAgent(listenerAddress);
+        if (agent != null) return agent;
+
+        var registered = resolveListenerAddress(listenerAddress);
+        return registered == null ? null : FindListeningAgent(registered);
+    }
+
     public IListeningAgent? FindListeningAgent(string endpointName)
     {
         return ActiveListeners().FirstOrDefault(x => x.Endpoint.EndpointName.EqualsIgnoreCase(endpointName));
