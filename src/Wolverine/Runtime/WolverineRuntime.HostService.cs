@@ -24,6 +24,7 @@ using Wolverine.Runtime.Serialization;
 using Wolverine.Runtime.WorkerQueues;
 using Wolverine.Transports;
 using Wolverine.Transports.Local;
+using Wolverine.Transports.Sending;
 using Wolverine.Transports.Tcp;
 using Wolverine.Util;
 
@@ -1427,6 +1428,9 @@ public partial class WolverineRuntime
                     if (agent.Endpoint.Mode == EndpointMode.Durable) continue;
 
                     if (agent.LastMessageSentAt > cutoff) continue;
+
+                    // GH-7150. One that can't send looks idle too, and nothing else has a copy of what it holds
+                    if (agent is IDrainsAtShutdown { HoldsMessages: true }) continue;
 
                     Logger.LogInformation("Removing idle sending agent for {Destination}", agent.Destination);
                     await _endpoints.RemoveSendingAgentAsync(agent.Destination);

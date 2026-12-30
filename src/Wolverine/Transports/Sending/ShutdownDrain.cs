@@ -1,5 +1,7 @@
 using JasperFx.Core;
 using Microsoft.Extensions.Logging;
+using Wolverine.Runtime;
+using Wolverine.Runtime.Agents;
 
 namespace Wolverine.Transports.Sending;
 
@@ -14,6 +16,12 @@ internal interface IDrainsAtShutdown
     ///     open or paused is not: no wait would send it
     /// </summary>
     bool IsSending { get; }
+
+    /// <summary>
+    ///     GH-7150. Whether messages would be lost with this agent now: anything that is on its way, and what an open or
+    ///     paused sending circuit or a scheduled retry holds back
+    /// </summary>
+    bool HoldsMessages { get; }
 
     /// <summary>
     ///     Start one last attempt with what a pause or a scheduled retry holds back, and answer true. Not when the
@@ -79,6 +87,15 @@ internal static class ShutdownDrain
 
             await Task.Delay(_pollingTime, CancellationToken.None).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>
+    ///     Not when it has expired. Nor when it is one of Wolverine's own: a command for a node that has gone would keep
+    ///     the agent for that node's control endpoint for ever (GH-1908)
+    /// </summary>
+    public static bool IsWorthKeeping(Envelope envelope)
+    {
+        return !envelope.IsExpired() && envelope.Message is not (IAgentCommand or IInternalMessage or INotToBeRouted);
     }
 
     public static void FlushBatches(ISender sender)
