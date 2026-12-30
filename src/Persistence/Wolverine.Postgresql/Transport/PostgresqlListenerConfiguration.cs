@@ -26,6 +26,8 @@ public class PostgresqlListenerConfiguration : ListenerConfiguration<PostgresqlL
     /// <summary>
     ///     Configure how often to poll for new messages when the queue is idle.
     ///     If not set, falls back to DurabilitySettings.ScheduledJobPollingTime (default 5s).
+    ///     The queue of an actor slot is read every 250 milliseconds instead, unless you set this or queue
+    ///     notifications are on.
     /// </summary>
     public PostgresqlListenerConfiguration PollingInterval(TimeSpan interval)
     {

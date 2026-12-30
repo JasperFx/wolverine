@@ -36,10 +36,13 @@ internal class PostgresqlQueueListener : IListener, IReportReceiveLoopHealth, IF
     private readonly string _quotedSchemaName;
     private readonly string _scheduledTableName;
     private readonly TimeSpan _pollingInterval;
+
+    // GH-7113: an actor slot reads its queue often, but a node waiting for the slot's lock does not
+    private readonly TimeSpan _lockRetryInterval;
     private readonly TimeSpan _scheduledPollingInterval;
     private bool _deterministicQueueOrdering;
     private readonly string _queueNotificationKey;
-    private IAsyncDisposable? _notificationRegistration;
+    private IQueueNotificationRegistration? _notificationRegistration;
 
     // GH-5015: a pop whose COMMIT outcome was unknown and whose release could not run yet
     private UnconfirmedPop? _unconfirmedPop;
@@ -86,6 +89,19 @@ internal class PostgresqlQueueListener : IListener, IReportReceiveLoopHealth, IF
     /// </summary>
     internal TimeSpan ScheduledPollingInterval => _scheduledPollingInterval;
 
+    /// <summary>
+    ///     The resolved interval between reads of the queue while it does not fill a batch. GH-7113: an actor slot that is
+    ///     woken by queue notifications only needs the reads in between as a fallback, at the interval every other queue has.
+    ///     Without the notification session it reads as often as a slot without notifications, until the session is back
+    /// </summary>
+    internal TimeSpan PollingInterval =>
+        _notificationRegistration is { IsListening: true } ? _lockRetryInterval : _pollingInterval;
+
+    /// <summary>
+    ///     The resolved interval between attempts to take the queue's lock while another node holds it
+    /// </summary>
+    internal TimeSpan LockRetryInterval => _lockRetryInterval;
+
     // GH-5893: lets a test see whether StopAsync waited for the scheduled-message worker
     internal Task? ScheduledWorker => _scheduledTask;
 
@@ -99,8 +115,8 @@ internal class PostgresqlQueueListener : IListener, IReportReceiveLoopHealth, IF
         _databaseName = databaseName;
         _logger = runtime.LoggerFactory.CreateLogger<PostgresqlQueueListener>();
         _settings = runtime.DurabilitySettings;
-        _pollingInterval = queue.PollingInterval ?? _settings.ScheduledJobPollingTime;
-        _scheduledPollingInterval = queue.ScheduledMessagePollingInterval ?? _pollingInterval;
+        (_pollingInterval, _lockRetryInterval, _scheduledPollingInterval) = DatabaseQueuePolling.For(queue,
+            queue.PollingInterval, queue.ScheduledMessagePollingInterval, _settings);
         _deterministicQueueOrdering = queue.Parent.EnableDeterministicQueueOrdering;
 
         _sender = new PostgresqlQueueSender(queue, _dataSource, databaseName, _logger);
@@ -372,9 +388,8 @@ SELECT count(*) FROM moved");
     }
 
     // One poll-and-process iteration, driven by BackgroundReceiveLoop (which owns the loop task, the
-    // log -> backoff -> continue policy on error, the idle delay, the heartbeat, and teardown). Returns true when
-    // messages were processed (the busy-path delay below preserves the original pacing), false when idle (the loop
-    // applies its idle delay = _pollingInterval).
+    // log -> backoff -> continue policy on error, the heartbeat, and teardown). Always returns true: the wait before the
+    // next read happens in here, because it depends on what the read found.
     private async Task<bool> pollOnceAsync(CancellationToken token)
     {
         if (_unconfirmedPop != null)
@@ -384,15 +399,19 @@ SELECT count(*) FROM moved");
 
         var popped = await popAsync(token);
 
-        // GH-6331: another session holds the queue's lock, so nothing was read. Tried again after the polling interval
-        if (popped == null) return false;
+        // GH-6331: another session holds the queue's lock, so nothing was read. GH-7113: tried again after the interval the
+        // application polls at, which for an actor slot is longer than the one it reads its queue at
+        if (popped == null)
+        {
+            await _loop!.WaitForWakeupOrTimeoutAsync(_lockRetryInterval, token);
+            return true;
+        }
 
         if (popped.RowCount == 0)
         {
-            if (CatchUp is not { IsCaughtUp: false }) return false;
-
             // GH-7108: a slot still catching up is sent its messages through the queue, so an empty read is followed by
-            // the next one just as soon as a read that took messages is
+            // the next one just as soon as a read that took messages is. GH-7113: waited for here rather than by the loop,
+            // whose idle delay cannot change while it runs
             await waitForNextReadAsync(token);
             return true;
         }
@@ -422,11 +441,12 @@ SELECT count(*) FROM moved");
 
     private Task waitForNextReadAsync(CancellationToken token)
     {
+        var interval = PollingInterval;
         var catchingUp = CatchUp is { IsCaughtUp: false };
         return _loop!.WaitForWakeupOrTimeoutAsync(
-            catchingUp && _pollingInterval > GlobalPartitionCatchUp.ReadAgainAfter
+            catchingUp && interval > GlobalPartitionCatchUp.ReadAgainAfter
                 ? GlobalPartitionCatchUp.ReadAgainAfter
-                : _pollingInterval, token);
+                : interval, token);
     }
 
     // Null when nothing was read because this node does not hold the queue's lock
