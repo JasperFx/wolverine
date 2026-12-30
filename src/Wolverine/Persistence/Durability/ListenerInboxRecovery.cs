@@ -34,6 +34,12 @@ public class ListenerInboxRecovery
     }
 
     /// <summary>
+    /// GH-6331. Whether this node still owns the listener as far as the database is concerned. Asked during a pass as
+    /// well: a node can lose its database lock between reading messages and claiming them
+    /// </summary>
+    internal Func<bool> MayRecover { get; init; } = () => true;
+
+    /// <summary>
     /// Sweep every known message store for dormant incoming envelopes addressed to this listener, reassign
     /// them to the current node, and enqueue them directly into the listener. Returns the number of envelopes
     /// that were recovered.
@@ -69,7 +75,7 @@ public class ListenerInboxRecovery
         var total = 0;
         foreach (var store in stores)
         {
-            if (token.IsCancellationRequested || _circuit.Status != ListeningStatus.Accepting)
+            if (token.IsCancellationRequested || _circuit.Status != ListeningStatus.Accepting || !MayRecover())
             {
                 complete = false;
                 break;
@@ -223,32 +229,42 @@ public class ListenerInboxRecovery
 
         var ordered = OrderForReplay(batch);
 
-        // GH-3680. See the matching comment in RecoverIncomingMessagesCommand: once these rows are
-        // owned by this live node, only this node can ever give them back. A failed hand-off into the
-        // listener (e.g. the circuit tripped between the status check above and here) would otherwise
-        // strand them permanently.
-        try
+        // GH-3680. See the matching comment in DestinationRecovery: once these rows are owned by this live node, only
+        // this node can ever give them back. So whatever the listener does not take is released, whether the hand-off
+        // failed (the circuit tripped between the status check above and here) or this node lost the listener since the
+        // page was read. Nothing waits for a pass when a listener stops or loses its database lock, and another node may
+        // own the listener by now. One envelope at a time, because releasing one the listener already took would let it
+        // run twice.
+        var taken = 0;
+        foreach (var envelope in ordered)
         {
-            await _circuit.EnqueueDirectlyAsync(ordered);
-        }
-        catch (Exception e)
-        {
-            _logger.LogError(e,
-                "Error trying to enqueue {Count} recovered messages into single node listener {Listener}. Releasing them back to any node so that they are recovered on a later sweep",
-                batch.Count, destination);
+            if (token.IsCancellationRequested || !MayRecover())
+            {
+                _logger.LogInformation(
+                    "This node no longer owns single node listener {Listener}. Releasing {Count} recovered messages back to any node",
+                    destination, ordered.Count - taken);
+                break;
+            }
 
             try
             {
-                await store.ReassignIncomingAsync(TransportConstants.AnyNode, batch);
+                await _circuit.EnqueueDirectlyAsync([envelope]);
+                taken++;
             }
-            catch (Exception releaseFailure)
+            catch (Exception e)
             {
-                _logger.LogError(releaseFailure,
-                    "Error trying to release {Count} un-enqueued messages for {Listener} back to any node",
-                    batch.Count, destination);
+                _logger.LogError(e,
+                    "Error trying to enqueue {Count} recovered messages into single node listener {Listener}. Releasing them back to any node so that they are recovered on a later sweep",
+                    ordered.Count - taken, destination);
+                break;
             }
+        }
 
-            return (0, RecoveryPage.Halt(cap, batch.Count));
+        if (taken < ordered.Count)
+        {
+            await RecoveredInboxRelease.ReleaseAsync(store, destination, ordered.Skip(taken).ToArray(),
+                _runtime.DurabilitySettings, _logger);
+            return (taken, RecoveryPage.Halt(cap, batch.Count));
         }
 
         _logger.RecoveredIncoming(batch);
@@ -358,7 +374,7 @@ internal class ListenerInboxRecoveryLoop : IDisposable
         _mayRecover = mayRecover ?? (() => true);
         _foundNothing = foundNothing;
         _logger = logger;
-        _recovery = new ListenerInboxRecovery(runtime, circuit, logger);
+        _recovery = new ListenerInboxRecovery(runtime, circuit, logger) { MayRecover = _mayRecover };
         _pollingTime = runtime.DurabilitySettings.ScheduledJobPollingTime;
         _cancellation = CancellationTokenSource.CreateLinkedTokenSource(runtime.DurabilitySettings.Cancellation);
 

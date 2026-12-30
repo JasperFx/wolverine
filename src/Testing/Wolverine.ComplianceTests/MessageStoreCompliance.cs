@@ -867,6 +867,38 @@ public abstract partial class MessageStoreCompliance : IAsyncLifetime
         (await readRowAsync(handled)).Status.ShouldBe(EnvelopeStatus.Handled);
     }
 
+    /// <summary>
+    /// Inbox recovery hands back what its listener did not take, and tries again when that fails. A release whose answer
+    /// was lost may have landed, so by then another node may own the message.
+    /// </summary>
+    [Fact]
+    public virtual async Task releasing_claimed_incoming_leaves_what_another_node_has_claimed_since()
+    {
+        var destination = UnlistenedInboxDestination();
+
+        // The message that must keep its owner belongs to this host's own node, which the durability agent's orphan
+        // sweep leaves alone (GH-5711)
+        var theirs = LiveNodeNumber();
+        var mine = theirs + 1;
+        Envelope ownedBy(int owner)
+        {
+            var envelope = ObjectMother.Envelope();
+            envelope.Status = EnvelopeStatus.Incoming;
+            envelope.Destination = destination;
+            envelope.OwnerId = owner;
+            return envelope;
+        }
+
+        var claimedHere = ownedBy(mine);
+        var claimedElsewhere = ownedBy(theirs);
+        await thePersistence.Inbox.StoreIncomingAsync([claimedHere, claimedElsewhere]);
+
+        await thePersistence.ReleaseClaimedIncomingAsync(mine, [claimedHere, claimedElsewhere]);
+
+        (await readRowAsync(claimedHere)).OwnerId.ShouldBe(TransportConstants.AnyNode);
+        (await readRowAsync(claimedElsewhere)).OwnerId.ShouldBe(theirs);
+    }
+
     private async Task<Envelope> readRowAsync(Envelope envelope)
     {
         return (await thePersistence.Admin.AllIncomingAsync())

@@ -566,6 +566,20 @@ public partial class JsonFileMessageStore : IMessageInbox
             }
         });
     }
+
+    // Hands back what this node claimed and could not use, but only what it still owns: another node may have claimed a
+    // message since. There is a default implementation of this method too, and it does not check the owner
+    public Task ReleaseClaimedIncomingAsync(int ownerId, IReadOnlyList<Envelope> incoming)
+    {
+        return _database.TransactAsync(data =>
+        {
+            var keys = incoming.Select(keyFor).ToHashSet();
+            foreach (var row in data.Incoming.Where(x => keys.Contains(x.Key) && x.OwnerId == ownerId))
+            {
+                row.OwnerId = TransportConstants.AnyNode;
+            }
+        });
+    }
 }
 ```
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/ExtendingWolverine/JsonFileMessageStore/JsonFileMessageStore.Inbox.cs#L8-L172' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_json_file_inbox' title='Start of snippet'>anchor</a></sup>
@@ -579,6 +593,7 @@ What Wolverine relies on:
 * The identity of a message depends on `DurabilitySettings.MessageIdentity`.
 * `Handled` is final. Handled rows are kept for `KeepAfterMessageHandling`.
 * `TryClaimIncomingAsync()` returns only the messages it really claimed. If two nodes both think they own a message, it is handled twice.
+* `ReleaseClaimedIncomingAsync()` <Badge type="tip" text="7.5" /> releases only the messages the given node still owns. Its default implementation keeps an existing store compiling, but releases them whoever owns them.
 
 ## The Outbox
 

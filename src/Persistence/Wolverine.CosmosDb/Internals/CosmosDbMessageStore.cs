@@ -198,6 +198,20 @@ public partial class CosmosDbMessageStore : IMessageStoreWithAgentSupport
         }
     }
 
+    public async Task ReleaseClaimedIncomingAsync(int ownerId, IReadOnlyList<Envelope> incoming)
+    {
+        foreach (var envelope in incoming)
+        {
+            await updateIncomingAsync(envelope, message =>
+            {
+                if (message.OwnerId != ownerId) return false;
+
+                message.OwnerId = TransportConstants.AnyNode;
+                return true;
+            });
+        }
+    }
+
     public async Task<IReadOnlyList<Envelope>> TryClaimIncomingAsync(int ownerId, IReadOnlyList<Envelope> incoming)
     {
         var claimed = new List<Envelope>(incoming.Count);
