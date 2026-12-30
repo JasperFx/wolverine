@@ -10,7 +10,7 @@ using Wolverine.Util;
 
 namespace Wolverine.Transports.Sending;
 
-public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCircuit, IAsyncDisposable, ISendingQueueDepth
+public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCircuit, IAsyncDisposable, ISendingQueueDepth, IRetriesSendsLater
 {
     private readonly SemaphoreSlim _failureCountLock = new(1, 1);
     private readonly ILogger _logger;
@@ -300,7 +300,8 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
     /// <summary>
     ///     Whether something handed to this agent, or taken out of what it set aside, is still on its way to the broker
     /// </summary>
-    internal bool IsSending => QueueDepth > 0 || Volatile.Read(ref _replaying) > 0;
+    internal bool IsSending => QueueDepth > 0 || Volatile.Read(ref _replaying) > 0 ||
+                               _scheduledRetries is { IsHandingOver: true };
 
     // Set once a shutdown has warned about everything this agent still held, so nothing warns about it a second time
     protected bool _warnedAboutUnsent;
@@ -502,19 +503,27 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
     private volatile bool _isLastAttempt;
 
     /// <summary>
-    ///     Resume a paused agent once more because the application stops. False when it is not paused, when its circuit is
-    ///     open, or when it has had its last attempt. Does not wait for the sends
+    ///     Send once more what is held back, because the application stops: a paused agent resumes, and messages that wait
+    ///     for a scheduled retry go out now. False when nothing is held back, when the circuit is open, or when the agent
+    ///     has had its last attempt. Does not wait for the sends
     /// </summary>
     internal bool TryResumeForLastAttempt()
     {
-        if (_isLastAttempt || !Latched || _circuitWatcher != null || _pause == null) return false;
+        if (_isLastAttempt || _circuitWatcher != null || (Latched && _pause == null)) return false;
+
+        var isPaused = Latched;
+        if (!isPaused && scheduledRetries.Waiting.Length == 0) return false;
 
         _isLastAttempt = true;
-        cancelPendingPause();
-        Interlocked.Exchange(ref _failureCount, 0);
-        Unlatch();
+        if (isPaused)
+        {
+            cancelPendingPause();
+            Interlocked.Exchange(ref _failureCount, 0);
+            Unlatch();
+            replaySetAsideInBackground();
+        }
 
-        replaySetAsideInBackground();
+        scheduledRetries.SendAllNow();
         return true;
     }
 
@@ -839,6 +848,25 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
         var destination = envelope.Destination ?? Destination;
         return setAsideForRetryAsync(new OutgoingMessageBatch(destination, new[] { envelope }));
     }
+
+    // GH-7145
+    private ScheduledSendRetries? _scheduledRetries;
+
+    // Built on first use, because a durable agent's outbox is not there yet in this class's constructor
+    private protected ScheduledSendRetries scheduledRetries => LazyInitializer.EnsureInitialized(ref _scheduledRetries,
+        () => new ScheduledSendRetries(_settings, _logger, resolveOutbox(), sendScheduledRetryAsync))!;
+
+    void IRetriesSendsLater.RetryAt(Envelope envelope, DateTimeOffset time) => scheduledRetries.Add(envelope, time);
+
+    /// <summary>
+    ///     GH-7145. For a durable agent, before the node gives up its outbox rows: whoever owns them next sends the
+    ///     messages that wait here for a retry
+    /// </summary>
+    internal void StopScheduledRetries() => scheduledRetries.Stop();
+
+    // Straight to the send loop, as every other retry goes: a durable envelope keeps the outbox fence it was stamped with
+    private Task sendScheduledRetryAsync(Envelope envelope) =>
+        Latched ? holdWhileLatchedAsync(envelope) : postToSendingAsync(envelope);
 
     /// <summary>
     ///     The message whose failed send paused this agent waits with the others and is sent when sending resumes

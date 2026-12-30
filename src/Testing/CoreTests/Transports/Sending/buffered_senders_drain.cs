@@ -401,6 +401,102 @@ public class buffered_senders_drain : IAsyncLifetime
         lossWarnings().ShouldAllBe(x => x.StartsWith("5 message(s)") && x.Contains("5 were still on their way") &&
                                         x.Contains("may have arrived"));
     }
+
+    // ------------------------------ GH-7145: a ScheduleRetry rule
+
+    [Theory]
+    [InlineData(EndpointMode.BufferedInMemory)]
+    [InlineData(EndpointMode.Inline)]
+    public async Task every_scheduled_retry_of_the_rule_is_made_at_its_time(EndpointMode mode)
+    {
+        theProtocol.FailuresToGo = 2;
+        await startAsync(e => e.Mode = mode,
+            opts => opts.SendingFailure.OnException<DrainException>()
+                .ScheduleRetry(500.Milliseconds(), 1500.Milliseconds()));
+
+        await publishAsync(1);
+        await waitUntilAsync(() => theProtocol.Numbers.Length > 0, "the message is sent");
+        await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
+
+        theProtocol.Numbers.ShouldBe([0]);
+        var times = theProtocol.AttemptTimes;
+        times.Length.ShouldBe(3);
+        times[1].Subtract(times[0]).ShouldBeInRange(450.Milliseconds(), 1300.Milliseconds());
+        times[2].Subtract(times[1]).ShouldBeInRange(1450.Milliseconds(), 2500.Milliseconds());
+    }
+
+    [Theory]
+    [InlineData(EndpointMode.BufferedInMemory)]
+    [InlineData(EndpointMode.Inline)]
+    public async Task a_retry_that_is_not_due_at_the_stop_gets_one_last_attempt(EndpointMode mode)
+    {
+        theProtocol.FailuresToGo = 1;
+        await startWithARetryInAnHourAsync(mode);
+
+        await _host.StopAsync(TestContext.Current.CancellationToken);
+
+        theProtocol.Numbers.ShouldBe([0]);
+        lossWarnings().ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(EndpointMode.BufferedInMemory)]
+    [InlineData(EndpointMode.Inline)]
+    public async Task a_retry_whose_last_attempt_at_the_stop_fails_is_in_the_warning(EndpointMode mode)
+    {
+        theProtocol.FailuresToGo = int.MaxValue;
+        await startWithARetryInAnHourAsync(mode);
+
+        var watch = Stopwatch.StartNew();
+        await _host.StopAsync(TestContext.Current.CancellationToken);
+
+        watch.Elapsed.ShouldBeLessThan(5.Seconds());
+        theProtocol.Attempts.ShouldBe(2);
+        lossWarnings().ShouldHaveSingleItem().ShouldStartWith("1 message(s) to drain://one");
+    }
+
+    private async Task startWithARetryInAnHourAsync(EndpointMode mode)
+    {
+        await startAsync(e => e.Mode = mode,
+            opts => opts.SendingFailure.OnException<DrainException>().ScheduleRetry(1.Hours()));
+        await publishAsync(1);
+        await waitUntilAsync(() => theProtocol.Attempts == 1, "the first attempt failed");
+    }
+
+    [Fact]
+    public async Task a_retry_that_comes_due_during_a_pause_waits_for_the_end_of_the_pause()
+    {
+        theProtocol.FailuresToGo = 1;
+        await startAsync(options: opts =>
+            opts.SendingFailure.OnException<DrainException>().ScheduleRetry(1.Seconds()));
+        await publishAsync(1);
+        await waitUntilAsync(() => theProtocol.Attempts == 1, "the first attempt failed");
+        await agentFor().PauseAsync(1.Hours());
+
+        await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
+        theProtocol.Attempts.ShouldBe(1);
+
+        await agentFor().ResumeSendingAsync();
+        await waitUntilAsync(() => theProtocol.Numbers.Length > 0, "the message is sent");
+        theProtocol.Numbers.ShouldBe([0]);
+    }
+
+    [Theory]
+    [InlineData(EndpointMode.BufferedInMemory)]
+    [InlineData(EndpointMode.Inline)]
+    public async Task a_message_that_expired_before_its_retry_is_discarded(EndpointMode mode)
+    {
+        theProtocol.FailuresToGo = 1;
+        await startAsync(e => e.Mode = mode,
+            opts => opts.SendingFailure.OnException<DrainException>().ScheduleRetry(1500.Milliseconds()));
+
+        await _host.MessageBus().PublishAsync(new DrainMessage(0), new DeliveryOptions { DeliverWithin = 1.Seconds() });
+        await waitUntilAsync(() => theProtocol.Attempts == 1, "the first attempt failed");
+        await Task.Delay(3.Seconds(), TestContext.Current.CancellationToken);
+
+        theProtocol.Attempts.ShouldBe(1);
+        theProtocol.Numbers.ShouldBeEmpty();
+    }
 }
 
 public record DrainMessage(int Number);

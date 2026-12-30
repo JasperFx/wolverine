@@ -52,7 +52,7 @@ internal class BufferedSendingAgent : SendingAgent, IDrainsAtShutdown
         Envelope[] held;
         lock (_queueLock)
         {
-            held = _queued.Where(x => !x.IsExpired()).ToArray();
+            held = _queued.Concat(scheduledRetries.Waiting).Where(x => !x.IsExpired()).ToArray();
         }
 
         var unsent = QueueDepth;

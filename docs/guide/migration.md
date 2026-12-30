@@ -64,6 +64,10 @@ These change by themselves, and you might notice them:
 * **Pausing a sender.** The message whose failed send triggers a `PauseSending(...)` rule is
   [sent after the pause](/guide/messaging/sending-error-handling#pausing-the-sender). It used to be dropped.
   <!-- Jeremy to review -->
+* **Scheduling a retry of a failed send.** A `ScheduleRetry(...)` rule for sending failures now
+  [sends the message again at its time](/guide/messaging/sending-error-handling#scheduling-a-retry). A buffered or inline
+  endpoint used to drop it, and a durable endpoint tried it again right away.
+  <!-- Jeremy to review -->
 * **Sending.** A buffered endpoint [holds new messages while its sending circuit is open](/guide/messaging/sending-error-handling#sending-circuit-breaker).
   They used to go straight to the broker.
 * **Partitioned messages.** A message that Wolverine routes again to its slot

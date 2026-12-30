@@ -971,6 +971,12 @@ public class EndpointCollection : IEndpointCollection
     /// </summary>
     internal async Task DrainSendersAsync(CancellationToken cancellation)
     {
+        // GH-7145. The node gives up its outbox rows after this, and then somebody else sends them
+        foreach (var durable in _senders.Enumerate().Select(x => x.Value).OfType<DurableSendingAgent>())
+        {
+            durable.StopScheduledRetries();
+        }
+
         await Task.WhenAll(sendersToDrain().Select(async agent =>
         {
             try

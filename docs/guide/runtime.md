@@ -243,13 +243,15 @@ the in memory queues on normal application shutdown.
 
 On a normal shutdown Wolverine first lets the handlers finish. Then it waits until its buffered senders have sent what
 they still hold in memory. A batch that isn't full yet goes out right away. All senders do this at the same time, and
-messages keep their order. If a send fails during the shutdown, Wolverine tries it again as usual.
+messages keep their order. If a send fails during the shutdown, Wolverine tries it again as usual, behind the messages
+that were already on their way.
 
 The wait has a limit: `opts.Durability.DrainTimeout`, 30 seconds by default, for all senders together. It comes after the
 time the handlers get, which has the same limit. When nothing is waiting, the shutdown takes no longer.
 
 The host has a limit of its own, `HostOptions.ShutdownTimeout`, and that one always ends the wait. It covers the whole
-shutdown and is 30 seconds by default as well. If many messages can be waiting when you stop, give the host more time:
+shutdown and is 30 seconds by default as well. So a single handler that runs for 30 seconds uses up all the time, and the
+senders get none. Make the host's limit longer than `DrainTimeout` plus the time your senders need:
 
 ```csharp
 builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSeconds(90));
@@ -257,8 +259,9 @@ builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSe
 
 Whatever stops your process has to allow for that too, like `terminationGracePeriodSeconds` in Kubernetes.
 
-When sending is [paused](/guide/messaging/sending-error-handling#pausing-the-sender), Wolverine makes one last attempt with
-the messages it holds, for 5 seconds at most. The broker may be back by now, and the messages would be lost otherwise.
+When sending is [paused](/guide/messaging/sending-error-handling#pausing-the-sender), or when messages wait for a
+[scheduled retry](/guide/messaging/sending-error-handling#scheduling-a-retry), Wolverine makes one last attempt with the
+messages it holds, for 5 seconds at most. The broker may be back by now, and the messages would be lost otherwise.
 There is no such attempt when the [sending circuit](/guide/messaging/sending-error-handling#sending-circuit-breaker) is
 open, because then Wolverine already knows that the broker doesn't answer.
 

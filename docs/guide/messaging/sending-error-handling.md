@@ -64,6 +64,33 @@ using var host = await Host.CreateDefaultBuilder()
     }).StartAsync();
 ```
 
+## Scheduling a Retry <Badge type="tip" text="7.5" />
+
+<!-- Jeremy to review -->
+
+With `ScheduleRetry(...)` a message that failed to send waits for the time you give and is then sent again. Other messages
+to the same endpoint don't wait for it, so it can arrive after messages that were published later. After the last retry
+the rule's next action takes the message, which is a move to the error queue unless you say otherwise.
+
+The message waits in memory. What happens when the application stops or crashes in the meantime depends on the endpoint:
+
+* **Durable endpoint:** the message stays in the outbox until it is sent, so it is sent after the restart, or by another
+  node.
+* **Buffered or inline endpoint:** a normal shutdown sends the message once more, without waiting for its time. If that
+  fails, the message is lost, and it's in
+  [the warning about unsent messages](/guide/runtime#what-a-shutdown-does-with-waiting-outgoing-messages). After a crash
+  it's lost.
+
+For a durable endpoint, keep all the delays of the rule together shorter than `opts.Durability.OutboxStaleTime`, one hour
+by default. After that time Wolverine takes the message for forgotten and sends it from the outbox, so it could go out
+twice.
+
+A message whose `DeliverWithin` or `DeliverBy` has passed by then is discarded, and while sending is
+[paused](#pausing-the-sender) a retry that comes due waits for the end of the pause.
+
+Before 7.5 this rule didn't work for sending: a buffered or inline endpoint dropped the message, and a durable endpoint
+tried it again right away.
+
 ## Checking the Rules with `describe` <Badge type="tip" text="7.2" />
 
 `dotnet run -- describe` has a "Sending Failure Rules" section after "Error Handling". It lists the global rules, then

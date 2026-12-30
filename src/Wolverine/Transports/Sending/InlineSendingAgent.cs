@@ -7,12 +7,13 @@ using Microsoft.Extensions.Logging;
 using Wolverine.Configuration;
 using Wolverine.ErrorHandling;
 using Wolverine.Logging;
+using Wolverine.Persistence.Durability;
 using Wolverine.Runtime;
 using Wolverine.Util;
 
 namespace Wolverine.Transports.Sending;
 
-public class InlineSendingAgent : ISendingAgent, IAsyncDisposable, ISendingQueueDepth, IDrainsAtShutdown
+public class InlineSendingAgent : ISendingAgent, IAsyncDisposable, ISendingQueueDepth, IDrainsAtShutdown, IRetriesSendsLater
 {
     private readonly ILogger _logger;
     private readonly IMessageTracker _messageLogger;
@@ -43,6 +44,7 @@ public class InlineSendingAgent : ISendingAgent, IAsyncDisposable, ISendingQueue
         _runtime = runtime;
         _sendingFailurePolicies = sendingFailurePolicies;
         _send = RetryHandlerResolver(endpoint);
+        _scheduledRetries = new ScheduledSendRetries(settings, logger, null, e => EnqueueOutgoingAsync(e).AsTask());
 
         _senderDepth = sender as ISendingQueueDepth;
         _countsOwnSends = !(sender is ISenderRequiresCallback && _senderDepth != null);
@@ -109,10 +111,19 @@ public class InlineSendingAgent : ISendingAgent, IAsyncDisposable, ISendingQueue
                              (_senderDepth?.QueueDepth ?? 0);
 
     // A send in progress, or an envelope the retry block holds for its next attempt
-    bool IDrainsAtShutdown.IsSending => QueueDepth > 0;
+    bool IDrainsAtShutdown.IsSending => QueueDepth > 0 || _scheduledRetries.IsHandingOver;
 
-    // An inline agent is never paused
-    bool IDrainsAtShutdown.TryResumeForLastAttempt() => false;
+    // An inline agent is never paused, but messages can wait here for a scheduled retry
+    private volatile bool _isLastAttempt;
+
+    bool IDrainsAtShutdown.TryResumeForLastAttempt()
+    {
+        if (_isLastAttempt || _scheduledRetries.Waiting.Length == 0) return false;
+
+        _isLastAttempt = true;
+        _scheduledRetries.SendAllNow();
+        return true;
+    }
 
     bool IDrainsAtShutdown.HasGivenUp { get; set; }
 
@@ -120,8 +131,15 @@ public class InlineSendingAgent : ISendingAgent, IAsyncDisposable, ISendingQueue
 
     void IDrainsAtShutdown.WarnAboutUnsentMessages()
     {
-        ShutdownDrain.LogUnsent(_logger, Destination, QueueDepth, 0, _awaitingRetry.Keys.ToArray());
+        var held = _scheduledRetries.Waiting;
+        ShutdownDrain.LogUnsent(_logger, Destination, QueueDepth + held.Length, held.Length,
+            [..held, .._awaitingRetry.Keys]);
     }
+
+    // GH-7145
+    private readonly ScheduledSendRetries _scheduledRetries;
+
+    void IRetriesSendsLater.RetryAt(Envelope envelope, DateTimeOffset time) => _scheduledRetries.Add(envelope, time);
 
     public async ValueTask DisposeAsync()
     {
@@ -322,6 +340,14 @@ public class InlineSendingAgent : ISendingAgent, IAsyncDisposable, ISendingQueue
         if (_sendingFailurePolicies == null || !_sendingFailurePolicies.HasAnyRules || _runtime == null)
         {
             return false;
+        }
+
+        // The last attempt before the application stops failed. Without a message store no rule can do more for this
+        // message than hold it, so that the shutdown's warning names it
+        if (_isLastAttempt && _runtime.Storage is NullMessageStore)
+        {
+            _scheduledRetries.Hold(envelope);
+            return true;
         }
 
         envelope.SendAttempts++;

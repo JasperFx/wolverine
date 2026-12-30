@@ -16,7 +16,7 @@ internal interface IDrainsAtShutdown
     bool IsSending { get; }
 
     /// <summary>
-    ///     Start one last attempt with what a pause holds back, and answer true. Not when the
+    ///     Start one last attempt with what a pause or a scheduled retry holds back, and answer true. Not when the
     ///     sending circuit is open: then the circuit watcher's pings say that the broker is down. Once at most
     /// </summary>
     bool TryResumeForLastAttempt();
@@ -107,7 +107,7 @@ internal static class ShutdownDrain
 
     /// <param name="total">All the messages, which can be more than the <paramref name="known"/> ones: a message on its way
     /// into a batch is counted and not listed</param>
-    /// <param name="heldBack">How many of them wait for an open or paused sending circuit</param>
+    /// <param name="heldBack">How many of them wait for an open or paused sending circuit, or for a scheduled retry</param>
     public static void LogUnsent(ILogger logger, Uri destination, int total, int heldBack, IReadOnlyList<Envelope> known)
     {
         if (total == 0) return;
@@ -117,7 +117,7 @@ internal static class ShutdownDrain
         if (total > MaximumIds) ids += ", ...";
 
         logger.LogWarning(
-            "{Count} message(s) to {Destination} were not sent, or not confirmed as sent, before the application stopped. Nothing else has a copy, so take them as lost. {HeldBack} of them were held back, because the sending circuit was open or paused. {OnTheirWay} were still on their way to the broker, so some of those may have arrived. Types: {MessageTypes}. Ids: {MessageIds}",
+            "{Count} message(s) to {Destination} were not sent, or not confirmed as sent, before the application stopped. Nothing else has a copy, so take them as lost. {HeldBack} of them were held back, because the sending circuit was open or paused or because they were waiting for a scheduled retry. {OnTheirWay} were still on their way to the broker, so some of those may have arrived. Types: {MessageTypes}. Ids: {MessageIds}",
             total, destination, heldBack, total - heldBack, types, ids);
     }
 }
