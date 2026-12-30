@@ -170,6 +170,14 @@ internal class ManagedMqttClient : IManagedMqttClient
         }
     }
 
+    internal string[] PendingTopics()
+    {
+        lock (_pendingLock)
+        {
+            return _pendingMessages.Select(x => x.Topic).ToArray();
+        }
+    }
+
     public async Task StartAsync(ManagedMqttClientOptions options)
     {
         _options = options;

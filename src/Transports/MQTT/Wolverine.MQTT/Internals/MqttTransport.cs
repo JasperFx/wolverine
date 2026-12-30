@@ -16,7 +16,7 @@ using Wolverine.Transports.Sending;
 
 namespace Wolverine.MQTT.Internals;
 
-public class MqttTransport : TransportBase<MqttTopic>, IAsyncDisposable, IDescribeReplyEndpointSetup
+public partial class MqttTransport : TransportBase<MqttTopic>, IAsyncDisposable, IDescribeReplyEndpointSetup
 {
     /// <summary>
     ///     GH-6792. What gives this transport a reply endpoint, for the error request/reply throws without one

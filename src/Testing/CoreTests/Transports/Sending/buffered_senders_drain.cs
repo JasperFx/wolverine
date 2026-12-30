@@ -8,6 +8,7 @@ using Wolverine;
 using Wolverine.Configuration;
 using Wolverine.ErrorHandling;
 using Wolverine.Runtime;
+using Wolverine.Runtime.Agents;
 using Wolverine.Tracking;
 using Wolverine.Transports;
 using Wolverine.Transports.Sending;
@@ -496,6 +497,124 @@ public class buffered_senders_drain : IAsyncLifetime
 
         theProtocol.Attempts.ShouldBe(1);
         theProtocol.Numbers.ShouldBeEmpty();
+    }
+
+    // ------------------------------ GH-7150: the cleanup of idle sending agents
+
+    // Only ever reached through EndpointFor(), so nothing else keeps its agent
+    private static readonly Uri theIdleUri = new("drain://idle");
+
+    private Task startWithAShortIdleTimeoutAsync(Action<DrainEndpoint>? configure = null,
+        Action<WolverineOptions>? options = null)
+    {
+        return startAsync(configure, opts =>
+        {
+            opts.Durability.Mode = DurabilityMode.Solo;
+            opts.Durability.SendingAgentIdleTimeout = 500.Milliseconds();
+            options?.Invoke(opts);
+        });
+    }
+
+    private async Task sendToIdleEndpointAsync(int count, DeliveryOptions? options = null)
+    {
+        for (var i = 0; i < count; i++)
+        {
+            await _host.MessageBus().EndpointFor(theIdleUri).SendAsync(new DrainMessage(i), options);
+        }
+    }
+
+    private bool idleAgentIsActive() =>
+        _host.GetRuntime().Endpoints.ActiveSendingAgents().Any(x => x.Destination == theIdleUri);
+
+    [Fact]
+    public async Task an_idle_agent_whose_pause_holds_messages_is_kept_until_it_sent_them()
+    {
+        await startWithAShortIdleTimeoutAsync();
+        var agent = agentFor("drain://idle");
+        await agent.PauseAsync(1.Hours());
+        await sendToIdleEndpointAsync(5);
+
+        await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
+        await agent.ResumeSendingAsync();
+
+        await waitUntilAsync(() => theProtocol.Numbers.Length == 5, "the messages are sent");
+        theProtocol.Numbers.ShouldBe(Enumerable.Range(0, 5));
+
+        // For a whole idle timeout from then on, and no longer
+        idleAgentIsActive().ShouldBeTrue();
+        await waitUntilAsync(() => !idleAgentIsActive(), "the agent is removed");
+    }
+
+    [Fact]
+    public async Task an_idle_agent_whose_open_circuit_holds_messages_is_kept_until_it_sent_them()
+    {
+        theProtocol.FailuresToGo = int.MaxValue;
+        await startWithAShortIdleTimeoutAsync(e => e.PingIntervalForCircuitResume = 200.Milliseconds());
+        var agent = agentFor("drain://idle");
+        await sendToIdleEndpointAsync(5);
+        await waitUntilAsync(() => agent.Latched, "the circuit is open");
+
+        await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
+        theProtocol.FailuresToGo = 0;
+
+        await waitUntilAsync(() => theProtocol.Numbers.Length == 5, "the messages are sent");
+        await waitUntilAsync(() => !idleAgentIsActive(), "the agent is removed");
+    }
+
+    [Theory]
+    [InlineData(EndpointMode.BufferedInMemory)]
+    [InlineData(EndpointMode.Inline)]
+    public async Task an_idle_agent_with_a_message_waiting_for_its_retry_is_kept(EndpointMode mode)
+    {
+        theProtocol.FailuresToGo = 1;
+        await startWithAShortIdleTimeoutAsync(e => e.Mode = mode,
+            opts => opts.SendingFailure.OnException<DrainException>().ScheduleRetry(3.Seconds()));
+        await sendToIdleEndpointAsync(1);
+        await waitUntilAsync(() => theProtocol.Attempts == 1, "the first attempt failed");
+
+        await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
+        idleAgentIsActive().ShouldBeTrue();
+
+        await waitUntilAsync(() => theProtocol.Numbers.Length == 1, "the message is sent");
+        await waitUntilAsync(() => !idleAgentIsActive(), "the agent is removed");
+    }
+
+    [Fact]
+    public async Task an_idle_agent_with_a_batch_that_the_broker_does_not_answer_is_kept()
+    {
+        theProtocol.Hold();
+        await startWithAShortIdleTimeoutAsync();
+        await sendToIdleEndpointAsync(5);
+
+        await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
+        idleAgentIsActive().ShouldBeTrue();
+
+        theProtocol.Release();
+        await waitUntilAsync(() => theProtocol.Numbers.Length == 5, "the messages are sent");
+        await waitUntilAsync(() => !idleAgentIsActive(), "the agent is removed");
+    }
+
+    [Fact]
+    public async Task messages_that_expired_do_not_keep_an_idle_agent()
+    {
+        await startWithAShortIdleTimeoutAsync();
+        await agentFor("drain://idle").PauseAsync(1.Hours());
+        await sendToIdleEndpointAsync(5, new DeliveryOptions { DeliverWithin = 1.Seconds() });
+
+        await waitUntilAsync(() => !idleAgentIsActive(), "the agent is removed");
+    }
+
+    [Fact]
+    public async Task a_command_for_a_node_that_has_gone_does_not_keep_an_idle_agent()
+    {
+        // GH-1908. Nobody will ever answer at the control endpoint of such a node
+        theProtocol.FailuresToGo = int.MaxValue;
+        await startWithAShortIdleTimeoutAsync(e => e.PingIntervalForCircuitResume = 1.Hours());
+        var agent = agentFor("drain://idle");
+        await _host.MessageBus().EndpointFor(theIdleUri).SendAsync(new NodeIsLeaving());
+        await waitUntilAsync(() => agent.Latched, "the circuit is open");
+
+        await waitUntilAsync(() => !idleAgentIsActive(), "the agent is removed");
     }
 }
 

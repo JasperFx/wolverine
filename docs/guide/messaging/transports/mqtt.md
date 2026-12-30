@@ -628,6 +628,40 @@ messages plus the Receive Maximum, so 11,000 with Wolverine's default. The 1,000
 (`max_queued_messages`). After that it drops new messages, at quality of service 1 and 2 as well, and writes "Outgoing
 messages are being dropped" to its log. For long pauses, raise the broker's limit.
 
+## Sending Inline <Badge type="tip" text="7.5" /> {#sending-inline}
+
+<!-- Jeremy to review -->
+
+On most transports `SendInline()` means that a send is finished when the broker has the message. On MQTT it doesn't.
+There the message goes into the MQTT client's queue in memory, and the client sends it from there. If the client is
+connected, it does that right away. If it isn't, the send still succeeds, and the message waits in the queue until the
+client is connected again.
+
+So on MQTT an inline send can't tell you that the broker is down:
+
+* `PublishAsync()` and `SendAsync()` don't throw, and your rules for
+  [sending errors](/guide/messaging/sending-error-handling) aren't used.
+* The messages aren't in the outbox. `SendInline()` and `UseDurableOutbox()` rule each other out.
+* The queue holds 10,000 messages. When it's full, sends fail. You can change the number with
+  `WithMaxPendingMessages()`.
+
+On a normal shutdown, the client gets time to send what is still in its queue. If it is connected, that's
+`opts.Durability.DrainTimeout`, which it shares with the other senders. If it isn't connected, it gets 5 seconds to
+connect and send. If messages are left after that, they are lost, and Wolverine logs one warning with their number and
+topics. If the process crashes, they are lost without a warning.
+
+Buffered and durable endpoints wait until the broker has confirmed each message. If you can't lose a message, use a
+durable endpoint, and don't add `SendInline()`:
+
+```csharp
+opts.PublishMessage<MeterReading>()
+    .ToMqttTopic("meters/readings")
+    .UseDurableOutbox();
+```
+
+That costs database work for each message, so choose it for the topics that need it. See
+[What a Shutdown Does with Waiting Outgoing Messages](/guide/runtime#what-a-shutdown-does-with-waiting-outgoing-messages).
+
 ## Clearing Out Retained Messages
 
 MQTT brokers allow you to publish retained messages to a topic, meaning that the last message will always be retained by the 

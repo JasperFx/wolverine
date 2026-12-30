@@ -1011,7 +1011,7 @@ public class EndpointCollection : IEndpointCollection
             catch (Exception e)
             {
                 _runtime.Logger.LogError(e, "Failed to 'drain' outgoing messages in the sender to {Uri}",
-                    ((ISendingAgent)agent).Destination);
+                    (agent as ISendingAgent)?.Destination ?? (object)agent);
             }
         }));
     }
@@ -1028,7 +1028,9 @@ public class EndpointCollection : IEndpointCollection
     {
         return _senders.Enumerate().Select(x => x.Value)
             .Where(x => x.Endpoint is not { Role: EndpointRole.System })
-            .OfType<IDrainsAtShutdown>().ToArray();
+            .OfType<IDrainsAtShutdown>()
+            // GH-7149. A transport whose client queues messages behind the sending agents' backs
+            .Concat(_options.Transports.OfType<IDrainsAtShutdown>()).ToArray();
     }
 
     internal void StoreSendingAgent(ISendingAgent agent)

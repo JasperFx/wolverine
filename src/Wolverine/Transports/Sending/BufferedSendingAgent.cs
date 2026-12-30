@@ -41,6 +41,19 @@ internal class BufferedSendingAgent : SendingAgent, IDrainsAtShutdown
 
     bool IDrainsAtShutdown.IsSending => IsSending;
 
+    bool IDrainsAtShutdown.HoldsMessages
+    {
+        get
+        {
+            lock (_queueLock)
+            {
+                if (_queued.Any(ShutdownDrain.IsWorthKeeping)) return true;
+            }
+
+            return scheduledRetries.Waiting.Any(ShutdownDrain.IsWorthKeeping) || IsSending;
+        }
+    }
+
     bool IDrainsAtShutdown.TryResumeForLastAttempt() => TryResumeForLastAttempt();
 
     bool IDrainsAtShutdown.HasGivenUp { get; set; }
