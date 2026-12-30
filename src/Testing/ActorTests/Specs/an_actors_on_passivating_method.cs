@@ -1,5 +1,6 @@
 using ActorTests.Specs.Activation;
 using Bobcat;
+using Bobcat.Runtime;
 using Bobcat.Xunit;
 using JasperFx.Resources;
 using Wolverine.Actors;
@@ -196,6 +197,10 @@ public abstract class on_passivating_at_the_limit_and_past_its_timeout(KioskLimi
     }
 
     public ValueTask DisposeAsync() => CleanUpLongRunningWorkAsync();
+
+    // The slot saves a dropped actor's status after it has dropped the copy in memory, and both happen in the background
+    protected override Task checkStatusAsync(Uri actor, string expected) =>
+        SpecAssert.EventuallyAsync("status", () => statusOfAsync(actor), expected, timeout: Timeout);
 
     [BobcatRule("OnPassivating runs when the actor leaves memory in an orderly way: idle passivation, an operator's passivation, the limit on loaded actors, and a graceful handover")]
     public class at_the_limit(KioskLimitSpecHost app) : on_passivating_at_the_limit_and_past_its_timeout(app)

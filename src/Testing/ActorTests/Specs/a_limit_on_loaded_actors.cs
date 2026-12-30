@@ -65,6 +65,10 @@ public abstract class a_limit_on_loaded_actors(LoadedLimitSpecHost app)
         return ValueTask.CompletedTask;
     }
 
+    // The slot saves a dropped actor's status after it has dropped the copy in memory, and both happen in the background
+    protected override Task checkStatusAsync(Uri actor, string expected) =>
+        SpecAssert.EventuallyAsync("status", () => statusOfAsync(actor), expected, timeout: Timeout);
+
     private protected ActorSlot theSlot => mailboxSlotOf(typeof(Device), deviceA);
 
     [BobcatRule(TheLongestIdleIsDropped)]
