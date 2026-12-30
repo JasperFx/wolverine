@@ -49,10 +49,15 @@ builder.UseWolverine(opts =>
     // GH-7093. An actor with lifecycle methods: its OnActivated and OnPassivating run through generated code that
     // belongs to no handler chain, and that ActorRuntime finds by name under TypeLoadMode.Static. The actor's messages
     // can come through a SQLite queue, so they need a source generated serializer. The startup check asks for one that
-    // knows every message a slot can receive, those of Wolverine.Actors included
+    // knows every message a slot can receive. GH-7106: those of Wolverine.Actors are not listed in the context, because
+    // the package brings its own metadata for them
     opts.UseSystemTextJsonForSerialization(AotSagaJsonContext.Default);
     opts.Services.AddSingleton<AotLampLog>();
-    opts.UseActors(actors => actors.GlobalPartitioned(t => t.UseShardedSqliteQueues("aot_actors", 2)));
+    opts.UseActors(actors =>
+    {
+        actors.GlobalPartitioned(t => t.UseShardedSqliteQueues("aot_actors", 2));
+        actors.ReminderPollingTime = 100.Milliseconds();
+    });
 
     // GH-4811. Inferred grouping asks every chain for a message identity property and builds a grouping
     // accessor from it -- inside HandlerGraph.Compile(), which runs at startup under TypeLoadMode.Static
@@ -165,7 +170,19 @@ try
         return await failedLamp("the message after the passivation", lampLog);
     }
 
-    string[] expected = ["activated", "switched 1 with a bulb", "passivating", "activated", "switched 2 with a bulb"];
+    // GH-7106. A reminder's message is written to and read from the reminder table as JSON, which reflection cannot do in
+    // a native image
+    await bus.SendAsync(new DimAotLampLater(lampId, "bedtime <22:00>", AotGlow.Low, AotGlow.Off));
+    if (!await lampLog.ReachesAsync("dimmed to Low, then Off, for bedtime <22:00>"))
+    {
+        return await failedLamp("the reminder", lampLog);
+    }
+
+    string[] expected =
+    [
+        "activated", "switched 1 with a bulb", "passivating", "activated", "switched 2 with a bulb",
+        "dimmed to Low, then Off, for bedtime <22:00>"
+    ];
     if (!lampLog.Entries.SequenceEqual(expected))
     {
         return await failedLamp("the whole run", lampLog);
@@ -201,20 +218,17 @@ static async Task<int> failedLamp(string stage, AotLampLog log)
     return 1;
 }
 
+// Names of enums in messages, which a stored reminder does not take over
+[JsonSourceGenerationOptions(UseStringEnumConverter = true)]
 [JsonSerializable(typeof(AotSaga))]
 [JsonSerializable(typeof(AotLamp))]
 [JsonSerializable(typeof(InstallAotLamp))]
 [JsonSerializable(typeof(SwitchAotLamp))]
-// GH-7093. An actor slot can receive any of these: the saga's messages, and what IActorRegistry sends to an actor
+[JsonSerializable(typeof(DimAotLampLater))]
+[JsonSerializable(typeof(DimAotLamp))]
+// GH-7093. An actor slot can receive any message the application handles, so the saga's messages too
 [JsonSerializable(typeof(StartAotSaga))]
 [JsonSerializable(typeof(AdvanceAotSaga))]
-[JsonSerializable(typeof(StopActor))]
-[JsonSerializable(typeof(PassivateActor))]
-[JsonSerializable(typeof(PauseActor))]
-[JsonSerializable(typeof(ResumeActor))]
-[JsonSerializable(typeof(CancelActorStep))]
-[JsonSerializable(typeof(ControlActorReminder))]
-[JsonSerializable(typeof(PurgeActorTenant))]
 internal partial class AotSagaJsonContext : JsonSerializerContext;
 
 public record StartAotSaga(Guid Id);
@@ -252,6 +266,17 @@ public class AotSaga : Saga
 public record InstallAotLamp(Guid Id);
 
 public record SwitchAotLamp(Guid Id);
+
+public enum AotGlow
+{
+    Off,
+    Low
+}
+
+public record DimAotLampLater(Guid Id, string Why, AotGlow To, AotGlow? Then);
+
+/// <summary>GH-7106. The message of the lamp's reminder</summary>
+public record DimAotLamp(Guid Id, string Why, AotGlow To, AotGlow? Then);
 
 /// <summary>What the lamp's lifecycle methods and handlers did, in order</summary>
 public class AotLampLog
@@ -304,4 +329,9 @@ public class AotLamp : Actor
         Switched++;
         log.Note($"switched {Switched} with {_bulb ?? "nothing"}");
     }
+
+    public void Handle(DimAotLampLater command, TimeProvider time) =>
+        ScheduleReminder("dim", new DimAotLamp(command.Id, command.Why, command.To, command.Then), time.GetUtcNow().AddMilliseconds(500));
+
+    public void Handle(DimAotLamp command, AotLampLog log) => log.Note($"dimmed to {command.To}, then {command.Then}, for {command.Why}");
 }
