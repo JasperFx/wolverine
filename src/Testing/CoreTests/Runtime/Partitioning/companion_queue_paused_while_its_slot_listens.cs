@@ -260,6 +260,27 @@ public class companion_queue_paused_while_its_slot_listens : IAsyncLifetime
         await areHandledOnceInOrderAsync(1, 2, 3, 4, 5);
     }
 
+    // GH-7129. The stop drains the companion queue, and the start under way has started it again by the time it fails
+    [Fact]
+    public async Task a_paused_slot_given_up_during_a_start_that_fails_leaves_its_companion_queue_stopped()
+    {
+        await startAsync(PausedBy.ErrorPolicy, false, 1.Minutes());
+        var listener = theSlotListener;
+        await listener.PauseAsync(1.Minutes());
+
+        theSlot.BeforeBuild = async () =>
+        {
+            await listener.StopAndDrainAsync();
+            await ((IListenerCircuit)theCompanion).StartAsync();
+            throw new DivideByZeroException("The broker refused this one");
+        };
+
+        await Should.ThrowAsync<DivideByZeroException>(() => listener.StartAsync().AsTask());
+
+        listener.Status.ShouldBe(ListeningStatus.Stopped);
+        theCompanionStatus.ShouldNotBe(ListeningStatus.Accepting);
+    }
+
     // GH-7129. This node still owns the slot, so what fails is only tried again
     [Fact]
     public async Task a_slot_that_fails_to_resume_from_back_pressure_keeps_its_companion_queue_running()

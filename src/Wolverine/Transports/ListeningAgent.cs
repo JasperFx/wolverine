@@ -484,7 +484,8 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
             return;
         }
 
-        if (notRunning) return;
+        // GH-7129. The start under way undoes itself. It does not for a pause, which has to stop whatever came up meanwhile
+        if (notRunning && drainCompanionQueue) return;
 
         var listener = Listener;
         var receiver = _receiver;
@@ -1088,11 +1089,19 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         }
         catch (Exception)
         {
-            // Whoever paused this listener finds it paused as before, and tries again
-            if (Status == ListeningStatus.Accepting) Status = before;
+            bool overtaken;
+            lock (_backPressureGate)
+            {
+                overtaken = isOvertaken(stops);
 
-            // A slot whose listener is only paused is still this node's, and its companion queue goes on working
-            await undoStartAsync(kept, givesUpSlot: before is not (ListeningStatus.Paused or ListeningStatus.TooBusy));
+                // Without a stop meanwhile, whoever paused this listener finds it paused as before
+                if (Status == ListeningStatus.Accepting) Status = overtaken ? ListeningStatus.Stopped : before;
+            }
+
+            // A slot whose listener is only paused is still this node's, and its companion queue goes on working. Not after
+            // a real stop: that one drained the queue, and this start may have started it again
+            await undoStartAsync(overtaken ? null : kept,
+                givesUpSlot: overtaken || before is not (ListeningStatus.Paused or ListeningStatus.TooBusy));
             throw;
         }
 
@@ -1100,8 +1109,7 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
 
         lock (_backPressureGate)
         {
-            var hostIsStopping = _runtime.Stopping.IsCancellationRequested;
-            if (stops == _stopsBeforeAccepting && !_disposed && !hostIsStopping) return;
+            if (!isOvertaken(stops)) return;
 
             Status = ListeningStatus.Stopped;
         }
@@ -1110,6 +1118,10 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         await undoStartAsync(null, givesUpSlot: true);
         _runtime.Tracker.Publish(new ListenerState(Uri, Endpoint.EndpointName, Status));
     }
+
+    // Called with _backPressureGate held
+    private bool isOvertaken(int stopsBefore) =>
+        stopsBefore != _stopsBeforeAccepting || _disposed || _runtime.Stopping.IsCancellationRequested;
 
     /// <summary>
     /// GH-7129. Stop what a start built, in the order of a normal stop, so whatever the listener has taken meanwhile is
