@@ -926,6 +926,21 @@ switches after three pauses in a row to sending copies to the end of the queue. 
 but the order within a group is then best effort.
 :::
 
+### When the Companion Queue Is Paused <Badge type="tip" text="7.5" />
+
+<!-- Jeremy to review -->
+A message sent on the node that owns its slot goes straight to the companion local queue. If it fails, and an error policy
+with a pause (`AndPauseProcessing()`, `PauseThenRequeue()`) or a circuit breaker on that local queue reacts, only the
+companion queue is paused. The slot's listener goes on receiving.
+
+What arrives through the listener during that pause is held in memory, and runs in the order it arrived once the pause is over:
+
+* A broker's messages stay unacknowledged meanwhile, so the broker stops at the listener's prefetch limit. If a broker
+  delivers a message again because the pause took longer than its lock or visibility timeout, the inbox discards the second copy.
+* A database queue's messages are in the inbox already. The held messages count toward the slot's
+  [buffering limits](/guide/messaging/listeners), so back pressure stops the listener if they pile up.
+* If the slot moves to another node, the held messages go with it, back to the broker or through the inbox.
+
 ### Configuration
 
 Global partitioning is configured through `MessagePartitioningRules.GlobalPartitioned()`. You need to:
