@@ -669,7 +669,7 @@ opts.UseActors(actors =>
 - **When** the truck `TX-100`'s `inspection` reminder, due at `09:15`, is written in a message's transaction, and the transaction commits
 - **Then** the truck `TX-100` has a `inspection` reminder due at `09:15`
 
-<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_in_a_mysql_message_store.cs' title='Specification source'>actors_in_a_mysql_message_store.cs</a></sup>
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTransportTests/Specs/actors_in_a_mysql_message_store.cs' title='Specification source'>actors_in_a_mysql_message_store.cs</a></sup>
 <!-- endSpec -->
 
 ## MySQL-Specific Considerations

@@ -92,23 +92,33 @@ If you run more than one node and your broker is Rabbit MQ, Azure Service Bus or
 See [Use Your Broker's Control Queues](#use-your-brokers-control-queues).
 :::
 
-Wolverine's own actor tests run on these slot transports <Badge type="tip" text="7.0" />:
+Wolverine's own actor tests run on these slot transports <Badge type="tip" text="7.0" />. "Every actor test" is every test
+that is not about one database or one transport: slots and mailboxes, the registry, reminders, failover and handover
+between nodes, completed actors, long-running work and interrupted steps, pausing, purging a tenant, faults, and reply
+tokens. Every transport runs all of them since 7.5 <Badge type="tip" text="7.5" />, except SQLite, which runs the ones that need a single node:
 
 | Slot transport | `UseSharded...()` | Actor tests |
 |----------------|-------------------|-------------|
-| PostgreSQL queues | `UseShardedPostgresqlQueues()` | every actor specification |
-| SQL Server queues | `UseShardedSqlServerQueues()` | every actor specification |
-| MySQL queues <Badge type="tip" text="7.5" /> | `UseShardedMySqlQueues()` | slots and mailboxes, reminders, failover, with the fence on |
-| Oracle queues <Badge type="tip" text="7.5" /> | `UseShardedOracleQueues()` | slots and mailboxes, reminders, failover, with the fence on, and the startup check of the fence's grant |
-| Rabbit MQ queues | `UseShardedRabbitQueues()` | slots and mailboxes, the registry, reminders, failover, handover, completed actors, long-running work, pausing |
-| Kafka topics | `UseShardedKafkaTopics()` | the same as Rabbit MQ |
-| Amazon SQS queues | `UseShardedAmazonSqsQueues()` | the same as Rabbit MQ |
-| NATS subjects | `UseShardedNatsSubjects()` | the same as Rabbit MQ |
-| Redis streams | `UseShardedRedisStreams()` | the same as Rabbit MQ |
-| Pulsar topics | `UseShardedPulsarTopics()` | the same as Rabbit MQ |
-| GCP Pub/Sub topics | `UseShardedPubsubTopics()` | the same as Rabbit MQ |
-| Azure Service Bus queues | `UseShardedAzureServiceBusQueues()` | the same as Rabbit MQ, against the Azure Service Bus emulator |
-| SQLite queues | `UseShardedSqliteQueues()` | Fisher's single node |
+| PostgreSQL queues | `UseShardedPostgresqlQueues()` | every actor test |
+| SQL Server queues | `UseShardedSqlServerQueues()` | every actor test |
+| MySQL queues <Badge type="tip" text="7.5" /> | `UseShardedMySqlQueues()` | every actor test, and the fence |
+| Oracle queues <Badge type="tip" text="7.5" /> | `UseShardedOracleQueues()` | every actor test, the fence, and the startup check of the fence's grant |
+| Rabbit MQ queues | `UseShardedRabbitQueues()` | every actor test |
+| Kafka topics | `UseShardedKafkaTopics()` | every actor test |
+| Amazon SQS queues | `UseShardedAmazonSqsQueues()` | every actor test, against LocalStack |
+| NATS subjects | `UseShardedNatsSubjects()` | every actor test |
+| Redis streams | `UseShardedRedisStreams()` | every actor test |
+| Pulsar topics | `UseShardedPulsarTopics()` | every actor test |
+| GCP Pub/Sub topics | `UseShardedPubsubTopics()` | every actor test, against the Pub/Sub emulator |
+| Azure Service Bus queues | `UseShardedAzureServiceBusQueues()` | every actor test, against the Azure Service Bus emulator |
+| SQLite queues | `UseShardedSqliteQueues()` | every actor test for a single node. A SQLite file is not shared between nodes, so there is no failover, no control of an actor from another node, and no registry page across nodes. Tests that need something else to happen while a handler is still running are left out too, see below |
+
+::: warning
+Keep an actor's handlers short when the actor is stored in Wolverine's own SQLite message store. A SQLite file has one
+writer at a time, and an actor's message takes the write lock before its handler runs and gives it back once the actor is
+saved. Until then nothing else in the application is sent, received or saved, and a write that has waited 30 seconds fails
+with "database is locked". That rules out long-running steps there, and pausing or cancelling one.
+:::
 
 ::: tip
 The Azure Service Bus row is from the Azure Service Bus emulator, not a real namespace. The emulator caps a namespace
@@ -152,7 +162,7 @@ nodes and the rest of your queues in mind.
 
 - **Then** this node owns `2` slots, and the database fence of each slot's listener is `Held`
 
-<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTransportTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
 <!-- endSpec -->
 
 <!-- spec: Actors on Oracle queues -->
@@ -190,7 +200,7 @@ nodes and the rest of your queues in mind.
 
 - **Then** this node owns `2` slots, and the database fence of each slot's listener is `Held`
 
-<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTransportTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
 <!-- endSpec -->
 
 <!-- spec: Actors on Kafka topics -->
@@ -222,7 +232,7 @@ nodes and the rest of your queues in mind.
 - **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41 actor://customer/7`
 - **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 actor://customer/7 | (none)`
 
-<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTransportTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
 <!-- endSpec -->
 
 <!-- spec: Actors on Amazon SQS queues -->
@@ -254,7 +264,7 @@ nodes and the rest of your queues in mind.
 - **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41 actor://customer/7`
 - **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 actor://customer/7 | (none)`
 
-<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTransportTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
 <!-- endSpec -->
 
 <!-- spec: Actors on NATS subjects -->
@@ -286,7 +296,7 @@ nodes and the rest of your queues in mind.
 - **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41 actor://customer/7`
 - **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 actor://customer/7 | (none)`
 
-<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTransportTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
 <!-- endSpec -->
 
 <!-- spec: Actors on Redis streams -->
@@ -337,7 +347,7 @@ nodes and the rest of your queues in mind.
 - **And** `RecordPressure(GaugeId: #theGauge, Value: 2.5)` is received
 - **Then** the gauge `#theGauge` has stored the pressures `1.5, 2.5`
 
-<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTransportTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
 <!-- endSpec -->
 
 <!-- spec: Actors on Pulsar topics -->
@@ -369,7 +379,7 @@ nodes and the rest of your queues in mind.
 - **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41 actor://customer/7`
 - **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 actor://customer/7 | (none)`
 
-<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTransportTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
 <!-- endSpec -->
 
 <!-- spec: Actors on GCP Pub/Sub topics -->
@@ -401,7 +411,7 @@ nodes and the rest of your queues in mind.
 - **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41 actor://customer/7`
 - **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 actor://customer/7 | (none)`
 
-<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTransportTests/Specs/actors_on_every_slot_transport.cs' title='Specification source'>actors_on_every_slot_transport.cs</a></sup>
 <!-- endSpec -->
 
 <!-- spec: Actors on Azure Service Bus queues -->
@@ -433,7 +443,7 @@ nodes and the rest of your queues in mind.
 - **When** a call to the switchboard `#theSwitchboard` is sent through its slot's own queue, carrying the call chain `actor://order/41 actor://customer/7`
 - **Then** the switchboard `#theSwitchboard` saw the call chains `actor://order/41 actor://customer/7 | (none)`
 
-<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_on_azure_service_bus_slots.cs' title='Specification source'>actors_on_azure_service_bus_slots.cs</a></sup>
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTransportTests/Specs/actors_on_azure_service_bus_slots.cs' title='Specification source'>actors_on_azure_service_bus_slots.cs</a></sup>
 <!-- endSpec -->
 :::
 
@@ -836,7 +846,7 @@ builder.UseWolverine(opts =>
 - **When** the truck `TX-100`'s `inspection` reminder, due at `09:15`, is written in a message's transaction, and the transaction commits
 - **Then** the truck `TX-100` has a `inspection` reminder due at `09:15`
 
-<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/actors_in_an_oracle_message_store.cs' title='Specification source'>actors_in_an_oracle_message_store.cs</a></sup>
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTransportTests/Specs/actors_in_an_oracle_message_store.cs' title='Specification source'>actors_in_an_oracle_message_store.cs</a></sup>
 <!-- endSpec -->
 :::
 
@@ -2425,7 +2435,7 @@ listener with the fence turned on. <Badge type="tip" text="7.5" />
 - **Then** the node started
 - **And** this node owns both slots, and the database fence of each slot's listener is `NotFenced`
 
-<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/the_fence_of_a_balanced_cluster_on_oracle_queues.cs' title='Specification source'>the_fence_of_a_balanced_cluster_on_oracle_queues.cs</a></sup>
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTransportTests/Specs/the_fence_of_a_balanced_cluster_on_oracle_queues.cs' title='Specification source'>the_fence_of_a_balanced_cluster_on_oracle_queues.cs</a></sup>
 <!-- endSpec -->
 
 A process that's frozen outright (a `SIGSTOP`, a VM suspended with its connections still open) keeps its database
@@ -2742,7 +2752,7 @@ give actors on those transports a rule such as `opts.Policies.OnException<Concur
 - **When** `100` devices are registered through the first slot's topic
 - **Then** one node handled all `100` registrations, and the other none
 
-<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_kafka_slot_read_by_two_nodes.cs' title='Specification source'>a_kafka_slot_read_by_two_nodes.cs</a></sup>
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTransportTests/Specs/a_kafka_slot_read_by_two_nodes.cs' title='Specification source'>a_kafka_slot_read_by_two_nodes.cs</a></sup>
 <!-- endSpec -->
 
 A SQLite file isn't shared between machines, so actors on SQLite slots run on a single node, and there's no second
