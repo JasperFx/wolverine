@@ -19,18 +19,14 @@ public class put_back_after_the_listener_stopped
 {
     private readonly ISender theRequeueSender = Substitute.For<ISender>();
 
-    private async Task<int> copiesSentAsync(EndpointMode mode, bool completed, bool stopped = true,
-        bool reachesOthers = false)
+    private async Task<int> copiesSentAsync(EndpointMode mode, bool completed, bool stopped = true)
     {
         var queue = new AzureServiceBusTransport().Queues["stopped"];
         queue.Mode = mode;
 
         await using var listener = new BatchedAzureServiceBusListener(queue, NullLogger.Instance,
             Substitute.For<IReceiver>(), Substitute.For<ServiceBusReceiver>(),
-            Substitute.For<IAzureServiceBusEnvelopeMapper>(), theRequeueSender, 3)
-        {
-            RequeueReachesOtherSubscriptions = reachesOthers
-        };
+            Substitute.For<IAzureServiceBusEnvelopeMapper>(), theRequeueSender, 3);
 
         if (stopped) await listener.StopAsync();
 
@@ -63,18 +59,12 @@ public class put_back_after_the_listener_stopped
         (await copiesSentAsync(EndpointMode.Durable, true)).ShouldBe(0);
     }
 
-    [Fact]
-    public async Task no_copy_to_a_topic_with_other_subscriptions()
-    {
-        (await copiesSentAsync(EndpointMode.BufferedInMemory, true, reachesOthers: true)).ShouldBe(0);
-    }
-
     [Theory]
     [InlineData(EndpointMode.BufferedInMemory)]
     [InlineData(EndpointMode.NativeAck)]
     [InlineData(EndpointMode.Durable)]
     public async Task a_running_listener_requeues_as_before(EndpointMode mode)
     {
-        (await copiesSentAsync(mode, false, stopped: false, reachesOthers: true)).ShouldBe(1);
+        (await copiesSentAsync(mode, false, stopped: false)).ShouldBe(1);
     }
 }

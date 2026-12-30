@@ -103,9 +103,9 @@ public class AzureServiceBusSubscription : AzureServiceBusEndpoint, IBrokerQueue
     {
         return
             $"Azure Service Bus subscription '{Uri}' is listening with system queues disabled (SystemQueuesAreEnabled(false)), " +
-            $"so there is no retry queue. A Requeue() or a native scheduled retry from this subscription will publish its copy " +
-            $"to topic '{Topic.TopicName}', which fans it out to every subscription on that topic, including other services' " +
-            "subscriptions. Use SystemQueuesAreEnabled(true) so the copy goes to this service's own retry queue.";
+            $"so there is no retry queue. A Requeue(), a native scheduled retry, or a buffered listener that stops with messages waiting in memory will publish its copies " +
+            $"to topic '{Topic.TopicName}', which fans them out to every subscription on that topic, including other services' " +
+            "subscriptions. Use SystemQueuesAreEnabled(true) so the copies go to this service's own retry queue.";
     }
 
     public override ValueTask<IListener> BuildListenerAsync(IWolverineRuntime runtime, IReceiver receiver)

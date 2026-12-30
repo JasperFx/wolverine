@@ -29,7 +29,6 @@ public class BatchedAzureServiceBusListener : IListener, ISupportDeadLetterQueue
     private readonly Task _task;
     private readonly IReceiver _wolverineReceiver;
     private readonly ReceivePause _pause = new();
-    private readonly LostMessageLog _lost;
     private int _disposed;
 
     public BatchedAzureServiceBusListener(AzureServiceBusEndpoint endpoint, ILogger logger,
@@ -42,7 +41,6 @@ public class BatchedAzureServiceBusListener : IListener, ISupportDeadLetterQueue
         _receiver = receiver;
         _mapper = mapper;
         _requeue = requeue;
-        _lost = new LostMessageLog(logger, endpoint.Uri);
 
         _task = Task.Run(listenForMessages, _cancellation.Token);
 
@@ -68,12 +66,6 @@ public class BatchedAzureServiceBusListener : IListener, ISupportDeadLetterQueue
                 _cancellation.Token);
     }
 
-    /// <summary>
-    /// True where a copy goes to a topic, whose every subscription receives it: a subscription without the retry queue,
-    /// because the system queues are switched off
-    /// </summary>
-    internal bool RequeueReachesOtherSubscriptions { get; init; }
-
     private Task requeueAsync(Envelope envelope, CancellationToken listening)
     {
         if (!listening.IsCancellationRequested)
@@ -89,12 +81,8 @@ public class BatchedAzureServiceBusListener : IListener, ISupportDeadLetterQueue
             return Task.CompletedTask;
         }
 
-        if (RequeueReachesOtherSubscriptions)
-        {
-            _lost.Add(envelope);
-            return Task.CompletedTask;
-        }
-
+        // GH-7140. A subscription without the retry queue sends it to the topic, so every subscription on it receives the
+        // copy. That is on purpose: a second copy keeps its envelope id and can be recognized, a lost message can't
         return AzureServiceBusRequeue.RequeueAsync(envelope, _requeue, CancellationToken.None);
     }
 
@@ -156,7 +144,6 @@ public class BatchedAzureServiceBusListener : IListener, ISupportDeadLetterQueue
         _complete.SafeDispose();
         _defer.SafeDispose();
         _deadLetter.SafeDispose();
-        _lost.Flush();
     }
 
     public Uri Address => _endpoint.Uri;
