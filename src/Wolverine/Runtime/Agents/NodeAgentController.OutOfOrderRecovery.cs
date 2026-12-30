@@ -102,7 +102,9 @@ public partial class NodeAgentController
         }
 
         var selfId = _runtime.Options.UniqueNodeId;
-        var staleTime = now.Subtract(_runtime.Options.Durability.StaleNodeTimeout);
+
+        // GH-7104: after an outage, a peer that could not write its heartbeat either is still asked. It may well run the agent
+        var staleTime = lastInTouch(now).Subtract(_runtime.Options.Durability.StaleNodeTimeout);
         var peers = cluster.Nodes.Where(x => x.NodeId != selfId && x.LastHealthCheck >= staleTime).ToArray();
 
         // A peer that holds the row either runs the agent, or is the reconciliation sweep's business: the copy that

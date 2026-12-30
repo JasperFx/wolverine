@@ -3,6 +3,7 @@ using JasperFx;
 using JasperFx.Core;
 using JasperFx.Events.Daemon;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using Wolverine.Configuration;
 using Wolverine.Runtime;
@@ -472,6 +473,28 @@ public class local_agent_reconciliation_sweep
 
         agent.SimulateProgressionOutOfOrder();
         await tick(5);
+
+        agent.StartCount.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task asks_a_node_that_was_only_silent_because_the_database_was_away()
+    {
+        var uri = new Uri("test-family://one");
+        var agent = _family.AddSubscription(uri);
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        _controller.TimeProvider = clock;
+
+        await _controller.StartAgentAsync(uri);
+
+        // GH-7104: the peer runs the other copy, and could not write its heartbeat for as long as this node could not
+        var peer = Row(Guid.NewGuid(), 2);
+        ClusterIs(Self(uri), peer);
+        NodeReportsRunning(peer, uri);
+        agent.SimulateProgressionOutOfOrder();
+        clock.Advance(3.Minutes());
+
+        await tick();
 
         agent.StartCount.ShouldBe(1);
     }

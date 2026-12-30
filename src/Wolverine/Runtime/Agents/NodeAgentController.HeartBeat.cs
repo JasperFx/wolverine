@@ -124,7 +124,20 @@ public partial class NodeAgentController
         var load = sampleLoad();
         var skeleton = WolverineNode.For(_runtime.Options);
         skeleton.LoadFactor = load;
+        var began = TimeProvider.GetUtcNow();
         var existed = await _persistence.MarkHealthCheckAsync(skeleton, token);
+
+        // GH-7104: also when the row is gone, the store was reached
+        noteHeartbeatWritten();
+
+        // GH-7104: a write that hung for as long as the store was away carries the time it began. To the others this node
+        // would still look silent until its next heartbeat, just when they decide who came back
+        if (existed && TimeProvider.GetUtcNow() - began >= _runtime.Options.Durability.HealthCheckPollingTime)
+        {
+            skeleton.LastHealthCheck = TimeProvider.GetUtcNow();
+            existed = await _persistence.MarkHealthCheckAsync(skeleton, token);
+        }
+
         if (existed)
         {
             // GH-6863: only after a fence whose release could not reach every database
@@ -221,11 +234,10 @@ public partial class NodeAgentController
         // *after* IsLeader=true, the lock is held, AssumedLeadership has
         // fired, and the assignment row is written — leaving the cluster in a
         // half-elected state with no agent dispatch. See GH-2682.
+        //
+        // GH-7104: nor do the others count as stale for a silence this node shared with them. See findStaleNodes
         var selfNodeId = _runtime.Options.UniqueNodeId;
-        var now = TimeProvider.GetUtcNow();
-        var staleNodes = nodes
-            .Where(x => x.LastHealthCheck < StaleCutoffFor(x, now) && x.NodeId != selfNodeId)
-            .ToArray();
+        var staleNodes = findStaleNodes(nodes);
         nodes = nodes.Where(x => !staleNodes.Contains(x)).ToList();
 
         // GH-4897: what the stale nodes were running is orphaned, not in flight anywhere, and the takeover
