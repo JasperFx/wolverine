@@ -53,15 +53,37 @@ public class BatchedAzureServiceBusListener : IListener, ISupportDeadLetterQueue
         // does. Leaving it unsettled meant the message stayed locked until the lock expired and Azure Service Bus
         // redelivered it -- so every deferral produced a duplicate on top of the copy this block sends.
         // GH-5767: the copy is sent before the original is completed.
-        _defer = new RetryBlock<Envelope>(
-            (envelope, _) => AzureServiceBusRequeue.RequeueAsync(envelope, _requeue, _cancellation.Token), logger,
-            _cancellation.Token);
+        // Not tied to this listener's token: the messages still queued in a buffered receiver come back here after
+        // the listener has stopped. They were completed on receipt, so this copy is all that is left of them
+        var listening = _cancellation.Token;
+        _defer = new RetryBlock<Envelope>((envelope, _) => requeueAsync(envelope, listening), logger,
+            CancellationToken.None);
 
         _deadLetter =
             new RetryBlock<AzureServiceBusEnvelope>(
                 (e, c) => e.DeadLetterAsync(_cancellation.Token, e.Exception?.GetType().NameInCode(),
                     e.Exception?.Message), logger,
                 _cancellation.Token);
+    }
+
+    private Task requeueAsync(Envelope envelope, CancellationToken listening)
+    {
+        if (!listening.IsCancellationRequested)
+        {
+            return AzureServiceBusRequeue.RequeueAsync(envelope, _requeue, listening);
+        }
+
+        // Stopped. In the other modes the message is in the inbox, or Azure Service Bus delivers it again when its lock
+        // runs out, as it does for a message that could not be completed on receipt. A copy would be a duplicate
+        if (_endpoint.Mode != EndpointMode.BufferedInMemory ||
+            envelope is AzureServiceBusEnvelope { IsCompleted: false })
+        {
+            return Task.CompletedTask;
+        }
+
+        // GH-7140. A subscription without the retry queue sends it to the topic, so every subscription on it receives the
+        // copy. That is on purpose: a second copy keeps its envelope id and can be recognized, a lost message can't
+        return AzureServiceBusRequeue.RequeueAsync(envelope, _requeue, CancellationToken.None);
     }
 
     public IHandlerPipeline? Pipeline => _wolverineReceiver.Pipeline;

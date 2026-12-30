@@ -570,7 +570,8 @@ listener's queue.
 
 ::: warning
 SignalR can't deliver a message a second time. When the server stops, the messages that wait for a batch, or are in a
-batch that hasn't finished, are lost. If a client has to be sure, answer it from the batch handler and let it send again
+batch that hasn't finished, are lost. So are all others that
+[wait in a buffered listener's memory](/guide/messaging/listeners#when-a-buffered-listener-stops). If a client has to be sure, answer it from the batch handler and let it send again
 when no answer comes.
 :::
 

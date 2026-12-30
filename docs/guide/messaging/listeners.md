@@ -477,6 +477,45 @@ Because the broker ack happens at receipt, a `Buffered` endpoint sees a redelive
 resends one (a closed channel with the ack still in flight, say). The
 [in-memory idempotency guard](#in-memory-idempotency-guard) is available here too if that matters to you.
 
+### When a Buffered Listener Stops <Badge type="tip" text="7.5" /> {#when-a-buffered-listener-stops}
+
+A pause and a normal shutdown, and so every deployment, stop the listener and wait for the running handlers, but not for
+the messages that still wait behind them in memory. The broker already has its acknowledgement for those, so Wolverine
+has to put them back itself. Not every transport can do that, and on some of them other subscribers get the message a
+second time:
+
+| Transport | Messages still waiting in memory | Who can get a second copy |
+|---|---|---|
+| Rabbit MQ, Amazon SQS, Redis, database queues | Go back to the queue or stream | Nobody |
+| Azure Service Bus queue | Go back to the queue | Nobody |
+| Azure Service Bus subscription | Go to the [retry queue](/guide/messaging/transports/azureservicebus/listening#how-a-requeue-works), or to the topic if there is none | Without the retry queue, every other subscription on the topic |
+| Google Cloud Pub/Sub | Go back to the topic. Lost if Wolverine [doesn't know the topic](/guide/messaging/transports/gcp-pubsub/listening#requeueing-a-message) of an existing subscription | Every other subscription on the topic |
+| Pulsar | Go back to the topic. Lost at a shutdown by default, because that [deletes the subscription](/guide/messaging/transports/pulsar#subscription-behavior-when-closing-connection), and always if you [disabled requeues](/guide/messaging/transports/pulsar#read-only-subscriptions) | Every other subscription on the topic |
+| NATS, core and JetStream | Lost | Nobody |
+| MQTT | Kept for the listener that follows a pause. Lost at a shutdown | Nobody |
+| Kafka, Azure Event Hubs | Read again, because these listeners commit their position after the handler | Nobody else, but this application can handle some messages again |
+| SignalR, gRPC, TCP | Lost | Nobody |
+
+Listeners for SignalR, gRPC and TCP log one warning for the messages they lose, with their number, message types and ids.
+A process that crashes puts nothing back, so it loses them on every transport but Kafka and Event Hubs, and without a
+warning.
+
+**Make your handlers idempotent**, so that handling the same message twice does no harm. If that isn't possible, let the
+[durable inbox](/guide/durability/idempotency) of the subscriber discard the second copy. A copy keeps the envelope id of
+the original, and the inbox remembers the ids it has handled for 5 minutes by default
+(`Durability.KeepAfterMessageHandling`).
+
+A message that wasn't sent by Wolverine may have no envelope id of its own. Each subscription can then give it a different
+one, so another subscription doesn't recognize the copy. Use
+[logical message deduplication](/guide/durability/idempotency#logical-message-deduplication) there, with an id from the
+message itself.
+
+If you can't lose messages, don't use a buffered listener. Use a [durable](#durable-endpoints) one, or
+[native acks](#native-ack-endpoints) where the transport supports them. Both keep a message until its handler has
+finished. On Pulsar, combine native acks with [`UseNativeRedelivery()`](/guide/messaging/transports/pulsar#per-message-redelivery),
+or a stop can send copies to the other subscriptions there too. SignalR and gRPC support neither mode, but with
+`ProcessInline()` no message waits in memory.
+
 ## Durable Endpoints
 
 `Durable` endpoints essentially work the same as `Buffered` endpoints, but utilize Wolverine's [transactional

@@ -470,7 +470,14 @@ them; give each application a consumer name of its own when every one of them sh
 ::: warning Core NATS loses messages while a listener is paused
 A listener that reaches its `BufferingLimits`, or is paused for another reason, unsubscribes. Core NATS keeps nothing for
 it, so the messages published meanwhile are lost, unless another member of the same queue group receives them. Use
-JetStream if you can't lose messages.
+JetStream with a durable inbox or native acks if you can't lose messages.
+:::
+
+::: warning A buffered listener loses the messages in its memory when it stops
+A pause or a shutdown loses the messages that still wait for a handler. Core NATS doesn't keep them, and JetStream has
+their acknowledgement from when they arrived, so it doesn't deliver them again. On JetStream, use
+`ProcessInParallelWithNativeAcks()` or `UseDurableInbox()` if you can't lose messages. See
+[When a Buffered Listener Stops](/guide/messaging/listeners#when-a-buffered-listener-stops).
 :::
 
 A durable inbox or outbox needs JetStream: `UseDurableInbox()` and `UseDurableOutbox()` are only allowed on a
