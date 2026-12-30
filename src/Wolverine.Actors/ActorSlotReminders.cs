@@ -67,10 +67,16 @@ internal sealed class ActorSlotReminders
         }
     }
 
-    public void Load(IEnumerable<ActorReminder> reminders)
+    /// <summary>
+    ///     Take over the reminders read from the message store, unless <paramref name="stillApplies" />, asked under the
+    ///     lock, says no: the slot moved on, or was cleared, since they were read. False when it did
+    /// </summary>
+    public bool Load(IEnumerable<ActorReminder> reminders, Func<bool>? stillApplies = null)
     {
         lock (_locker)
         {
+            if (stillApplies != null && !stillApplies()) return false;
+
             var changed = _changed;
             _changed = null;
             if (changed == null) _entries.Clear();
@@ -80,10 +86,15 @@ internal sealed class ActorSlotReminders
                 if (changed != null && changed.Covers(reminder)) continue;
                 _entries[(reminder.ActorUri, reminder.Name)] = new Entry(reminder);
             }
+
+            return true;
         }
     }
 
-    /// <summary>The slot has read its reminders, or will not: there is nothing left to guard against</summary>
+    /// <summary>
+    ///     The slot will not read its reminders, so there is nothing to guard against. Not for a read that failed and is
+    ///     tried again (GH-7111): what changes until it succeeds has to win over it too
+    /// </summary>
     public void EndLoad()
     {
         lock (_locker) _changed = null;
@@ -101,6 +112,9 @@ internal sealed class ActorSlotReminders
         lock (_locker)
         {
             if (!stillApplies()) return false;
+
+            // The slot may still be reading all of its reminders, from before this
+            _changed?.Actors.Add(actorUri);
 
             foreach (var key in _entries.Keys.Where(x => x.Uri == actorUri && stored.All(s => s.Name != x.Name)).ToArray())
             {
@@ -125,7 +139,13 @@ internal sealed class ActorSlotReminders
 
     public void Clear()
     {
-        lock (_locker) _entries.Clear();
+        lock (_locker)
+        {
+            _entries.Clear();
+
+            // What changed before counts for nothing now, but a read still to come has to be guarded from here on
+            if (_changed != null) _changed = new ChangedWhileLoading();
+        }
     }
 
     public ActorReminder? Find(string actorUri, string name)
@@ -259,6 +279,7 @@ internal sealed class ActorSlotReminders
             if (!_entries.TryGetValue((taken.ActorUri, taken.Name), out var entry) ||
                 !ReferenceEquals(entry.Reminder, taken)) return false;
 
+            _changed?.Reminders.Add((taken.ActorUri, taken.Name));
             if (next == null)
             {
                 _entries.Remove((taken.ActorUri, taken.Name));

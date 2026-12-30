@@ -52,8 +52,11 @@ internal sealed class ActorSlotOwnership
         Loaded = loaded.Task;
         var pauses = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         PausesLoaded = pauses.Task;
+        var reminders = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        RemindersLoaded = reminders.Task;
         _background = Task.Run(async () =>
         {
+            var remindersLoaded = true;
             try
             {
                 // GH-6339. First, and quickly: the mailboxes wait for it
@@ -71,15 +74,16 @@ internal sealed class ActorSlotOwnership
 
                 // GH-6944. With the eager load off, every actor is loaded by its first message
                 if (actors.Options.EagerLoad) await loadRegisteredActorsAsync(token);
-                await loadRemindersAsync(token);
+                remindersLoaded = await tryLoadRemindersAsync(0, token);
             }
             finally
             {
-                _slot.Reminders.EndLoad();
+                if (remindersLoaded) reminders.TrySetResult();
                 loaded.TrySetResult();
             }
 
-            await Task.WhenAll(passivateIdleActorsAsync(token), fireRemindersAsync(token), enforceLoadedLimitAsync(token));
+            await Task.WhenAll(passivateIdleActorsAsync(token), fireRemindersAsync(token), enforceLoadedLimitAsync(token),
+                remindersLoaded ? Task.CompletedTask : keepLoadingRemindersAsync(reminders, token));
         }, CancellationToken.None);
     }
 
@@ -122,9 +126,16 @@ internal sealed class ActorSlotOwnership
     }
 
     /// <summary>
-    ///     Completes once the slot's registered actors have been loaded into memory
+    ///     Completes once the slot's registered actors have been loaded into memory. Also when they, or the slot's
+    ///     reminders, could not be read: an actor is then loaded by its next message, and the reminders are read again until
+    ///     they can be (GH-7111)
     /// </summary>
     public Task Loaded { get; }
+
+    /// <summary>
+    ///     GH-7111. Completes once the slot has read its reminders, however many attempts that took, or has been given up
+    /// </summary>
+    internal Task RemindersLoaded { get; }
 
     private ActorRuntime actors => ((ActorRuntime)_runtime.Actors!);
 
@@ -279,28 +290,101 @@ internal sealed class ActorSlotOwnership
         }
     }
 
-    // GH-6257. The slot's reminders come into memory with its actors, passivated actors' included
-    private async Task loadRemindersAsync(CancellationToken token)
+    // GH-6257. The slot's reminders come into memory with its actors, passivated actors' included. True when they did, or
+    // when the slot moved on and there is nothing left to do. GH-7111: after a failure the slot goes on without ending the
+    // load, so that whatever changes a reminder before a later attempt succeeds still wins over what that attempt reads
+    private async Task<bool> tryLoadRemindersAsync(int failures, CancellationToken token)
     {
         var store = actors.Store;
-        if (!store.Enabled) return;
+        if (!store.Enabled)
+        {
+            _slot.Reminders.EndLoad();
+            return true;
+        }
 
         try
         {
             var aliases = actors.Types.Where(x => x.Topology == _slot.Topology).Select(x => x.Alias).ToArray();
-            var reminders = await store.LoadRemindersAsync(aliases, _slot.Index, _slot.Topology.Slots.Length, token);
-            _slot.Reminders.Load(reminders);
+            while (true)
+            {
+                // The slot is cleared when the message storage is, and rows read before that are gone. And a read that
+                // comes back after this node gave the slot up, and maybe took it again, is no longer this slot's
+                var generation = _slot.Generation;
+                var reminders = await store.LoadRemindersAsync(aliases, _slot.Index, _slot.Topology.Slots.Length, token);
+                if (_slot.Reminders.Load(reminders, () => !token.IsCancellationRequested && _slot.Generation == generation))
+                {
+                    if (failures == 0)
+                    {
+                        _runtime.Logger.LogDebug("Loaded {Count} actor reminder(s) into actor slot {Slot}", reminders.Count,
+                            _slot.External.Uri);
+                    }
+                    else
+                    {
+                        _runtime.Logger.LogInformation(
+                            "Loaded {Count} actor reminder(s) into actor slot {Slot} after {Failures} failed attempt(s)",
+                            reminders.Count, _slot.External.Uri, failures);
+                    }
 
-            _runtime.Logger.LogDebug("Loaded {Count} actor reminder(s) into actor slot {Slot}", reminders.Count,
-                _slot.External.Uri);
+                    return true;
+                }
+
+                token.ThrowIfCancellationRequested();
+            }
+        }
+        catch (Exception) when (token.IsCancellationRequested)
+        {
+            // The slot moved on
+            return true;
+        }
+        catch (Exception e)
+        {
+            // Once, however long the message store stays away
+            if (failures == 0)
+            {
+                _runtime.Logger.LogError(e,
+                    "Could not load the actor reminders of slot {Slot}. They do not fire until they are loaded; trying again until they are",
+                    _slot.External.Uri);
+            }
+            else
+            {
+                _runtime.Logger.LogDebug(e, "Could not load the actor reminders of slot {Slot} after {Failures} failed attempts",
+                    _slot.External.Uri, failures + 1);
+            }
+
+            return false;
+        }
+    }
+
+    /// <summary>
+    ///     GH-7111. How long a slot that could not read its reminders waits before it tries again: half a second after the
+    ///     first failure, twice as long after each one that follows, and never more than 30 seconds
+    /// </summary>
+    internal static TimeSpan ReminderLoadDelay(int failures)
+    {
+        // 500 ms * 2^6 is past the limit already
+        var delay = 500.Milliseconds() * Math.Pow(2, Math.Clamp(failures - 1, 0, 6));
+        return delay < 30.Seconds() ? delay : 30.Seconds();
+    }
+
+    // GH-7111. A slot reads its reminders only once, when it starts. Had it given up after a failure, none of its reminders
+    // would fire until the slot moved or the node restarted
+    private async Task keepLoadingRemindersAsync(TaskCompletionSource loaded, CancellationToken token)
+    {
+        try
+        {
+            var failures = 1;
+            do
+            {
+                await Task.Delay(ReminderLoadDelay(failures), token);
+            } while (!await tryLoadRemindersAsync(failures++, token));
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             // The slot moved on
         }
-        catch (Exception e)
+        finally
         {
-            _runtime.Logger.LogError(e, "Could not load the actor reminders of slot {Slot}", _slot.External.Uri);
+            loaded.TrySetResult();
         }
     }
 

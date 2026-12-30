@@ -4026,6 +4026,20 @@ What's left to know about:
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/reminders_of_an_actor_two_nodes_own.cs' title='Specification source'>reminders_of_an_actor_two_nodes_own.cs</a></sup>
 <!-- endSpec -->
 
+### When a Slot Can't Read Its Reminders <Badge type="tip" text="7.5" /> {#when-a-slot-cant-read-its-reminders}
+
+If the message store can't be reached when a slot starts, the slot goes to work without its reminders and keeps trying
+to read them until it can: half a second after the first failure, twice as long after each one that follows, and never
+more than 30 seconds apart. Whatever is overdue by then fires. A reminder that an actor schedules, moves or cancels in
+the meantime isn't undone by what the slot reads afterwards.
+
+The first failure is logged as an error, the ones after it only at the debug level, and an information message says when
+the reminders are loaded. Before 7.5 the slot tried only once, and its reminders didn't fire until the slot moved to
+another node or its node was restarted.
+
+<!-- spec: A slot that cannot read its reminders -->
+<!-- endSpec -->
+
 ### Reminders follow the application's clock <Badge type="tip" text="7.0" />
 
 Reminders run on the same clock as scheduled messages: the `TimeProvider` registered in the container, or the system
