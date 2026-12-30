@@ -623,7 +623,13 @@ internal sealed class CosmosDbActorStore : IActorStore, IActorLayoutStore
 
     public async Task ApplyReminderChangesAsync(IReadOnlyList<ActorReminderChange> changes, CancellationToken token)
     {
-        foreach (var change in changes)
+        // First, so a stale one leaves the others unwritten too: these writes are not one transaction
+        foreach (var claim in changes.Where(x => x.IfStillDueAt.HasValue))
+        {
+            await claimReminderAsync(claim, token).ConfigureAwait(false);
+        }
+
+        foreach (var change in changes.Where(x => !x.IfStillDueAt.HasValue))
         {
             if (change.Upsert is { } reminder)
             {
@@ -636,6 +642,36 @@ internal sealed class CosmosDbActorStore : IActorStore, IActorLayoutStore
                 await deleteIfPresentAsync(ReminderDocumentId(change.ActorUri, change.Name),
                     PartitionFor(change.ActorUri), token).ConfigureAwait(false);
             }
+        }
+    }
+
+    // Make a change only if the stored reminder is still at the occurrence that was delivered, and nobody changes it
+    // between the read and the write
+    private async Task claimReminderAsync(ActorReminderChange change, CancellationToken token)
+    {
+        var id = ReminderDocumentId(change.ActorUri, change.Name);
+        var partition = new PartitionKey(PartitionFor(change.ActorUri));
+
+        try
+        {
+            var stored = await _container.ReadItemAsync<ActorReminderDocument>(id, partition, cancellationToken: token)
+                .ConfigureAwait(false);
+            if (!change.AppliesTo(stored.Resource.NextDue)) throw new StaleActorReminderException(change);
+
+            var unchanged = new ItemRequestOptions { IfMatchEtag = stored.ETag };
+            if (change.Upsert is { } reminder)
+            {
+                await _container.ReplaceItemAsync(ActorReminderDocument.From(reminder), id, partition, unchanged, token)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                await _container.DeleteItemAsync<object>(id, partition, unchanged, token).ConfigureAwait(false);
+            }
+        }
+        catch (CosmosException e) when (e.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.PreconditionFailed)
+        {
+            throw new StaleActorReminderException(change);
         }
     }
 

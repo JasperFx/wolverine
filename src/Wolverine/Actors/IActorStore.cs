@@ -228,7 +228,8 @@ public interface IActorStore
 
     /// <summary>
     ///     GH-6257. Write reminder changes in a transaction of their own. Used when the actor's own transaction cannot
-    ///     reach the reminder table
+    ///     reach the reminder table. Throws a <see cref="StaleActorReminderException" /> and changes nothing when a
+    ///     change's <see cref="ActorReminderChange.IfStillDueAt" /> no longer matches the stored reminder
     /// </summary>
     Task ApplyReminderChangesAsync(IReadOnlyList<ActorReminderChange> changes, CancellationToken token);
 

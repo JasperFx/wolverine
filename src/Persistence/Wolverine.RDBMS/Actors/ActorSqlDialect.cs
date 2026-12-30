@@ -31,6 +31,12 @@ internal sealed class ActorSqlDialect
     /// </summary>
     public bool EscapeBrackets { get; init; } = true;
 
+    /// <summary>
+    ///     How far a reminder's stored time may be from the time that was written. Half a millisecond covers every column
+    ///     type that keeps fractions of a second; MySQL's <c>datetime</c> rounds to whole seconds
+    /// </summary>
+    public TimeSpan ReminderDueTolerance { get; init; } = Wolverine.Actors.ActorReminderChange.DueTolerance;
+
     /// <summary>Applied to every command before parameters are added, such as binding by name on Oracle</summary>
     public Action<DbCommand>? PrepareCommand { get; init; }
 

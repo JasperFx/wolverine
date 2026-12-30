@@ -75,6 +75,7 @@ internal sealed class ActorSlotOwnership
             }
             finally
             {
+                _slot.Reminders.EndLoad();
                 loaded.TrySetResult();
             }
 
@@ -380,15 +381,23 @@ internal sealed class ActorSlotOwnership
 
         if (!actors.Store.Enabled) return;
 
-        var change = next == null
+        // Only if the stored reminder is still at the skipped occurrence: another node that owns the slot at the same time
+        // may have moved it on, and this write must not set it back
+        var change = (next == null
             ? ActorReminderChange.Delete(reminder.ActorUri, reminder.Name)
-            : ActorReminderChange.Replace(next);
+            : ActorReminderChange.Replace(next)) with { IfStillDueAt = reminder.NextDue };
 
+        var generation = _slot.Generation;
         _ = Task.Run(async () =>
         {
             try
             {
                 await actors.Store.ApplyReminderChangesAsync([change], _runtime.Cancellation);
+            }
+            catch (StaleActorReminderException)
+            {
+                await actors.RefreshRemindersAsync(_slot, reminder.ActorUri,
+                    () => _slot.Generation == generation, _runtime.Cancellation);
             }
             catch (Exception e) when (!_runtime.Cancellation.IsCancellationRequested)
             {

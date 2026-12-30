@@ -81,7 +81,15 @@ internal class MartenEnvelopeTransaction : IEnvelopeTransaction, ISagaHistoryTra
     {
         if (!Store.Actors.Enabled || !sessionIsOnTheMainStore()) return Task.FromResult(false);
 
-        Session.QueueOperation(new ApplyActorReminderChanges(Store, changes));
+        // A change that depends on the stored reminder is an operation of its own, because its result has to be read
+        foreach (var claim in changes.Where(x => x.IfStillDueAt.HasValue))
+        {
+            Session.QueueOperation(new ClaimActorReminder(Store, claim));
+        }
+
+        var others = changes.Where(x => !x.IfStillDueAt.HasValue).ToArray();
+        if (others.Length > 0) Session.QueueOperation(new ApplyActorReminderChanges(Store, others));
+
         return Task.FromResult(true);
     }
 

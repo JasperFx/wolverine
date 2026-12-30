@@ -600,6 +600,18 @@ builder.UseWolverine(opts =>
 - **Then** the thermostat `#theThermostat` has gone quiet
 - **And** the thermostat `#theThermostat` has no reminders
 
+**Rule: A reminder that another node has already fired is not handled a second time**
+
+*a reminder that another node fired is not handled again*
+
+- **Given** the application's clock reads `09:00`
+- **And** `InstallThermostat(ThermostatId: #theThermostat)` has already been received
+- **And** `RecordTemperature(ThermostatId: #theThermostat, Degrees: 20.5)` has already been received
+- **And** another node that owns the slot too has fired the `went-quiet` reminder of the thermostat `#theThermostat`
+- **When** `15 minutes` passes
+- **Then** the thermostat `#theThermostat` is not marked quiet
+- **And** the thermostat `#theThermostat` has no reminders
+
 **Rule: The registry in a RavenDB message store does everything the registry does elsewhere**
 
 *a pause is kept in the registry and survives a handover* (planned, not built yet)
@@ -2361,7 +2373,8 @@ split -- is the harder case, because nobody gets to tell it to stop. A node that
 slots away would go on reading those queues next to the new owner until it hears about it. The version check keeps
 the two copies of an actor from overwriting each other, so the actor's state stays right, but for that window both
 nodes run handlers for the same actor, anything a handler does outside its own transaction can happen twice, and
-the two nodes' saves conflict.
+the two nodes' saves conflict. The actor's reminders come due on both nodes too, see
+[Reminders While Two Nodes Own a Slot](#reminders-while-two-nodes-own-a-slot).
 
 On database queues the **database queue fence** closes that window. With the fence on, a slot's listener only reads
 its queue while it holds a lock the database itself enforces, so the new owner waits until the old one is really
@@ -3877,7 +3890,8 @@ actors.Declare(new StartBackfill("orders"));
 
 A reminder wakes an actor up later by putting a message in its own mailbox. Reminders are durable, they always fire on
 the node that owns the actor, and moving a reminder forward is written in the same transaction as the actor's state, so
-a reminder can't fire without its effect being saved.
+a reminder can't fire without its effect being saved. A handler that fails is tried again later, so what it does
+outside its own transaction can happen more than once.
 
 The `DeviceActor` above shows both kinds. `[ActorReminder]` declares a recurring reminder on the actor type, and every
 actor of that type gets it when it's created. Inside a handler, `ScheduleReminder()` schedules a one-time reminder, a
@@ -3927,6 +3941,90 @@ If your whole cluster was down when a reminder came due, it fires once when its 
 every occurrence it missed, unless [its policy](#reminder-policies) says to skip them. A reminder whose message fails is tried again after `ReminderRetryDelay`, and completing an
 actor deletes its reminders. Plain scheduled messages and saga `TimeoutMessage`s work for actors exactly as they do for
 any saga.
+
+### Reminders While Two Nodes Own a Slot <Badge type="tip" text="7.5" /> {#reminders-while-two-nodes-own-a-slot}
+
+A slot reads its actors' reminders from the message store once, when it starts on a node, and delivers them from memory
+after that. When a [node that hung](#a-node-that-hangs) wakes up while another node has its slot, both of them hold the
+same reminders for as long as that lasts, and both deliver the ones that come due.
+
+Since 7.5, each occurrence of a reminder is still only handled once. The transaction that saves what the reminder's
+message did also moves the reminder on, and it only commits if the stored reminder is still at the occurrence that was
+delivered. The node that's second drops its delivery: nothing it did is saved, no message it published is sent, it isn't
+retried or dead-lettered, and it doesn't count against the actor's failure budget. The log says so with "Dropped a
+delivery of reminder". An actor that completes on a reminder is completed only once for the same reason. Before 7.5 the
+second node retried its delivery against the state the first one had saved, and handled the same occurrence again.
+
+After a version conflict, and after a reminder that didn't move on, the slot reads that actor's reminders again. That's
+how it finds out about a reminder the other node scheduled, moved or cancelled.
+
+What's left to know about:
+
+* The handler of the second delivery does run before it's dropped, so what it does outside its own transaction, such as
+  calling another system, can happen twice
+* Where the actor's own transaction can't reach the reminder table, the reminder is moved on right after the commit
+  instead, and that's too late to drop the second delivery. That's the case for an actor in a tenant's own database, and
+  for a CosmosDB message store. The stored reminder still isn't set back by the second node
+* A reminder the other node scheduled is only found once a message of that actor runs into a version conflict, or one of
+  its reminders doesn't move on. If neither happens, the reminder stays in the message store and fires when the slot next
+  starts. The same goes for a reminder scheduled by an actor message run with `InvokeAsync()` on a node that doesn't own
+  the actor
+
+<!-- spec: Reminders of an actor two nodes own -->
+**Rule: One occurrence of a reminder is handled once, by the node that is first to commit**
+
+*an occurrence the other node handled is not handled again*
+
+- **Given** the application's clock reads `09:00`
+- **And** `OpenAuction(AuctionId: #theAuction, ClosesInSeconds: 3600)` has already been received
+- **And** the other node has handled the next check of the auction `#theAuction`, which this node does not know
+- **When** `1 minute` passes
+- **Then** the auction `#theAuction` has been checked `1` time(s)
+- **And** the `Auction` `#theAuction` has a `check` reminder that is next due in `1 minute`
+
+*the next occurrence is handled as usual*
+
+- **Given** the application's clock reads `09:00`
+- **And** `OpenAuction(AuctionId: #theAuction, ClosesInSeconds: 3600)` has already been received
+- **And** the other node has handled the next check of the auction `#theAuction`, which this node does not know
+- **When** `5 minutes` passes
+- **Then** the auction `#theAuction` has been checked `5` time(s)
+- **And** the `Auction` `#theAuction` has a `check` reminder that is next due in `1 minute`
+
+**Rule: Only one of the two nodes can complete an actor on a reminder**
+
+*an actor the other node completed is not completed again*
+
+- **Given** the application's clock reads `09:00`
+- **And** `OpenAuction(AuctionId: #theAuction, ClosesInSeconds: 30)` has already been received
+- **And** the other node has closed the auction `#theAuction`, which this node does not know
+- **When** `30 seconds` passes
+- **Then** this node has announced the close of the auction `#theAuction` `0` time(s)
+
+*the reminders of an actor the other node completed stop*
+
+- **Given** the application's clock reads `09:00`
+- **And** `OpenAuction(AuctionId: #theAuction, ClosesInSeconds: 3600)` has already been received
+- **And** the other node has closed the auction `#theAuction`, which this node does not know
+- **When** `1 minute` passes
+- **Then** this node knows no reminders of the auction `#theAuction` any more
+- **And** the `Auction` `#theAuction` has no `check` reminder
+
+**Rule: A version conflict makes the slot read the actor's reminders again, so one the other node scheduled fires**
+
+*a reminder the other node scheduled fires here*
+
+- **Given** the application's clock reads `09:00`
+- **And** `OpenAuction(AuctionId: #theAuction, ClosesInSeconds: 3600)` has already been received
+- **And** the other node has scheduled a last call of the auction `#theAuction` in `10 minutes`, which this node does not know
+- **And** `PlaceBid(AuctionId: #theAuction, Amount: 100)` has already been received
+- **And** this node knows `3` reminders of the auction `#theAuction`
+- **When** `10 minutes` passes
+- **Then** the auction `#theAuction` has made `1` last call(s)
+- **And** the `Auction` `#theAuction` has no `last-call` reminder
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/reminders_of_an_actor_two_nodes_own.cs' title='Specification source'>reminders_of_an_actor_two_nodes_own.cs</a></sup>
+<!-- endSpec -->
 
 ### Reminders follow the application's clock <Badge type="tip" text="7.0" />
 

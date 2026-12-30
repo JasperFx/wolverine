@@ -605,6 +605,60 @@ public abstract partial class MessageStoreCompliance
         after.Single(x => x.Name == "poll").ShouldBe(moved);
     }
 
+    // Two nodes can own a slot for a short time, and each delivers a due reminder from its own memory. Only the one whose
+    // change finds the reminder where it was delivered from may move it on
+    [Theory]
+    [InlineData(0)]
+    [InlineData(123.4567)] // the stores keep fewer decimals of a second than .NET, MySQL none
+    public async Task actors_a_reminder_still_at_the_delivered_occurrence_is_moved_on_and_deleted(double milliseconds)
+    {
+        var record = actorRecord(newAlias("device"), "a", hash: 3);
+        var due = Nine.AddMilliseconds(milliseconds);
+        var every = reminderFor(record, "poll", due, interval: TimeSpan.FromMinutes(5));
+        var once = reminderFor(record, "warn", due);
+        await theActors.ApplyReminderChangesAsync([ActorReminderChange.Replace(every), ActorReminderChange.Replace(once)],
+            CancellationToken.None);
+
+        var next = every with { NextDue = Nine.AddMinutes(5), Fired = 1 };
+        await theActors.ApplyReminderChangesAsync(
+            [ActorReminderChange.Replace(next) with { IfStillDueAt = due }], CancellationToken.None);
+        await theActors.ApplyReminderChangesAsync(
+            [ActorReminderChange.Delete(record.Uri, "warn") with { IfStillDueAt = due }], CancellationToken.None);
+
+        (await theActors.RemindersForAsync(record.Uri, CancellationToken.None)).ShouldBe([next]);
+    }
+
+    [Fact]
+    public async Task actors_a_reminder_that_was_fired_replaced_or_deleted_elsewhere_is_left_alone()
+    {
+        var record = actorRecord(newAlias("device"), "a", hash: 3);
+        var movedOn = reminderFor(record, "poll", Nine.AddMinutes(5), interval: TimeSpan.FromMinutes(5));
+        await theActors.ApplyReminderChangesAsync([ActorReminderChange.Replace(movedOn)], CancellationToken.None);
+
+        // Delivered at nine by a node that did not know it had been moved on
+        ActorReminderChange[] stale =
+        [
+            ActorReminderChange.Replace(movedOn with { NextDue = Nine.AddMinutes(6) }) with { IfStillDueAt = Nine },
+            ActorReminderChange.Delete(record.Uri, "poll") with { IfStillDueAt = Nine },
+            ActorReminderChange.Replace(reminderFor(record, "gone", Nine.AddMinutes(6))) with { IfStillDueAt = Nine },
+            ActorReminderChange.Delete(record.Uri, "gone") with { IfStillDueAt = Nine }
+        ];
+
+        foreach (var change in stale)
+        {
+            // Nothing else in the same call is written either
+            var other = ActorReminderChange.Replace(reminderFor(record, "other", Nine.AddHours(1)));
+            var refused = await Should.ThrowAsync<StaleActorReminderException>(() =>
+                theActors.ApplyReminderChangesAsync([other, change], CancellationToken.None));
+
+            refused.ActorUri.ShouldBe(record.Uri);
+            refused.ReminderName.ShouldBe(change.Name);
+            refused.Due.ShouldBe(Nine);
+        }
+
+        (await theActors.RemindersForAsync(record.Uri, CancellationToken.None)).ShouldBe([movedOn]);
+    }
+
     [Fact]
     public async Task actors_a_slot_loads_only_its_own_reminders_of_its_aliases()
     {

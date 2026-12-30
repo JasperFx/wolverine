@@ -257,11 +257,80 @@ public sealed partial record ActorReminderPolicy
 /// </summary>
 public sealed record ActorReminderChange(string ActorUri, string Name, ActorReminder? Upsert)
 {
+    /// <summary>
+    ///     How far a stored time may be from the one in memory and still be the same occurrence: the message stores keep
+    ///     fewer decimals of a second than .NET does
+    /// </summary>
+    internal static readonly TimeSpan DueTolerance = TimeSpan.FromTicks(TimeSpan.TicksPerMillisecond / 2);
+
     public bool IsDelete => Upsert == null;
+
+    /// <summary>
+    ///     Set on the change that a delivered reminder makes to itself: make the change only if the stored reminder is
+    ///     still at the occurrence that was delivered. Two nodes can own an actor's slot for a short time, and each then
+    ///     delivers the reminder from its own memory. Only one of them can move the stored reminder on, and the other one
+    ///     fails with a <see cref="StaleActorReminderException" />. Null for a change that always applies
+    /// </summary>
+    public DateTimeOffset? IfStillDueAt { get; init; }
+
+    /// <summary>
+    ///     Whether this change may be made to a stored reminder that next comes due at <paramref name="storedDue" />, or
+    ///     to none, with null
+    /// </summary>
+    internal bool AppliesTo(DateTimeOffset? storedDue) =>
+        IfStillDueAt is not { } expected || (storedDue is { } due && IsSameOccurrence(due, expected));
+
+    internal static bool IsSameOccurrence(DateTimeOffset one, DateTimeOffset other) =>
+        (one - other).Duration() <= DueTolerance;
 
     public static ActorReminderChange Replace(ActorReminder reminder) => new(reminder.ActorUri, reminder.Name, reminder);
 
     public static ActorReminderChange Delete(string actorUri, string name) => new(actorUri, name, null);
+}
+
+/// <summary>
+///     A reminder was delivered to its actor, but the stored reminder is no longer at the occurrence that was delivered:
+///     another node that owned the actor's slot at the same time fired it, or replaced or cancelled it. Nothing the
+///     delivered message did is committed, and it is not tried again. Not a <see cref="JasperFx.ConcurrencyException" />,
+///     which would be retried
+/// </summary>
+public class StaleActorReminderException : Exception
+{
+    public StaleActorReminderException(string actorUri, string reminderName, DateTimeOffset due) : base(
+        $"Reminder '{reminderName}' of actor {actorUri}, due at {due:O}, was already fired, replaced or cancelled by another node")
+    {
+        ActorUri = actorUri;
+        ReminderName = reminderName;
+        Due = due;
+    }
+
+    internal StaleActorReminderException(ActorReminderChange change) : this(change.ActorUri, change.Name,
+        change.IfStillDueAt ?? default)
+    {
+    }
+
+    /// <summary>The actor's identity</summary>
+    public string ActorUri { get; }
+
+    /// <summary>The name of the reminder that was delivered</summary>
+    public string ReminderName { get; }
+
+    /// <summary>The occurrence that was delivered</summary>
+    public DateTimeOffset Due { get; }
+
+    /// <summary>
+    ///     Whether a store failed with this exception, directly or wrapped in one of its own
+    /// </summary>
+    internal static bool IsCauseOf(Exception? exception)
+    {
+        for (var e = exception; e != null; e = e.InnerException)
+        {
+            if (e is StaleActorReminderException) return true;
+            if (e is AggregateException aggregate && aggregate.InnerExceptions.Any(IsCauseOf)) return true;
+        }
+
+        return false;
+    }
 }
 
 /// <summary>
@@ -273,7 +342,9 @@ public interface IActorReminderTransaction
 {
     /// <summary>
     ///     Write the changes in this transaction. False when this transaction cannot reach the reminder table, such as a
-    ///     tenant database, and the changes are written right after the commit instead
+    ///     tenant database, and the changes are written right after the commit instead. A change whose
+    ///     <see cref="ActorReminderChange.IfStillDueAt" /> no longer matches the stored reminder fails the transaction
+    ///     with a <see cref="StaleActorReminderException" />, here or when it is committed
     /// </summary>
     Task<bool> TryApplyActorReminderChangesAsync(IReadOnlyList<ActorReminderChange> changes, CancellationToken token);
 }

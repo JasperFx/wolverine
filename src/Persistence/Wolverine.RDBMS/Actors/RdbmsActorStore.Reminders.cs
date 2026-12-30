@@ -75,7 +75,10 @@ internal sealed partial class RdbmsActorStore
     /// <summary>
     ///     Write reminder changes inside the caller's transaction, which is the actor's own when its state lives in this
     ///     database. Update, then insert if nothing was updated: an actor processes one message at a time, so nothing
-    ///     else writes the same reminder in between, and no statement here is expected to fail
+    ///     else writes the same reminder in between, and no statement here is expected to fail. A change with
+    ///     <see cref="ActorReminderChange.IfStillDueAt" /> is the exception: two nodes can own the actor's slot for a short
+    ///     time, so its statement matches the stored occurrence as well. The second node waits for the first one's row
+    ///     lock, matches nothing and fails
     /// </summary>
     internal async Task ApplyReminderChangesAsync(DbConnection conn, DbTransaction tx,
         IReadOnlyList<ActorReminderChange> changes, CancellationToken token)
@@ -84,9 +87,11 @@ internal sealed partial class RdbmsActorStore
         {
             if (change.Upsert is not { } reminder)
             {
-                await using var delete = command(conn, $"delete from {_reminders} where {DatabaseConstants.ActorUri} = @uri and {DatabaseConstants.ReminderName} = @name", tx);
+                await using var delete = command(conn, $"delete from {_reminders} where {DatabaseConstants.ActorUri} = @uri and {DatabaseConstants.ReminderName} = @name" + stillDue(change), tx);
                 delete.With("uri", change.ActorUri).With("name", change.Name);
-                await delete.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                bindStillDue(delete, change);
+                var deleted = await delete.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                if (deleted == 0 && change.IfStillDueAt.HasValue) throw new StaleActorReminderException(change);
                 continue;
             }
 
@@ -94,15 +99,29 @@ internal sealed partial class RdbmsActorStore
                 $"{DatabaseConstants.PlacementHash} = @hash, {DatabaseConstants.ReminderMessageType} = @type, " +
                 $"{DatabaseConstants.ReminderBody} = @body, {DatabaseConstants.ReminderNextDue} = @due, " +
                 $"{DatabaseConstants.ReminderInterval} = @interval, {DatabaseConstants.ReminderCron} = @cron, {DatabaseConstants.ReminderPolicy} = @policy " +
-                $"where {DatabaseConstants.ActorUri} = @uri and {DatabaseConstants.ReminderName} = @name", tx);
+                $"where {DatabaseConstants.ActorUri} = @uri and {DatabaseConstants.ReminderName} = @name" + stillDue(change), tx);
             bindReminder(update, reminder);
+            bindStillDue(update, change);
 
             if (await update.ExecuteNonQueryAsync(token).ConfigureAwait(false) > 0) continue;
+            if (change.IfStillDueAt.HasValue) throw new StaleActorReminderException(change);
 
             await using var insert = command(conn, $"insert into {_reminders} ({ReminderFields}) values (@uri, @name, @alias, @tenant, @hash, @type, @body, @due, @interval, @cron, @policy)", tx);
             bindReminder(insert, reminder);
             await insert.ExecuteNonQueryAsync(token).ConfigureAwait(false);
         }
+    }
+
+    // A range rather than an equality: the column may keep fewer decimals of a second than the value in memory
+    private static string stillDue(ActorReminderChange change) => change.IfStillDueAt == null
+        ? string.Empty
+        : $" and {DatabaseConstants.ReminderNextDue} >= @dueFrom and {DatabaseConstants.ReminderNextDue} <= @dueTo";
+
+    private void bindStillDue(DbCommand cmd, ActorReminderChange change)
+    {
+        if (change.IfStillDueAt is not { } due) return;
+
+        cmd.With("dueFrom", due - _dialect.ReminderDueTolerance).With("dueTo", due + _dialect.ReminderDueTolerance);
     }
 
     public async Task InsertRemindersIfAbsentAsync(IReadOnlyList<ActorReminder> reminders, CancellationToken token)
