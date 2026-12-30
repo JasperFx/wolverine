@@ -793,6 +793,8 @@ public abstract partial class MessageDatabase<T> : DatabaseBase<T>,
 
     public async ValueTask<ISagaStorage<TId, TSaga>> EnrollAndFetchSagaStorage<TId, TSaga>(MessageContext context) where TSaga : Saga
     {
+        if (writesActorWhenSaved<TSaga>()) return await enrollLateAsync(context, SagaSchemaFor<TSaga, TId>());
+
         var conn = CreateConnection();
         await conn.OpenAsync(_cancellation);
         try
@@ -810,6 +812,29 @@ public abstract partial class MessageDatabase<T> : DatabaseBase<T>,
             await conn.CloseAsync();
             throw;
         }
+    }
+
+    /// <summary>
+    ///     GH-7117. True for a database with a single writer: an actor's message then takes the write lock when the actor
+    ///     is saved instead of before its handler runs. See <see cref="LateWriteSagaStorage{TId,TSaga}" />
+    /// </summary>
+    internal virtual bool HasSingleWriter => false;
+
+    /// <summary>
+    ///     GH-7117. Begin the short transaction an actor is loaded in when <see cref="HasSingleWriter" /> is true
+    /// </summary>
+    internal virtual ValueTask<DbTransaction> BeginLoadingActorAsync(DbConnection connection,
+        IDatabaseSagaSchema schema, CancellationToken token) => connection.BeginTransactionAsync(token);
+
+    private bool writesActorWhenSaved<TSaga>() =>
+        HasSingleWriter && Wolverine.Actors.ActorTypes.IsActorType(typeof(TSaga));
+
+    private async ValueTask<ISagaStorage<TId, TSaga>> enrollLateAsync<TId, TSaga>(MessageContext context,
+        IDatabaseSagaSchema<TId, TSaga> schema) where TSaga : Saga
+    {
+        var storage = new LateWriteSagaStorage<TId, TSaga>(this, CreateConnection(), schema, BeginLoadingActorAsync);
+        await context.EnlistInOutboxAsync(storage);
+        return storage;
     }
 
     public abstract IDatabaseSagaSchema<TId, TSaga> SagaSchemaFor<TSaga, TId>() where TSaga : Saga;
@@ -855,6 +880,8 @@ public abstract partial class MessageDatabase<T> : DatabaseBase<T>,
         MessageContext context,
         Func<SagaTableDefinition, DatabaseSettings, IDatabaseSagaSchema<TId, TSaga>> factory) where TSaga : Saga
     {
+        if (writesActorWhenSaved<TSaga>()) return await enrollLateAsync(context, sagaSchemaFromFactory(factory));
+
         var conn = CreateConnection();
         await conn.OpenAsync(_cancellation);
         try

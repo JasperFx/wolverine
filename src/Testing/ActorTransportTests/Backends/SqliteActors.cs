@@ -104,10 +104,5 @@ public class SqliteQueueActors : IActorBackend
     public void Translate(DbCommand command) =>
         command.CommandText = Regex.Replace(command.CommandText, @"= @(\w+)", "= @$1 collate nocase");
 
-    // The saga storage takes SQLite's one write lock before the handler runs (Microsoft.Data.Sqlite begins a transaction
-    // with BEGIN IMMEDIATE) and keeps it until the actor is saved
-    public string RunningHandlerBlocksOtherWrites =>
-        "On SQLite a running actor holds the database's one write lock, so nothing is sent, received or saved until its handler ends";
-
     public override string ToString() => "SQLite queues";
 }

@@ -111,13 +111,18 @@ tokens. Every transport runs all of them since 7.5 <Badge type="tip" text="7.5" 
 | Pulsar topics | `UseShardedPulsarTopics()` | every actor test |
 | GCP Pub/Sub topics | `UseShardedPubsubTopics()` | every actor test, against the Pub/Sub emulator |
 | Azure Service Bus queues | `UseShardedAzureServiceBusQueues()` | every actor test, against the Azure Service Bus emulator |
-| SQLite queues | `UseShardedSqliteQueues()` | every actor test for a single node. A SQLite file is not shared between nodes, so there is no failover, no control of an actor from another node, and no registry page across nodes. Tests that need something else to happen while a handler is still running are left out too, see below |
+| SQLite queues | `UseShardedSqliteQueues()` | every actor test for a single node. A SQLite file is not shared between nodes, so there is no failover, no control of an actor from another node, and no registry page across nodes. |
 
-::: warning
-Keep an actor's handlers short when the actor is stored in Wolverine's own SQLite message store. A SQLite file has one
-writer at a time, and an actor's message takes the write lock before its handler runs and gives it back once the actor is
-saved. Until then nothing else in the application is sent, received or saved, and a write that has waited 30 seconds fails
-with "database is locked". That rules out long-running steps there, and pausing or cancelling one.
+::: tip
+A SQLite file has one writer at a time. An actor kept in Wolverine's own SQLite message store takes the write lock only to
+save, after its handler has finished <Badge type="tip" text="7.5" />, so a slow handler, a long-running step or a question
+to another actor in the same file doesn't hold up the rest of the application. Its state, its reminders and the messages it
+sent are written together in that one short transaction, and nothing is written or sent when the handler fails.
+
+A handler that takes a `SqliteConnection` or `SqliteTransaction` of its own under
+[`[SqlTransaction]`](/guide/durability/sqlite#plain-sql-handlers-in-one-transaction) is the exception. It needs the
+transaction while it runs, so it holds the write lock from start to finish: keep that one short, and don't ask another
+actor in the same file from it. The same goes for an ordinary saga on SQLite, which is read and saved in one transaction.
 :::
 
 ::: tip

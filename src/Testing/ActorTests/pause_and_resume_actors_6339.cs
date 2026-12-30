@@ -181,8 +181,6 @@ public abstract class pause_and_resume_actors_6339<TBackend> : IAsyncLifetime wh
     [Fact]
     public async Task a_running_step_is_not_interrupted_by_a_pause()
     {
-        Backend.SkipWhenARunningHandlerBlocksOtherWrites();
-
         var id = Guid.NewGuid();
         var actor = new Uri($"actor://backfill/{id}");
         await sendAndWaitAsync(new StartBackfill(id));
