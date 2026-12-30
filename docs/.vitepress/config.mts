@@ -118,6 +118,7 @@ const config: UserConfig<DefaultTheme.Config> = {
                         {text: 'Railway Programming with Wolverine', link: '/tutorials/railway-programming'},
                         {text: 'Interoperability with Non-Wolverine Systems', link: '/tutorials/interop'},
                         {text: 'Leader Election and Agents', link: '/tutorials/leader-election'},
+			{text: 'Clustering on Kubernetes', link: '/tutorials/clustering-kubernetes'},
                         {text: 'Dealing with Concurrency', link:'/tutorials/concurrency'},
                         {text: 'Actors: One Thing at a Time', link: '/tutorials/actors'},
                         {text: 'Event Sourcing with Dynamic Consistency Boundaries', link: 'https://jasperfx.net/news/event-sourcing-with-dynamic-consistency-boundaries'},
