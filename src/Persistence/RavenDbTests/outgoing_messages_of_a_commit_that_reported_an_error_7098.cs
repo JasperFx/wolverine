@@ -101,7 +101,7 @@ public class outgoing_messages_of_a_commit_that_reported_an_error_7098(DatabaseF
     private int sent(RavenLostReplyCommand command)
     {
         // A recovered message arrives with its body only
-        return theHost.GetRuntime().Options.Transports.GetOrCreate<StubTransport>().Endpoints[Destination].Sent
+        return theHost.GetRuntime().Options.Transports.GetOrCreate<StubTransport>().Endpoints[Destination].Sent.ToArray()
             .Count(x => x.Message is RavenLostReplyHop hop
                 ? hop.Id == command.Id
                 : System.Text.Encoding.UTF8.GetString(x.Data!).Contains(command.Id));

@@ -201,6 +201,28 @@ public class Bug_7098_an_enrolled_outbox_whose_commit_reported_an_error : IAsync
         await assertDeliveredOnceAsync(id);
     }
 
+    // The recovery sent them, and the application still has them in its outbox
+    [Fact]
+    public async Task an_outbox_that_is_flushed_after_its_messages_were_recovered_does_not_send_them_again()
+    {
+        var id = Guid.NewGuid();
+
+        await using var scope = theHost.Services.CreateAsyncScope();
+        var outbox = scope.ServiceProvider.GetRequiredService<IDbContextOutbox<MappedEnrolledDbContext>>();
+        outbox.DbContext.Add(new EnrolledItem { Id = id });
+        await publishAsync(outbox, id);
+
+        LosesTheReplyInterceptor.Next = LostReply.AfterTheCommit;
+        await Should.ThrowAsync<LostReplyException>(() =>
+            outbox.SaveChangesAndFlushMessagesAsync(TestContext.Current.CancellationToken));
+        await assertDeliveredOnceAsync(id);
+
+        var tracked = await theHost.TrackActivity().ExecuteAndWaitAsync(_ => outbox.FlushOutgoingMessagesAsync());
+
+        tracked.Sent.AllMessages().ShouldBeEmpty();
+        await assertDeliveredOnceAsync(id);
+    }
+
     private static string[] receivedFor(Guid id)
     {
         return EnrolledHopHandler.Received.Where(x => x.Id == id).Select(x => x.Name).Order().ToArray();
