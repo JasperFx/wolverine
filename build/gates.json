@@ -118,7 +118,7 @@
     {
       "name": "ActorTransportTests",
       "path": "src/Testing/ActorTransportTests/ActorTransportTests.csproj",
-      "ciTargets": "CIActorsRabbitMQ, CIActorsKafka, CIActorsAmazonSqs, CIActorsNats, CIActorsRedis, CIActorsPulsar, CIActorsPubsub, CIActorsSqlite, CIActorsMySql, CIActorsOracle, CIActorsAzureServiceBus",
+      "ciTargets": "CIActorsRabbitMQ, CIActorsKafka, CIActorsAmazonSqs, CIActorsNats, CIActorsRedis, CIActorsPulsar, CIActorsPubsub, CIActorsSqlite, CIActorsMySql, CIActorsOracle, CIActorsAzureServiceBus, CIActorsAzureServiceBusSteps",
       "workers": 4,
       "postgres": "DatabasePerLane",
       "services": [
