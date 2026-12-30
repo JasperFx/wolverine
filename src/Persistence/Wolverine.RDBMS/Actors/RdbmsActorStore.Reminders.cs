@@ -9,6 +9,9 @@ namespace Wolverine.RDBMS.Actors;
 // keyed write. Plain parameterized SQL that every relational store reads, in its ActorSqlDialect
 internal sealed partial class RdbmsActorStore
 {
+    /// <inheritdoc />
+    public TimeSpan ReminderDueTolerance => _dialect.ReminderDueTolerance;
+
     private const string ReminderFields =
         $"{DatabaseConstants.ActorUri}, {DatabaseConstants.ReminderName}, {DatabaseConstants.ActorAlias}, " +
         $"{DatabaseConstants.TenantId}, {DatabaseConstants.PlacementHash}, {DatabaseConstants.ReminderMessageType}, " +

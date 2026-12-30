@@ -92,9 +92,11 @@ internal sealed class ActorSlotReminders
     /// <summary>
     ///     Make this slot's reminders of one actor the ones <paramref name="stored" /> in the message store, after another
     ///     writer may have changed them, unless <paramref name="stillApplies" />, asked under the lock, says no. A reminder
-    ///     that is still at the same occurrence is left alone, with its retry time and a delivery that is on its way
+    ///     that is still at the same occurrence is left alone, with its retry time and a delivery that is on its way. A
+    ///     store that rounds due times off says by how much in <paramref name="dueTolerance" />
     /// </summary>
-    public bool Refresh(string actorUri, IReadOnlyList<ActorReminder> stored, Func<bool> stillApplies)
+    public bool Refresh(string actorUri, IReadOnlyList<ActorReminder> stored, Func<bool> stillApplies,
+        TimeSpan? dueTolerance = null)
     {
         lock (_locker)
         {
@@ -108,7 +110,7 @@ internal sealed class ActorSlotReminders
             foreach (var reminder in stored)
             {
                 if (_entries.TryGetValue((actorUri, reminder.Name), out var entry) &&
-                    isSame(entry.Reminder, reminder)) continue;
+                    isSame(entry.Reminder, reminder, dueTolerance)) continue;
 
                 _entries[(actorUri, reminder.Name)] = new Entry(reminder);
             }
@@ -117,8 +119,8 @@ internal sealed class ActorSlotReminders
         }
     }
 
-    private static bool isSame(ActorReminder held, ActorReminder stored) =>
-        ActorReminderChange.IsSameOccurrence(held.NextDue, stored.NextDue) && held.MessageType == stored.MessageType &&
+    private static bool isSame(ActorReminder held, ActorReminder stored, TimeSpan? dueTolerance) =>
+        ActorReminderChange.IsSameOccurrence(held.NextDue, stored.NextDue, dueTolerance) && held.MessageType == stored.MessageType &&
         held.Body == stored.Body && held.Cron == stored.Cron && held.Interval.HasValue == stored.Interval.HasValue;
 
     public void Clear()

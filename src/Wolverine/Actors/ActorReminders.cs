@@ -280,8 +280,8 @@ public sealed record ActorReminderChange(string ActorUri, string Name, ActorRemi
     internal bool AppliesTo(DateTimeOffset? storedDue) =>
         IfStillDueAt is not { } expected || (storedDue is { } due && IsSameOccurrence(due, expected));
 
-    internal static bool IsSameOccurrence(DateTimeOffset one, DateTimeOffset other) =>
-        (one - other).Duration() <= DueTolerance;
+    internal static bool IsSameOccurrence(DateTimeOffset one, DateTimeOffset other, TimeSpan? tolerance = null) =>
+        (one - other).Duration() <= (tolerance ?? DueTolerance);
 
     public static ActorReminderChange Replace(ActorReminder reminder) => new(reminder.ActorUri, reminder.Name, reminder);
 

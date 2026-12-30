@@ -85,6 +85,32 @@ public class actor_slot_reminders
         theReminders.TakeDue(Nine.AddMinutes(1)).ShouldBeEmpty();
     }
 
+    // A reminder's message failed, so the actor's reminders were read again. MySQL keeps whole seconds, and the rounded time
+    // used to be taken for another occurrence: the retry delay was lost, and the reminder was delivered again at once
+    [Fact]
+    public void a_failed_reminder_waits_for_its_retry_when_the_store_rounds_its_due_time()
+    {
+        var due = Nine.AddMilliseconds(400);
+        theReminders.Load([reminder("poll", 0) with { NextDue = due }]);
+        var delivered = theReminders.TakeDue(due).Single();
+
+        theReminders.Refresh("actor://device/a", [reminder("poll", 0)], () => true, TimeSpan.FromMilliseconds(500));
+        theReminders.Finished(delivered, due.AddSeconds(30));
+
+        theReminders.TakeDue(due.AddSeconds(29)).ShouldBeEmpty();
+        theReminders.TakeDue(due.AddSeconds(30)).Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public void a_store_that_does_not_round_that_much_has_another_occurrence_there()
+    {
+        theReminders.Load([reminder("poll", 0) with { NextDue = Nine.AddMilliseconds(400) }]);
+
+        theReminders.Refresh("actor://device/a", [reminder("poll", 0)], () => true);
+
+        held().ShouldBe([("poll", Nine)]);
+    }
+
     [Fact]
     public void reading_them_again_changes_nothing_once_the_slot_moved_on()
     {
