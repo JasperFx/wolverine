@@ -197,6 +197,12 @@ public class CritterStackScenario
             _state.LastAct = value ?? CritterStackActOutcome.None;
             _state.Acted = !ReferenceEquals(_state.LastAct, CritterStackActOutcome.None);
             recordTimedOutAct(_state.LastAct);
+
+            // GH-7084
+            if (SoakAttempt.Current is { } attempt)
+            {
+                foreach (var e in _state.LastAct.AllNewEvents) attempt.TouchStream(Services, streamOf(e), e.TenantId);
+            }
         }
     }
 
@@ -711,7 +717,14 @@ public class CritterStackScenario
                     $"'{text}': a {nameOf(PartialMatching.ExpectedType(document))} cannot be stored as the {nameOf(typeof(T))} read model.");
 
             recordTouched(typeof(T));
-            await DocumentStores.StoreAllAsync(await storeForAsync(text, typeof(T)), typeof(T), [built], _tenant);
+            var store = await storeForAsync(text, typeof(T));
+            // By the convention every store shares; a document identified some other way is only missing from a soak capture
+            if (SoakAttempt.Current is not null && typeof(T).GetProperties().FirstOrDefault(x => x.Name == "Id")?.GetValue(built) is { } documentId)
+            {
+                touchDocument<T>(store, documentId);
+            }
+
+            await DocumentStores.StoreAllAsync(store, typeof(T), [built], _tenant);
         });
     }
 
@@ -948,7 +961,20 @@ public class CritterStackScenario
     /// so a store-only act attributes the events appended to it. Every Given, <c>WhenActingOn</c> and act already
     /// does; a derived scenario's own arrange calls this for a stream it lays down some other way.
     /// </summary>
-    protected void claimStream(object id) => _state.OwnStreams.Add(StrongTypedIds.StreamIdentity(id));
+    protected void claimStream(object id)
+    {
+        var identity = StrongTypedIds.StreamIdentity(id);
+        _state.OwnStreams.Add(identity);
+        SoakAttempt.Current?.TouchStream(Services, identity, _tenant);
+    }
+
+    /// <summary>
+    /// GH-7084. In a soak, remember the document this step is about, so that a failed attempt's capture says whether it
+    /// exists. Nothing anywhere else.
+    /// </summary>
+    private void touchDocument<T>(IEventStore store, object id) where T : class
+        => SoakAttempt.Current?.TouchDocument(Services, typeof(T), id, _tenant,
+            async token => await EventStoreAuthoring.LoadDocumentAsync<T>(store, id, _tenant, token));
 
     // The tag values arranged events were appended with, so a store that returns tags can attribute by them
     private void claimTags(IEnumerable<object> events)
@@ -1873,6 +1899,7 @@ public class CritterStackScenario
     public async Task<T?> TheAggregate<T>(Guid id) where T : class
     {
         recordTouched(typeof(T));
+        SoakAttempt.Current?.TouchStream(Services, id, _tenant);
         return await EventStores.AggregateStreamAsync<T>(await storeForAsync($"the {nameOf(typeof(T))} aggregate", typeof(T)), id, _tenant);
     }
 
@@ -1881,6 +1908,7 @@ public class CritterStackScenario
     public async Task<T?> TheAggregate<T>(string key) where T : class
     {
         recordTouched(typeof(T));
+        SoakAttempt.Current?.TouchStream(Services, key, _tenant);
         return await EventStores.AggregateStreamAsync<T>(await storeForAsync($"the {nameOf(typeof(T))} aggregate", typeof(T)), key, _tenant);
     }
 
@@ -2264,6 +2292,7 @@ public class CritterStackScenario
         return inStep(ScenarioRecorder.Step("Then", asTenant(expected is null ? existsText<T>(id) : matchesText<T>(id))), async () =>
         {
             var store = await storeForAsync(existsText<T>(id), typeof(T));
+            SoakAttempt.Current?.TouchStream(Services, StrongTypedIds.StreamIdentity(id), _tenant);
             var aggregate = StrongTypedIds.StreamIdentity(id) switch
             {
                 Guid guid => await EventStores.FetchLatestAsync<T>(store, guid, _tenant),
@@ -2331,6 +2360,7 @@ public class CritterStackScenario
         return await inStep(ScenarioRecorder.Step("Then", asTenant(expected is null ? existsText<T>(id) : matchesText<T>(id))), async () =>
         {
             var store = await storeForAsync(existsText<T>(id), typeof(T));
+            touchDocument<T>(store, id);
             var document = await EventStoreAuthoring.LoadDocumentAsync<T>(store, id, _tenant);
             if (document is null) throw failureOf(await noDocumentMessageAsync(store, typeof(T), id));
             recordTouched(typeof(T));
@@ -2370,7 +2400,9 @@ public class CritterStackScenario
         await inStep(ScenarioRecorder.Step("Then", asTenant($"there is no {documentNamed<T>(id)}")), async () =>
         {
             if (!actRanItsHandler()) return;
-            var document = await EventStoreAuthoring.LoadDocumentAsync<T>(await storeForAsync(existsText<T>(id), typeof(T)), id, _tenant);
+            var store = await storeForAsync(existsText<T>(id), typeof(T));
+            touchDocument<T>(store, id);
+            var document = await EventStoreAuthoring.LoadDocumentAsync<T>(store, id, _tenant);
             fact(document is null,
                 $"Expected no {nameOf(typeof(T))} document with id {id}, but there is one: {ScenarioValues.Describe(document)}");
         });
@@ -2472,6 +2504,7 @@ public class CritterStackScenario
     private async Task<T?> theLatest<T>(object stream) where T : class
     {
         var store = await storeForAsync(singleText<T>(), typeof(T));
+        SoakAttempt.Current?.TouchStream(Services, stream, _tenant);
         return stream switch
         {
             Guid guid => await EventStores.FetchLatestAsync<T>(store, guid, _tenant),

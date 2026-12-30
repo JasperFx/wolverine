@@ -978,6 +978,12 @@ public partial class WolverineScenario : CritterStackScenario
         LastAct = outcome;
         ActCorrelationId = outcome.CorrelationId;
 
+        // GH-7084: which envelopes in the inbox and the outbox are this act's, should the attempt fail in a soak
+        if (session is not null && SoakAttempt.Current is { } attempt)
+        {
+            attempt.TouchEnvelopes(Services, session.AllRecordsInOrder().Where(x => x.Envelope is not null).Select(x => x.Envelope!.Id));
+        }
+
         // bobcat#465: what the act observably touched -- the events it appended, the messages it sent
         recordTouched(appended.Select(x => x.Data));
         recordTouched(outcome.MessagesSent);

@@ -386,6 +386,9 @@ public partial class WolverineScenario
 
     private async Task<TSaga?> loadSagaAsync<TSaga>(object id, string step) where TSaga : Saga
     {
+        // GH-7084. Read again the same way when the attempt has failed, which is when nothing records what it touches
+        SoakAttempt.Current?.TouchDocument(Services, typeof(TSaga), id, null, async _ => await loadSagaAsync<TSaga>(id, step));
+
         var (kind, provider) = sagaPersistenceFor(typeof(TSaga));
         switch (kind)
         {

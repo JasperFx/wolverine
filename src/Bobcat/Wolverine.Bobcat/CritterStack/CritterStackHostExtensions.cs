@@ -220,6 +220,29 @@ public static class CritterStackHostExtensions
         => host.Services.ClearStatefulResourcesAsync(token);
 
     /// <summary>
+    /// GH-7084. When a specification fails in a soak (<c>bobcat soak</c>), write what this host's stores held at that
+    /// moment beside the soak's report: the event streams and documents the failing attempt touched, the newest events,
+    /// projection and subscription progress, the inbox, the outbox and the dead letters, and the nodes with their agents.
+    /// Call it once for each host, where the suite starts it. Outside a soak it does nothing at all.
+    /// </summary>
+    /// <remarks>
+    /// The files hold ids, type names, versions, times, statuses and counts. They never hold a message body, a header's
+    /// value or a connection string, but a stream key, a saga id or a tenant id is written as it is.
+    /// </remarks>
+    /// <param name="host">The application under test, started.</param>
+    /// <param name="includeData">
+    /// Also write the events' data, the documents and the text of dead-letter exceptions, with <c>[Pii]</c> members and
+    /// members named like a credential masked. Off by default, since a capture may be uploaded as a CI artifact.
+    /// </param>
+    /// <returns>The same host.</returns>
+    public static IHost CaptureSoakFailures(this IHost host, bool includeData = false)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        if (SoakFailureCapture.InSoak) SoakFailureCapture.Instance.Add(host, includeData);
+        return host;
+    }
+
+    /// <summary>
     /// Wait for every async projection on the named (or only) store to catch up with its high-water
     /// mark. See <see cref="Bobcat.CritterStack.EventStores.WaitForNonStaleProjectionsAsync"/>.
     /// </summary>

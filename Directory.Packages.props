@@ -72,8 +72,8 @@
          (build/SupervisedTests.cs): class-partitioned parallel workers, per-lane environments,
          and honest retry reporting. Referenced ONLY by the build project. 1.1.0 for Track.Heal and
          Supervisor.OnDegraded (JasperFx/bobcat#824), which GH-5545 wires. 1.6.0 (GH-7069) for GateCoverage, the
-         UngatedProjects check VerifyLocalGateCoverage runs, and CountCheck. -->
-    <PackageVersion Include="Bobcat.Supervisor" Version="1.6.0" />
+         UngatedProjects check VerifyLocalGateCoverage runs, and CountCheck. 1.7.0 (GH-7084) with the packages below. -->
+    <PackageVersion Include="Bobcat.Supervisor" Version="1.7.0" />
     <!-- GH-4810: the startup close census in build/StartupCloseCensus.cs. TraceEvent 3.1.21 depends on this
          exact Microsoft.Diagnostics.NETCore.Client, so the two move together. -->
     <PackageVersion Include="Microsoft.Diagnostics.NETCore.Client" Version="0.2.510501" />
@@ -82,12 +82,13 @@
          for WolverineFx.Bobcat / WolverineFx.Bobcat.Http, their tests and the samples that dogfood them (GH-4833).
          Everything that takes Bobcat is on one version; the 0.60.4 hold for WolverineFx.Bobcat ended with
          1.0.0-rc.1, which fixed JasperFx/bobcat#672. 1.6.0 (GH-7069): SpecAssert.ContinuallyAsync, [BobcatRule],
-         services.CaptureLogs() and AnyHistory. -->
-    <PackageVersion Include="Bobcat" Version="1.6.0" />
-    <PackageVersion Include="Bobcat.Xunit" Version="1.6.0" />
-    <PackageVersion Include="Bobcat.Generators" Version="1.6.0" />
+         services.CaptureLogs() and AnyHistory. 1.7.0 (GH-7084): ISoakCapture and SoakCaptures, which
+         CaptureSoakFailures() registers with. -->
+    <PackageVersion Include="Bobcat" Version="1.7.0" />
+    <PackageVersion Include="Bobcat.Xunit" Version="1.7.0" />
+    <PackageVersion Include="Bobcat.Generators" Version="1.7.0" />
     <!-- The eventmodelers.ai board reader WolverineFx.Bobcat.EventModel's spec writer reads with (GH-5082) -->
-    <PackageVersion Include="Bobcat.EventModel" Version="1.6.0" />
+    <PackageVersion Include="Bobcat.EventModel" Version="1.7.0" />
     <!-- JSON Schema validation of the EM Spec export in CoreTests and the BankAccountES specs (GH-6007), the
          version Bobcat's own tests validate its vendored schemas with -->
     <PackageVersion Include="JsonSchema.Net" Version="9.7.0" />
