@@ -1,0 +1,396 @@
+using System.Diagnostics;
+using JasperFx.Core;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Shouldly;
+using Wolverine;
+using Wolverine.Configuration;
+using Wolverine.ErrorHandling;
+using Wolverine.Runtime;
+using Wolverine.Tracking;
+using Wolverine.Transports;
+using Wolverine.Transports.Sending;
+using Xunit;
+
+namespace CoreTests.Transports.Sending;
+
+/// <summary>
+///     What a buffered (in memory) sender does with the messages it still holds when the application stops, and when
+///     its sending is paused. The transport here is a fake one over the real <see cref="BatchedSender" />, which most
+///     of the broker transports use
+/// </summary>
+public class buffered_senders_drain : IAsyncLifetime
+{
+    private readonly DrainProtocol theProtocol = new();
+    private readonly DrainLoggerProvider theLogs = new();
+    private readonly DrainGate theGate = new();
+    private IHost _host = null!;
+
+    public ValueTask InitializeAsync() => ValueTask.CompletedTask;
+
+    public async ValueTask DisposeAsync()
+    {
+        theProtocol.Release();
+        theGate.Release.TrySetResult();
+        if (_host == null) return;
+        await _host.StopAsync();
+        _host.Dispose();
+    }
+
+    private async Task startAsync(Action<DrainEndpoint>? configure = null, Action<WolverineOptions>? options = null)
+    {
+        _host = await Host.CreateDefaultBuilder()
+            .ConfigureLogging(logging => logging.ClearProviders().AddProvider(theLogs))
+            .UseWolverine(opts =>
+            {
+                var transport = new DrainTransport(theProtocol, configure ?? (_ => { }));
+                opts.Transports.Add(transport);
+
+                opts.Discovery.DisableConventionalDiscovery().IncludeType<DrainHandler>();
+                opts.Services.AddSingleton(theGate);
+                opts.Durability.DrainTimeout = 10.Seconds();
+
+                opts.PublishMessage<DrainMessage>().To("drain://one");
+                options?.Invoke(opts);
+            }).StartAsync(TestContext.Current.CancellationToken);
+    }
+
+    private async Task publishAsync(int count, int from = 0)
+    {
+        for (var i = from; i < from + count; i++)
+        {
+            await _host.MessageBus().PublishAsync(new DrainMessage(i));
+        }
+    }
+
+    private SendingAgent agentFor(string uri = "drain://one") =>
+        _host.GetRuntime().Endpoints.GetOrBuildSendingAgent(uri.ToUri()).ShouldBeAssignableTo<SendingAgent>()!;
+
+    private static async Task waitUntilAsync(Func<bool> condition, string description)
+    {
+        var watch = Stopwatch.StartNew();
+        while (!condition())
+        {
+            if (watch.Elapsed > 10.Seconds()) throw new TimeoutException($"Timed out waiting until {description}");
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+    }
+
+    private string[] lossWarnings() => theLogs.Entries
+        .Where(x => x.Level == LogLevel.Warning && x.Message.Contains("lost")).Select(x => x.Message).ToArray();
+
+    // ------------------------------ shutdown
+
+    [Fact]
+    public async Task a_batch_that_is_not_full_yet_is_sent_without_waiting_out_its_timeout()
+    {
+        await startAsync(e => e.MessageBatchTimeout = 1.Minutes());
+        await publishAsync(10);
+
+        var watch = Stopwatch.StartNew();
+        await _host.StopAsync(TestContext.Current.CancellationToken);
+
+        theProtocol.Numbers.ShouldBe(Enumerable.Range(0, 10));
+        watch.Elapsed.ShouldBeLessThan(8.Seconds());
+        lossWarnings().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task everything_waiting_behind_a_slow_broker_is_sent_once_and_in_order()
+    {
+        theProtocol.Delay = 50.Milliseconds();
+        await startAsync(e => e.MessageBatchSize = 100);
+        await publishAsync(1000);
+
+        await _host.StopAsync(TestContext.Current.CancellationToken);
+
+        theProtocol.Numbers.ShouldBe(Enumerable.Range(0, 1000));
+        lossWarnings().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task what_a_handler_cascades_while_the_local_queues_drain_is_sent()
+    {
+        await startAsync();
+        await _host.MessageBus().PublishAsync(new DrainTrigger(5));
+        await theGate.Entered.Task.WaitAsync(10.Seconds(), TestContext.Current.CancellationToken);
+
+        var stopping = _host.StopAsync(TestContext.Current.CancellationToken);
+        await Task.Delay(250.Milliseconds(), TestContext.Current.CancellationToken);
+        theGate.Release.TrySetResult();
+        await stopping;
+
+        theProtocol.Numbers.ShouldBe(Enumerable.Range(0, 5));
+        lossWarnings().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task a_batch_that_fails_once_during_the_shutdown_is_sent_again()
+    {
+        await startAsync(e => e.MessageBatchTimeout = 1.Minutes());
+        theProtocol.FailuresToGo = 1;
+        await publishAsync(10);
+
+        await _host.StopAsync(TestContext.Current.CancellationToken);
+
+        theProtocol.Attempts.ShouldBe(2);
+        theProtocol.Numbers.ShouldBe(Enumerable.Range(0, 10));
+        lossWarnings().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task with_the_broker_down_the_stop_does_not_hang_and_one_warning_says_what_is_lost()
+    {
+        theProtocol.FailuresToGo = int.MaxValue;
+        await startAsync(e => e.PingIntervalForCircuitResume = 1.Hours());
+        await publishAsync(10);
+        await waitUntilAsync(() => agentFor().Latched, "the circuit is open");
+        await publishAsync(20, 10);
+
+        var watch = Stopwatch.StartNew();
+        await _host.StopAsync(TestContext.Current.CancellationToken);
+        watch.Elapsed.ShouldBeLessThan(8.Seconds());
+
+        var warning = lossWarnings().ShouldHaveSingleItem();
+        warning.ShouldContain("30 ");
+        warning.ShouldContain("drain://one");
+        warning.ShouldContain(typeof(DrainMessage).FullName!);
+    }
+
+    [Fact]
+    public async Task a_broker_that_never_answers_holds_the_stop_for_the_drain_timeout_at_most()
+    {
+        theProtocol.Hold();
+        await startAsync(options: opts =>
+        {
+            opts.Durability.DrainTimeout = 1.Seconds();
+            foreach (var name in new[] { "two", "three", "four" })
+            {
+                opts.PublishMessage<DrainMessage>().To($"drain://{name}");
+            }
+        });
+        await publishAsync(5);
+
+        var watch = Stopwatch.StartNew();
+        await _host.StopAsync(TestContext.Current.CancellationToken);
+
+        // One timeout for the four of them, not one each
+        watch.Elapsed.ShouldBeInRange(900.Milliseconds(), 3.Seconds());
+        lossWarnings().Length.ShouldBe(4);
+        lossWarnings().ShouldAllBe(x => x.Contains("5 "));
+    }
+
+    [Fact]
+    public async Task the_drain_ends_when_the_shutdown_token_of_the_host_is_cancelled()
+    {
+        theProtocol.Hold();
+        await startAsync(options: opts => opts.Durability.DrainTimeout = 1.Minutes());
+        await publishAsync(5);
+
+        using var shutdown = new CancellationTokenSource(500.Milliseconds());
+        var watch = Stopwatch.StartNew();
+        await _host.GetRuntime().StopAsync(shutdown.Token);
+
+        watch.Elapsed.ShouldBeLessThan(10.Seconds());
+        lossWarnings().ShouldHaveSingleItem();
+    }
+
+    [Fact]
+    public async Task a_quick_stop_stands_for_a_crash_and_drains_nothing()
+    {
+        await startAsync(e => e.MessageBatchTimeout = 1.Minutes());
+        await publishAsync(10);
+
+        _host.GetRuntime().StopMode = StopMode.Quick;
+        await _host.StopAsync(TestContext.Current.CancellationToken);
+
+        theProtocol.Numbers.ShouldBeEmpty();
+    }
+
+    // ------------------------------ pause
+
+    [Fact]
+    public async Task a_pause_and_resume_sends_everything_once_and_in_order()
+    {
+        theProtocol.Hold();
+        await startAsync(e =>
+        {
+            e.MessageBatchSize = 10;
+            e.MaximumEnvelopeRetryStorage = 1000;
+        });
+
+        // One batch in flight, four behind it
+        await publishAsync(50);
+        await waitUntilAsync(() => theProtocol.Inside == 1, "a batch is in flight");
+
+        await agentFor().PauseAsync(1.Hours());
+        await publishAsync(50, 50);
+
+        theProtocol.Release();
+        await agentFor().ResumeSendingAsync();
+
+        await waitUntilAsync(() => theProtocol.Numbers.Length >= 100, "all are sent");
+        await Task.Delay(500.Milliseconds(), TestContext.Current.CancellationToken);
+        theProtocol.Numbers.ShouldBe(Enumerable.Range(0, 100));
+    }
+
+    [Fact]
+    public async Task the_messages_whose_failure_starts_a_pause_are_sent_after_it()
+    {
+        theProtocol.FailuresToGo = 1;
+        await startAsync(e => e.MaximumEnvelopeRetryStorage = 1000,
+            opts => opts.SendingFailure.OnException<DrainException>().PauseSending(500.Milliseconds()));
+
+        await publishAsync(10);
+        await waitUntilAsync(() => agentFor().Latched, "the rule paused the agent");
+        await publishAsync(5, 10);
+
+        await waitUntilAsync(() => !agentFor().Latched, "the pause is over");
+        await Task.Delay(1.Seconds(), TestContext.Current.CancellationToken);
+
+        theProtocol.Numbers.ShouldBe(Enumerable.Range(0, 15));
+    }
+
+    [Fact]
+    public async Task a_stop_during_a_pause_warns_about_what_was_held()
+    {
+        await startAsync(e => e.MaximumEnvelopeRetryStorage = 1000);
+        await agentFor().PauseAsync(1.Hours());
+        await publishAsync(10);
+
+        await _host.StopAsync(TestContext.Current.CancellationToken);
+
+        lossWarnings().ShouldHaveSingleItem().ShouldContain("10 ");
+    }
+}
+
+public record DrainMessage(int Number);
+
+public record DrainTrigger(int Count);
+
+public class DrainException() : Exception("The broker is not there");
+
+public class DrainGate
+{
+    public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+}
+
+public class DrainHandler
+{
+    public static async Task<OutgoingMessages> Handle(DrainTrigger trigger, DrainGate gate)
+    {
+        gate.Entered.TrySetResult();
+        await gate.Release.Task;
+
+        var messages = new OutgoingMessages();
+        for (var i = 0; i < trigger.Count; i++) messages.Add(new DrainMessage(i));
+        return messages;
+    }
+}
+
+internal class DrainTransport : TransportBase<DrainEndpoint>
+{
+    private readonly LightweightCache<Uri, DrainEndpoint> _endpoints;
+
+    public DrainTransport(DrainProtocol protocol, Action<DrainEndpoint> configure) : base("drain", "Drain", ["drain"])
+    {
+        _endpoints = new LightweightCache<Uri, DrainEndpoint>(uri =>
+        {
+            var endpoint = new DrainEndpoint(uri, protocol);
+            configure(endpoint);
+            return endpoint;
+        });
+    }
+
+    protected override IEnumerable<DrainEndpoint> endpoints() => _endpoints;
+    protected override DrainEndpoint findEndpointByUri(Uri uri) => _endpoints[uri];
+    public override ValueTask InitializeAsync(IWolverineRuntime runtime) => ValueTask.CompletedTask;
+}
+
+internal class DrainEndpoint(Uri uri, DrainProtocol protocol) : Endpoint(uri, EndpointRole.Application)
+{
+    protected override ISender CreateSender(IWolverineRuntime runtime) => new BatchedSender(this, protocol,
+        runtime.Cancellation, runtime.LoggerFactory.CreateLogger<BatchedSender>());
+
+    public override ValueTask<IListener> BuildListenerAsync(IWolverineRuntime runtime, IReceiver receiver) =>
+        throw new NotSupportedException();
+}
+
+internal class DrainProtocol : ISenderProtocol
+{
+    private readonly List<int> _numbers = [];
+    private TaskCompletionSource? _held;
+    private int _attempts;
+    private int _inside;
+
+    public TimeSpan Delay { get; set; }
+    public int FailuresToGo { get; set; }
+    public int Attempts => Volatile.Read(ref _attempts);
+    public int Inside => Volatile.Read(ref _inside);
+
+    public int[] Numbers
+    {
+        get
+        {
+            lock (_numbers) return _numbers.ToArray();
+        }
+    }
+
+    public void Hold() => _held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    public void Release() => _held?.TrySetResult();
+
+    public async Task SendBatchAsync(ISenderCallback callback, OutgoingMessageBatch batch)
+    {
+        Interlocked.Increment(ref _attempts);
+        Interlocked.Increment(ref _inside);
+        try
+        {
+            if (_held != null) await _held.Task;
+            if (Delay > TimeSpan.Zero) await Task.Delay(Delay);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _inside);
+        }
+
+        if (FailuresToGo > 0)
+        {
+            FailuresToGo--;
+            throw new DrainException();
+        }
+
+        lock (_numbers) _numbers.AddRange(batch.Messages.Select(x => x.Message).OfType<DrainMessage>().Select(x => x.Number));
+
+        await callback.MarkSuccessfulAsync(batch);
+    }
+}
+
+internal class DrainLoggerProvider : ILoggerProvider, ILogger
+{
+    private readonly List<(LogLevel Level, string Message)> _entries = [];
+
+    public (LogLevel Level, string Message)[] Entries
+    {
+        get
+        {
+            lock (_entries) return _entries.ToArray();
+        }
+    }
+
+    public ILogger CreateLogger(string categoryName) => this;
+    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+    public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Information;
+
+    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+        Func<TState, Exception?, string> formatter)
+    {
+        if (!IsEnabled(logLevel)) return;
+        lock (_entries) _entries.Add((logLevel, formatter(state, exception)));
+    }
+
+    public void Dispose()
+    {
+    }
+}
