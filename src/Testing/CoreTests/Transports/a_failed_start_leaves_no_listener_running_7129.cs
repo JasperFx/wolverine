@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Reflection;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -240,6 +241,35 @@ public class a_failed_start_leaves_no_listener_running_7129 : IAsyncLifetime
         endpoint.Built.Count(x => x.IsReceiving).ShouldBe(1);
     }
 
+    // A pause that began while the listener was not running yet, and had to wait for the end of an earlier detached stop
+    [Fact]
+    public async Task a_pause_overtaken_by_a_start_stops_the_listener_that_came_up()
+    {
+        var endpoint = endpointFor("failed-start-10");
+        endpoint.Compile(theRuntime);
+
+        await using var agent = new ListeningAgent(endpoint, theRuntime);
+        await agent.StartAsync();
+        await agent.PauseAsync(1.Minutes());
+
+        endpoint.HoldBuilds();
+        var starting = agent.StartAsync().AsTask();
+        await waitForAsync(() => endpoint.Builds == 2);
+
+        var detached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        typeof(ListeningAgent).GetField("_detachedStop", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(agent, detached.Task);
+        var pausing = agent.PauseWithDrainAsync(1.Minutes()).AsTask();
+
+        endpoint.ReleaseBuilds();
+        await starting.WaitAsync(10.Seconds(), TestContext.Current.CancellationToken);
+        detached.SetResult();
+        await pausing.WaitAsync(10.Seconds(), TestContext.Current.CancellationToken);
+
+        agent.Status.ShouldBe(ListeningStatus.Paused);
+        endpoint.Built.ShouldAllBe(x => !x.IsReceiving);
+    }
+
     [Fact]
     public async Task a_start_that_finishes_after_the_host_has_stopped_leaves_nothing_running()
     {
@@ -287,6 +317,7 @@ public class a_failed_start_leaves_no_listener_running_7129 : IAsyncLifetime
         // Which call of BuildListenerAsync throws, counted from one
         public int FailBuild { get; set; }
         public bool HangOnDispose { get; set; }
+        public int Builds => _builds;
         public Func<RecordingListener, IReceiver, Task>? OnBuilt { get; set; }
         public TaskCompletionSource Building { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
