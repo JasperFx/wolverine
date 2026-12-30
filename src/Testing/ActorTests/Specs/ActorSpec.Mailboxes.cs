@@ -50,6 +50,14 @@ public abstract partial class ActorSpec
         {
             await Task.Delay(20);
         }
+
+        // A reading that parks the pump parks it in memory at once, and the park is recorded in the registry in the
+        // background. An operator finds a parked pump there, so the step is over when it can be found
+        var identity = UriOf(typeof(Pump), id);
+        if (slotHolding(typeof(Pump), id).TryFind(identity.ToString(), out var activation) && activation.IsPaused)
+        {
+            await SpecAssert.EventuallyAsync("status", () => statusOfAsync(identity), ActorStatus.Paused.ToString(), timeout: Timeout);
+        }
     }
 
     [Given("{count} readings of the pump {id} have failed for good")]

@@ -8,118 +8,153 @@ namespace ActorTests.Specs;
 // GH-6941, tier 1. IActorRegistry.StateAsync<TActor>(): an actor's last saved state, read from its storage without going
 // through its mailbox. Read-only handlers served by the owner (tier 2) wait for demand
 [BobcatFeature("Reading an actor's state")]
-public class reading_an_actors_state(ActorSpecHost app) : ActorSpec(app), IClassFixture<ActorSpecHost>
+[Collection<SharedHost<ActorSpecHost>>]
+public abstract class reading_an_actors_state(ActorSpecHost app) : ActorSpec(app), IAsyncDisposable
 {
+    private const string TheLastSavedState =
+        "An actor's last saved state can be read without going through its mailbox";
+
     private readonly Guid theDevice = Guid.NewGuid();
     private readonly Guid theReindex = Guid.NewGuid();
 
     private Device? _device;
     private Reindex? _reindex;
 
-    [BobcatSpec(Rule = "An actor's last saved state can be read without going through its mailbox")]
-    public async Task the_saved_state_is_read_on_the_node_that_owns_the_actor()
+    // A step held in the middle of a page would otherwise go on running beside the next specification of the application
+    public ValueTask DisposeAsync() => CleanUpLongRunningWorkAsync();
+
+    [BobcatRule(TheLastSavedState)]
+    public class the_last_saved_state(ActorSpecHost app) : reading_an_actors_state(app)
     {
-        await GivenReceived(new RegisterDevice(theDevice));
-        await GivenReceived(new DeviceReading(theDevice, 20.5));
-        await GivenReceived(new DeviceReading(theDevice, 21.0));
+        [BobcatSpec]
+        public async Task the_saved_state_is_read_on_the_node_that_owns_the_actor()
+        {
+            await GivenReceived(new RegisterDevice(theDevice));
+            await GivenReceived(new DeviceReading(theDevice, 20.5));
+            await GivenReceived(new DeviceReading(theDevice, 21.0));
 
-        await WhenDeviceStateRead(theDevice);
+            await WhenDeviceStateRead(theDevice);
 
-        ThenTheAnswerHasTheReadings("20.5, 21");
+            ThenTheAnswerHasTheReadings("20.5, 21");
+        }
+
+        [BobcatSpec]
+        public async Task reading_an_actor_that_does_not_exist_answers_with_nothing()
+        {
+            await WhenDeviceStateRead(theDevice);
+
+            ThenThereIsNoSuchDevice();
+            await ThenNotRegistered(typeof(Device), theDevice);
+            ThenNotInMemory(typeof(Device), theDevice);
+        }
     }
 
-    [BobcatSpec(Rule = "An actor's last saved state can be read without going through its mailbox")]
-    public async Task reading_an_actor_that_does_not_exist_answers_with_nothing()
+    [BobcatRule("A read hands back a copy of its own that is never the actor in the slot")]
+    public class a_copy_of_its_own(ActorSpecHost app) : reading_an_actors_state(app)
     {
-        await WhenDeviceStateRead(theDevice);
+        [BobcatSpec]
+        public async Task changing_what_a_read_returned_does_not_change_the_actor()
+        {
+            await GivenReceived(new RegisterDevice(theDevice));
+            await GivenReceived(new DeviceReading(theDevice, 20.5));
+            await GivenReadAndChanged(theDevice, 99.0);
 
-        ThenThereIsNoSuchDevice();
-        await ThenNotRegistered(typeof(Device), theDevice);
-        ThenNotInMemory(typeof(Device), theDevice);
+            await WhenReceived(new DeviceReading(theDevice, 21.0));
+
+            await ThenDeviceHandledReadings(theDevice, "20.5, 21");
+        }
+
+        [BobcatSpec]
+        public async Task reading_a_passivated_actor_does_not_bring_it_into_memory()
+        {
+            await GivenReceived(new RegisterDevice(theDevice));
+            await GivenReceived(new DeviceReading(theDevice, 20.5));
+            await GivenPassivated(typeof(Device), theDevice);
+
+            await WhenDeviceStateRead(theDevice);
+
+            ThenTheAnswerHasTheReadings("20.5");
+            ThenNotInMemory(typeof(Device), theDevice);
+            await ThenRegisteredAs(typeof(Device), theDevice, ActorStatus.Passivated);
+        }
     }
 
-    [BobcatSpec(Rule = "A read hands back a copy of its own that is never the actor in the slot")]
-    public async Task changing_what_a_read_returned_does_not_change_the_actor()
+    [BobcatRule("A read of the saved state never waits behind the actor's mailbox")]
+    public class never_behind_the_mailbox(ActorSpecHost app) : reading_an_actors_state(app)
     {
-        await GivenReceived(new RegisterDevice(theDevice));
-        await GivenReceived(new DeviceReading(theDevice, 20.5));
-        await GivenReadAndChanged(theDevice, 99.0);
+        [BobcatSpec]
+        public async Task a_read_is_answered_while_a_long_step_runs()
+        {
+            await GivenReceived(new StartReindex(theReindex));
+            await GivenStepRunning(theReindex, pages: 5, page: 2);
 
-        await WhenReceived(new DeviceReading(theDevice, 21.0));
+            await WhenReindexStateRead(theReindex);
 
-        await ThenDeviceHandledReadings(theDevice, "20.5, 21");
+            ThenStepStillRunning(typeof(Reindex), theReindex);
+            ThenTheReindexIs("not finished");
+        }
     }
 
-    [BobcatSpec(Rule = "A read hands back a copy of its own that is never the actor in the slot")]
-    public async Task reading_a_passivated_actor_does_not_bring_it_into_memory()
+    [BobcatRule("A read of the saved state is behind by at most the message that is running right now")]
+    public class how_far_behind_a_read_is(ActorSpecHost app) : reading_an_actors_state(app)
     {
-        await GivenReceived(new RegisterDevice(theDevice));
-        await GivenReceived(new DeviceReading(theDevice, 20.5));
-        await GivenPassivated(typeof(Device), theDevice);
+        [BobcatSpec]
+        public async Task a_read_sees_a_message_once_it_has_finished()
+        {
+            await GivenReceived(new StartReindex(theReindex));
+            await GivenStepRunning(theReindex, pages: 5, page: 2);
+            await GivenReindexStateRead(theReindex);
+            ThenTheReindexIs("not finished");
 
-        await WhenDeviceStateRead(theDevice);
+            await WhenStepFinishedAndReadAgain(theReindex);
 
-        ThenTheAnswerHasTheReadings("20.5");
-        ThenNotInMemory(typeof(Device), theDevice);
-        await ThenRegisteredAs(typeof(Device), theDevice, ActorStatus.Passivated);
+            ThenTheReindexIs("finished");
+        }
     }
 
-    [BobcatSpec(Rule = "A read of the saved state never waits behind the actor's mailbox")]
-    public async Task a_read_is_answered_while_a_long_step_runs()
+    [BobcatRule("A registry written by the application that does not read state says so when asked to")]
+    public class a_registry_that_cannot_read_state(ActorSpecHost app) : reading_an_actors_state(app)
     {
-        await GivenReceived(new StartReindex(theReindex));
-        await GivenStepRunning(theReindex, pages: 5, page: 2);
+        // Decision 0.2 (12/27). StateAsync() is a default interface member, so a registry an application wrote itself, such as
+        // a test fake, still compiles without it
+        [BobcatSpec]
+        public async Task a_hand_written_registry_refuses_to_read_state_as_not_supported()
+        {
+            GivenARegistryWrittenByTheApplication();
 
-        await WhenReindexStateRead(theReindex);
+            await WhenDeviceStateReadThroughThatRegistry(theDevice);
 
-        ThenStepStillRunning(typeof(Reindex), theReindex);
-        ThenTheReindexIs("not finished");
+            ThenTheReadIsRefusedAsNotSupported();
+        }
     }
 
-    [BobcatSpec(Rule = "A read of the saved state is behind by at most the message that is running right now")]
-    public async Task a_read_sees_a_message_once_it_has_finished()
+    [BobcatRule("A tenant's actor is read from that tenant's storage")]
+    public class a_tenants_actor(ActorSpecHost app) : reading_an_actors_state(app)
     {
-        await GivenReceived(new StartReindex(theReindex));
-        await GivenStepRunning(theReindex, pages: 5, page: 2);
-        await GivenReindexStateRead(theReindex);
-        ThenTheReindexIs("not finished");
-
-        await WhenStepFinishedAndReadAgain(theReindex);
-
-        ThenTheReindexIs("finished");
+        // Not built yet
+        [BobcatSpec(Pending = true)]
+        public void the_same_id_in_two_tenants_reads_two_different_actors()
+        {
+            // Given tenants "red" and "blue", each with a database of its own
+            // And device "sensor-42" of tenant "red" has the reading 20.5
+            // And device "sensor-42" of tenant "blue" has the reading 30.0
+            // When the state of device "sensor-42" of tenant "blue" is read
+            // Then the answer has the reading 30.0
+        }
     }
 
-    // Decision 0.2 (12/27). StateAsync() is a default interface member, so a registry an application wrote itself, such as
-    // a test fake, still compiles without it
-    [BobcatSpec(Rule = "A registry written by the application that does not read state says so when asked to")]
-    public async Task a_hand_written_registry_refuses_to_read_state_as_not_supported()
+    [BobcatRule(TheLastSavedState)]
+    public class the_last_saved_state_planned(ActorSpecHost app) : reading_an_actors_state(app)
     {
-        GivenARegistryWrittenByTheApplication();
-
-        await WhenDeviceStateReadThroughThatRegistry(theDevice);
-
-        ThenTheReadIsRefusedAsNotSupported();
-    }
-
-    // Not built yet
-    [BobcatSpec(Pending = true, Rule = "A tenant's actor is read from that tenant's storage")]
-    public void the_same_id_in_two_tenants_reads_two_different_actors()
-    {
-        // Given tenants "red" and "blue", each with a database of its own
-        // And device "sensor-42" of tenant "red" has the reading 20.5
-        // And device "sensor-42" of tenant "blue" has the reading 30.0
-        // When the state of device "sensor-42" of tenant "blue" is read
-        // Then the answer has the reading 30.0
-    }
-
-    [BobcatSpec(Pending = true, Rule = "An actor's last saved state can be read without going through its mailbox")]
-    public void the_saved_state_is_read_on_a_node_that_does_not_own_the_actor()
-    {
-        // Given two nodes that share the slots between them
-        // And a device with the readings 20.5 and 21.0 whose slot the second node owns
-        // When the device's state is read on the first node
-        // Then the answer has the readings 20.5 and 21.0
-        // And the device is not held in memory on the first node
+        [BobcatSpec(Pending = true)]
+        public void the_saved_state_is_read_on_a_node_that_does_not_own_the_actor()
+        {
+            // Given two nodes that share the slots between them
+            // And a device with the readings 20.5 and 21.0 whose slot the second node owns
+            // When the device's state is read on the first node
+            // Then the answer has the readings 20.5 and 21.0
+            // And the device is not held in memory on the first node
+        }
     }
 
     // ---- steps -----------------------------------------------------------------------------
