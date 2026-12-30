@@ -1529,6 +1529,29 @@ lightweight saga tables, in Marten, Polecat and Fisher documents and in CosmosDB
 or come back that way. A saga that isn't an actor works as it always has: it's loaded by the message that completes it.
 
 <!-- spec: Completing an actor two nodes own -->
+**Rule: An actor is completed only by a copy of it that is up to date**
+
+*completing an actor does not lose what the other node saved*
+
+- **Given** `OpenAuction(AuctionId: #theAuction, ClosesInSeconds: 3600)` has already been received
+- **And** `PlaceBid(AuctionId: #theAuction, Amount: 100)` has already been received
+- **And** the other node has taken a bid of `250` for the auction `#theAuction`, which this node does not know
+- **When** `WithdrawAuction(AuctionId: #theAuction)` is received
+- **Then** the highest bidder of the withdrawn auction `#theAuction` was the one who bid `250`
+- **And** the auction `#theAuction` is not stored any more
+
+**Rule: An actor that is completed stays completed**
+
+*an actor the other node completed does not come back*
+
+- **Given** `OpenAuction(AuctionId: #theAuction, ClosesInSeconds: 3600)` has already been received
+- **And** `PlaceBid(AuctionId: #theAuction, Amount: 100)` has already been received
+- **And** the other node has closed the auction `#theAuction`, which this node does not know
+- **When** `PlaceBid(AuctionId: #theAuction, Amount: 300)` is received
+- **Then** the bid of `300` for the auction `#theAuction` was refused, because there is no such auction
+- **And** the auction `#theAuction` is not stored any more
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/completing_an_actor_two_nodes_own.cs' title='Specification source'>completing_an_actor_two_nodes_own.cs</a></sup>
 <!-- endSpec -->
 
 That one retry, on the first attempt, is the only error handling Wolverine adds to an actor's messages, apart from an
@@ -4049,6 +4072,10 @@ a failed reminder keeps waiting for its `ReminderRetryDelay`. A reminder that th
 a read is left for the next one, because the message store may not have that change yet. If the message store can't be
 reached, the slot goes on with the reminders it has and logs one warning.
 
+Every read loads all of the slot's reminders, so its cost grows with their number. Consider a longer interval when your
+slots hold tens of thousands of reminders each, or when you have many reminders in RavenDB or CosmosDB: with RavenDB
+every slot loads the reminders of all slots, and CosmosDB charges request units for every read.
+
 `ReminderReloadTime` changes the interval, and `TimeSpan.Zero` turns it off:
 
 ```cs
@@ -4063,9 +4090,42 @@ Before 7.5 a slot read its reminders only when it started, so a reminder like th
 again.
 
 <!-- spec: A slot reads its reminders again -->
+**Rule: The node that owns a slot reads the slot's reminders again every ReminderReloadTime, 1 minute by default**
+
+*a reminder another writer scheduled fires*
+
+- **Given** the application's clock reads `09:00`
+- **And** `OpenAuction(AuctionId: #theAuction, ClosesInSeconds: 3600)` has already been received
+- **And** another writer has scheduled a last call of the auction `#theAuction` in `10 minutes`
+- **And** `1 minute` has passed, and the slot of the auction `#theAuction` has read its reminders again
+- **When** `9 minutes` passes
+- **Then** the auction `#theAuction` has made `1` last call(s)
+
+*a reminder another writer cancelled is forgotten*
+
+- **Given** the application's clock reads `09:00`
+- **And** `OpenAuction(AuctionId: #theAuction, ClosesInSeconds: 3600)` has already been received
+- **And** another writer has cancelled the `check` reminder of the auction `#theAuction`
+- **When** `1 minute` passes, and the slot of the auction `#theAuction` reads its reminders again
+- **Then** the slot only knows these reminders of the auction `#theAuction`: `close`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_slot_reads_its_reminders_again.cs' title='Specification source'>a_slot_reads_its_reminders_again.cs</a></sup>
 <!-- endSpec -->
 
 <!-- spec: A reminder scheduled with InvokeAsync() on another node -->
+**Rule: A reminder scheduled by an actor message that was run with InvokeAsync() on a node that does not own the actor fires on the node that does**
+
+*the owner finds it within a minute*
+
+- **Given** node `one` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `one`
+- **And** `DimLater(BeaconId: #theBeacon)` has been invoked on node `two`
+- **And** node `two` has stopped, and node `one` has started its slot
+- **And** `1 minute` has passed, and node `one` has read the reminders of its slots again
+- **When** `15 minutes` later, the slots of node `one` look for due reminders
+- **Then** the beacon `#theBeacon` was dimmed on node `one`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/TwoNodes/a_reminder_scheduled_on_another_node.cs' title='Specification source'>a_reminder_scheduled_on_another_node.cs</a></sup>
 <!-- endSpec -->
 
 ### When a Slot Can't Read Its Reminders <Badge type="tip" text="7.5" /> {#when-a-slot-cant-read-its-reminders}
@@ -4080,6 +4140,26 @@ the reminders are loaded. Before 7.5 the slot tried only once, and its reminders
 another node or its node was restarted.
 
 <!-- spec: A slot that cannot read its reminders -->
+**Rule: A slot that cannot read its reminders when it starts tries again until it can**
+
+*a reminder fires once the message store is back*
+
+- **Given** the application's clock reads `09:00`
+- **And** `OpenAuction(AuctionId: #theAuction, ClosesInSeconds: 3600)` has already been received
+- **And** the slot of the auction `#theAuction` has started again, and could not read its reminders
+- **And** the message store has answered the slot of the auction `#theAuction` since
+- **When** `1 minute` passes
+- **Then** the auction `#theAuction` has been checked `1` time(s)
+
+*its actors go on handling messages meanwhile*
+
+- **Given** the application's clock reads `09:00`
+- **And** `OpenAuction(AuctionId: #theAuction, ClosesInSeconds: 3600)` has already been received
+- **And** the slot of the auction `#theAuction` has started again, and could not read its reminders
+- **When** `PlaceBid(AuctionId: #theAuction, Amount: 100)` is received
+- **Then** the highest bid for the auction `#theAuction` is `100`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_slot_that_cannot_read_its_reminders.cs' title='Specification source'>a_slot_that_cannot_read_its_reminders.cs</a></sup>
 <!-- endSpec -->
 
 ### Reminders follow the application's clock <Badge type="tip" text="7.0" />

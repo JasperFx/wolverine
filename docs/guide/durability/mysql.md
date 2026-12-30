@@ -629,6 +629,19 @@ opts.UseActors(actors =>
 - **Then** the device `#theDevice` is marked offline
 - **And** the `Device` `#theDevice` has no `went-quiet` reminder
 
+**Rule: MySQL keeps a reminder's due time in whole seconds, and a reminder whose message failed still waits for its retry**
+
+*a failed reminder waits for its retry delay*
+
+- **Given** the application's clock reads `09:00`
+- **And** `400 milliseconds` have passed, and no slot has looked for due reminders yet
+- **And** `StartSubscription(SubscriptionId: #theSubscription)` has already been received
+- **And** `BillEvery(SubscriptionId: #theSubscription, Minutes: 30)` has already been received
+- **And** `CardDeclined(SubscriptionId: #theSubscription)` has already been received
+- **And** `30 minutes` have passed, and no slot has looked for due reminders yet
+- **When** the slots next look for due reminders
+- **Then** no reminder is ready to be delivered
+
 **Rule: The registry in a MySQL message store does everything the registry does elsewhere**
 
 *registering an actor again updates its row*
