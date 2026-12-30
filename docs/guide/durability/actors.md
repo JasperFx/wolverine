@@ -2523,6 +2523,18 @@ off a slot; see [below](#a-single-active-consumer-on-rabbitmq). See
 - **Then** the database fence of the gauge `#theGauge`'s slot is `Held`
 - **And** the gauge `#theGauge` goes on to store the pressures `7.0, 8.0`
 
+**Rule: A slot that comes back to a node loads no actor before its listener holds the database lock**
+
+*a slot that comes back loads no actor before it holds its lock*
+
+- **Given** `InstallGauge(GaugeId: #theGauge)` has already been received
+- **And** this node gave up the slot of the gauge `#theGauge`
+- **When** the slot of the gauge `#theGauge` is given back to this node, and its listener is not built yet
+- **Then** the slot of the gauge `#theGauge` has loaded nothing, and holds no actor in memory
+- **When** the listener of the gauge `#theGauge`'s slot is built
+- **Then** the database fence of the gauge `#theGauge`'s slot is `Held`
+- **And** the gauge `#theGauge` is soon held in memory
+
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/the_hung_owner_fence.cs' title='Specification source'>the_hung_owner_fence.cs</a></sup>
 <!-- endSpec -->
 

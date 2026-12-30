@@ -90,4 +90,23 @@ public class the_hung_owner_fence : ActorSpec, IClassFixture<FencedSpecHost>, IA
         await ThenSlotFenceIs(theGauge, ListenerFenceStatus.Held);
         await ThenGoesOnToStorePressures(theGauge, "7.0, 8.0");
     }
+
+    // A node that gets a slot back owns it a moment before the slot's listener is built, and so before it can hold the
+    // lock. The slot read the missing listener as "not fenced" and loaded its actors, next to the ones the last owner
+    // may still have in memory (seen in CI, in "A hung owner of an actor slot")
+    [BobcatSpec(Rule = "A slot that comes back to a node loads no actor before its listener holds the database lock")]
+    public async Task a_slot_that_comes_back_loads_no_actor_before_it_holds_its_lock()
+    {
+        await GivenReceived(new InstallGauge(theGauge));
+        await GivenTheSlotGivenUp(theGauge);
+
+        await WhenTheSlotIsGivenBackBeforeItsListenerIsBuilt(theGauge);
+
+        ThenTheSlotHasLoadedNothing(theGauge);
+
+        await WhenTheSlotsListenerIsBuilt(theGauge);
+
+        await ThenSlotFenceIs(theGauge, ListenerFenceStatus.Held);
+        await ThenSoonInMemory(theGauge);
+    }
 }

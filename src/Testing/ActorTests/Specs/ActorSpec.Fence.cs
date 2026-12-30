@@ -117,6 +117,40 @@ public abstract partial class ActorSpec
     public async Task ThenSlotFenceIs(Guid id, ListenerFenceStatus status) =>
         await SpecAssert.EventuallyAsync("fence", () => fenceOfSlotOf(id).ToString(), status.ToString(), timeout: Timeout);
 
+    [Given("this node gave up the slot of the gauge {id}")]
+    public async Task GivenTheSlotGivenUp(Guid id)
+    {
+        var slot = mailboxSlotOf(typeof(Gauge), id);
+        await theRuntime.Endpoints.StopListenerAsync(slot.External, CancellationToken.None);
+        SpecAssert.Check("slot owned", slot.IsOwned, false);
+    }
+
+    // What the slot's listener does first when it starts again, and nothing more: the listener itself comes after it
+    [When("the slot of the gauge {id} is given back to this node, and its listener is not built yet")]
+    public async Task WhenTheSlotIsGivenBackBeforeItsListenerIsBuilt(Guid id)
+    {
+        await mailboxSlotOf(typeof(Gauge), id).AcquiredAsync(theRuntime);
+
+        // Nothing is meant to happen in the meantime, so this waits a fixed time: several reads of the fence
+        await Task.Delay(1.Seconds());
+    }
+
+    [Then("the slot of the gauge {id} has loaded nothing, and holds no actor in memory")]
+    public void ThenTheSlotHasLoadedNothing(Guid id)
+    {
+        var slot = mailboxSlotOf(typeof(Gauge), id);
+        SpecAssert.Check("registered actors loaded", slot.Loaded.IsCompleted, false);
+        SpecAssert.Check("actors in memory", slot.LoadedCount, 0);
+    }
+
+    [When("the listener of the gauge {id}'s slot is built")]
+    public Task WhenTheSlotsListenerIsBuilt(Guid id) =>
+        theRuntime.Endpoints.StartListenerAsync(mailboxSlotOf(typeof(Gauge), id).External, CancellationToken.None);
+
+    [Then("the gauge {id} is soon held in memory")]
+    public async Task ThenSoonInMemory(Guid id) =>
+        await SpecAssert.EventuallyAsync("held in memory", () => isInMemory(typeof(Gauge), id), true, timeout: Timeout);
+
     [Then("the gauge {id} is soon not held in memory")]
     public async Task ThenSoonNotInMemory(Guid id) =>
         await SpecAssert.EventuallyAsync("held in memory", () => isInMemory(typeof(Gauge), id), false, timeout: 5.Seconds());
