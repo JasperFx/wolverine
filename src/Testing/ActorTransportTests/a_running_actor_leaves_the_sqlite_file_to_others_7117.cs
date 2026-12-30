@@ -422,6 +422,8 @@ public class Ledger : Actor
 
     public static void Release() => _gate.TrySetResult();
 
+    public static bool IsHeld => Running.Task.IsCompleted && !_gate.Task.IsCompleted;
+
     public static Task WaitAsync()
     {
         Running.TrySetResult();

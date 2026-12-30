@@ -125,6 +125,45 @@ transaction while it runs, so it holds the write lock from start to finish: keep
 actor in the same file from it. The same goes for an ordinary saga on SQLite, which is read and saved in one transaction.
 :::
 
+::: details The specification of a busy actor in a SQLite file
+<!-- spec: A busy actor in a SQLite file -->
+**Rule: While an actor's handler is running, the rest of the application can write to the same SQLite file**
+
+*another actor is saved while a handler is running*
+
+- **Given** the ledger `travel` is an actor in a SQLite file
+- **And** the ledger `office` is an actor in a SQLite file
+- **And** the ledger `travel` is adding `flights`, and its handler takes a while
+- **When** `paper` is sent to the ledger `office`
+- **Then** the ledger `office` in the file has the entries `paper`
+- **And** the handler of the ledger `travel` is still running
+- **And** the ledger `travel` in the file has the entries `(none)`
+
+*a plain sql write succeeds while a handler is running*
+
+- **Given** the ledger `travel` is an actor in a SQLite file
+- **And** the application has a table `receipts` of its own in that file
+- **And** the ledger `travel` is adding `flights`, and its handler takes a while
+- **When** a row is inserted into `receipts` on a connection of the application's own
+- **Then** the table `receipts` has `1` row(s)
+- **And** the handler of the ledger `travel` is still running
+
+**Rule: The actor is saved once its handler has finished**
+
+*the busy actor is saved when its handler has finished*
+
+- **Given** the ledger `travel` is an actor in a SQLite file
+- **And** the ledger `office` is an actor in a SQLite file
+- **And** the ledger `travel` is adding `flights`, and its handler takes a while
+- **And** `paper` has been added to the ledger `office` meanwhile
+- **When** the handler of the ledger `travel` finishes
+- **Then** the ledger `travel` in the file has the entries `flights`
+- **And** the ledger `office` in the file has the entries `paper`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTransportTests/Specs/a_busy_actor_in_a_sqlite_file.cs' title='Specification source'>a_busy_actor_in_a_sqlite_file.cs</a></sup>
+<!-- endSpec -->
+:::
+
 ::: tip
 The Azure Service Bus row is from the Azure Service Bus emulator, not a real namespace. The emulator caps a namespace
 at 50 queues and topics, and every node adds a reply queue of its own, so size a test namespace with your slots, your
