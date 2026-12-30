@@ -69,7 +69,7 @@ public abstract partial class ActorSpec
     // What the registry answered to the last "an operator asks..." step
     private ActorControlResult? _registryAnswer;
 
-    private ActorSlot reminderSlotOf(Type actorType, Guid id)
+    private protected ActorSlot reminderSlotOf(Type actorType, Guid id)
     {
         var identity = UriOf(actorType, id).ToString();
         var actors = theRuntime.ActorRuntime()!;

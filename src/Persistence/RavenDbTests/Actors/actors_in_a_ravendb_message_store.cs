@@ -205,6 +205,20 @@ public class actors_in_a_ravendb_message_store(RavenDbActorHost app)
         await ThenNoReminders(theThermostat);
     }
 
+    [BobcatSpec(Rule = "A reminder that another node has already fired is not handled a second time")]
+    public async Task a_reminder_that_another_node_fired_is_not_handled_again()
+    {
+        GivenTheClockReads("09:00");
+        await GivenReceived(new InstallThermostat(theThermostat));
+        await GivenReceived(new RecordTemperature(theThermostat, 20.5));
+        await GivenAnotherNodeFired(theThermostat, "went-quiet");
+
+        await WhenElapsed("15 minutes");
+
+        await ThenNotQuiet(theThermostat);
+        await ThenNoReminders(theThermostat);
+    }
+
     // Not built: they need two nodes, two databases, or say how the slot reads, which the registry contract does not
     [BobcatSpec(Pending = true, Rule = "The registry in a RavenDB message store does everything the registry does elsewhere")]
     public void a_pause_is_kept_in_the_registry_and_survives_a_handover()
@@ -255,6 +269,23 @@ public class actors_in_a_ravendb_message_store(RavenDbActorHost app)
 
         clock.SetUtcNow(end);
         return Task.CompletedTask;
+    }
+
+    // This node still holds the reminder it read before
+    [Given("another node that owns the slot too has fired the {name} reminder of the thermostat {id}")]
+    public Task GivenAnotherNodeFired(string id, string name) =>
+        app.Host.GetRuntime().Storage.Actors.ApplyReminderChangesAsync(
+            [ActorReminderChange.Delete(uriOf(id).ToString(), name)], CancellationToken.None);
+
+    [Then("the thermostat {id} is not marked quiet")]
+    public async Task ThenNotQuiet(string id)
+    {
+        await SpecAssert.EventuallyAsync("reminders on their way",
+            () => app.Host.GetRuntime().ActorRuntime()!.HasRemindersInFlight(), false);
+
+        using var session = app.Store.OpenAsyncSession();
+        var thermostat = await session.LoadAsync<Thermostat>(id);
+        SpecAssert.Check("quiet", thermostat.Quiet, false);
     }
 
     [Given("the thermostat {id} is held in memory")]
