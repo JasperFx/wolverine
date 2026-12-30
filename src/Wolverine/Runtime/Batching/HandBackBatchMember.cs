@@ -9,10 +9,16 @@ namespace Wolverine.Runtime.Batching;
 /// </summary>
 internal sealed class HandBackBatchMember : IContinuation
 {
-    public static readonly HandBackBatchMember Instance = new();
+    public static readonly HandBackBatchMember Instance = new(false);
 
-    private HandBackBatchMember()
+    /// <summary>Straight to the listener the message came from, past the receiver</summary>
+    public static readonly HandBackBatchMember ToListener = new(true);
+
+    private readonly bool _toListener;
+
+    private HandBackBatchMember(bool toListener)
     {
+        _toListener = toListener;
     }
 
     public async ValueTask ExecuteAsync(IEnvelopeLifecycle lifecycle, IWolverineRuntime runtime, DateTimeOffset now,
@@ -20,6 +26,13 @@ internal sealed class HandBackBatchMember : IContinuation
     {
         try
         {
+            if (_toListener && lifecycle.Envelope is { Listener: { } listener } envelope)
+            {
+                runtime.MessageTracking.Requeued(envelope);
+                await listener.DeferAsync(envelope).ConfigureAwait(false);
+                return;
+            }
+
             await lifecycle.DeferAsync().ConfigureAwait(false);
         }
         catch (Exception e)

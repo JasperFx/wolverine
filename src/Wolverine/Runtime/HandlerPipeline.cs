@@ -528,8 +528,8 @@ public class HandlerPipeline : IHandlerPipeline
             return new MoveToErrorQueue(e);
         }
 
-        // GH-7118. In these two modes nothing else limits how many messages of this listener wait in batches
-        if (_endpoint is { Mode: EndpointMode.NativeAck or EndpointMode.Inline } &&
+        // GH-7118. Nothing else limits how many messages of such a listener wait in batches
+        if (_endpoint is { LimitsMessagesInBatches: true } &&
             _graph.BatchFor(envelope.Message!.GetType()) is { } batch)
         {
             return await enterBatchAsync(executor, batch, context, envelope).ConfigureAwait(false);
@@ -551,7 +551,13 @@ public class HandlerPipeline : IHandlerPipeline
 
         if (!entering.IsCompleted) logWaitingForBatches();
 
-        if (!await entering.ConfigureAwait(false)) return HandBackBatchMember.Instance;
+        if (!await entering.ConfigureAwait(false))
+        {
+            // A buffered receiver answers a defer by queueing the message again, right back to this wait
+            return _endpoint.Mode == EndpointMode.BufferedInMemory
+                ? HandBackBatchMember.ToListener
+                : HandBackBatchMember.Instance;
+        }
 
         try
         {

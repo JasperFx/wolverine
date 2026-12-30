@@ -1351,6 +1351,12 @@ public abstract partial class Endpoint : ICircuitParameters, IDescribesPropertie
     private BatchMemberLimit? _batchMemberLimit;
 
     /// <summary>
+    /// GH-7118. Does a message wait in front of its batch while <see cref="BatchMemberLimit"/> is used up? In the other
+    /// modes back pressure counts the messages in batches and stops the listener, unless the transport has switched it off
+    /// </summary>
+    internal virtual bool LimitsMessagesInBatches => Mode is EndpointMode.NativeAck or EndpointMode.Inline;
+
+    /// <summary>
     /// GH-7118. The limit on the messages of this listener that wait in batches. Built from
     /// <see cref="BufferingLimits"/> when the first batched message arrives
     /// </summary>

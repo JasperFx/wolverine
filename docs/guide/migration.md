@@ -27,6 +27,12 @@
   own. A crash still loses the messages that wait in a batch on these listeners, as before, so use the durable inbox
   if you can't lose messages. See
   [How many messages wait in batches](/guide/handlers/batching#how-many-messages-wait-in-batches).
+* **Batched messages from SignalR clients have a limit.** If you batch messages that arrive over the SignalR transport, at
+  most 1,000 of them can be in batches at once. Until now there was no limit. At the limit the next message waits, and in
+  the default buffered mode so do the other messages that clients send to the hub. Raise the limit with
+  `UseSignalR().BufferedInMemory(new BufferingLimits(5000, 2500))`, or use `ProcessInline()` so that only the connection
+  that sends the batched messages waits. See
+  [Batching Messages from Clients](/guide/messaging/transports/signalr#batching-messages-from-clients).
 * **Buffered Kafka listeners with a cluster per tenant pause instead of closing.** At its `BufferingLimits` such a
   listener now keeps its consumers and their partitions, as one with a single cluster already did.
 

@@ -248,6 +248,7 @@ batch until that batch is finished. The limit is the listener's `BufferingLimits
 |---|---|
 | **Durable**, **Buffered** | The listener stops receiving, and goes on when it is down to `BufferingLimits.Restart` |
 | **Inline**, **NativeAck** | The next message waits in front of its batch, still unacknowledged, until a batch is finished. The broker then stops sending when its own limit on unacknowledged messages is reached |
+| **Buffered** on SignalR | The next message waits in front of its batch, see [Batching Messages from Clients](/guide/messaging/transports/signalr#batching-messages-from-clients) |
 | Local queues | There is no limit |
 
 A few things to know for an inline or native-ack listener:

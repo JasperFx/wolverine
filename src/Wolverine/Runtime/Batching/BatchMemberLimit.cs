@@ -1,11 +1,13 @@
 using ImTools;
+using Wolverine.Configuration;
 using Wolverine.Transports;
 
 namespace Wolverine.Runtime.Batching;
 
 /// <summary>
 /// GH-7118. How many messages one listener may have waiting in batches, by its <see cref="BufferingLimits"/>. Only for the
-/// modes that settle a delivery after handling it (NativeAck and Inline). There a batched message is acknowledged as it
+/// modes that settle a delivery after handling it (NativeAck and Inline), and for a transport without back pressure
+/// (SignalR), see <see cref="Endpoint.LimitsMessagesInBatches"/>. In those modes a batched message is acknowledged as it
 /// enters its batch, so the broker's own limit on unsettled deliveries does not see it, and the batches could grow until
 /// the memory was full. When the listener has its share, the next message waits in front of its batch, unacknowledged,
 /// until a batch is finished, and the broker's limit does the rest.
