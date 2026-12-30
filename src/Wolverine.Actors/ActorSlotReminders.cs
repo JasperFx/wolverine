@@ -38,17 +38,88 @@ internal sealed class ActorSlotReminders
         }
     }
 
-    public void Load(IEnumerable<ActorReminder> reminders)
+    // What changed since the slot started, while its reminders are still being read from the message store. Null once
+    // they are loaded. Under _locker
+    private ChangedWhileLoading? _changed;
+
+    private sealed class ChangedWhileLoading
+    {
+        public readonly HashSet<(string Uri, string Name)> Reminders = [];
+        public readonly HashSet<string> Actors = [];
+        public readonly HashSet<string> Tenants = [];
+
+        public bool Covers(ActorReminder read) => Reminders.Contains((read.ActorUri, read.Name)) ||
+                                                  Actors.Contains(read.ActorUri) ||
+                                                  (read.TenantId != null && Tenants.Contains(read.TenantId));
+    }
+
+    /// <summary>
+    ///     The slot is starting, and <see cref="Load" /> follows once its reminders are read. A message can change a
+    ///     reminder in between, and the rows read may be from before that change, so what changes from here on wins over
+    ///     what is read
+    /// </summary>
+    public void BeginLoad()
     {
         lock (_locker)
         {
             _entries.Clear();
+            _changed = new ChangedWhileLoading();
+        }
+    }
+
+    public void Load(IEnumerable<ActorReminder> reminders)
+    {
+        lock (_locker)
+        {
+            var changed = _changed;
+            _changed = null;
+            if (changed == null) _entries.Clear();
+
             foreach (var reminder in reminders)
             {
+                if (changed != null && changed.Covers(reminder)) continue;
                 _entries[(reminder.ActorUri, reminder.Name)] = new Entry(reminder);
             }
         }
     }
+
+    /// <summary>The slot has read its reminders, or will not: there is nothing left to guard against</summary>
+    public void EndLoad()
+    {
+        lock (_locker) _changed = null;
+    }
+
+    /// <summary>
+    ///     Make this slot's reminders of one actor the ones <paramref name="stored" /> in the message store, after another
+    ///     writer may have changed them, unless <paramref name="stillApplies" />, asked under the lock, says no. A reminder
+    ///     that is still at the same occurrence is left alone, with its retry time and a delivery that is on its way
+    /// </summary>
+    public bool Refresh(string actorUri, IReadOnlyList<ActorReminder> stored, Func<bool> stillApplies)
+    {
+        lock (_locker)
+        {
+            if (!stillApplies()) return false;
+
+            foreach (var key in _entries.Keys.Where(x => x.Uri == actorUri && stored.All(s => s.Name != x.Name)).ToArray())
+            {
+                _entries.Remove(key);
+            }
+
+            foreach (var reminder in stored)
+            {
+                if (_entries.TryGetValue((actorUri, reminder.Name), out var entry) &&
+                    isSame(entry.Reminder, reminder)) continue;
+
+                _entries[(actorUri, reminder.Name)] = new Entry(reminder);
+            }
+
+            return true;
+        }
+    }
+
+    private static bool isSame(ActorReminder held, ActorReminder stored) =>
+        ActorReminderChange.IsSameOccurrence(held.NextDue, stored.NextDue) && held.MessageType == stored.MessageType &&
+        held.Body == stored.Body && held.Cron == stored.Cron && held.Interval.HasValue == stored.Interval.HasValue;
 
     public void Clear()
     {
@@ -85,6 +156,7 @@ internal sealed class ActorSlotReminders
 
             foreach (var change in changes)
             {
+                _changed?.Reminders.Add((change.ActorUri, change.Name));
                 if (change.Upsert is { } reminder)
                 {
                     _entries[(change.ActorUri, change.Name)] = new Entry(reminder);
@@ -103,6 +175,7 @@ internal sealed class ActorSlotReminders
     {
         lock (_locker)
         {
+            _changed?.Actors.Add(actorUri);
             foreach (var key in _entries.Keys.Where(x => x.Uri == actorUri).ToArray())
             {
                 _entries.Remove(key);
@@ -146,6 +219,7 @@ internal sealed class ActorSlotReminders
     {
         lock (_locker)
         {
+            _changed?.Tenants.Add(tenantId);
             var keys = _entries.Where(x => x.Value.Reminder.TenantId == tenantId).Select(x => x.Key).ToArray();
             foreach (var key in keys) _entries.Remove(key);
             return keys.Length;

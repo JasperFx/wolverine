@@ -72,6 +72,9 @@ internal sealed class ActorSlot : IActorSlot
             // Anything still in memory from an earlier ownership of this slot is stale by now
             DropAll();
 
+            // Before a message can change a reminder: the slot takes messages while its reminders are still being read
+            Reminders.BeginLoad();
+
             if (runtime is WolverineRuntime { Actors: ActorRuntime } wolverineRuntime)
             {
                 _owner = ActorSlotOwnership.Start(this, wolverineRuntime);
@@ -601,6 +604,12 @@ internal sealed class ActorActivation : IActorActivation
 
         step?.End(MessageSucceeded, null);
     }
+
+    /// <summary>
+    ///     Another writer saved this actor while this node had it, so the reminders its slot holds for it may not be the
+    ///     stored ones any more. Set and read in the actor's own turn, which reads them again after the message
+    /// </summary>
+    public bool RemindersMayBeStale { get; set; }
 
     private long _stamp;
 

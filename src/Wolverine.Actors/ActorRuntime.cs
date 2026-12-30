@@ -247,6 +247,9 @@ internal sealed class ActorRuntime : IActorsRuntime
 
             // GH-6939. A failed ask is answered with its failure, ahead of every other rule: the caller handles it
             chain.Failures.InsertFirst(ActorAskExtensions.FailureRule());
+
+            // Ahead of that one too: a delivery of a reminder that another node has already fired is dropped
+            chain.Failures.InsertFirst(StaleReminders.Rule());
         }
 
         // GH-6947. Once every actor type is known, since an actor type may be placed with another
@@ -514,6 +517,38 @@ internal sealed class ActorRuntime : IActorsRuntime
             }
 
             slot.DropAll();
+        }
+    }
+
+    /// <summary>
+    ///     Read one actor's reminders from the message store again and make them the ones its slot holds, because another
+    ///     writer may have changed them since the slot read them. False when they could not be read: the reminders the slot
+    ///     holds stay as they are, and the next message or reminder of the actor tries again. Never throws
+    /// </summary>
+    internal async Task<bool> RefreshRemindersAsync(ActorSlot slot, string actorUri,
+        Func<bool> stillApplies, CancellationToken token)
+    {
+        if (!Store.Enabled) return true;
+
+        // A starting message with no actor id of its own can run in a slot that is not its actor's
+        if (!TryResolve(actorUri, out var type, out _, out var tenant) ||
+            !ReferenceEquals(SlotFor(type, actorUri, tenant), slot)) return true;
+
+        try
+        {
+            var stored = await Store.RemindersForAsync(actorUri, token).ConfigureAwait(false);
+            slot.Reminders.Refresh(actorUri, stored, stillApplies);
+            return true;
+        }
+        catch (Exception e)
+        {
+            if (!token.IsCancellationRequested)
+            {
+                Runtime.Logger.LogWarning(e,
+                    "Could not read the reminders of actor {Actor} again after another node may have changed them", actorUri);
+            }
+
+            return false;
         }
     }
 
