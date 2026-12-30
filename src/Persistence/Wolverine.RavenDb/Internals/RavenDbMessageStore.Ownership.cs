@@ -94,7 +94,7 @@ public partial class RavenDbMessageStore : IMessageInboxHeartbeat
         }
     }
 
-    private PatchCommandData ownershipPatch(Envelope envelope, int owner, bool heartbeat = false)
+    private PatchCommandData ownershipPatch(Envelope envelope, int owner, bool heartbeat = false, int? onlyFrom = null)
     {
         return new PatchCommandData(IdentityFor(envelope), null, new PatchRequest
         {
@@ -103,6 +103,7 @@ public partial class RavenDbMessageStore : IMessageInboxHeartbeat
                     this.EnvelopeId !== args.id || this.ReceivedAt !== args.destination ||
                     this.Status !== args.incoming) return;
                 if (args.heartbeat && this.OwnerId !== args.owner) return;
+                if (args.onlyFrom !== null && this.OwnerId !== args.onlyFrom) return;
                 this.OwnerId = args.owner;
                 this.LastOwnershipAt = args.owner === 0 ? null : serverNow();
                 """,
@@ -113,6 +114,7 @@ public partial class RavenDbMessageStore : IMessageInboxHeartbeat
                 ["id"] = envelope.Id.ToString(),
                 ["destination"] = envelope.Destination?.ToString(),
                 ["heartbeat"] = heartbeat,
+                ["onlyFrom"] = onlyFrom,
                 ["owner"] = owner
             }
         });

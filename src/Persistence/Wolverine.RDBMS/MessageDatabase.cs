@@ -227,7 +227,11 @@ public abstract partial class MessageDatabase<T> : DatabaseBase<T>,
         {
             Actors = new Actors.RdbmsActorStore(_dataSource, QuotedTableNameFor(DatabaseConstants.ActorsTableName),
                 QuotedTableNameFor(DatabaseConstants.ActorRemindersTableName), IsUniqueConstraintViolation,
-                ActorQueriesPageWithLimit, QuotedTableNameFor(DatabaseConstants.ActorLayoutsTableName));
+                new Actors.ActorSqlDialect
+                {
+                    PageWithLimit = ActorQueriesPageWithLimit, ReminderDueTolerance = ActorReminderDueTolerance
+                },
+                QuotedTableNameFor(DatabaseConstants.ActorLayoutsTableName));
         }
 
         // GH-3475. The broker's handles on natively scheduled messages: Main store only, behind its opt-in, and only
@@ -338,6 +342,12 @@ public abstract partial class MessageDatabase<T> : DatabaseBase<T>,
     /// <c>offset ... fetch next</c> that PostgreSQL and SQL Server accept?
     /// </summary>
     protected virtual bool ActorQueriesPageWithLimit => false;
+
+    /// <summary>
+    /// How far the stored time of an actor reminder may be from the time that was written: half of the smallest step the
+    /// provider's column keeps, and never less than half a millisecond
+    /// </summary>
+    protected virtual TimeSpan ActorReminderDueTolerance => TimeSpan.FromTicks(TimeSpan.TicksPerMillisecond / 2);
 
     /// <inheritdoc />
     public Wolverine.Actors.IActorStore Actors { get; private set; } = Wolverine.Actors.NullActorStore.Instance;

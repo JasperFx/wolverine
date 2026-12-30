@@ -1,6 +1,4 @@
-using System.Diagnostics;
 using System.Reflection;
-using System.Runtime.CompilerServices;
 using Amazon.Runtime;
 using Amazon.S3;
 using Amazon.S3.Model;
@@ -149,23 +147,14 @@ public class storage_fsharp_codegen
     public async Task storage_handlers_render_fsharp_that_compiles()
     {
         var inMemory = generate(configureInMemory, InMemoryMessages);
-        File.WriteAllText(fixtureFile("InMemoryGenerated.fs"), inMemory);
+        File.WriteAllText(FixtureBuild.PathTo("InMemoryGenerated.fs"), inMemory);
         _output.WriteLine(inMemory);
 
         var stores = generate(configureStores, StoreMessages);
-        File.WriteAllText(fixtureFile("StoresGenerated.fs"), stores);
+        File.WriteAllText(FixtureBuild.PathTo("StoresGenerated.fs"), stores);
         _output.WriteLine(stores);
 
-        var (exitCode, output) = await runDotnetAsync($"build \"{fixtureFile("Wolverine.Core.FSharpFixture.fsproj")}\" -c Debug --nologo");
-        if (exitCode != 0 && (output.Contains("FS0193") || output.Contains("internal error")
-                                                        || output.Contains("being used by another process")
-                                                        || output.Contains("MSB3883")))
-        {
-            (exitCode, output) = await runDotnetAsync($"build \"{fixtureFile("Wolverine.Core.FSharpFixture.fsproj")}\" -c Debug --nologo");
-        }
-
-        _output.WriteLine(output);
-        exitCode.ShouldBe(0);
+        await FixtureBuild.ShouldBuildAsync(_output);
     }
 
     [Fact]
@@ -294,30 +283,4 @@ public class storage_fsharp_codegen
         Environment.GetEnvironmentVariable("WOLVERINE_REDIS") is { Length: > 0 } configured
             ? configured
             : "localhost:6379";
-
-    private static string fixtureFile(string fileName, [CallerFilePath] string thisFile = "")
-    {
-        var testProjectDir = Path.GetDirectoryName(thisFile)!;
-        var srcTestingDir = Path.GetDirectoryName(testProjectDir)!;
-        return Path.Combine(srcTestingDir, "Wolverine.Core.FSharpFixture", fileName);
-    }
-
-    private static async Task<(int ExitCode, string Output)> runDotnetAsync(string arguments)
-    {
-        var info = new ProcessStartInfo("dotnet", arguments)
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false
-        };
-        info.Environment["DOTNET_CLI_USE_MSBUILD_SERVER"] = "0";
-        info.Environment["MSBUILDDISABLENODEREUSE"] = "1";
-
-        using var process = Process.Start(info)!;
-        var stdout = await process.StandardOutput.ReadToEndAsync();
-        var stderr = await process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync();
-
-        return (process.ExitCode, stdout + stderr);
-    }
 }

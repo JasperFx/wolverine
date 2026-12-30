@@ -35,8 +35,9 @@ public class PlacementSpecHost : ActorSpecHost
 // and version-aware assignment (parts 2 to 4) are agent assignment work, still planned in
 // Planned/slot_placement_6947.cs
 [BobcatFeature("Placing actors by a key")]
-public class placing_actors_by_a_key(PlacementSpecHost app)
-    : ActorSpec(app), IClassFixture<PlacementSpecHost>, IAsyncLifetime
+[Collection<HostOf<placing_actors_by_a_key, PlacementSpecHost>>]
+public abstract class placing_actors_by_a_key(PlacementSpecHost app)
+    : ActorSpec(app), IAsyncLifetime
 {
     // The specifications name their orders, so each one starts with none: the reset empties the registry, not the
     // actors' saga tables
@@ -66,89 +67,11 @@ public class placing_actors_by_a_key(PlacementSpecHost app)
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
-    [BobcatSpec(Rule = "An actor placed with an actor of another type lives in that actor's slot")]
-    public async Task the_lines_of_an_order_live_in_the_slot_of_the_order()
-    {
-        await GivenReceived(new OpenPurchaseOrder("order-123"));
-
-        await WhenReceived(new AddOrderLine("order-123/line-4"));
-        await WhenReceived(new AddOrderLine("order-123/line-7"));
-        await WhenReceived(new AddOrderLine("order-123/line-9"));
-
-        ThenHeldInOneSlot("purchase-order order-123, order-line order-123/line-4, order-line order-123/line-7, order-line order-123/line-9");
-    }
-
-    [BobcatSpec(Rule = "Actors placed by the same key always share a slot")]
-    public async Task shipments_placed_by_the_order_key_share_a_slot()
-    {
-        await WhenReceived(new PlanShipment("order-555/ship-1"));
-        await WhenReceived(new PlanShipment("order-555/ship-2"));
-        await WhenReceived(new PlanShipment("order-555/ship-3"));
-
-        ThenHeldInOneSlot("shipment order-555/ship-1, shipment order-555/ship-2, shipment order-555/ship-3");
-    }
-
-    [BobcatSpec(Rule = "Actors placed by the same key always share a slot")]
-    public async Task actors_of_different_orders_are_spread_over_the_slots()
-    {
-        await GivenShipmentsOfTwelveOrders();
-
-        ThenTheShipmentsOfTwelveOrdersUseMoreThanOneSlot();
-    }
-
-    [BobcatSpec(Rule = "The registry still finds actors that are placed by a key")]
-    public async Task the_registry_finds_each_line_in_the_slot_of_its_order()
-    {
-        await GivenReceived(new OpenPurchaseOrder("order-321"));
-        await GivenReceived(new AddOrderLine("order-321/line-1"));
-        await GivenReceived(new AddOrderLine("order-321/line-2"));
-
-        await ThenTheRegistryNamesOneSlot("purchase-order order-321, order-line order-321/line-1, order-line order-321/line-2");
-    }
-
-    [BobcatSpec(Rule = "Every node agrees on how an actor type is placed: its placement is recorded in the topology's layout")]
-    public void the_placement_is_described_and_recorded_in_the_layout()
-    {
-        ThenPlacedAs(typeof(OrderLine), "with:purchase-order");
-        ThenPlacedAs(typeof(Shipment), "key:order");
-        ThenTheLayoutRecords("order-line=with:purchase-order", "shipment=key:order");
-    }
-
-    [BobcatSpec(Rule = "An actor type can only be placed with an actor type on the same topology")]
-    public async Task placing_a_type_with_one_on_another_topology_is_refused_at_startup()
-    {
-        var failure = await WhenAServiceWithOrderLinesOnSlotsOfTheirOwnStarts();
-
-        ThenRefusedBecause(failure, "is on another topology");
-    }
-
     // GH-7096. Wolverine meets the actor types in an order the application does not choose, but it is the same for both
     // of these services. They have the shipment and the order line in opposite places in the chain, so one of them has
     // the start of its chain set up first, and the other the middle
     private const string NoChains =
         "An actor type can only be placed with an actor type that is not itself placed with another one";
-
-    [BobcatSpec(Rule = NoChains)]
-    public async Task a_shipment_placed_with_an_order_line_that_is_placed_with_its_order_is_refused_at_startup()
-    {
-        await WhenAServiceStarts(
-            "with Shipment placed with OrderLine, and OrderLine placed with PurchaseOrder",
-            opts => configureChain<Shipment, OrderLine>(opts));
-
-        ThenTheServiceRefusedToStart("which is itself placed with another actor type",
-            typeof(InvalidActorException), typeof(Shipment), typeof(OrderLine), typeof(PurchaseOrder));
-    }
-
-    [BobcatSpec(Rule = NoChains)]
-    public async Task an_order_line_placed_with_a_shipment_that_is_placed_with_its_order_is_refused_at_startup()
-    {
-        await WhenAServiceStarts(
-            "with OrderLine placed with Shipment, and Shipment placed with PurchaseOrder",
-            opts => configureChain<OrderLine, Shipment>(opts));
-
-        ThenTheServiceRefusedToStart("which is itself placed with another actor type",
-            typeof(InvalidActorException), typeof(OrderLine), typeof(Shipment), typeof(PurchaseOrder));
-    }
 
     // TFirst placed with TMiddle, and TMiddle placed with the purchase order
     private static void configureChain<TFirst, TMiddle>(WolverineOptions opts) where TFirst : Actor where TMiddle : Actor
@@ -170,27 +93,137 @@ public class placing_actors_by_a_key(PlacementSpecHost app)
         });
     }
 
-    [BobcatSpec(Pending = true, Rule = "A message between actors that share a slot never leaves the node")]
-    public void an_order_line_reaches_its_order_without_leaving_the_node()
+    [BobcatRule("An actor placed with an actor of another type lives in that actor's slot")]
+    public class placed_with_another_type(PlacementSpecHost app) : placing_actors_by_a_key(app)
     {
-        // Given two nodes that share the slots between them
-        // And order "order-123" and its line "order-123/line-4" are placed by the same key
+        [BobcatSpec]
+        public async Task the_lines_of_an_order_live_in_the_slot_of_the_order()
+        {
+            await GivenReceived(new OpenPurchaseOrder("order-123"));
 
-        // When the line, while handling a message, sends a message to its order
+            await WhenReceived(new AddOrderLine("order-123/line-4"));
+            await WhenReceived(new AddOrderLine("order-123/line-7"));
+            await WhenReceived(new AddOrderLine("order-123/line-9"));
 
-        // Then the order handles the message on the same node as the line
-        // And the message was never sent through the slot's queue on the transport
+            ThenHeldInOneSlot("purchase-order order-123, order-line order-123/line-4, order-line order-123/line-7, order-line order-123/line-9");
+        }
     }
 
-    [BobcatSpec(Pending = true, Rule = "The slot of an actor is still worked out from its identity alone, on every node")]
-    public void every_sender_works_out_the_same_slot_without_a_lookup()
+    [BobcatRule("Actors placed by the same key always share a slot")]
+    public class placed_by_the_same_key(PlacementSpecHost app) : placing_actors_by_a_key(app)
     {
-        // Given two nodes that share the slots between them
-        // And an order line is placed with its order
+        [BobcatSpec]
+        public async Task shipments_placed_by_the_order_key_share_a_slot()
+        {
+            await WhenReceived(new PlanShipment("order-555/ship-1"));
+            await WhenReceived(new PlanShipment("order-555/ship-2"));
+            await WhenReceived(new PlanShipment("order-555/ship-3"));
 
-        // When a message for line "order-123/line-4" is sent from each of the two nodes
+            ThenHeldInOneSlot("shipment order-555/ship-1, shipment order-555/ship-2, shipment order-555/ship-3");
+        }
 
-        // Then both messages arrive in the same slot, in the line's one mailbox
+        [BobcatSpec]
+        public async Task actors_of_different_orders_are_spread_over_the_slots()
+        {
+            await GivenShipmentsOfTwelveOrders();
+
+            ThenTheShipmentsOfTwelveOrdersUseMoreThanOneSlot();
+        }
+    }
+
+    [BobcatRule("The registry still finds actors that are placed by a key")]
+    public class the_registry(PlacementSpecHost app) : placing_actors_by_a_key(app)
+    {
+        [BobcatSpec]
+        public async Task the_registry_finds_each_line_in_the_slot_of_its_order()
+        {
+            await GivenReceived(new OpenPurchaseOrder("order-321"));
+            await GivenReceived(new AddOrderLine("order-321/line-1"));
+            await GivenReceived(new AddOrderLine("order-321/line-2"));
+
+            await ThenTheRegistryNamesOneSlot("purchase-order order-321, order-line order-321/line-1, order-line order-321/line-2");
+        }
+    }
+
+    [BobcatRule("Every node agrees on how an actor type is placed: its placement is recorded in the topology's layout")]
+    public class the_recorded_placement(PlacementSpecHost app) : placing_actors_by_a_key(app)
+    {
+        [BobcatSpec]
+        public void the_placement_is_described_and_recorded_in_the_layout()
+        {
+            ThenPlacedAs(typeof(OrderLine), "with:purchase-order");
+            ThenPlacedAs(typeof(Shipment), "key:order");
+            ThenTheLayoutRecords("order-line=with:purchase-order", "shipment=key:order");
+        }
+    }
+
+    [BobcatRule("An actor type can only be placed with an actor type on the same topology")]
+    public class only_on_one_topology(PlacementSpecHost app) : placing_actors_by_a_key(app)
+    {
+        [BobcatSpec]
+        public async Task placing_a_type_with_one_on_another_topology_is_refused_at_startup()
+        {
+            var failure = await WhenAServiceWithOrderLinesOnSlotsOfTheirOwnStarts();
+
+            ThenRefusedBecause(failure, "is on another topology");
+        }
+    }
+
+    [BobcatRule(NoChains)]
+    public class no_chains_of_placements(PlacementSpecHost app) : placing_actors_by_a_key(app)
+    {
+        [BobcatSpec]
+        public async Task a_shipment_placed_with_an_order_line_that_is_placed_with_its_order_is_refused_at_startup()
+        {
+            await WhenAServiceStarts(
+                "with Shipment placed with OrderLine, and OrderLine placed with PurchaseOrder",
+                opts => configureChain<Shipment, OrderLine>(opts));
+
+            ThenTheServiceRefusedToStart("which is itself placed with another actor type",
+                typeof(InvalidActorException), typeof(Shipment), typeof(OrderLine), typeof(PurchaseOrder));
+        }
+
+        [BobcatSpec]
+        public async Task an_order_line_placed_with_a_shipment_that_is_placed_with_its_order_is_refused_at_startup()
+        {
+            await WhenAServiceStarts(
+                "with OrderLine placed with Shipment, and Shipment placed with PurchaseOrder",
+                opts => configureChain<OrderLine, Shipment>(opts));
+
+            ThenTheServiceRefusedToStart("which is itself placed with another actor type",
+                typeof(InvalidActorException), typeof(OrderLine), typeof(Shipment), typeof(PurchaseOrder));
+        }
+    }
+
+    [BobcatRule("A message between actors that share a slot never leaves the node")]
+    public class messages_within_a_slot(PlacementSpecHost app) : placing_actors_by_a_key(app)
+    {
+        [BobcatSpec(Pending = true)]
+        public void an_order_line_reaches_its_order_without_leaving_the_node()
+        {
+            // Given two nodes that share the slots between them
+            // And order "order-123" and its line "order-123/line-4" are placed by the same key
+
+            // When the line, while handling a message, sends a message to its order
+
+            // Then the order handles the message on the same node as the line
+            // And the message was never sent through the slot's queue on the transport
+        }
+    }
+
+    [BobcatRule("The slot of an actor is still worked out from its identity alone, on every node")]
+    public class no_lookup(PlacementSpecHost app) : placing_actors_by_a_key(app)
+    {
+        [BobcatSpec(Pending = true)]
+        public void every_sender_works_out_the_same_slot_without_a_lookup()
+        {
+            // Given two nodes that share the slots between them
+            // And an order line is placed with its order
+
+            // When a message for line "order-123/line-4" is sent from each of the two nodes
+
+            // Then both messages arrive in the same slot, in the line's one mailbox
+        }
     }
 
     // ---- steps -----------------------------------------------------------------------------

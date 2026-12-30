@@ -42,7 +42,7 @@ public partial class WolverineRuntime : IAgentRuntime
     /// </summary>
     internal CancellationToken Stopping => _stopping.Token;
 
-    public NodeAgentController? NodeController { get; private set; }
+    public NodeAgentController? NodeController { get; internal set; }
 
     /// <summary>
     ///     GH-6255. The application's actor types and slots, or null when actors are not turned on

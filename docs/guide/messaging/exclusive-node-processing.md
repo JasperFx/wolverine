@@ -219,6 +219,7 @@ it holds it:
 The fence is opt-in, with one exception: <Badge type="tip" text="7.5" /> the slots of an
 [actor topology](/guide/durability/actors#a-node-that-hangs) on PostgreSQL, SQL Server, MySQL or Oracle queues are
 fenced by default in `Balanced` mode, unless you set `FenceExclusiveDatabaseQueueListeners = false`. <!-- Jeremy to review -->
+The setting itself reads `false` when you haven't set it, even though those slots are fenced.
 It costs **one database connection per fenced queue**, held by the node that owns the
 queue, plus a connection attempt per polling interval while a new owner waits. With many partitions or slots,
 or a separate database per tenant (one lock per queue per tenant database), count those connections against

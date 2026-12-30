@@ -362,7 +362,8 @@ reconciliation sweep (`opts.Durability.LocalAgentReconciliationThreshold`) sorts
   is and the local copy is stopped.
 * A node holding a shard stopped on `ProgressionOutOfOrder` asks every other live node whether it runs that shard.
   When every node answers that it doesn't, and no other node's assignment row claims it, the node restarts the
-  shard. It waits at least `HealthCheckPollingTime` after the failure first, doubling that for each further attempt,
+  shard. <Badge type="tip" text="7.5" /> A node that is still starting the shard, or has it queued to start, counts as
+  one that runs it. It waits at least `HealthCheckPollingTime` after the failure first, doubling that for each further attempt,
   and gives up after three restarts that end in the same failure, at which point the shard is left alone for you to
   look at. The count starts over once the shard has run cleanly for `TransientFailureRestartMaxBackoff`. Every
   restart is logged as a warning, and CritterWatch is told about it the same way as the transient-failure restarts
@@ -383,42 +384,59 @@ affected ([GH-7011](https://github.com/JasperFx/wolverine/issues/7011), from
 ### A shard that the store refuses to start <Badge type="tip" text="7.5" /> {#a-shard-that-the-store-refuses-to-start}
 
 <!-- Jeremy to review -->
-Marten 10.8 can [rebuild a projection by identity](https://martendb.io/events/projections/rebuilding-by-identity). When
-such a rebuild is interrupted or abandoned, Marten refuses to start the projection's shard, because some documents
-already hold events that the shard would apply a second time. Every node gets the same refusal, so moving the shard
-doesn't help.
+Marten 10.8 refuses to start a projection's shard when running it would leave you with wrong documents. Every node gets
+the same refusal, so moving the shard to another node doesn't help. The reason tells you what to do:
+
+| Reason | What happened | What ends it |
+|--------|---------------|--------------|
+| `RebuildIncomplete` | A [rebuild by identity](https://martendb.io/events/projections/rebuilding-by-identity) was interrupted or abandoned, or a projection with [more than one shard](https://martendb.io/events/projections/shards) is being rebuilt or its rebuild was interrupted | [Finish the rebuild, or start over](#an-unfinished-rebuild) |
+| `DefinitionChanged` | The projection changed without a new version, and you [asked Marten to throw](https://martendb.io/events/projections/definitions) in that case | [Rebuild it, accept the change, or give it a new version](#a-changed-definition) |
+| `ShardCountChanged` | The projection's `ShardCount` changed without a new version | [Rebuild it, give it a new version, or put the old number back](#a-changed-shard-count) |
+
+Restarting a node ends none of them.
 
 Wolverine leaves the agent where it is and waits:
 
 * The agent stays assigned to its node, with the status `Paused`. It isn't released to another node, and if its node
   goes away, it waits on the next one.
-* `IWolverineObserver.AgentStartFailed` fires once with the reason `RebuildIncomplete`, and the same reason goes into a
-  `NodeRecordType.AgentStartFailed` record and one warning in the log. They only repeat when the state of the rebuild
-  changes, for example when you abandon it, or when the agent moves to another node.
+* `IWolverineObserver.AgentStartFailed` fires once with the reason from the table, and the same reason goes into a
+  `NodeRecordType.AgentStartFailed` record and one warning in the log. They only repeat when Marten's answer
+  changes, for example when you abandon a rebuild, or when the agent moves to another node.
 * The agent's health check is *degraded* and says what it is waiting for. `IEventSubscriptionAgent.StartRefusal` has the
   same information for a monitoring tool.
 * The node asks Marten again every `opts.Durability.CheckAssignmentPeriod` (30 seconds by default). It doesn't log
   anything while the answer stays the same.
 
-To end the wait, finish the rebuild or start over. Get the daemon on the node the agent is assigned to, because
-`IProjectionCoordinator` only answers for the databases of its own node:
+A reason that this version of Wolverine doesn't know yet, from a newer version of Marten, is waited on in the same way.
+Only a start that really failed counts as failed, and moves to another node after three attempts.
+
+#### An unfinished rebuild
+
+Some documents already hold events that the shard would apply a second time, so finish the rebuild or start over. Get
+the daemon on the node the agent is assigned to, because `IProjectionCoordinator` only answers for the databases of
+its own node:
 
 ```csharp
 var daemon = await coordinator.DaemonForDatabase(databaseName);
 
-// Do the rest of the interrupted rebuild
+// Do the rest of an interrupted rebuild by identity
 await daemon.ResumeRebuildAsync("Trip", tenantId: null, token);
 
-// Or start over, which is the only way on after AbandonRebuildAsync()
+// Or start over. That's the only way on after AbandonRebuildAsync(),
+// and for a projection with more than one shard
 await daemon.RebuildProjectionAsync("Trip", token);
 ```
 
 The shard starts by itself within one `CheckAssignmentPeriod` after that, and `IWolverineObserver.AgentStarted` tells you
 that it did.
 
-Marten refuses a shard for one more reason, `DefinitionChanged`. With
-`opts.Projections.TrackDefinitions(ProjectionDefinitionTracking.Throw)`, it doesn't run a projection that changed without
-a new version, because its documents would become a mix of two
+While a projection with more than one shard is being rebuilt on one node, its shards on the other nodes wait with
+this reason too. You don't have to do anything about those.
+
+#### A changed definition
+
+With `opts.Projections.TrackDefinitions(ProjectionDefinitionTracking.Throw)`, it doesn't run a projection that changed
+without a new version, because its documents would become a mix of two
 [definitions](https://martendb.io/events/projections/definitions). Wolverine waits in the same way, and in a rolling
 deployment a node that still runs the previous definition doesn't take the shard over. The shard starts by itself once
 you rebuild the projection or accept the change:
@@ -428,6 +446,18 @@ await store.Advanced.AcceptProjectionDefinitionAsync("Trip", token);
 ```
 
 If you give the projection a new version instead, the shard of the new version takes its place when you deploy it.
+
+#### A changed shard count
+
+`ShardCount` says over how many [shards](https://martendb.io/events/projections/shards) a projection is split. Each shard
+keeps its own position in the events, so the shards of another count can't go on from those positions. There are three
+ways out, and accepting the change isn't one of them:
+
+* **Rebuild the projection**, with `daemon.RebuildProjectionAsync("Trip", token)` as above. Deploy the new number to
+  every node first: in a rolling deployment, a node that still has the old number runs the old shards
+* **Give the projection a new version** together with the new number. The new version builds its own documents from the
+  start, next to the old one
+* **Put the old number back**, and the shards go on where they were
 
 ::: warning
 An *inline* projection has no shard to wait. With the same setting, `SaveChangesAsync()` throws a

@@ -165,82 +165,38 @@ where the actor's state is kept:
 | Actor state in | What a refused, broken or silent connection looks like | Rule |
 |----------------|--------------------------------------------------------|------|
 | Marten | `NpgsqlException`, or `MartenCommandException` around it | `OnTransientPostgresFailure()` |
-| PostgreSQL saga tables | `NpgsqlException` | `OnException(UnreachablePostgresql.Is)` |
-| EF Core on PostgreSQL | `NpgsqlException`, or `InvalidOperationException` around it. With `EnableRetryOnFailure()`, `RetryLimitExceededException` around it | `OnException(UnreachablePostgresql.Is)` |
-| SQL Server saga tables | `SqlException` | `OnException(UnreachableSqlServer.Is)` |
-| EF Core on SQL Server | `SqlException`, or `DbUpdateException` around it | `OnException(UnreachableSqlServer.Is)` |
+| PostgreSQL saga tables | `NpgsqlException` | `OnTransientPostgresqlFailure()` |
+| EF Core on PostgreSQL | `NpgsqlException`, or `InvalidOperationException` around it. With `EnableRetryOnFailure()`, `RetryLimitExceededException` around it | `OnTransientPostgresqlFailure()` |
+| SQL Server saga tables | `SqlException` | `OnTransientSqlServerFailure()` |
+| EF Core on SQL Server | `SqlException`, or `DbUpdateException` around it | `OnTransientSqlServerFailure()` |
 
-`UnreachablePostgresql` and `UnreachableSqlServer` aren't part of Wolverine. They're small classes to copy into your own
-application.
-
-#### PostgreSQL without Marten
+#### PostgreSQL without Marten <Badge type="tip" text="7.5" />
 
 <!-- Jeremy to review -->
-`OnTransientPostgresFailure()` comes with `WolverineFx.Marten`, and it doesn't look inside the exceptions EF Core puts
-around an `NpgsqlException`. Without Marten, use this:
-
-<!-- snippet: sample_unreachable_postgresql_through_any_wrapper -->
-<a id='snippet-sample_unreachable_postgresql_through_any_wrapper'></a>
-```cs
-public static class UnreachablePostgresql
-{
-    // EF Core wraps what Npgsql throws, up to three deep, so look through every inner exception
-    public static bool Is(Exception? exception)
-    {
-        for (var e = exception; e != null; e = e.InnerException)
-        {
-            if (e is NpgsqlException { IsTransient: true }) return true;
-
-            // What the next command sees when the connection broke in the middle of a transaction
-            if (e is ObjectDisposedException { ObjectName: nameof(NpgsqlTransaction) }) return true;
-        }
-
-        return false;
-    }
-}
-```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/failures_of_an_unreachable_database_7092.cs#L199-L218' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_unreachable_postgresql_through_any_wrapper' title='Start of snippet'>anchor</a></sup>
-<!-- endSnippet -->
+`OnTransientPostgresqlFailure()` comes with `WolverineFx.Postgresql`, and looks through the exceptions EF Core puts around
+an `NpgsqlException`:
 
 ```csharp
-opts.Policies.OnException(UnreachablePostgresql.Is, "Unreachable PostgreSQL")
+opts.Policies.OnTransientPostgresqlFailure()
     .RetryWithCooldown(1.Seconds(), 2.Seconds(), 5.Seconds(), 10.Seconds(), 15.Seconds(), 30.Seconds());
 ```
+
+It matches the same failures as Marten's `OnTransientPostgresFailure()`, so an application with both packages needs only
+one of the two.
 
 #### SQL Server
 
 <!-- Jeremy to review -->
-`OnTransientSqlServerFailure()` matches a timeout, but it can miss a connection that was refused or broken: `SqlClient`
-may report those with error number 10061 or 0, and doesn't mark them as transient. This matches both:
-
-<!-- snippet: sample_unreachable_sql_server -->
-<a id='snippet-sample_unreachable_sql_server'></a>
-```cs
-public static class UnreachableSqlServer
-{
-    public static bool Is(Exception? exception)
-    {
-        // Timeouts, deadlocks, Azure SQL failing over and more, through every inner exception
-        if (TransientSqlServerFailure.Is(exception)) return true;
-
-        // A refused or broken connection, whatever error number the platform gives it. SqlClient reports an error that
-        // ends the connection, or that kept it from being made, with a class of 20 or more
-        for (var e = exception; e != null; e = e.InnerException)
-        {
-            if (e is SqlException { Class: >= 20 }) return true;
-        }
-
-        return false;
-    }
-}
-```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/failures_of_an_unreachable_database_7092.cs#L220-L240' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_unreachable_sql_server' title='Start of snippet'>anchor</a></sup>
-<!-- endSnippet -->
+`OnTransientSqlServerFailure()` comes with `WolverineFx.SqlServer`, and looks through the exceptions EF Core puts around
+a `SqlException`:
 
 ```csharp
-opts.Policies.OnException(UnreachableSqlServer.Is, "Unreachable SQL Server")
+opts.Policies.OnTransientSqlServerFailure()
     .RetryWithCooldown(1.Seconds(), 2.Seconds(), 5.Seconds(), 10.Seconds(), 15.Seconds(), 30.Seconds());
 ```
+
+Before 7.5 it matched a timeout, but could miss a connection that was refused or broken: `SqlClient` may report those with
+error number 10061 or 0, and doesn't mark them as transient. <Badge type="tip" text="7.5" />
 
 Leave some room in the cooldowns too. After a failed connection, `SqlClient`'s connection pool may refuse new ones for
 a while without trying the server: five seconds at first, and up to a minute if the failures go on. A message can use up

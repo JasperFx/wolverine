@@ -136,6 +136,44 @@ public class polecat_actor_reminders_6359 : IAsyncLifetime
 
         (await theRegistry.RemindersAsync(new Uri(uri), TestContext.Current.CancellationToken)).ShouldBeEmpty();
     }
+
+    // Two nodes that own a slot for a short time both deliver a due reminder, and only one of them can move it on
+    [Fact]
+    public async Task a_reminder_that_another_node_moved_on_fails_the_polecat_session()
+    {
+        var id = Guid.NewGuid();
+        var uri = $"actor://polecat-beacon/{id}";
+        var reminder = reminderFor(uri);
+        var actors = _host.GetRuntime().Storage.Actors;
+        await actors.ApplyReminderChangesAsync([ActorReminderChange.Replace(reminder)],
+            TestContext.Current.CancellationToken);
+
+        var store = _host.Services.GetRequiredService<IDocumentStore>();
+        var next = ActorReminderChange.Replace(reminder with { NextDue = reminder.NextDue + 1.Hours() }) with
+        {
+            IfStillDueAt = reminder.NextDue
+        };
+
+        async Task handleAsync(int pulses)
+        {
+            await using var session = store.LightweightSession();
+            var transaction = new PolecatEnvelopeTransaction(session, new MessageContext(_host.GetRuntime()));
+            (await transaction.TryApplyActorReminderChangesAsync([next], TestContext.Current.CancellationToken))
+                .ShouldBeTrue();
+            session.Store(new PolecatBeaconActor { Id = id, Pulses = pulses });
+            await session.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        await handleAsync(1);
+        var refused = await Should.ThrowAsync<Exception>(() => handleAsync(2));
+        StaleActorReminderException.IsCauseOf(refused).ShouldBeTrue(refused.ToString());
+
+        // Nothing of the second one is saved
+        await using var query = store.QuerySession();
+        (await query.LoadAsync<PolecatBeaconActor>(id, TestContext.Current.CancellationToken))!.Pulses.ShouldBe(1);
+        (await theRegistry.RemindersAsync(new Uri(uri), TestContext.Current.CancellationToken)).Single().NextDue
+            .ShouldBe(next.Upsert!.NextDue, 1.Milliseconds());
+    }
 }
 
 // Ignored by conventional discovery so the other hosts in this assembly, which do not use actors, start

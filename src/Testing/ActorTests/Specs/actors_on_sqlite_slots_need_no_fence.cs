@@ -20,7 +20,7 @@ namespace ActorTests.Specs;
 // second node to keep off a slot. The database queue fence does not cover SQLite, and a node on SQLite slots is neither
 // fenced nor warned about the fence
 [BobcatFeature("Actors on SQLite slots need no fence")]
-public class actors_on_sqlite_slots_need_no_fence : IAsyncDisposable
+public abstract class actors_on_sqlite_slots_need_no_fence : IAsyncDisposable
 {
     private readonly CapturedLog _log = new();
     private readonly string _file = Path.Combine(Path.GetTempPath(), $"actor-specs-sqlite-{Guid.NewGuid():N}.db");
@@ -47,28 +47,36 @@ public class actors_on_sqlite_slots_need_no_fence : IAsyncDisposable
         }
     }
 
-    [BobcatSpec(Rule = "A single node on SQLite slots needs no fence")]
-    public async Task actors_on_sqlite_slots_run_without_a_fence()
+    [BobcatRule("A single node on SQLite slots needs no fence")]
+    public class no_fence_is_needed : actors_on_sqlite_slots_need_no_fence
     {
-        await WhenASingleNodeStartsWithActorSlotsOnSqliteQueues();
+        [BobcatSpec]
+        public async Task actors_on_sqlite_slots_run_without_a_fence()
+        {
+            await WhenASingleNodeStartsWithActorSlotsOnSqliteQueues();
 
-        await ThenEverySlotIsOwnedWithItsFence(ListenerFenceStatus.NotFenced);
-        ThenNoWarningNaming("FenceExclusiveDatabaseQueueListeners");
+            await ThenEverySlotIsOwnedWithItsFence(ListenerFenceStatus.NotFenced);
+            ThenNoWarningNaming("FenceExclusiveDatabaseQueueListeners");
+        }
     }
 
-    // GH-7071. The first message to a new actor used to wait about 30 seconds on "database is locked" while the actor
-    // registry wrote the actor's row
-    [BobcatSpec(Rule = "On SQLite slots, the first message to a new actor is handled at once")]
-    public async Task the_first_message_to_a_new_actor_on_sqlite_slots_is_handled_at_once()
+    [BobcatRule("On SQLite slots, the first message to a new actor is handled at once")]
+    public class the_first_message : actors_on_sqlite_slots_need_no_fence
     {
-        await WhenASingleNodeStartsWithActorSlotsOnSqliteQueues();
-        await ThenEverySlotIsOwnedWithItsFence(ListenerFenceStatus.NotFenced);
+        // GH-7071. The first message to a new actor used to wait about 30 seconds on "database is locked" while the actor
+        // registry wrote the actor's row
+        [BobcatSpec]
+        public async Task the_first_message_to_a_new_actor_on_sqlite_slots_is_handled_at_once()
+        {
+            await WhenASingleNodeStartsWithActorSlotsOnSqliteQueues();
+            await ThenEverySlotIsOwnedWithItsFence(ListenerFenceStatus.NotFenced);
 
-        await WhenANewDeviceIsRegistered();
+            await WhenANewDeviceIsRegistered();
 
-        ThenTheMessageWasHandledWithinSeconds(5);
-        await ThenTheActorRegistryHasTheDevice();
-        ThenNoWarningNaming("database is locked");
+            ThenTheMessageWasHandledWithinSeconds(5);
+            await ThenTheActorRegistryHasTheDevice();
+            ThenNoWarningNaming("database is locked");
+        }
     }
 
     private readonly Guid _device = Guid.NewGuid();

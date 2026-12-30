@@ -22,6 +22,7 @@ public class transient_sql_server_failure_policy
     [InlineData(233)] // no process on the other end of the pipe
     [InlineData(1205)] // deadlock victim
     [InlineData(10054)] // connection reset by the server
+    [InlineData(10061)] // connection refused
     [InlineData(40197)] // Azure SQL: error processing the request, retry
     [InlineData(40501)] // Azure SQL: service busy
     [InlineData(40613)] // Azure SQL: database not currently available
@@ -47,6 +48,24 @@ public class transient_sql_server_failure_policy
     {
         TransientSqlServerFailure.Is(SqlServerError(3621, 1205)).ShouldBeTrue();
         TransientSqlServerFailure.Is(SqlServerError(3621, 2627)).ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(0, 20)] // SqlClient could not reach the server, or lost it, and the platform gave no number
+    [InlineData(35, 20)] // the same, with SqlClient's own error code
+    [InlineData(596, 21)] // the session was killed, as a failover does
+    public void errors_that_end_the_connection_match_whatever_their_number(int number, byte errorClass)
+    {
+        TransientSqlServerFailure.Is(SqlServerError(errorClass, number)).ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData(0, 11)] // a cancelled command: number 0 too, but the connection is fine
+    [InlineData(8966, 22)] // a damaged page
+    [InlineData(823, 24)] // the disk failed
+    public void errors_of_other_classes_do_not_match(int number, byte errorClass)
+    {
+        TransientSqlServerFailure.Is(SqlServerError(errorClass, number)).ShouldBeFalse();
     }
 
     [Fact]
@@ -106,7 +125,9 @@ public class transient_sql_server_failure_policy
 
     // SqlClient has no public way to build a SqlException, so this goes through the same internal
     // factory SqlClient uses when the server reports errors
-    private static SqlException SqlServerError(params int[] numbers)
+    private static SqlException SqlServerError(params int[] numbers) => SqlServerError((byte)16, numbers);
+
+    private static SqlException SqlServerError(byte errorClass, params int[] numbers)
     {
         const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
 
@@ -117,7 +138,7 @@ public class transient_sql_server_failure_policy
 
         foreach (var number in numbers)
         {
-            var error = errorConstructor.Invoke([number, (byte)1, (byte)16, "server", $"Error {number}", "", 0, null]);
+            var error = errorConstructor.Invoke([number, (byte)1, errorClass, "server", $"Error {number}", "", 0, null]);
             add.Invoke(errors, [error]);
         }
 

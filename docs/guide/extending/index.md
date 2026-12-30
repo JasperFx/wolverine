@@ -275,7 +275,8 @@ sequenceDiagram
     B->>S: AddAssignmentAsync()
 ```
 
-Any node that finds another one without a heartbeat for longer than `StaleNodeTimeout` (one minute) deletes it. Only the leader itself is
+Any node that finds another one without a heartbeat for longer than `StaleNodeTimeout` (one minute) deletes it, unless
+[it could not write its own either](/guide/durability/leadership-and-troubleshooting#when-the-database-goes-away). Only the leader itself is
 protected: it takes a new leader to delete the old one.
 
 An `IAgentFamily` knows which agents there are and how to spread them, and an agent's `Uri` has the family's scheme. The nodes talk to each other

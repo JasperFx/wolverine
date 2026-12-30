@@ -34,34 +34,52 @@ internal enum AgentPresenceDirection
 ///     node that is converging gets unbounded time while a wedged one costs a bounded wait — and every
 ///     agent the leader is waiting on stays held by the dispatcher and the pending-assignment ledger,
 ///     which is what stops the re-placement churn.</para>
+///
+///     <para>GH-7103: a command can also get lost on its way to a node that is perfectly healthy. That node answers every
+///     poll, so it used to be waited for until the stall timeout, with the agents running nowhere. It now also says what it
+///     is starting or has queued to start, and an agent it knows nothing about on <see cref="PollsBeforeLost" /> polls in a
+///     row is not waited for any longer.</para>
+///
+///     <para>Stops have no such rule. An agent whose stop got lost still runs where it was, so waiting costs a later move and
+///     no downtime, and the node has nothing to say about a stop it has not seen. They do need the new part for something
+///     else: an agent that is still being started does not run, but it is not gone either. Taken for a confirmed stop, it
+///     would be started elsewhere and then come up here as well.</para>
 /// </summary>
 internal static class AgentWorkConfirmation
 {
+    /// <summary>
+    ///     GH-7103. One poll can overtake the command it asks about, for instance when the two are read from the control
+    ///     queue at the same time.
+    /// </summary>
+    internal const int PollsBeforeLost = 2;
+
+    /// <param name="sentToDestination">
+    ///     GH-7103: whether the command being waited for is a start sent to <paramref name="destination" /> itself, which is
+    ///     what makes "neither running nor starting" mean that it got lost. Not so for a <see cref="HandOver" />: there the
+    ///     leaving node sends the starts, one group after another, and the destination knows nothing of the later groups.
+    /// </param>
     public static Task<Uri[]> AwaitAsync(IWolverineRuntime runtime, NodeDestination destination,
         Uri[] requested, Task<Uri[]> workReply, AgentPresenceDirection direction,
-        CancellationToken cancellation)
+        CancellationToken cancellation, bool sentToDestination = false)
     {
 #pragma warning disable VSTHRD003
         return AwaitCoreAsync(
-            async uris =>
-            {
-                var report = await runtime.Agents.InvokeAsync<AgentPresenceReport>(destination,
-                    new QueryAgentPresence(uris));
-                return report?.Running ?? [];
-            },
+            async uris => await runtime.Agents.InvokeAsync<AgentPresenceReport>(destination, new QueryAgentPresence(uris)),
             workReply,
             requested,
             direction,
             runtime.Options.Durability.AgentProgressPollInterval,
             runtime.Options.Durability.AgentProgressStallTimeout,
             runtime.Logger,
-            cancellation);
+            cancellation,
+            sentToDestination);
 #pragma warning restore VSTHRD003
     }
 
-    internal static async Task<Uri[]> AwaitCoreAsync(Func<Uri[], Task<Uri[]>> queryRunning,
+    internal static async Task<Uri[]> AwaitCoreAsync(Func<Uri[], Task<AgentPresenceReport?>> queryPresence,
         Task<Uri[]> workReply, Uri[] requested, AgentPresenceDirection direction,
-        TimeSpan pollInterval, TimeSpan stallTimeout, ILogger logger, CancellationToken cancellation)
+        TimeSpan pollInterval, TimeSpan stallTimeout, ILogger logger, CancellationToken cancellation,
+        bool sentToDestination = false, TimeProvider? timeProvider = null)
     {
         var universe = new HashSet<Uri>(requested);
         var confirmed = new HashSet<Uri>();
@@ -71,8 +89,14 @@ internal static class AgentWorkConfirmation
         // a pre-GH-3748 node, or one that is gone — leaves the reply's own window as the only bound,
         // exactly the pre-existing behavior.
         var answeredAtLeastOnce = false;
-        // GH-6821: a stall bound on real replies from other nodes, so monotonic system time
-        var lastProgress = TimeProvider.System.GetTimestamp();
+        // GH-6821: a stall bound on real replies from other nodes, so monotonic system time, not the application's clock.
+        // Only a test passes another one
+        var time = timeProvider ?? TimeProvider.System;
+        var lastProgress = time.GetTimestamp();
+
+        // GH-7103: the agents the destination knew nothing about on its last answers, and on how many of them in a row. Per
+        // agent, so progress on the others does not hide one that got lost
+        var unknown = new Dictionary<Uri, int>();
 
         // Null once the reply has faulted and been consumed: from then on the polls carry the wait alone,
         // bounded by the stall clock.
@@ -82,7 +106,7 @@ internal static class AgentWorkConfirmation
         {
             if (pendingReply != null)
             {
-                var delay = Task.Delay(pollInterval, cancellation);
+                var delay = Task.Delay(pollInterval, time, cancellation);
 #pragma warning disable VSTHRD003
                 var finished = await Task.WhenAny(pendingReply, delay);
 #pragma warning restore VSTHRD003
@@ -134,7 +158,7 @@ internal static class AgentWorkConfirmation
             {
                 try
                 {
-                    await Task.Delay(pollInterval, cancellation);
+                    await Task.Delay(pollInterval, time, cancellation);
                 }
                 catch (OperationCanceledException)
                 {
@@ -150,12 +174,12 @@ internal static class AgentWorkConfirmation
 
             try
             {
-                var running = await queryRunning(requested);
+                var report = await queryPresence(requested) ?? new AgentPresenceReport([]);
                 answeredAtLeastOnce = true;
 
                 var confirming = direction == AgentPresenceDirection.Running
-                    ? (IEnumerable<Uri>)running
-                    : universe.Except(running);
+                    ? (IEnumerable<Uri>)report.Running
+                    : universe.Except(report.Running).Except(report.Starting ?? []);
 
                 var progressed = false;
                 foreach (var uri in confirming)
@@ -168,7 +192,7 @@ internal static class AgentWorkConfirmation
 
                 if (progressed)
                 {
-                    lastProgress = TimeProvider.System.GetTimestamp();
+                    lastProgress = time.GetTimestamp();
                 }
 
                 if (confirmed.Count == universe.Count)
@@ -176,6 +200,23 @@ internal static class AgentWorkConfirmation
                     // Fully confirmed by observation; no need to hold the lane for the formal reply.
                     observe(workReply);
                     return confirmed.ToArray();
+                }
+
+                if (sentToDestination && direction == AgentPresenceDirection.Running && report.Starting != null)
+                {
+                    countUnknown(unknown, universe.Except(confirmed), report);
+
+                    // Only once nothing else is outstanding. The rest is on its way there, and letting go of this command
+                    // would let the leader place that a second time. A reply that came in meanwhile knows better
+                    var lost = unknown.Values.Count(x => x >= PollsBeforeLost);
+                    if (confirmed.Count + lost == universe.Count && pendingReply is not { IsCompleted: true })
+                    {
+                        logger.LogWarning(
+                            "The destination is neither running nor starting {LostCount} of {RequestedCount} agents it was sent a start for, on {Polls} answers in a row, so that command did not get there or did not lead to anything: {LostAgents}",
+                            lost, universe.Count, PollsBeforeLost, unknown.Keys);
+                        observe(workReply);
+                        return confirmed.ToArray();
+                    }
                 }
             }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
@@ -190,7 +231,7 @@ internal static class AgentWorkConfirmation
                 logger.LogDebug(e, "Agent presence poll went unanswered");
             }
 
-            if (answeredAtLeastOnce && TimeProvider.System.GetElapsedTime(lastProgress) >= stallTimeout)
+            if (answeredAtLeastOnce && time.GetElapsedTime(lastProgress) >= stallTimeout)
             {
                 logger.LogWarning(
                     "Giving up on a batched agent command after no progress for {StallTimeout}: {ConfirmedCount} of {RequestedCount} agents confirmed",
@@ -198,6 +239,19 @@ internal static class AgentWorkConfirmation
                 observe(workReply);
                 return confirmed.ToArray();
             }
+        }
+    }
+
+    // An agent the destination has heard of starts at zero again
+    private static void countUnknown(Dictionary<Uri, int> unknown, IEnumerable<Uri> unconfirmed, AgentPresenceReport report)
+    {
+        var known = report.Running.Concat(report.Starting!).ToHashSet();
+        var before = new Dictionary<Uri, int>(unknown);
+        unknown.Clear();
+
+        foreach (var uri in unconfirmed)
+        {
+            if (!known.Contains(uri)) unknown[uri] = before.GetValueOrDefault(uri) + 1;
         }
     }
 

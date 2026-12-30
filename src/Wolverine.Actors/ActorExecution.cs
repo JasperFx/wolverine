@@ -30,19 +30,19 @@ public static class ActorExecution
     /// </summary>
     public static ValueTask ActivateAsync(MessageContext context, Saga? actor, CancellationToken cancellation)
     {
-        if (actor is not IActorCopy copy || copy.Activated) return ValueTask.CompletedTask;
+        if (actor is not IActorCopy copy || copy.IsActivated()) return ValueTask.CompletedTask;
 
         if (context.Runtime is not WolverineRuntime { Actors: ActorRuntime actors } runtime ||
             actors.TypeFor(actor.GetType())?.Lifecycle is not { } lifecycle)
         {
-            copy.Activated = true;
+            copy.MarkActivated(true);
             return ValueTask.CompletedTask;
         }
 
         // An actor type with only OnPassivating: the copy still counts as activated, so OnPassivating runs for it
         if (!lifecycle.HasOnActivated)
         {
-            copy.Activated = true;
+            copy.MarkActivated(true);
             return ValueTask.CompletedTask;
         }
 
@@ -55,7 +55,7 @@ public static class ActorExecution
         await lifecycle.ActivatedAsync(runtime, actor, tenantId, cancellation).ConfigureAwait(false);
 
         // Only now: a copy whose OnActivated threw is never handed to a handler, and is not kept
-        copy.Activated = true;
+        copy.MarkActivated(true);
     }
 
     /// <summary>
@@ -284,6 +284,15 @@ public static class ActorExecution
                 await actors.Store.ApplyReminderChangesAsync(pending.Changes, cancellation).ConfigureAwait(false);
                 writtenHere = true;
             }
+            catch (StaleActorReminderException) when (!cancellation.IsCancellationRequested)
+            {
+                // Another node has moved the delivered reminder on. The message is committed all the same, so everything
+                // else it changed still applies. The mailbox reads the reminder it left alone again
+                var others = pending.Changes.Where(x => x.IfStillDueAt == null).ToArray();
+                context.PendingActorReminders = others.Length == 0 ? null : pending with { Changes = others };
+                await applyPendingRemindersAsync(context, actors, slot, cancellation).ConfigureAwait(false);
+                return;
+            }
             catch (Exception e) when (!cancellation.IsCancellationRequested)
             {
                 actors.Runtime.Logger.LogError(e,
@@ -385,12 +394,15 @@ public static class ActorExecution
         // GH-6940. Taken either way, so a request never outlives the message that made it. A handler that completes its
         // actor sends none: there would be no actor for the reply to go to
         var outgoing = (saga as IActorRequestSource)?.TakeOutgoingRequests();
-        if (saga.IsCompleted()) return ValueTask.CompletedTask;
+        var completed = saga.IsCompleted();
+        if (completed && context.Envelope?.ActorReminderTick == null) return ValueTask.CompletedTask;
 
         if (context.Runtime is not WolverineRuntime { Actors: ActorRuntime actors }) return ValueTask.CompletedTask;
         var type = actors.TypeFor(saga.GetType());
         var id = type?.IdOf(saga);
         if (type == null || id == null) return ValueTask.CompletedTask;
+
+        if (completed) return claimForCompletionAsync(context, type, id, cancellation);
 
         return flushAsync(context, type, id, requests, outgoing, isNew, cancellation);
     }
@@ -407,11 +419,14 @@ public static class ActorExecution
 
         var requests = (actor as IActorReminderSource)?.TakeReminderRequests();
         var outgoing = (actor as IActorRequestSource)?.TakeOutgoingRequests();
-        if (isCompleted(stream, actor)) return ValueTask.CompletedTask;
+        var completed = isCompleted(stream, actor);
+        if (completed && context.Envelope?.ActorReminderTick == null) return ValueTask.CompletedTask;
 
         if (context.Runtime is not WolverineRuntime { Actors: ActorRuntime actors }) return ValueTask.CompletedTask;
         var type = actors.TypeFor(typeof(TActor));
         if (type == null) return ValueTask.CompletedTask;
+
+        if (completed) return claimForCompletionAsync(context, type, ActorIdentity.IdToString(actorId), cancellation);
 
         return flushAsync(context, type, ActorIdentity.IdToString(actorId), requests, outgoing, isNew, cancellation);
     }
@@ -423,6 +438,25 @@ public static class ActorExecution
     private static void checkStepBeforeCommit(MessageContext context)
     {
         (context.Envelope?.ActorActivation as ActorActivation)?.CheckStepBeforeCommit();
+    }
+
+    // The actor completed on a delivered reminder. Completing deletes all of its reminders right after the commit, and
+    // this deletes the delivered one in the transaction itself, if it is still at the occurrence that was delivered. Of two
+    // nodes that own the slot at once and deliver the same reminder, only one can complete the actor on it. Where the
+    // transaction cannot reach the reminder table there is nothing to check it against
+    private static async ValueTask claimForCompletionAsync(MessageContext context, ActorType type, string id,
+        CancellationToken cancellation)
+    {
+        var identity = type.IdentityFor(id, context.TenantId);
+        if (context.Envelope?.ActorReminderTick is not { } delivered || delivered.ActorUri != identity ||
+            purgedWhileRunning(context, identity)) return;
+
+        if (context.Transaction is IActorReminderTransaction transaction)
+        {
+            await transaction.TryApplyActorReminderChangesAsync(
+                [ActorReminderChange.Delete(identity, delivered.Name) with { IfStillDueAt = delivered.NextDue }],
+                cancellation).ConfigureAwait(false);
+        }
     }
 
     private static async ValueTask flushAsync(MessageContext context, ActorType type, string id,
@@ -450,7 +484,10 @@ public static class ActorExecution
             }
         }
 
-        if (context.Envelope?.ActorReminderTick is { } delivered && delivered.ActorUri == identity)
+        var delivered = context.Envelope?.ActorReminderTick;
+        if (delivered != null && delivered.ActorUri != identity) delivered = null;
+
+        if (delivered != null)
         {
             // GH-6948. Counted, and deleted once it reaches its Times or would next come due after its Until
             var next = delivered.AfterFiring(now);
@@ -521,9 +558,24 @@ public static class ActorExecution
 
         if (changes.Count == 0) return;
 
+        // Two nodes can own the slot for a short time, and each then delivers the reminder from its own memory. Whatever
+        // this message makes of the reminder, its transaction commits only if the stored one is still at the occurrence
+        // that was delivered, so one occurrence is handled once
+        if (delivered != null)
+        {
+            changes[delivered.Name] = changes[delivered.Name] with { IfStillDueAt = delivered.NextDue };
+        }
+
         var list = changes.Values.ToArray();
         var written = context.Transaction is IActorReminderTransaction transaction &&
                       await transaction.TryApplyActorReminderChangesAsync(list, cancellation).ConfigureAwait(false);
+
+        // Written after the commit instead, when it is too late to refuse the message: what the actor itself asked for
+        // under the reminder's name is then its latest word, and is written whatever is stored
+        if (!written && delivered != null && requests?.Any(x => x.Name == delivered.Name) == true)
+        {
+            list = list.Select(x => x with { IfStillDueAt = null }).ToArray();
+        }
 
         context.PendingActorReminders = new PendingActorReminders(identity, list, written);
     }

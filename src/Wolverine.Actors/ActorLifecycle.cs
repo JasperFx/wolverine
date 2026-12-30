@@ -21,7 +21,11 @@ namespace Wolverine.Actors;
 /// </summary>
 internal interface IActorCopy
 {
-    bool Activated { get; set; }
+    // GH-7093. Methods, not a property: RavenDB saves the non-public properties of a document too, so as one this went
+    // into storage with the actor, and OnActivated never ran for a copy loaded from there
+    bool IsActivated();
+
+    void MarkActivated(bool activated);
 }
 
 /// <summary>

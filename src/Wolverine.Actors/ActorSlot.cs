@@ -24,6 +24,7 @@ internal sealed class ActorSlot : IActorSlot
         External = external;
         Companion = companion;
         Index = index;
+        Reminders = new ActorSlotReminders(() => Clock.GetUtcNow());
     }
 
     public ActorTopology Topology { get; }
@@ -71,6 +72,9 @@ internal sealed class ActorSlot : IActorSlot
 
             // Anything still in memory from an earlier ownership of this slot is stale by now
             DropAll();
+
+            // Before a message can change a reminder: the slot takes messages while its reminders are still being read
+            Reminders.BeginLoad();
 
             if (runtime is WolverineRuntime { Actors: ActorRuntime } wolverineRuntime)
             {
@@ -239,7 +243,7 @@ internal sealed class ActorSlot : IActorSlot
     /// <summary>
     ///     GH-6257. The reminders of this slot's actors, while this node owns the slot
     /// </summary>
-    public ActorSlotReminders Reminders { get; } = new();
+    public ActorSlotReminders Reminders { get; }
 
     /// <summary>
     ///     GH-6257. The mailbox block of the slot's current listener, which reminders are delivered into
@@ -413,7 +417,7 @@ internal sealed class ActorSlot : IActorSlot
         var copies = _activations.Values
             .Where(x => actors.HasOnPassivating(x.Alias))
             .Select(x => (x.ActorUri, Instance: x.Take()))
-            .Where(x => x.Instance is IActorCopy { Activated: true })
+            .Where(x => x.Instance is IActorCopy copy && copy.IsActivated())
             .ToArray();
 
         if (copies.Length == 0) return;
@@ -601,6 +605,12 @@ internal sealed class ActorActivation : IActorActivation
 
         step?.End(MessageSucceeded, null);
     }
+
+    /// <summary>
+    ///     Another writer saved this actor while this node had it, so the reminders its slot holds for it may not be the
+    ///     stored ones any more. Set and read in the actor's own turn, which reads them again after the message
+    /// </summary>
+    public bool RemindersMayBeStale { get; set; }
 
     private long _stamp;
 
@@ -1208,7 +1218,7 @@ internal sealed class ActorActivation : IActorActivation
             if (_dropped) return ActorPassivation.Dropped;
             if (_running || _mailbox.Count > 0 || _control.Count > 0 || _paused) return ActorPassivation.Busy;
 
-            if (_instance is not IActorCopy { Activated: true })
+            if (_instance is not IActorCopy copy || !copy.IsActivated())
             {
                 _dropped = true;
                 _instance = null;

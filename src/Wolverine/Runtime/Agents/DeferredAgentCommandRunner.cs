@@ -39,7 +39,8 @@ internal interface IDeferredAgentWork : IAgentCommand
 /// </summary>
 internal class DeferredAgentCommandRunner : IAsyncDisposable
 {
-    private readonly record struct Item(IAgentCommand Command, string ReplyRequested, Uri ReplyUri, Guid ConversationId, long Sequence);
+    private readonly record struct Item(IAgentCommand Command, string ReplyRequested, Uri ReplyUri, Guid ConversationId, long Sequence,
+        IDisposable? Expected);
 
     private readonly WolverineRuntime _runtime;
     private readonly NodeAgentController _controller;
@@ -73,7 +74,12 @@ internal class DeferredAgentCommandRunner : IAsyncDisposable
         // The sequence is captured at ACCEPTANCE, not execution: a stop command that arrives while this
         // batch is still queued must revoke the batch's starts for its agent, exactly as it would have
         // executed after them on the old serial lane. See NodeAgentController.StartAgentGuardedAsync.
-        var item = new Item(command, replyRequested, replyUri, conversationId, _controller.CurrentCommandSequence);
+        var sequence = _controller.CurrentCommandSequence;
+
+        // GH-7103: from here until the answer is on its way, this node says that it is starting them. Before the item is
+        // written, so there is no moment at which the command has been received and nothing shows it
+        var expected = command is StartAgents starts ? _controller.ExpectStarts(starts.AgentUris, sequence) : null;
+        var item = new Item(command, replyRequested, replyUri, conversationId, sequence, expected);
 
         // GH-6925: a leaving node hands over to every other node at the same time, and each hand-over runs for as long as
         // its groups take. In the queue the second destination would wait for the first
@@ -92,7 +98,10 @@ internal class DeferredAgentCommandRunner : IAsyncDisposable
             return true;
         }
 
-        return _channel.Writer.TryWrite(item);
+        if (_channel.Writer.TryWrite(item)) return true;
+
+        expected?.Dispose();
+        return false;
     }
 
     private async Task runAsync()
@@ -148,6 +157,10 @@ internal class DeferredAgentCommandRunner : IAsyncDisposable
             // Cost this one batch only. The requester's reply window or progress polling decides
             // what to do about the silence.
             _runtime.Logger.LogError(e, "Error executing deferred agent command {Command}", item.Command);
+        }
+        finally
+        {
+            item.Expected?.Dispose();
         }
     }
 

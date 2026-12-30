@@ -21,6 +21,12 @@ public sealed class ActorOptions
     internal WolverineOptions Parent => _parent;
 
     /// <summary>
+    ///     GH-7106. Testing hook: keep reminders as a process with reflection-based System.Text.Json off does. That switch
+    ///     is for the whole process, so a JIT test host cannot turn it off for one application
+    /// </summary>
+    internal bool ReflectionBasedJsonIsOffForTesting { get; set; }
+
+    /// <summary>
     ///     How many actors one slot may run at the same time. Each actor still processes its own messages strictly one
     ///     at a time; this caps how many different actors in a slot are busy at once, so thousands of busy actors in
     ///     one slot do not mean thousands of handlers hitting the database together. Default 50.
@@ -171,6 +177,15 @@ public sealed class ActorOptions
     ///     resolution of a reminder
     /// </summary>
     public TimeSpan ReminderPollingTime { get; set; } = 1.Seconds();
+
+    /// <summary>
+    ///     GH-7109 (7.5). How often the node that owns a slot reads the slot's reminders from the message store again, to
+    ///     find the ones another writer added, moved or deleted: a second node that thinks it owns the slot too, or an actor
+    ///     message run with <c>InvokeAsync()</c> on a node that does not own the actor. The slots take turns, so they do not
+    ///     all read at once. Default 1 minute. <see cref="TimeSpan.Zero" /> turns it off, and a slot then reads them only
+    ///     when it starts
+    /// </summary>
+    public TimeSpan ReminderReloadTime { get; set; } = 1.Minutes();
 
     /// <summary>
     ///     GH-6257. How long after a failed reminder message the reminder is delivered again. Default 30 seconds
@@ -397,7 +412,10 @@ public enum ActorMailboxOverflow
     /// <summary>The message goes to the dead letter queue, with an <see cref="ActorMailboxFullException" /></summary>
     DeadLetter,
 
-    /// <summary>The message is dropped, logged and counted. For actors where only the latest message matters</summary>
+    /// <summary>
+    ///     The message that arrives is dropped, logged and counted, and the older ones in the mailbox stay. For messages
+    ///     that can be lost without harm, because another one follows
+    /// </summary>
     Discard,
 
     /// <summary>

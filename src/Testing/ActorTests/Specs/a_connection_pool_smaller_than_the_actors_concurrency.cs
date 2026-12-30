@@ -27,7 +27,7 @@ namespace ActorTests.Specs;
 // (ActorOptions.MaxConcurrentActorMessagesPerNode, sized from the pool unless set), and one whose budget is turned off or
 // set past the pool is warned at startup, naming the numbers and the ways out
 [BobcatFeature("A connection pool smaller than the actors' concurrency")]
-public class a_connection_pool_smaller_than_the_actors_concurrency : IAsyncDisposable
+public abstract class a_connection_pool_smaller_than_the_actors_concurrency : IAsyncDisposable
 {
     private const string Schema = "actor_specs_pool_budget";
     private readonly CapturedLog _log = new();
@@ -41,67 +41,83 @@ public class a_connection_pool_smaller_than_the_actors_concurrency : IAsyncDispo
         _host.Dispose();
     }
 
-    [BobcatSpec(Rule = "A node runs no more actor messages at once than its connection pool can serve, so a burst of new actors waits for a place instead of failing")]
-    public async Task a_burst_of_new_actors_larger_than_the_pool_is_started_in_full()
+    [BobcatRule("A node runs no more actor messages at once than its connection pool can serve, so a burst of new actors waits for a place instead of failing")]
+    public class the_budget_of_a_node : a_connection_pool_smaller_than_the_actors_concurrency
     {
-        await WhenANodeStarts(2, 50, 10, "left unset");
+        [BobcatSpec]
+        public async Task a_burst_of_new_actors_larger_than_the_pool_is_started_in_full()
+        {
+            await WhenANodeStarts(2, 50, 10, "left unset");
 
-        await WhenGaugesAreInstalledAtOnce(200);
+            await WhenGaugesAreInstalledAtOnce(200);
 
-        ThenEveryGaugeStartedAndNoneWasDeadLettered(200);
+            ThenEveryGaugeStartedAndNoneWasDeadLettered(200);
+        }
+
+        [BobcatSpec]
+        public async Task the_budget_is_sized_from_the_pool_and_nothing_is_warned_about()
+        {
+            await WhenANodeStarts(2, 50, 10, "left unset");
+
+            ThenTheNodesActorMessageBudgetIs("6");
+            ThenNoWarningNaming("MaxConcurrentActorsPerSlot");
+        }
     }
 
-    [BobcatSpec(Rule = "A node runs no more actor messages at once than its connection pool can serve, so a burst of new actors waits for a place instead of failing")]
-    public async Task the_budget_is_sized_from_the_pool_and_nothing_is_warned_about()
+    [BobcatRule("A connection string without Max Pool Size has the driver's default pool of 100")]
+    public class the_drivers_default_pool : a_connection_pool_smaller_than_the_actors_concurrency
     {
-        await WhenANodeStarts(2, 50, 10, "left unset");
+        [BobcatSpec]
+        public async Task the_default_pool_of_100_gives_a_budget_of_80()
+        {
+            await WhenANodeStartsWithTheDefaultPool(4, 50);
 
-        ThenTheNodesActorMessageBudgetIs("6");
-        ThenNoWarningNaming("MaxConcurrentActorsPerSlot");
+            ThenTheNodesActorMessageBudgetIs("80");
+            ThenNoWarningNaming("MaxConcurrentActorsPerSlot");
+        }
     }
 
-    [BobcatSpec(Rule = "A connection string without Max Pool Size has the driver's default pool of 100")]
-    public async Task the_default_pool_of_100_gives_a_budget_of_80()
+    [BobcatRule("MaxConcurrentActorMessagesPerNode sets the budget, and 0 turns it off")]
+    public class a_budget_of_ones_own : a_connection_pool_smaller_than_the_actors_concurrency
     {
-        await WhenANodeStartsWithTheDefaultPool(4, 50);
+        [BobcatSpec]
+        public async Task an_explicit_budget_is_used_as_it_is()
+        {
+            await WhenANodeStarts(2, 50, 10, "5");
 
-        ThenTheNodesActorMessageBudgetIs("80");
-        ThenNoWarningNaming("MaxConcurrentActorsPerSlot");
+            ThenTheNodesActorMessageBudgetIs("5");
+            ThenNoWarningNaming("MaxConcurrentActorsPerSlot");
+        }
     }
 
-    [BobcatSpec(Rule = "MaxConcurrentActorMessagesPerNode sets the budget, and 0 turns it off")]
-    public async Task an_explicit_budget_is_used_as_it_is()
+    [BobcatRule("A node warns at startup when its actors can run more messages at once than its connection pool holds")]
+    public class the_warning_at_startup : a_connection_pool_smaller_than_the_actors_concurrency
     {
-        await WhenANodeStarts(2, 50, 10, "5");
+        [BobcatSpec]
+        public async Task a_budget_turned_off_past_the_pool_is_warned_about()
+        {
+            await WhenANodeStarts(2, 50, 10, "0");
 
-        ThenTheNodesActorMessageBudgetIs("5");
-        ThenNoWarningNaming("MaxConcurrentActorsPerSlot");
-    }
+            ThenTheNodesActorMessageBudgetIs("none");
+            ThenAWarningNaming("'pool-budget' with 2 slots x MaxConcurrentActorsPerSlot 50 = 100", "MaxConcurrentActorMessagesPerNode turned off", "pool of 10");
+            ThenAWarningNaming("Max Pool Size", "MaxConcurrentActorMessagesPerNode", "dead-lettered");
+        }
 
-    [BobcatSpec(Rule = "A node warns at startup when its actors can run more messages at once than its connection pool holds")]
-    public async Task a_budget_turned_off_past_the_pool_is_warned_about()
-    {
-        await WhenANodeStarts(2, 50, 10, "0");
+        [BobcatSpec]
+        public async Task a_budget_set_past_the_pool_is_warned_about()
+        {
+            await WhenANodeStarts(2, 50, 10, "40");
 
-        ThenTheNodesActorMessageBudgetIs("none");
-        ThenAWarningNaming("'pool-budget' with 2 slots x MaxConcurrentActorsPerSlot 50 = 100", "MaxConcurrentActorMessagesPerNode turned off", "pool of 10");
-        ThenAWarningNaming("Max Pool Size", "MaxConcurrentActorMessagesPerNode", "dead-lettered");
-    }
+            ThenAWarningNaming("can run 40 actor messages at once", "MaxConcurrentActorMessagesPerNode 40", "pool of 10");
+        }
 
-    [BobcatSpec(Rule = "A node warns at startup when its actors can run more messages at once than its connection pool holds")]
-    public async Task a_budget_set_past_the_pool_is_warned_about()
-    {
-        await WhenANodeStarts(2, 50, 10, "40");
+        [BobcatSpec]
+        public async Task concurrency_within_the_pool_is_not_warned_about()
+        {
+            await WhenANodeStarts(2, 4, 10, "0");
 
-        ThenAWarningNaming("can run 40 actor messages at once", "MaxConcurrentActorMessagesPerNode 40", "pool of 10");
-    }
-
-    [BobcatSpec(Rule = "A node warns at startup when its actors can run more messages at once than its connection pool holds")]
-    public async Task concurrency_within_the_pool_is_not_warned_about()
-    {
-        await WhenANodeStarts(2, 4, 10, "0");
-
-        ThenNoWarningNaming("MaxConcurrentActorsPerSlot");
+            ThenNoWarningNaming("MaxConcurrentActorsPerSlot");
+        }
     }
 
     [When("a node starts with {slots} actor slots on PostgreSQL queues, MaxConcurrentActorsPerSlot {limit}, a connection pool of {pool}, and MaxConcurrentActorMessagesPerNode {budget}")]

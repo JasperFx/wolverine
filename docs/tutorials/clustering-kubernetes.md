@@ -23,10 +23,43 @@ Two prerequisites follow from that model, and both matter in Kubernetes:
 1. **Message persistence.** Nodes register in the message store (`wolverine_nodes`), so
    a clustered deployment needs a real store (PostgreSQL, SQL Server, Marten, …), not
    in-memory persistence.
-2. **A way for nodes to talk to each other.** Leader election and agent assignment use
-   control endpoints. The message store itself provides a database-backed fallback;
-   broker control queues (`EnableWolverineControlQueues()` for RabbitMQ, Azure Service
-   Bus, or Amazon SQS) or TCP (`opts.UseTcpForControlEndpoint()`) are faster options.
+2. **A way for nodes to talk to each other.** The leader tells the other nodes which
+   agents to start and stop. If you're on RabbitMQ, Azure Service Bus or Amazon SQS,
+   use your broker for that with `EnableWolverineControlQueues()`.
+
+Here are both of them, for PostgreSQL and RabbitMQ:
+
+<!-- snippet: sample_kubernetes_cluster_nodes -->
+<a id='snippet-sample_kubernetes_cluster_nodes'></a>
+```cs
+var builder = WebApplication.CreateBuilder(args);
+
+var postgres = builder.Configuration.GetConnectionString("postgres")!;
+var rabbit = builder.Configuration.GetConnectionString("rabbitmq")!;
+
+builder.Host.UseWolverine(opts =>
+{
+    // The nodes find each other through the message store
+    opts.PersistMessagesWithPostgresql(postgres, "wolverine");
+
+    // And they talk to each other through queues on the broker you already have
+    opts.UseRabbitMq(new Uri(rabbit))
+        .AutoProvision()
+        .EnableWolverineControlQueues();
+});
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ClusteringOnKubernetes.cs#L20-L38' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_kubernetes_cluster_nodes' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+`EnableWolverineControlQueues()` gives every node a small queue of its own on the broker, and
+Wolverine removes it again when the node stops. If you leave that call out, or your broker isn't one of those
+three, the nodes talk through a table in the message store. That works without any setup, but a
+node only looks at that table once a second at best, and it's meant for a low number of messages. If you use
+[actors](/guide/durability/actors#use-your-brokers-control-queues) and ask them questions from other
+nodes, you really want the broker.
+
+Don't use `opts.UseTcpForControlEndpoint()` on Kubernetes. It only listens on `localhost`, so
+two pods can't reach each other through it. It's for running several nodes on one machine.
 
 Each node heartbeats into the message store every `HealthCheckPollingTime` (10 seconds
 by default). If a node's last heartbeat is older than `StaleNodeTimeout` (1 minute by
@@ -99,30 +132,48 @@ you don't need to stagger pod starts yourself.
 
 ## Probes: liveness is not readiness
 
-The `WolverineFx.HealthChecks` package gives you checks for the bus, listeners, and
+The [`WolverineFx.HealthChecks`](/guide/health-checks) package gives you checks for the bus, listeners, and
 transports. The pattern that works well in Kubernetes is:
 
 - **Bus check on both liveness and readiness** — if the bus itself is down, the pod
   should restart.
 - **Listener checks on readiness only** — a disconnected or reconnecting listener
   should take the pod out of rotation, not kill it; brokers come back.
-- Keep the global-partitions check off liveness: slot moves report Unhealthy, and a
-  liveness failure restarts the pod, which causes more slot moves.
+- **Transport checks on readiness only**, for the same reason: they tell you whether
+  the connection to the broker is up.
+- If you use actors or global partitioning, you can add `AddWolverineGlobalPartitions()` to
+  the readiness checks. It keeps a new cluster out of rotation until every slot has an owner.
+  Never put it on liveness: it's Unhealthy while a slot moves, and
+  a liveness failure restarts the pod, which moves more slots.
 
-```csharp
+<!-- snippet: sample_kubernetes_health_checks -->
+<a id='snippet-sample_kubernetes_health_checks'></a>
+```cs
 builder.Services.AddHealthChecks()
-    .AddWolverine(tags: new[] { "live", "ready" })
-    .AddWolverineListeners(tags: new[] { "ready" });
+    .AddWolverine(tags: ["live", "ready"])
+    .AddWolverineListeners(tags: ["ready"])
+    .AddWolverineTransports(tags: ["ready"]);
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ClusteringOnKubernetes.cs#L40-L47' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_kubernetes_health_checks' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
+And the two endpoints that the probes in the manifest call:
+
+<!-- snippet: sample_kubernetes_health_check_endpoints -->
+<a id='snippet-sample_kubernetes_health_check_endpoints'></a>
+```cs
 app.MapHealthChecks("/health/live", new HealthCheckOptions
 {
     Predicate = check => check.Tags.Contains("live")
 });
+
 app.MapHealthChecks("/health/ready", new HealthCheckOptions
 {
     Predicate = check => check.Tags.Contains("ready")
 });
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ClusteringOnKubernetes.cs#L64-L76' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_kubernetes_health_check_endpoints' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 Note: if you use the Aspire `WolverineFx.ServiceDefaults` package you'll see `/health`
 and `/alive` instead — that's ServiceDefaults naming. In plain Kubernetes, the
@@ -141,9 +192,20 @@ ordered listeners and projections stall on every deploy.
 
 **With hand-over** <Badge type="tip" text="7.5" />: opt in with
 
-```csharp
-opts.Durability.HandOverAgentsOnShutdown = true;
+<!-- snippet: sample_kubernetes_hand_over -->
+<a id='snippet-sample_kubernetes_hand_over'></a>
+```cs
+// Give the node 90 seconds to stop. The hand-over may use two thirds of that
+builder.Services.Configure<HostOptions>(x => x.ShutdownTimeout = 90.Seconds());
+
+builder.Services.ConfigureWolverine(opts =>
+{
+    // Off by default: move this node's agents to the other nodes before it stops
+    opts.Durability.HandOverAgentsOnShutdown = true;
+});
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ClusteringOnKubernetes.cs#L49-L60' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_kubernetes_hand_over' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 On the stop signal the node marks itself leaving (the leader places nothing new on
 it), gives up leadership if it held it, and its agents move to other nodes
@@ -160,11 +222,10 @@ Three timers stack up, and they must be ordered correctly:
 1. `NodeHandOverTimeout` — how long hand-over may take. Defaults to two-thirds of
    `HostOptions.ShutdownTimeout` (20 seconds at the .NET default of 30).
 2. `HostOptions.ShutdownTimeout` — the host's total shutdown budget. Raise it if your
-   agents need longer to move; 90 seconds is a reasonable starting point.
+   agents need longer to move; the 90 seconds above are a reasonable starting point.
 3. `terminationGracePeriodSeconds` — Kubernetes' budget before SIGKILL. Must be
-   **longer** than `ShutdownTimeout`, or the pod is killed mid-hand-over. If you
-   raise `ShutdownTimeout` to 90 seconds in the host configuration, the manifest
-   above gives it a 100-second grace period.
+   **longer** than `ShutdownTimeout`, or the pod is killed mid-hand-over. The manifest
+   above gives the 90 seconds of the host a 100-second grace period.
 
 If a leaving node does get SIGKILLed, peers notice quickly: a leaving node heartbeats
 several times as often as usual, and if it goes silent it's counted gone after
@@ -198,10 +259,14 @@ If you want the node emptied while it still serves HTTP — for example, to drai
 before a deploy reaches it — `LeaveClusterAsync()` does the same leave on demand,
 with or without the hand-over opt-in:
 
-```csharp
+<!-- snippet: sample_kubernetes_leave_the_cluster -->
+<a id='snippet-sample_kubernetes_leave_the_cluster'></a>
+```cs
 app.MapPost("/internal/leave", (IWolverineRuntime runtime, CancellationToken cancellation)
     => runtime.Agents.LeaveClusterAsync(cancellation));
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ClusteringOnKubernetes.cs#L78-L83' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_kubernetes_leave_the_cluster' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 Wire it to a `preStop` hook if you prefer the leave to start before SIGTERM; the
 hook's time counts towards `terminationGracePeriodSeconds`, and the endpoint should
@@ -215,6 +280,14 @@ exactly what you want.
 can redistribute agents onto them. Competing-consumer handling capacity grows once
 the new pods are ready and listening.
 
+More pods don't make everything faster, though. An agent runs on exactly one node, so a
+projection shard, a strictly ordered listener or a single [actor](/guide/durability/actors)
+is as fast as one node can run it, however many pods you have. What you gain is that each pod has
+fewer of them to run, and that stops once there are as many pods as
+agents, or as actor slots. If one projection is the slow part, look at
+[splitting it into shards](https://martendb.io/events/projections/shards). If one actor is, split that
+actor, or make its handler faster.
+
 **Scale down** is a rolling deploy in miniature: terminating pods follow the same
 leaving path above. With hand-over enabled, agents move before the pod exits; without
 it, they pause and are reassigned. Either way, don't scale below two replicas if you
@@ -225,10 +298,14 @@ skips all of that. The cluster falls back on heartbeats: routing to the dead nod
 stops after `StaleNodeTimeout` (1 minute), ejection and agent reassignment follow
 after two stale checks, and stranded envelopes are released for recovery. Persisted work is not
 lost, but agents on that node pause until ejection and reassignment — a little over
-a minute with the defaults, plus the leader's next evaluation. If that pause is too long
-for your ordered listeners or projections, that's an argument for more replicas, not
-for tighter timeouts — a node that is merely paused (GC, CPU starvation) looks
-identical to a dead one, and ejecting live nodes causes duplicate agent starts.
+a minute with the defaults, plus the leader's next evaluation.
+
+More replicas don't make that pause any shorter. Each pod then has fewer agents, so fewer of
+them pause when it dies, but those wait just as long. The length comes from the timeouts, and
+be careful with those: a node that is merely paused (GC, CPU starvation) looks identical to a
+dead one, and ejecting live nodes causes duplicate agent starts. What helps is to have fewer
+ungraceful deaths. Give the pods enough memory that they aren't OOMKilled, and let every
+planned stop be an orderly one, with hand-over and a long enough grace period.
 
 ## Gotchas
 

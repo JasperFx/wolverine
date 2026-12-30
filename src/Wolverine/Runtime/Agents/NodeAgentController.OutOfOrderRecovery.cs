@@ -41,7 +41,7 @@ public partial class NodeAgentController
     ///     stays stopped until the next deployment.</para>
     ///
     ///     <para>So a restart is made here only when every live peer has answered a presence query and none of them
-    ///     runs the agent, and no peer's assignment row claims it (that row is the reconciliation sweep's business). A
+    ///     runs the agent or is starting it, and no peer's assignment row claims it (that row is the reconciliation sweep's business). A
     ///     peer that does not answer leaves the shard alone for this tick. Each shard gets
     ///     <see cref="MaxOrphanedOutOfOrderRestarts" /> attempts, spaced like the transient-failure restarts, and every
     ///     attempt is logged.</para>
@@ -102,7 +102,9 @@ public partial class NodeAgentController
         }
 
         var selfId = _runtime.Options.UniqueNodeId;
-        var staleTime = now.Subtract(_runtime.Options.Durability.StaleNodeTimeout);
+
+        // GH-7104: after an outage, a peer that could not write its heartbeat either is still asked. It may well run the agent
+        var staleTime = lastInTouch(now).Subtract(_runtime.Options.Durability.StaleNodeTimeout);
         var peers = cluster.Nodes.Where(x => x.NodeId != selfId && x.LastHealthCheck >= staleTime).ToArray();
 
         // A peer that holds the row either runs the agent, or is the reconciliation sweep's business: the copy that
@@ -140,11 +142,13 @@ public partial class NodeAgentController
             return;
         }
 
-        var runningElsewhere = reports.SelectMany(x => x!.Running).ToHashSet();
+        // GH-7103: a peer that is still starting the shard, or has queued it, has no assignment row for it yet and does not
+        // run it, but is about to. A peer before 7.5 doesn't say
+        var elsewhere = reports.SelectMany(x => x!.Running.Concat(x.Starting ?? [])).ToHashSet();
 
         foreach (var candidate in due)
         {
-            if (runningElsewhere.Contains(candidate.Uri))
+            if (elsewhere.Contains(candidate.Uri))
             {
                 continue;
             }

@@ -86,4 +86,14 @@
         </Compile>
     </ItemGroup>
 
+    <ItemGroup>
+        <!-- GH-7110: what a stale copy of an actor may do to the stored one, the same for every store -->
+        <Compile Include="..\..\Testing\StaleActorCopies\a_stale_copy_of_an_actor.cs">
+            <Link>StaleActorCopies\a_stale_copy_of_an_actor.cs</Link>
+        </Compile>
+        <Compile Include="..\..\Testing\StaleActorCopies\EventSourcedBarTab.cs">
+            <Link>StaleActorCopies\EventSourcedBarTab.cs</Link>
+        </Compile>
+    </ItemGroup>
+
 </Project>

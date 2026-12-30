@@ -698,11 +698,11 @@ public class DurabilitySettings : IDescribeMyself
     ///     connection that the listener also polls through. A node that is hung or cut off from the leader then cannot go on reading the queue
     ///     beside the node the leader reassigned it to: the new owner waits for the lock instead.
     ///
-    ///     The cost is one database connection per fenced queue on the node that owns it. The default is false.
-    ///     SQLite queues are not fenced.
+    ///     The cost is one database connection per fenced queue on the node that owns it. SQLite queues are not fenced.
     ///
-    ///     GH-7056 (7.5). Left unset, the slots of an actor topology on PostgreSQL, SQL Server, MySQL or Oracle queues
-    ///     are fenced anyway in <see cref="DurabilityMode.Balanced"/> mode, and nothing else is. Set this to false to
+    ///     GH-7056 (7.5). This is unset by default, and then it reads as false. Left unset, the slots of an actor
+    ///     topology on PostgreSQL, SQL Server, MySQL or Oracle queues are fenced anyway in
+    ///     <see cref="DurabilityMode.Balanced"/> mode, and nothing else is. Set this to false to
     ///     turn the fence off for those slots too, or to true to fence every exclusive database queue listener. A node
     ///     with a fenced Oracle queue listener fails at startup when its database user lacks <c>EXECUTE</c> on
     ///     <c>SYS.DBMS_LOCK</c>.
@@ -1292,7 +1292,11 @@ public class DurabilitySettings : IDescribeMyself
 
     /// <summary>
     /// Age of health check data before a node is considered to be "stale" or dormant and
-    /// will be recovered by the durability agent
+    /// will be recovered by the durability agent.
+    ///
+    /// <para>GH-7104 (7.5). A node that could not write its own health check for nearly this long, because the message store
+    /// was down or because it was frozen itself, does not count the silence of the other nodes in that time. They get one
+    /// more <see cref="HealthCheckPollingTime" /> to write theirs.</para>
     /// </summary>
     public TimeSpan StaleNodeTimeout { get; set; } = 1.Minutes();
 
@@ -1631,6 +1635,11 @@ public class DurabilitySettings : IDescribeMyself
     ///     <para>The node that starts or stops an agent waits no longer than this for that one agent either, and then goes
     ///     on with the others. A start that is still out after this long times
     ///     <see cref="MaxAgentStartFailuresBeforeRelease" /> is released to another node, as one that keeps failing is.</para>
+    ///
+    ///     <para>GH-7103 (7.5). This is not how long a start command that got lost costs. A node also says what it is
+    ///     starting or has queued to start, and an agent it knows nothing about on two polls in a row
+    ///     (<see cref="AgentProgressPollInterval" />) is not waited for any longer. The leader starts it again once
+    ///     twice the <see cref="CheckAssignmentPeriod" /> has passed since the first command.</para>
     /// </summary>
     public TimeSpan AgentProgressStallTimeout { get; set; } = 5.Minutes();
 

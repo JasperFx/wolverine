@@ -134,7 +134,7 @@ public class EventSubscriptionAgent : IEventSubscriptionAgent
                 : await _daemon.StartAgentAsync(_shardName, cancellationToken);
             _startRefusal = null;
         }
-        catch (ShardStartException e) when (ShardStartRefusals.IsDeliberate(e.Reason))
+        catch (ShardStartException e) when (ShardStartRefusals.IsDeliberate(e))
         {
             // Not a failed start. The agent keeps its place and reads Paused until RetryRefusedStartAsync gets it running
             _startRefusal = e;

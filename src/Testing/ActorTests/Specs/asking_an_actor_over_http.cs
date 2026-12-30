@@ -13,56 +13,73 @@ namespace ActorTests.Specs;
 // has a fixed status. The endpoints are registered on HttpActorSpecHost (reading_an_actors_state_over_http.cs). The
 // gRPC twin, [AskActor] on a code-first contract method, is tested in ActorTests/Grpc/asking_an_actor_over_grpc_7047.cs
 [BobcatFeature("Asking an actor over HTTP")]
-public class asking_an_actor_over_http(HttpActorSpecHost app)
-    : ActorVocabulary(app.Host), IClassFixture<HttpActorSpecHost>
+[Collection<HostOf<asking_an_actor_over_http, HttpActorSpecHost>>]
+public abstract class asking_an_actor_over_http(HttpActorSpecHost app)
+    : ActorVocabulary(app.Host)
 {
     private readonly Guid theThermostat = Guid.NewGuid();
     private IScenarioResult? _response;
 
-    [BobcatSpec(Rule = "An answered ask is the 200 response, with the actor's answer as its body")]
-    public async Task an_answered_ask_is_the_response()
+    [BobcatRule("An answered ask is the 200 response, with the actor's answer as its body")]
+    public class an_answered_ask(HttpActorSpecHost app) : asking_an_actor_over_http(app)
     {
-        await GivenThermostat(theThermostat, "20.5");
+        [BobcatSpec]
+        public async Task an_answered_ask_is_the_response()
+        {
+            await GivenThermostat(theThermostat, "20.5");
 
-        await WhenPostedTakeTemperature(theThermostat, 21.0);
+            await WhenPostedTakeTemperature(theThermostat, 21.0);
 
-        ThenTheStatusIs(200);
-        await ThenTheBodyHasTheReadings("20.5, 21");
+            ThenTheStatusIs(200);
+            await ThenTheBodyHasTheReadings("20.5, 21");
+        }
     }
 
-    [BobcatSpec(Rule = "A refused ask answers 409, with the reason it was refused")]
-    public async Task an_ask_to_a_paused_actor_answers_409()
+    [BobcatRule("A refused ask answers 409, with the reason it was refused")]
+    public class a_refused_ask(HttpActorSpecHost app) : asking_an_actor_over_http(app)
     {
-        await GivenThermostat(theThermostat, "20.5");
-        await GivenPaused(theThermostat, "The sensor is being recalibrated");
+        [BobcatSpec]
+        public async Task an_ask_to_a_paused_actor_answers_409()
+        {
+            await GivenThermostat(theThermostat, "20.5");
+            await GivenPaused(theThermostat, "The sensor is being recalibrated");
 
-        await WhenPostedTakeTemperature(theThermostat, 21.0);
+            await WhenPostedTakeTemperature(theThermostat, 21.0);
 
-        ThenTheStatusIs(409);
-        await ThenTheProblemIs("The actor refused the ask", "reason", "Paused");
+            ThenTheStatusIs(409);
+            await ThenTheProblemIs("The actor refused the ask", "reason", "Paused");
+        }
     }
 
-    [BobcatSpec(Rule = "An ask that is not answered in time answers 504")]
-    public async Task an_ask_that_is_not_answered_in_time_answers_504()
+    [BobcatRule("An ask that is not answered in time answers 504")]
+    public class an_ask_without_an_answer_in_time(HttpActorSpecHost app) : asking_an_actor_over_http(app)
     {
-        await GivenThermostat(theThermostat, "20.5");
+        [BobcatSpec]
+        public async Task an_ask_that_is_not_answered_in_time_answers_504()
+        {
+            await GivenThermostat(theThermostat, "20.5");
 
-        await WhenPostedThinkHardAboutIt(theThermostat);
+            await WhenPostedThinkHardAboutIt(theThermostat);
 
-        ThenTheStatusIs(504);
-        await ThenTheProblemIs("The actor did not answer in time", "timeoutMilliseconds", "1000");
+            ThenTheStatusIs(504);
+            await ThenTheProblemIs("The actor did not answer in time", "timeoutMilliseconds", "1000");
+        }
     }
 
-    [BobcatSpec(Rule = "An ask whose handler fails answers 500, without the handler's failure, which is logged on the server")]
-    public async Task an_ask_whose_handler_fails_answers_500()
+    [BobcatRule("An ask whose handler fails answers 500, without the handler's failure, which is logged on the server")]
+    public class an_ask_whose_handler_fails(HttpActorSpecHost app) : asking_an_actor_over_http(app)
     {
-        await GivenThermostat(theThermostat, "20.5");
+        [BobcatSpec]
+        public async Task an_ask_whose_handler_fails_answers_500()
+        {
+            await GivenThermostat(theThermostat, "20.5");
 
-        await WhenPostedTakeTemperature(theThermostat, -1.0);
+            await WhenPostedTakeTemperature(theThermostat, -1.0);
 
-        ThenTheStatusIs(500);
-        await ThenTheProblemDetailIs("The actor's handler failed the ask",
-            "The actor's handler failed the ask. The failure is logged on the server.", "A thermostat cannot read -1");
+            ThenTheStatusIs(500);
+            await ThenTheProblemDetailIs("The actor's handler failed the ask",
+                "The actor's handler failed the ask. The failure is logged on the server.", "A thermostat cannot read -1");
+        }
     }
 
     [Given("the thermostat {id} is installed with the readings {readings}")]

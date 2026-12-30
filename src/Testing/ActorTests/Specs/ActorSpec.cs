@@ -95,6 +95,24 @@ public class ActorSpecHost : IAsyncLifetime
             }).StartAsync();
 
         await Host.ResetResourceState();
+        await slotsHaveCaughtUpAsync();
+    }
+
+    // GH-7020. Until a slot on a database queue has caught up, a message for its actors goes through the queue, and a
+    // tracked session counts it as finished as soon as it is sent. A specification would go on before its actor handled
+    // the message, and the message would be handled while the next one runs. A slot that found something to recover as it
+    // started may need another poll of its queue (5 seconds) to catch up
+    private async Task slotsHaveCaughtUpAsync()
+    {
+        var slots = Host.GetRuntime().ActorRuntime()!.AllSlots().Select(x => x.External).ToArray();
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        while (slots.Any(x => x.GlobalPartitionCatchUp is { IsCaughtUp: false }))
+        {
+            if (System.Diagnostics.Stopwatch.GetElapsedTime(started) > 30.Seconds())
+                throw new TimeoutException("The actor slots of the specification host did not catch up with their queues");
+
+            await Task.Delay(20);
+        }
     }
 
     public async ValueTask DisposeAsync()
