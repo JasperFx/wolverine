@@ -616,6 +616,47 @@ public class buffered_senders_drain : IAsyncLifetime
 
         await waitUntilAsync(() => !idleAgentIsActive(), "the agent is removed");
     }
+
+    // As a handler's context sends one
+    private ValueTask replyAsync() => _host.MessageBus().EndpointFor(theIdleUri)
+        .SendAsync(new DrainMessage(99), new DeliveryOptions { IsResponse = true });
+
+    [Fact]
+    public async Task a_reply_to_a_node_that_has_gone_does_not_keep_an_idle_agent()
+    {
+        theProtocol.FailuresToGo = int.MaxValue;
+        await startWithAShortIdleTimeoutAsync(e => e.PingIntervalForCircuitResume = 1.Hours());
+        var agent = agentFor("drain://idle");
+        await replyAsync();
+        await waitUntilAsync(() => agent.Latched, "the circuit is open");
+
+        await waitUntilAsync(() => !idleAgentIsActive(), "the agent is removed");
+    }
+
+    [Fact]
+    public void a_reply_keeps_an_idle_agent_until_it_has_waited_for_the_idle_timeout()
+    {
+        var settings = new DurabilitySettings { SendingAgentIdleTimeout = 1.Minutes() };
+        var reply = new Envelope { IsResponse = true, SentAt = DateTimeOffset.UtcNow.AddSeconds(-50) };
+        ShutdownDrain.IsWorthKeeping(reply, settings).ShouldBeTrue();
+
+        reply.SentAt = DateTimeOffset.UtcNow.AddSeconds(-70);
+        ShutdownDrain.IsWorthKeeping(reply, settings).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task an_ordinary_message_beside_an_old_reply_keeps_an_idle_agent()
+    {
+        theProtocol.FailuresToGo = int.MaxValue;
+        await startWithAShortIdleTimeoutAsync(e => e.PingIntervalForCircuitResume = 1.Hours());
+        var agent = agentFor("drain://idle");
+        await replyAsync();
+        await sendToIdleEndpointAsync(1);
+        await waitUntilAsync(() => agent.Latched, "the circuit is open");
+
+        await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
+        idleAgentIsActive().ShouldBeTrue();
+    }
 }
 
 public record DrainMessage(int Number);

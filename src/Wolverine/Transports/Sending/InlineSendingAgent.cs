@@ -114,7 +114,7 @@ public class InlineSendingAgent : ISendingAgent, IAsyncDisposable, ISendingQueue
     bool IDrainsAtShutdown.IsSending => QueueDepth > 0 || _scheduledRetries.IsHandingOver;
 
     bool IDrainsAtShutdown.HoldsMessages =>
-        _scheduledRetries.Waiting.Any(ShutdownDrain.IsWorthKeeping) || ((IDrainsAtShutdown)this).IsSending;
+        _scheduledRetries.Waiting.Any(x => ShutdownDrain.IsWorthKeeping(x, _settings)) || ((IDrainsAtShutdown)this).IsSending;
 
     // An inline agent is never paused, but messages can wait here for a scheduled retry
     private volatile bool _isLastAttempt;

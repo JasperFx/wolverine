@@ -104,7 +104,8 @@ These change by themselves, and you might notice them:
   <!-- Jeremy to review -->
 * **Idle sending agents.** Wolverine stops a sending agent that sent nothing for five minutes, unless its endpoint is
   durable or part of your routing. It no longer does that while the agent still holds messages, for example because the
-  broker is down. Those messages used to be lost.
+  broker is down. Those messages used to be lost. A reply is different: it keeps the agent only until it has waited for
+  five minutes itself, because the node that asked may be gone.
   <!-- Jeremy to review -->
 * **Pausing a sender.** The message whose failed send triggers a `PauseSending(...)` rule is
   [sent after the pause](/guide/messaging/sending-error-handling#pausing-the-sender). It used to be dropped.
