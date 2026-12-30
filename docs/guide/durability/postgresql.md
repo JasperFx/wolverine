@@ -333,9 +333,10 @@ opts.Policies.OnException<NpgsqlException>(ex => ex.IsTransient)
     .AndPauseProcessing(10.Seconds());
 ```
 
-<Badge type="tip" text="7.0" /> For the transient failures themselves, `opts.Policies.OnTransientPostgresFailure()` is a
-narrower opt-in rule: it matches a transient `NpgsqlException` and the `ObjectDisposedException` on `NpgsqlTransaction`,
-but not this one on `ManualResetEventSlim`, so keep the `Or<ObjectDisposedException>()` above if you see it. See
+<Badge type="tip" text="7.5" /> For the transient failures themselves, `opts.Policies.OnTransientPostgresqlFailure()` is a
+narrower opt-in rule, and you don't need Marten for it. It matches a transient `NpgsqlException` and the
+`ObjectDisposedException` on `NpgsqlTransaction`, inside EF Core's own exceptions too, but not this one on
+`ManualResetEventSlim`, so keep the `Or<ObjectDisposedException>()` above if you see it. See
 [Transient Database Failures](/guide/handlers/error-handling#transient-database-failures). <!-- Jeremy to review -->
 
 ## PostgreSQL Messaging Transport <Badge type="tip" text="2.5" />

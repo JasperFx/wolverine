@@ -196,27 +196,6 @@ public class Turnover : Actor, IRevisioned
     }
 }
 
-#region sample_unreachable_postgresql_through_any_wrapper
-
-public static class UnreachablePostgresql
-{
-    // EF Core wraps what Npgsql throws, up to three deep, so look through every inner exception
-    public static bool Is(Exception? exception)
-    {
-        for (var e = exception; e != null; e = e.InnerException)
-        {
-            if (e is NpgsqlException { IsTransient: true }) return true;
-
-            // What the next command sees when the connection broke in the middle of a transaction
-            if (e is ObjectDisposedException { ObjectName: nameof(NpgsqlTransaction) }) return true;
-        }
-
-        return false;
-    }
-}
-
-#endregion
-
 // ---- the stores ----------------------------------------------------------------------------------
 
 public abstract class failures_of_an_unreachable_postgresql_7092(ITestOutputHelper output)
@@ -271,7 +250,7 @@ public class failures_of_an_unreachable_postgresql_7092_in_the_saga_tables(ITest
     }
 
     protected override PolicyExpression DocumentedRule(WolverineOptions opts) =>
-        opts.Policies.OnException(UnreachablePostgresql.Is, "Unreachable PostgreSQL");
+        opts.Policies.OnTransientPostgresqlFailure();
 }
 
 public class failures_of_an_unreachable_postgresql_7092_in_ef_core(ITestOutputHelper output)
@@ -288,7 +267,7 @@ public class failures_of_an_unreachable_postgresql_7092_in_ef_core(ITestOutputHe
     }
 
     protected override PolicyExpression DocumentedRule(WolverineOptions opts) =>
-        opts.Policies.OnException(UnreachablePostgresql.Is, "Unreachable PostgreSQL");
+        opts.Policies.OnTransientPostgresqlFailure();
 }
 
 public class failures_of_an_unreachable_postgresql_7092_in_ef_core_that_retries(ITestOutputHelper output)
@@ -307,7 +286,7 @@ public class failures_of_an_unreachable_postgresql_7092_in_ef_core_that_retries(
     }
 
     protected override PolicyExpression DocumentedRule(WolverineOptions opts) =>
-        opts.Policies.OnException(UnreachablePostgresql.Is, "Unreachable PostgreSQL");
+        opts.Policies.OnTransientPostgresqlFailure();
 }
 
 public abstract class failures_of_an_unreachable_sql_server_7092(ITestOutputHelper output)
