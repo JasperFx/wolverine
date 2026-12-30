@@ -401,6 +401,36 @@ away, so the messages behind it run first. Only use it for an actor that doesn't
 <!-- endSpec -->
 :::
 
+## Messages That Haven't Reached the Actor Yet
+
+<!-- Jeremy to review -->
+The rules above are for a message that already runs. A message that arrives through its slot's queue is written to the inbox
+first, and during a longer outage that write fails too. No rule is needed for that. The slot's listener pauses, the messages
+wait in the queue, and the listener starts again by itself once the database answers. See
+[When the Inbox Is Unavailable](/guide/messaging/partitioning#when-the-inbox-is-unavailable) for what each transport does with
+the messages the listener had already taken.
+
+This is what it looks like for slots on RabbitMQ:
+
+<!-- spec: An actor's slot during a database outage -->
+**Rule: While the database is unavailable, the messages of a RabbitMQ slot wait in its queue, and are handled in order after the outage**
+
+*messages wait at the broker and are handled in order after the outage*
+
+- **Given** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** the database is unavailable for writes to the inbox
+- **When** `8` readings, of `1` upwards, are sent to the device `#theDevice` through its slot's queue
+- **Then** the listener of the device `#theDevice`'s slot reports `Paused`
+- **And** `8` message(s) wait in the queue of the device `#theDevice`'s slot
+- **And** the device `#theDevice` has handled no readings
+- **When** the database is available again
+- **Then** the device `#theDevice` has stored the readings `1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0`
+- **And** the listener of the device `#theDevice`'s slot reports `Accepting`
+- **And** `0` message(s) wait in the queue of the device `#theDevice`'s slot
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_slot_during_a_database_outage.cs' title='Specification source'>a_slot_during_a_database_outage.cs</a></sup>
+<!-- endSpec -->
+
 ## Messages That Were Already Dead-Lettered
 
 <!-- Jeremy to review -->
