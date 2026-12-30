@@ -19,4 +19,9 @@ public class NatsEnvelope : Envelope
     /// failed republish of this same envelope does not count it again
     /// </summary>
     internal bool RequeueAttemptCounted { get; set; }
+
+    /// <summary>
+    /// GH-7141. JetStream has the ack, so it ignores a later NAK and never delivers this message again
+    /// </summary>
+    internal bool Acknowledged { get; set; }
 }
