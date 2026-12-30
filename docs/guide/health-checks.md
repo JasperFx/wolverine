@@ -71,6 +71,14 @@ Keep [`AddWolverineGlobalPartitions()`](#global-partition-slots) <Badge type="ti
 It reports `Unhealthy` for a few seconds whenever a slot moves to another node, and a liveness probe that fails
 restarts the pod, which moves more slots.
 
+<!-- Jeremy to review -->
+::: warning
+Keep `AddWolverineListeners()` off the liveness probe too. A durable listener stops receiving while the inbox database is
+unavailable, so a long database outage makes this check `Unhealthy` once no listener is receiving anything. Restarting the
+application doesn't bring the database back. On a readiness probe the check does what you want: the node counts as ready
+again when its listeners are.
+:::
+
 ## Listener status mapping
 
 The listener check walks `IWolverineRuntime.Endpoints.ActiveListeners()` and

@@ -12,6 +12,12 @@
   a message redelivered across the upgrade gets a new identity once, and can be handled a second time. Drain those
   listeners before you deploy if that matters to you. Names that were already all lower case change nothing.
   <!-- Jeremy to review -->
+* **A listener that waits for its inbox database reports `Paused`.** Before 7.5 its `ListeningStatus` was `Stopped`. If you
+  have code, a dashboard or an alert that looks for `Stopped` to notice a database outage, look for `Paused` as well. The
+  [listener health check](/guide/health-checks#listener-status-mapping) reports a paused listener as `Degraded`, and
+  `Unhealthy` when every listener is paused or stopped. See
+  [the durable inbox](/guide/durability/) for what happens during the outage.
+  <!-- Jeremy to review -->
 
 ## Key Changes in 7.4
 
