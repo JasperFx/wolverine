@@ -363,6 +363,96 @@ public class shard_waiting_on_an_unfinished_rebuild
     }
 
     [Fact]
+    public async Task a_changed_shard_count_is_waited_on_in_the_same_way()
+    {
+        // As the daemon throws it for ShardCount = 1 beside the progress of ShardCount = 2 (marten#6005)
+        var changed = new ShardCountChangedException(Trip, new ShardName("Trip", "0000-0511", 1));
+        _start = () => throw new ShardStartException("Trip:All", changed.Message,
+            ShardStartFailureReason.ShardCountChanged, changed);
+
+        await waitsForAsync(ShardStartFailureReason.ShardCountChanged, changed);
+
+        var agent = _controller.Agents[AgentUri];
+        var health = await agent.CheckHealthAsync(new HealthCheckContext(), TestContext.Current.CancellationToken);
+        health.Status.ShouldBe(HealthStatus.Degraded);
+        health.Description!.ShouldContain("ShardCountChanged");
+        health.Description!.ShouldContain("previous ShardCount is back");
+        health.Description!.ShouldNotContain("accepted");
+
+        // Rebuilt
+        _start = starts();
+        await nextPeriodAsync();
+        agent.Status.ShouldBe(AgentStatus.Running);
+        await _observer.Received(1).AgentStarted(AgentUri);
+    }
+
+    [Fact]
+    public async Task a_reason_from_a_newer_JasperFx_is_waited_on_too()
+    {
+        // JasperFx says itself which reasons a retry can change. This one it doesn't.
+        const ShardStartFailureReason later = (ShardStartFailureReason)999;
+        var refusal = new ShardStartException("Trip:All", "Something new is going on.", later);
+        refusal.IsTransient.ShouldBeFalse();
+        _start = () => throw refusal;
+
+        await waitsForAsync(later, null);
+
+        var health = await _controller.Agents[AgentUri]
+            .CheckHealthAsync(new HealthCheckContext(), TestContext.Current.CancellationToken);
+        health.Status.ShouldBe(HealthStatus.Degraded);
+        health.Description!.ShouldContain("Something new is going on.");
+        health.Description!.ShouldContain("once its store no longer refuses it");
+    }
+
+    public static TheoryData<ShardStartFailureReason> EveryReason() => new(Enum.GetValues<ShardStartFailureReason>());
+
+    // Red for a new reason in JasperFx: decide in ShardStartRefusals whether it is a failed start, and if it isn't, say
+    // what ends the wait
+    [Theory]
+    [MemberData(nameof(EveryReason))]
+    public async Task every_reason_that_is_waited_on_says_what_ends_it(ShardStartFailureReason reason)
+    {
+        _start = () => throw new ShardStartException("Trip:All", "not now", reason);
+        await Record.ExceptionAsync(startAsync);
+
+        if (!_controller.Agents.TryGetValue(AgentUri, out var agent)) return;
+
+        ((IEventSubscriptionAgent)agent).StartRefusal!.Reason.ShouldBe(reason);
+        ShardStartRefusals.WhatEndsIt(reason).ShouldNotBe(ShardStartRefusals.WhatEndsIt((ShardStartFailureReason)999));
+    }
+
+    [Theory]
+    [InlineData(ShardStartFailureReason.Unknown)]
+    [InlineData(ShardStartFailureReason.AgentPaused)]
+    [InlineData(ShardStartFailureReason.HighWaterNotRunning)]
+    [InlineData(ShardStartFailureReason.ShardNotRegistered)]
+    [InlineData(ShardStartFailureReason.StartRace)]
+    [InlineData(ShardStartFailureReason.Faulted)]
+    [InlineData(ShardStartFailureReason.Rebuilding)]
+    public async Task a_start_that_failed_is_not_waited_on(ShardStartFailureReason reason)
+    {
+        _start = () => throw new ShardStartException("Trip:All", "it failed", reason);
+
+        await Should.ThrowAsync<AgentStartingException>(startAsync);
+
+        _controller.Agents.ContainsKey(AgentUri).ShouldBeFalse();
+    }
+
+    // However often the leader and the sweep start it again: one report, and it isn't released to the peer
+    private async Task waitsForAsync(ShardStartFailureReason reason, Exception? inner)
+    {
+        for (var i = 0; i < 20; i++)
+        {
+            await Record.ExceptionAsync(startAsync);
+            await nextPeriodAsync();
+        }
+
+        await _observer.DidNotReceive().AgentReleased(Arg.Any<Uri>(), Arg.Any<ShardFailure?>());
+        await _observer.Received(1).AgentStartFailed(AgentUri, reason, Arg.Is<Exception>(e => e.InnerException == inner));
+        _controller.Agents[AgentUri].Status.ShouldBe(AgentStatus.Paused);
+    }
+
+    [Fact]
     public async Task a_paused_coordinator_is_not_overruled_by_a_retry()
     {
         await startAsync();
