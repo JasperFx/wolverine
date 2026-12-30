@@ -403,7 +403,10 @@ public enum ActorMailboxOverflow
     /// <summary>The message goes to the dead letter queue, with an <see cref="ActorMailboxFullException" /></summary>
     DeadLetter,
 
-    /// <summary>The message is dropped, logged and counted. For actors where only the latest message matters</summary>
+    /// <summary>
+    ///     The message that arrives is dropped, logged and counted, and the older ones in the mailbox stay. For messages
+    ///     that can be lost without harm, because another one follows
+    /// </summary>
     Discard,
 
     /// <summary>
