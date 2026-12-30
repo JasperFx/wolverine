@@ -54,6 +54,9 @@ public sealed partial class ActorType
     /// <summary>The actor class</summary>
     public Type Type { get; }
 
+    /// <summary>GH-7106. Writes and reads the messages of this type's reminders</summary>
+    internal ActorReminderBodies ReminderBodies { get; init; } = ActorReminderBodies.Default;
+
     /// <summary>The stable name of the actor type, the <c>{name}</c> in <c>actor://{name}/{id}</c></summary>
     public string Alias { get; }
 

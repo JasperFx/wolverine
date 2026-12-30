@@ -4297,6 +4297,48 @@ The rules for reminders as specifications:
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/reminder_controls.cs' title='Specification source'>reminder_controls.cs</a></sup>
 <!-- endSpec -->
 
+### Reminders in a Native AOT application <Badge type="tip" text="7.5" />
+
+A reminder's message is kept as JSON. Where reflection-based JSON is off, as it is in a Native AOT publish, Wolverine
+writes and reads that JSON with the source-generated context you gave `UseSystemTextJsonForSerialization()`, so the
+context has to list the messages of your reminders. See
+[JSON in a Native AOT application](/guide/aot#json-in-a-native-aot-application). Before 7.5, scheduling a reminder failed there.
+
+The stored JSON is the same either way. A reminder that one node stored can be delivered by any other, during a rolling
+upgrade too.
+
+<!-- spec: Actor reminders without reflection-based JSON -->
+**Rule: Where reflection-based JSON is off, a reminder's message is written and read with the application's source-generated context**
+
+*a reminder a handler schedules is delivered*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **And** `DeviceReading(DeviceId: #theDevice, Value: 20.5)` has already been received
+- **When** `15 minutes` passes
+- **Then** the device `#theDevice` is marked offline
+- **And** the `Device` `#theDevice` has no `went-quiet` reminder
+
+*a reminder the actor type declares is delivered*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** `5 minutes` passes
+- **Then** the device `#theDevice` has run `5` health check(s)
+
+**Rule: An operator's controls need no JSON metadata from the application: Wolverine.Actors brings its own**
+
+*an operator cancels a reminder*
+
+- **Given** the application's clock reads `09:00`
+- **And** `RegisterDevice(DeviceId: #theDevice)` has already been received
+- **When** an operator cancels the `health-check` reminder of the `Device` `#theDevice`
+- **Then** the registry answers `Accepted`
+- **And** the `Device` `#theDevice` has no `health-check` reminder
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/reminders_without_reflection_based_json.cs' title='Specification source'>reminders_without_reflection_based_json.cs</a></sup>
+<!-- endSpec -->
+
 ### Reminder Policies <Badge type="tip" text="7.5" />
 
 A reminder can carry an `ActorReminderPolicy` that says what to do about the occurrences it missed, when it ends, how

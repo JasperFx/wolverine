@@ -98,8 +98,12 @@ internal sealed class ActorsFeature : IActorsFeature
 
     public ActorOptions Options { get; }
 
-    public IActorsRuntime Build(WolverineRuntime runtime, IServiceContainer container) =>
-        ActorRuntime.Build(runtime, container, Options);
+    public IActorsRuntime Build(WolverineRuntime runtime, IServiceContainer container)
+    {
+        // GH-7106. Before anything is read or written, and before the startup check of the JSON metadata
+        ActorsJsonContext.AppendTo(runtime.Options);
+        return ActorRuntime.Build(runtime, container, Options);
+    }
 
     public bool RunsLongRunningStep(HandlerChain chain) => ActorStep.IsRunBy(chain);
 

@@ -21,6 +21,12 @@ public sealed class ActorOptions
     internal WolverineOptions Parent => _parent;
 
     /// <summary>
+    ///     GH-7106. Testing hook: keep reminders as a process with reflection-based System.Text.Json off does. That switch
+    ///     is for the whole process, so a JIT test host cannot turn it off for one application
+    /// </summary>
+    internal bool ReflectionBasedJsonIsOffForTesting { get; set; }
+
+    /// <summary>
     ///     How many actors one slot may run at the same time. Each actor still processes its own messages strictly one
     ///     at a time; this caps how many different actors in a slot are busy at once, so thousands of busy actors in
     ///     one slot do not mean thousands of handlers hitting the database together. Default 50.

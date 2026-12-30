@@ -186,6 +186,8 @@ internal sealed class ActorRuntime : IActorsRuntime
 
         var defaultTopology = actorOptions.Topology;
 
+        var reminderBodies = ActorReminderBodies.For(actorOptions);
+
         var types = new Dictionary<Type, ActorType>();
         foreach (var chain in actorChains)
         {
@@ -198,6 +200,7 @@ internal sealed class ActorRuntime : IActorsRuntime
 
                 type = new ActorType(chain.SagaType, topology)
                 {
+                    ReminderBodies = reminderBodies,
                     IdleTimeout = typeOptions.IdleTimeout,
                     ExpectProgressWithin = typeOptions.ExpectProgressWithin ?? actorOptions.ExpectProgressWithin,
 

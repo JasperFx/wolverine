@@ -1,5 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
-using System.Text.Json;
 using Wolverine.Runtime;
 using Wolverine.Transports;
 
@@ -247,14 +245,12 @@ internal sealed class ActorSlotReminders
 /// </summary>
 internal static class ActorReminderTicks
 {
-    [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Reminder messages are application message types, rooted by handler discovery")]
-    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Reminder messages are application message types, rooted by handler discovery")]
     public static Envelope? Build(WolverineRuntime runtime, ActorRuntime actors, ActorSlot slot, ActorReminder reminder)
     {
         if (!actors.TryResolve(reminder.ActorUri, out var type, out var id, out var tenant)) return null;
         if (!runtime.Options.HandlerGraph.TryFindMessageType(reminder.MessageType, out var messageType)) return null;
 
-        var message = JsonSerializer.Deserialize(reminder.Body, messageType);
+        var message = type.ReminderBodies.Read(reminder.Body, messageType);
         if (message == null) return null;
 
         var envelope = new Envelope(message)

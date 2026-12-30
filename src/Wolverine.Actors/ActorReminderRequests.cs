@@ -1,5 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
-using System.Text.Json;
 using JasperFx.Core;
 using Wolverine.Util;
 using JasperFx.Core.Reflection;
@@ -139,8 +137,6 @@ internal sealed record ActorReminderRequest(string Name, object? Message, DateTi
     // GH-6948
     public ActorReminderPolicy? Policy { get; init; }
 
-    [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Reminder messages are application message types, rooted by handler discovery")]
-    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Reminder messages are application message types, rooted by handler discovery")]
     public ActorReminder ToReminder(ActorType type, string identity, string? tenantId, DateTimeOffset now)
     {
         var tenant = ActorIdentity.NormalizeTenant(tenantId);
@@ -156,7 +152,7 @@ internal sealed record ActorReminderRequest(string Name, object? Message, DateTi
             TenantId = tenant,
             PlacementHash = ActorIdentity.PlacementHash(type.PlacementKeyFor(identity, tenant)),
             MessageType = Message!.GetType().ToMessageTypeName(),
-            Body = JsonSerializer.Serialize(Message, Message.GetType()),
+            Body = type.ReminderBodies.Write(Message),
             NextDue = due,
             Interval = Interval,
             Cron = Cron,
