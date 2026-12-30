@@ -221,6 +221,80 @@ internal class UpdateSagaRevisionFrame : SyncFrame
 }
 
 /// <summary>
+///     GH-7110. Saves an actor against the revision its copy was loaded or last saved at, with
+///     <see cref="MartenActorDocuments.Update{T}" />
+/// </summary>
+internal class UpdateActorRevisionFrame : SyncFrame
+{
+    private readonly Variable _actor;
+    private Variable? _session;
+
+    public UpdateActorRevisionFrame(Variable actor)
+    {
+        _actor = actor;
+    }
+
+    public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
+    {
+        _session = chain.FindVariable(typeof(IDocumentSession));
+        yield return _session;
+    }
+
+    public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteLine("");
+        writer.WriteComment("Update the actor's document if it is still there, and still at the revision of this copy");
+        writer.Write($"{typeof(MartenActorDocuments).FullNameInCode()}.{nameof(MartenActorDocuments.Update)}({_session!.Usage}, {_actor.Usage}, {LoadDocumentFrame.ExpectedSagaRevision});");
+        Next?.GenerateCode(method, writer);
+    }
+
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteLine("");
+        writer.WriteComment("Update the actor's document if it is still there, and still at the revision of this copy");
+        writer.WriteLine($"{typeof(MartenActorDocuments).FSharpName()}.{nameof(MartenActorDocuments.Update)}({_session!.FSharpUsage}, {_actor.FSharpUsage}, {LoadDocumentFrame.ExpectedSagaRevision})");
+        Next?.GenerateFSharpCode(method, writer);
+    }
+}
+
+/// <summary>
+///     GH-7110. Deletes a completed actor's document only if it is still at the revision the actor's copy was loaded or
+///     last saved at
+/// </summary>
+internal class DeleteActorRevisionFrame : SyncFrame
+{
+    private readonly Variable _actor;
+    private Variable? _session;
+
+    public DeleteActorRevisionFrame(Variable actor)
+    {
+        _actor = actor;
+    }
+
+    public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
+    {
+        _session = chain.FindVariable(typeof(IDocumentSession));
+        yield return _session;
+    }
+
+    public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteLine("");
+        writer.WriteComment("Delete the completed actor's document if it is still at the revision of this copy");
+        writer.Write($"{_session!.Usage}.{nameof(IDocumentOperations.DeleteExpectedRevision)}({_actor.Usage}, {LoadDocumentFrame.ExpectedSagaRevision} - 1);");
+        Next?.GenerateCode(method, writer);
+    }
+
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteLine("");
+        writer.WriteComment("Delete the completed actor's document if it is still at the revision of this copy");
+        writer.WriteLine($"{_session!.FSharpUsage}.{nameof(IDocumentOperations.DeleteExpectedRevision)}({_actor.FSharpUsage}, {LoadDocumentFrame.ExpectedSagaRevision} - 1L)");
+        Next?.GenerateFSharpCode(method, writer);
+    }
+}
+
+/// <summary>
 ///     GH-6035. The update for an <see cref="IRevisioned" /> document that arrived as an <c>Update&lt;T&gt;</c>
 ///     return value: <c>UpdateRevision(entity, entity.Version + 1)</c>, the revision after the one the document
 ///     carries, so a writer that got there first makes the commit fail with

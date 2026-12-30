@@ -1521,6 +1521,16 @@ If a message for an actor fails for any reason, Wolverine throws away the copy i
 message) loads the actor from the database again. If something outside the actor's mailbox changed the actor, the
 version check fails, the stale copy is thrown away, and Wolverine retries the message once against a fresh load.
 
+Completing an actor makes the same check <Badge type="tip" text="7.5" />. A message that calls `MarkCompleted()` on a
+stale copy is retried once against a fresh load, so nothing another node saved to the actor in the meantime is lost, and
+it isn't completed twice. If another node has completed the actor already, the message goes to your `NotFound` method,
+or fails with an `UnknownSagaException` if you don't have one, and the actor doesn't come back. Before 7.5, actors in the
+lightweight saga tables, in Marten, Polecat and Fisher documents and in CosmosDB could lose a change, be completed twice
+or come back that way. A saga that isn't an actor works as it always has: it's loaded by the message that completes it.
+
+<!-- spec: Completing an actor two nodes own -->
+<!-- endSpec -->
+
 That one retry, on the first attempt, is the only error handling Wolverine adds to an actor's messages, apart from an
 [ask](#asking-an-actor-through-its-mailbox), whose failure goes back to the caller. After it, your
 own error handling for a `ConcurrencyException` decides, as it does for any other message. Without a rule of your own,

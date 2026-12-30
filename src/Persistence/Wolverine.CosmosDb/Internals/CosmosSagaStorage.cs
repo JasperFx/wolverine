@@ -55,6 +55,24 @@ public static class CosmosSagaStorage
     }
 
     /// <summary>
+    ///     GH-7110. Replace the document of an actor that was read at <paramref name="etag" />, answering the ETag it was
+    ///     written at. Unlike an upsert this fails, with 404 Not Found, when the document is gone
+    /// </summary>
+    internal static async Task<string?> ReplaceReturningETagAsync<T>(Container container, T actor, string etag,
+        CancellationToken cancellationToken)
+    {
+        using var body = partitionedBody(container, actor, out var id);
+
+        using var response = await container
+            .ReplaceItemStreamAsync(body, id, new PartitionKey(id), new ItemRequestOptions { IfMatchEtag = etag },
+                cancellationToken)
+            .ConfigureAwait(false);
+
+        response.EnsureSuccessStatusCode();
+        return response.Headers.ETag;
+    }
+
+    /// <summary>
     ///     Create a saga document that is being started in the partition keyed by its id. Fails with a
     ///     <see cref="CosmosException" /> carrying 409 Conflict if a saga with that id already exists, so that a
     ///     duplicate start cannot overwrite a running saga.
