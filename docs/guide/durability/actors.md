@@ -528,6 +528,27 @@ builder.UseWolverine(opts =>
 });
 ```
 
+Each slot also [reads its reminders again](#reading-a-slots-reminders-again) once a minute, and that costs more here than
+on the other stores:
+
+* In RavenDB, every slot loads the reminders of all slots that run the same actor types, and picks out its own
+* In CosmosDB, every slot runs a query across all partitions, and each one is charged in request units
+
+If you have many reminders, set `ReminderReloadTime` to a longer interval, or to `TimeSpan.Zero` to turn it off:
+
+```cs
+opts.UseActors(actors =>
+{
+    actors.GlobalPartitioned(t => t.UseShardedRabbitQueues("actors", 8));
+
+    // The default is one minute
+    actors.ReminderReloadTime = TimeSpan.FromMinutes(15);
+});
+```
+
+A reminder that another node added, moved or deleted is then noticed that much later. The reminders that an actor's own
+messages schedule on the slot's node aren't affected.
+
 ::: details The specifications for RavenDB
 <!-- spec: Actors in a RavenDB message store -->
 **Rule: An actor type stored in RavenDB is accepted when the application starts**
@@ -4074,7 +4095,8 @@ reached, the slot goes on with the reminders it has and logs one warning.
 
 Every read loads all of the slot's reminders, so its cost grows with their number. Consider a longer interval when your
 slots hold tens of thousands of reminders each, or when you have many reminders in RavenDB or CosmosDB: with RavenDB
-every slot loads the reminders of all slots, and CosmosDB charges request units for every read.
+every slot loads the reminders of all slots, and CosmosDB charges request units for every read. See
+[Actors in RavenDB and CosmosDB](#actors-in-ravendb-and-cosmosdb).
 
 `ReminderReloadTime` changes the interval, and `TimeSpan.Zero` turns it off:
 
