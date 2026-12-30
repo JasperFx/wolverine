@@ -43,6 +43,12 @@ Most applications need no code change. Look at these before you upgrade:
   [When a Commit Reports an Error](/guide/durability/#commit-reports-an-error-but-went-through).
 * **RavenDB builds a new index** for the inbox at the first start. If your inbox is large, deploy the index ahead of the
   new version. See [The inbox ownership index](/guide/durability/ravendb#the-inbox-ownership-index).
+* **A listener that waits for its inbox database reports `Paused`.** Before 7.5 its `ListeningStatus` was `Stopped`. If you
+  have code, a dashboard or an alert that looks for `Stopped` to notice a database outage, look for `Paused` as well. The
+  [listener health check](/guide/health-checks#listener-status-mapping) reports a paused listener as `Degraded`, and
+  `Unhealthy` when every listener is paused or stopped. See
+  [the durable inbox](/guide/durability/) for what happens during the outage.
+  <!-- Jeremy to review -->
 
 These change by themselves, and you might notice them:
 

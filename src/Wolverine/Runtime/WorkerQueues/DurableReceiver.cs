@@ -10,6 +10,7 @@ using Wolverine.Runtime.Partitioning;
 using Wolverine.Runtime.Scheduled;
 using Wolverine.Runtime.Serialization;
 using Wolverine.Transports;
+using Wolverine.Transports.Local;
 using Wolverine.Transports.Sending;
 
 namespace Wolverine.Runtime.WorkerQueues;
@@ -52,7 +53,18 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
 
     // These members are for draining
     private bool _latched;
-    private int _inboxUnavailableSignaled;
+
+    // GH-7102. 1 while this receiver's own listener is being paused for inbox recovery
+    private int _pausingForInbox;
+
+    // GH-4435. Test seam only, never cleared: see InboxUnavailableSignaled
+    private volatile bool _inboxUnavailableSignaled;
+
+    // GH-7102. A global partition's companion queue outlives every pause of the slot listeners that feed it, and several
+    // listeners can feed it at once (GH-6499), so it keeps track of the outage per listener. See SlotListenerOutage.
+    // Almost always empty, and never longer than the number of slots bridged into this queue
+    private volatile SlotListenerOutage[] _outages = [];
+    private readonly object _outageGate = new();
 
     // F15/F16. Set when DrainAsync starts: nothing posted after this point will execute here
     private volatile bool _draining;
@@ -2115,7 +2127,7 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
     /// <summary>
     /// GH-4435. Test seam: has this receiver asked its listening agent to pause for inbox recovery?
     /// </summary>
-    internal bool InboxUnavailableSignaled => _inboxUnavailableSignaled == 1;
+    internal bool InboxUnavailableSignaled => _inboxUnavailableSignaled;
 
     /// <summary>
     /// GH-4435. Pause the listener only when the failure reached the MAIN message store. A single tenant
@@ -2123,7 +2135,7 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
     /// envelopes are deferred back to the broker on the per-envelope path while everyone else keeps
     /// flowing.
     /// </summary>
-    private void signalInboxUnavailableUnlessTenantScoped(Exception e)
+    private void signalInboxUnavailableUnlessTenantScoped(Exception e, IListener? listener)
     {
         if (e is TenantedInboxWriteException { IncludesMainStore: false } tenanted)
         {
@@ -2135,12 +2147,26 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
             return;
         }
 
-        SignalInboxUnavailable(e);
+        SignalInboxUnavailable(e, listener);
     }
 
-    internal void SignalInboxUnavailable(Exception? cause = null)
+    // GH-7102. Fed by a listener that is not its own: this is a global partition's companion local queue
+    private bool isFedBySlots => _endpoint is LocalQueue;
+
+    /// <param name="listener">The listener the envelope that could not be stored was delivered through</param>
+    internal void SignalInboxUnavailable(Exception? cause = null, IListener? listener = null)
     {
-        if (Interlocked.CompareExchange(ref _inboxUnavailableSignaled, 1, 0) != 0) return;
+        _inboxUnavailableSignaled = true;
+
+        if (isFedBySlots)
+        {
+            // GH-7102. No listener is registered at a local queue's address. Looking for one there found nothing, so the
+            // slot's listener kept receiving and every delivery went round between the broker and here for the whole outage
+            if (listener != null) pauseSlotListener(listener, cause);
+            return;
+        }
+
+        if (Interlocked.CompareExchange(ref _pausingForInbox, 1, 0) != 0) return;
 
         // GH-5218. Carry the exception that caused the pause. Without it, the log said the inbox was
         // unavailable and nothing else -- not which store, not which tenant, not why.
@@ -2162,7 +2188,119 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
             {
                 _logger.LogError(e, "Error signaling listener pause for inbox recovery at {Uri}", Uri);
             }
+            finally
+            {
+                // GH-7102. A listener that was busy or still starting was not paused, and keeps this receiver. The next
+                // failure has to be able to ask again
+                Volatile.Write(ref _pausingForInbox, 0);
+            }
         });
+    }
+
+    private void pauseSlotListener(IListener listener, Exception? cause)
+    {
+        SlotListenerOutage outage;
+        lock (_outageGate)
+        {
+            if (findOutage(listener) != null) return;
+
+            // A listener is built anew for every start, so an outage that is over at the same address belongs to a listener
+            // that is gone
+            var previous = _outages.LastOrDefault(x => x.Address == listener.Address && !x.IsPausing);
+            outage = new SlotListenerOutage(listener, previous);
+
+            _outages = [.. _outages.Where(x => x.Address != listener.Address || x.IsPausing), outage];
+        }
+
+        _logger.LogWarning(cause,
+            "Inbox database unavailable for {Uri}. Signaling the global partition slot listener at {Slot} to pause.", Uri,
+            listener.Address);
+
+        _ = Task.Run(() => pauseSlotListenerAsync(outage));
+    }
+
+    private async Task pauseSlotListenerAsync(SlotListenerOutage outage)
+    {
+        var stopped = false;
+        try
+        {
+            var agent = _runtime.Endpoints is EndpointCollection endpoints
+                ? endpoints.FindListeningAgentForDelivery(outage.Address)
+                : _runtime.Endpoints.FindListeningAgent(outage.Address);
+
+            if (agent is ListeningAgent slot)
+            {
+                stopped = await slot.TryPauseForInboxRecoveryAsync().ConfigureAwait(false);
+            }
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e, "Error pausing the global partition slot listener at {Slot} for inbox recovery at {Uri}",
+                outage.Address, Uri);
+        }
+
+        Envelope[] unsettled;
+        lock (_outageGate)
+        {
+            unsettled = outage.Finish(stopped);
+
+            // Still receiving, so the next failure has to ask again
+            if (!stopped) _outages = _outages.Where(x => !ReferenceEquals(x, outage)).ToArray();
+        }
+
+        foreach (var envelope in unsettled) await handBackAsync(envelope).ConfigureAwait(false);
+    }
+
+    private SlotListenerOutage? findOutage(IListener? listener)
+    {
+        foreach (var outage in _outages)
+        {
+            if (ReferenceEquals(outage.Listener, listener)) return outage;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// GH-7102. A delivery from a slot listener whose inbox outage has begun. It is not even tried against the inbox: if the
+    /// database came back in between, it would be stored ahead of the deliveries that failed before it, and a group's
+    /// messages would run out of order.
+    /// </summary>
+    private Task waitOutAsync(Envelope envelope, SlotListenerOutage outage)
+    {
+        bool leftWithTheBroker;
+        lock (_outageGate)
+        {
+            leftWithTheBroker = outage.TryLeaveUnsettled(envelope);
+        }
+
+        return leftWithTheBroker ? Task.CompletedTask : handBackAsync(envelope);
+    }
+
+    private async Task handBackAsync(Envelope envelope)
+    {
+        try
+        {
+            await envelope.Listener!.DeferAsync(envelope).ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e,
+                "Error trying to defer message {MessageId} from {Listener} after an inbox persistence failure",
+                envelope.Id, Uri);
+        }
+    }
+
+    // The inbox took a delivery, so whatever outage ended an earlier listener at the same address is over
+    private void noteInboxAnswered(IListener? listener)
+    {
+        foreach (var outage in _outages)
+        {
+            if (!ReferenceEquals(outage.Listener, listener) && outage.Address == listener?.Address)
+            {
+                outage.InboxAnsweredSince = true;
+            }
+        }
     }
 
     private async Task receiveOneAsync(Envelope envelope)
@@ -2223,6 +2361,12 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
         // ShouldPersistBeforeProcessing check alone re-stored an already-persisted row here.
         if (ShouldPersistBeforeProcessing && !envelope.IsFromLocalDurableQueue() && !envelope.WasPersistedInInbox)
         {
+            if (findOutage(envelope.Listener) is { } outage)
+            {
+                await waitOutAsync(envelope, outage).ConfigureAwait(false);
+                return;
+            }
+
             try
             {
                 try
@@ -2261,6 +2405,7 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
                 assignAncillaryStoreIfNeeded(envelope);
                 await _inbox.StoreIncomingAsync(envelope).ConfigureAwait(false);
                 envelope.WasPersistedInInbox = true;
+                noteInboxAnswered(envelope.Listener);
             }
             catch (DuplicateIncomingEnvelopeException e)
             {
@@ -2272,12 +2417,19 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
             {
                 // GH-4435. A tenant-scoped failure defers this envelope back to the broker below without
                 // pausing the listener for every other tenant.
-                signalInboxUnavailableUnlessTenantScoped(outer);
+                signalInboxUnavailableUnlessTenantScoped(outer, envelope.Listener);
 
                 if (envelope.Listener == null)
                 {
                     // Nothing to settle with the broker, so let the RetryBlock keep trying
                     throw;
+                }
+
+                // GH-7102. The slot listener it came through is being paused, which settles it
+                if (findOutage(envelope.Listener) is { } begun)
+                {
+                    await waitOutAsync(envelope, begun).ConfigureAwait(false);
+                    return;
                 }
 
                 // GH-3767. RetryBlock exhaustion (3 attempts over ~400ms) must never be the
@@ -2286,17 +2438,7 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
                 // redeliver it while the connection stays up. Settle by deferring back to the
                 // listener -- the same semantics the latched branch applies -- and let broker
                 // redelivery plus the paused listener's inbox-recovery restart carry the retry.
-                try
-                {
-                    await envelope.Listener.DeferAsync(envelope).ConfigureAwait(false);
-                }
-                catch (Exception e)
-                {
-                    _logger.LogError(e,
-                        "Error trying to defer message {MessageId} from {Listener} after an inbox persistence failure",
-                        envelope.Id, Uri);
-                }
-
+                await handBackAsync(envelope).ConfigureAwait(false);
                 return;
             }
         }
@@ -2496,8 +2638,9 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
 
         // A latched receiver must apply the full single-envelope semantics (persist as
         // owner 0 + defer back to the listener), so route through the one-at-a-time path
-        // which already implements them (GH-3492).
-        if (_latched)
+        // which already implements them (GH-3492). So does a slot listener whose inbox outage has begun (GH-7102), and
+        // the one-at-a-time path keeps its deliveries behind the ones that failed first.
+        if (_latched || findOutage(listener) != null)
         {
             foreach (var envelope in envelopes) await _receivingOne.PostAsync(envelope).ConfigureAwait(false);
             return;
@@ -2589,6 +2732,7 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
                     envelope.WasPersistedInInbox = true;
                 }
 
+                noteInboxAnswered(listener);
                 batchSucceeded = true;
             }
             catch (DuplicateIncomingEnvelopeException)
@@ -2618,7 +2762,7 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
                 // GH-4435. Envelopes whose own store committed are already stamped WasPersistedInInbox by
                 // MultiTenantedMessageStore, so the per-envelope path below acks and enqueues those and
                 // only re-attempts the ones that never landed.
-                signalInboxUnavailableUnlessTenantScoped(e);
+                signalInboxUnavailableUnlessTenantScoped(e, listener);
 
                 // Use finer grained retries on one envelope at a time, and this will also deal with
                 // duplicate detection

@@ -108,7 +108,7 @@ internal class ExclusiveListenerAgent : IAgent
         return listeningAgent.Status switch
         {
             ListeningStatus.TooBusy => HealthCheckResult.Degraded($"Listener {endpoint.EndpointName} is too busy"),
-            ListeningStatus.Paused => HealthCheckResult.Degraded($"Listener {endpoint.EndpointName} is administratively paused and will not self-resume"),
+            ListeningStatus.Paused => HealthCheckResult.Degraded($"Listener {endpoint.EndpointName} is paused and is not receiving messages"),
             ListeningStatus.GloballyLatched => HealthCheckResult.Unhealthy($"Listener {endpoint.EndpointName} is globally latched"),
             _ => HealthCheckResult.Healthy()
         };
