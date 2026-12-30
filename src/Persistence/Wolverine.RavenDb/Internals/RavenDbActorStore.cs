@@ -491,11 +491,22 @@ internal sealed class RavenDbActorStore : IActorStore, IActorLayoutStore
 
         using var session = openSession();
         await ApplyReminderChangesAsync(session, changes, token).ConfigureAwait(false);
-        await session.SaveChangesAsync(token).ConfigureAwait(false);
+
+        try
+        {
+            await session.SaveChangesAsync(token).ConfigureAwait(false);
+        }
+        catch (ConcurrencyException) when (changes.FirstOrDefault(x => x.IfStillDueAt.HasValue) is { } claim)
+        {
+            // Changed by someone else since it was loaded a moment ago
+            throw new StaleActorReminderException(claim);
+        }
     }
 
     /// <summary>
-    ///     Queue reminder changes in a session, which may be the one that saves the actor, so they commit with it
+    ///     Queue reminder changes in a session, which may be the one that saves the actor, so they commit with it. A change
+    ///     with <see cref="ActorReminderChange.IfStillDueAt" /> is checked against the stored reminder now, and saved with
+    ///     its change vector, so the save is refused if another node changes the reminder in between
     /// </summary>
     internal static async Task ApplyReminderChangesAsync(IAsyncDocumentSession session,
         IReadOnlyList<ActorReminderChange> changes, CancellationToken token)
@@ -503,6 +514,22 @@ internal sealed class RavenDbActorStore : IActorStore, IActorLayoutStore
         foreach (var change in changes)
         {
             var id = ReminderDocumentId(change.ActorUri, change.Name);
+
+            if (change.IfStillDueAt.HasValue)
+            {
+                var stored = await session.LoadAsync<WolverineActorReminderDocument>(id, token).ConfigureAwait(false);
+                if (!change.AppliesTo(stored?.NextDue)) throw new StaleActorReminderException(change);
+
+                var claimedAt = session.Advanced.GetChangeVectorFor(stored);
+                if (change.IsDelete)
+                {
+                    session.Delete(id, claimedAt);
+                    continue;
+                }
+
+                await session.StoreAsync(stored, claimedAt, id, token).ConfigureAwait(false);
+            }
+
             if (change.Upsert is { } reminder)
             {
                 // Storing a new entity under an id the session already tracks would throw, so update in place

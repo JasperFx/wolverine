@@ -948,6 +948,9 @@ internal partial class MySqlMessageStore : MessageDatabase<MySqlConnection>, ISa
 
     protected override bool ActorQueriesPageWithLimit => true;
 
+    // The reminder table's next_due is a DATETIME, which MySQL rounds to whole seconds
+    protected override TimeSpan ActorReminderDueTolerance => TimeSpan.FromMilliseconds(500);
+
     protected override void writeMessageIdArrayQueryList(DbCommandBuilder builder, Guid[] messageIds)
     {
         if (messageIds.Length == 0)
