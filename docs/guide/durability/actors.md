@@ -5867,7 +5867,7 @@ Only the queues of actor slots changed. Your other database queues still wait fo
 messages, the next try for a slot whose lock another node holds, and SQLite queues, whose actors run on a single node
 anyway.
 
-**What it costs.** @COST@ A database per tenant multiplies that, since each slot has a queue in every tenant's database.
+**What it costs.** An idle slot asks its queue for messages about four times a second. A database per tenant multiplies that, since each slot has a queue in every tenant's database.
 
 **To change it**, set the interval on the slots' queues. Yours wins, wherever you set it. It's then also used for the
 slot's scheduled messages, unless you give those their own with `ScheduledMessagePollingInterval()`, and for the next try
