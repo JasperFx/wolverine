@@ -19,6 +19,8 @@
   the pause redelivers nothing. If a listener needs more messages in memory to keep up its throughput, raise its
   `BufferingLimits`. See
   [What limits how many messages a listener holds](/guide/messaging/listeners#what-limits-how-many-messages-a-listener-holds).
+* **Buffered Kafka listeners with a cluster per tenant pause instead of closing.** At its `BufferingLimits` such a
+  listener now keeps its consumers and their partitions, as one with a single cluster already did.
 
 ## Key Changes in 7.4
 
