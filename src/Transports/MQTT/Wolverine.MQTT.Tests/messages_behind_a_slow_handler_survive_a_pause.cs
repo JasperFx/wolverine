@@ -72,11 +72,13 @@ public class messages_behind_a_slow_handler_survive_a_pause
 
         for (var i = 1; i <= 5; i++) await host.MessageBus().PublishAsync(new SlowlyHandled(i));
         await state.Started.Task.WaitAsync(TimeSpan.FromSeconds(10), token);
-        await waitAsync(() => agent.QueueCount >= 4);
+
+        // Counts the one in the handler too
+        await waitAsync(() => agent.QueueCount >= 5);
 
         // Really buffered, and really behind the slow handler
         agent.Endpoint.Mode.ShouldBe(EndpointMode.BufferedInMemory);
-        agent.QueueCount.ShouldBeGreaterThanOrEqualTo(4);
+        agent.QueueCount.ShouldBe(5);
 
         for (var i = 0; i < pauses; i++)
         {
