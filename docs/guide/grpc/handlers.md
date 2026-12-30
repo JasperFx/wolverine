@@ -40,11 +40,41 @@ Three things are worth calling out:
 The generated shim forwards each call with `IMessageBus.InvokeAsync<T>()`, and an invoke runs the handler right away,
 in the calling request. For most handlers that's exactly what you want, but an [actor](/guide/durability/actors) only
 processes its messages one at a time when they go through its mailbox, and an invoke never does. If a code-first
-contract's request type is an actor's own message, every call runs outside the mailbox. A test that makes one call at
+contract's request type is an actor's own message, every call runs outside the mailbox, unless you say otherwise. A test that makes one call at
 a time passes. Overlapping calls to the same actor run side by side, fail the actor's version check, and most of
 them reach their callers as `Aborted` with their work undone.
 
-For an actor, write the service by hand (see [hand-written service classes](./contracts#code-first-hand-written-service-class)), *send* the actor's message, and return an acknowledgement:
+<!-- Jeremy to review -->
+If the caller needs the actor's answer, put `[AskActor]` on the method of your code-first contract
+<Badge type="tip" text="7.5" />. The generated service then *asks* the actor: the message goes through the actor's
+mailbox, on whichever node the actor lives, and the call returns what the actor's handler returns:
+
+<!-- snippet: sample_asking_an_actor_over_grpc -->
+<a id='snippet-sample_asking_an_actor_over_grpc'></a>
+```cs
+// A code-first contract whose implementation Wolverine generates. [AskActor] asks the request's actor through its
+// mailbox, where an unmarked method would invoke the request's handler inline
+[ServiceContract]
+public interface IKettleService
+{
+    [AskActor]
+    Task<KettleReadings> TakeReading(TakeKettleReading request, CallContext context = default);
+
+    // With a timeout of its own, in place of ActorOptions.DefaultAskTimeout
+    [AskActor(TimeoutMilliseconds = 500)]
+    Task<KettleReadings> Ponder(PonderTheKettle request, CallContext context = default);
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Grpc/asking_an_actor_over_grpc_7047.cs#L81-L96' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_asking_an_actor_over_grpc' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+The caller gets `FailedPrecondition` when the actor is paused or parked, `DeadlineExceeded` when no answer came in time,
+and `Internal` when the actor's handler failed. A call that timed out may still be handled later, so don't take that for
+a failure. `[AskActor]` works for unary methods, not for streams. In a proto-first service, call
+`Bus.AskActorAsync<T>()` in a method you write yourself. See
+[Asking an actor over HTTP and gRPC](/guide/durability/actors#over-http-and-grpc) for the timeout, the tenant and the rest.
+
+If the caller doesn't need an answer, or the work takes longer than a caller should wait, write the service by hand (see [hand-written service classes](./contracts#code-first-hand-written-service-class)), *send* the actor's message, and return an acknowledgement:
 
 ```csharp
 public class CabGrpcService : WolverineGrpcServiceBase, ICabService
