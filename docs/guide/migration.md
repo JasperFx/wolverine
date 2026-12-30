@@ -46,12 +46,11 @@
 * **A paused Pulsar listener keeps its subscription.** `UnsubscribeOnClose`, which is on by default, used to delete the
   subscription at every pause, and the messages published during the pause were lost. Now only a shutdown of the
   application deletes it. A listener that is paused at that moment leaves its subscription behind.
-* **Subscribers can get second copies when a buffered listener stops.** A buffered listener on Azure Service Bus, or on
-  core NATS with a queue group, now puts the messages that still wait in its memory back when it is paused or shut down.
-  Before 7.5 they were lost. For an Azure Service Bus subscription without system queues, and on core NATS, the copy goes
-  to the topic or subject, so other subscriptions or queue groups get a message they already had. A copy keeps its envelope
-  id. Make your handlers idempotent, or let the [durable inbox](/guide/durability/idempotency) discard the copies where
-  the transport has one. See
+* **Subscribers can get second copies when a buffered listener stops.** A buffered listener on Azure Service Bus now
+  puts the messages that still wait in its memory back when it is paused or shut down. Before 7.5 they were lost. For a
+  subscription without system queues the copy goes to the topic, so its other subscriptions get a message they already
+  had. The same goes for Pulsar, where such a pause used to lose the messages. A copy keeps its envelope id. Make your
+  handlers idempotent, or let the [durable inbox](/guide/durability/idempotency) discard the copies. See
   [When a Buffered Listener Stops](/guide/messaging/listeners#when-a-buffered-listener-stops), which also names the
   transports that still lose these messages.
 
