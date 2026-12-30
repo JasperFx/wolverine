@@ -21,7 +21,7 @@ switch (role)
         return await RecoveryBench.RunAsync();
 
     case "report":
-        Console.WriteLine(await Report.ReadAsync());
+        Console.WriteLine(await Report.ReadAsync(measures: true));
         return 0;
 
     default:

@@ -816,21 +816,45 @@ partial class Build
     /// <summary>
     /// GH-6260. Every actor specification on every actor backend: PostgreSQL, SQL Server, and Rabbit MQ slots over
     /// PostgreSQL. Two lanes, each its own test host and databases (GH-6983). GH-6938: the classes whose slots
-    /// are on another broker are left to their own targets below.
+    /// are on another broker are left to their own targets below, and the classes of <see cref="ActorFeaturesShard"/> to
+    /// <see cref="CIActorFeatures"/>. A new class runs here unless it is listed there.
     /// </summary>
     Target CIActors => _ => _
         .ProceedAfterFailure()
-        .Executes(() =>
-        {
-            LaunchDockerServices("postgresql", "sqlserver", "rabbitmq");
-            BuildTestProjects(ActorTests);
-            AwaitDockerServices("postgresql", "sqlserver", "rabbitmq");
+        .Executes(() => runActorShard(t => !inActorFeatures(t)));
 
-            // GH-6983: two lanes, each on its own PostgreSQL and SQL Server database (RunScope keeps their broker names
-            // apart). One lane took 18 minutes on main and ran past the job's 20-minute cap on GH-6990's first run
-            RunTestProject(ActorTests, testFilter: t => !onActorBackend(t, null), workers: 2,
-                postgresDatabasePerLane: true, sqlServerDatabasePerLane: true);
-        });
+    /// <summary>
+    /// The other half of <see cref="CIActors"/>, on the same services: see <see cref="ActorFeaturesShard"/>
+    /// </summary>
+    Target CIActorFeatures => _ => _
+        .ProceedAfterFailure()
+        .Executes(() => runActorShard(inActorFeatures));
+
+    // Two lanes in one job took 18 minutes on main, and the Actors batch of 7.5 ran past the job's 20-minute cap. Shares
+    // of the test time, from a local ActorGate run (2026-12-29): these about 54%, all others 46%
+    static readonly string[] ActorFeaturesShard =
+    [
+        "ActorTests.Specs.",                      // 27%, with the two-node specifications
+        "ActorTests.failures_of_an_unreachable_", // 19%
+        "ActorTests.Marten.",                     // 6%
+        "ActorTests.EfCore.",                     // 1%
+        "ActorTests.Grpc.",
+        "ActorTests.Recipes."
+    ];
+
+    static bool inActorFeatures(WorkerTest test)
+        => ActorFeaturesShard.Any(x => test.DisplayName.StartsWith(x, StringComparison.Ordinal));
+
+    void runActorShard(Func<WorkerTest, bool> testFilter)
+    {
+        LaunchDockerServices("postgresql", "sqlserver", "rabbitmq");
+        BuildTestProjects(ActorTests);
+        AwaitDockerServices("postgresql", "sqlserver", "rabbitmq");
+
+        // GH-6983: two lanes, each on its own PostgreSQL and SQL Server database (RunScope keeps their broker names apart)
+        RunTestProject(ActorTests, testFilter: t => !onActorBackend(t, null) && testFilter(t), workers: 2,
+            postgresDatabasePerLane: true, sqlServerDatabasePerLane: true);
+    }
 
     // GH-6938. Whether a test's class carries the trait ActorTests puts on a specification class whose backend needs a
     // service CIActors does not start (ActorTests.Backends.ActorBackends): that backend's, or any (null)
@@ -1729,6 +1753,21 @@ partial class Build
         .Executes(() =>
         {
             var tests = RootDirectory / "src" / "Wolverine.Grpc.Tests" / "Wolverine.Grpc.Tests.csproj";
+
+            BuildTestProjects(tests);
+
+            RunTestProject(tests);
+        });
+
+    /// <summary>
+    /// The SignalR transport's tests were in no workflow until GH-7089, so nothing noticed that a message received over
+    /// SignalR could not be stored. They host their own hubs on Kestrel and keep envelopes in SQLite: no container.
+    /// </summary>
+    Target CISignalR => _ => _
+        .ProceedAfterFailure()
+        .Executes(() =>
+        {
+            var tests = RootDirectory / "src" / "Transports" / "SignalR" / "Wolverine.SignalR.Tests" / "Wolverine.SignalR.Tests.csproj";
 
             BuildTestProjects(tests);
 

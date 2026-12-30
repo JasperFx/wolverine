@@ -17,7 +17,8 @@ namespace ActorTests.Specs;
 // From the Pending specifications (Planned/ask_through_the_mailbox_6939.cs, now gone):
 // - "an ask to a paused actor waits out its timeout" was decided against (2.3)
 // - "IF DECIDED" was decided yes (2.4)
-// - the two-node specifications and "an ask against a stale copy is run once more" stay Pending below
+// - "an ask from another node is answered by the owner" is in TwoNodes/actors_on_two_nodes.cs
+// - the cycle across two nodes and "an ask against a stale copy is run once more" stay Pending below
 // - "an inline invoke still runs outside the mailbox" is invoking_an_actors_message.cs, unchanged
 [BobcatFeature("Asking an actor through its mailbox")]
 public class ask_through_the_mailbox(AskSpecHost app) : ActorSpec(app), IClassFixture<AskSpecHost>, IAsyncDisposable
@@ -199,15 +200,6 @@ public class ask_through_the_mailbox(AskSpecHost app) : ActorSpec(app), IClassFi
     }
 
     // Not built yet
-    [BobcatSpec(Pending = true, Rule = "An ask reaches the actor on whichever node owns its slot, and the answer comes back to the caller")]
-    public void an_ask_from_another_node_is_answered_by_the_owner()
-    {
-        // Given two nodes that share the slots between them
-        // And a thermostat with the reading 20.5 whose slot the second node owns
-        // When a caller on the first node asks the thermostat for its readings
-        // Then the caller on the first node is answered with the reading 20.5
-    }
-
     [BobcatSpec(Pending = true, Rule = "An ask that would close a circle of waiting actors is refused before it is sent")]
     public void a_cycle_is_caught_when_the_actors_are_on_different_nodes()
     {

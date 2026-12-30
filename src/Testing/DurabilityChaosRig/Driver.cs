@@ -61,6 +61,31 @@ public class Driver
     private static string DatabaseContainer => Db.Container!;
     private static bool Poison => Environment.GetEnvironmentVariable("CHAOS_POISON") is { Length: > 0 } p && p != "0";
 
+    // How many processes have been started under each name; see Node.Incarnation
+    private readonly Dictionary<string, int> _starts = new();
+
+    private string incarnationOf(string name) => $"{name}.{_starts.GetValueOrDefault(name, 1)}";
+
+    /// <summary>CHAOS_TARGETS=workers keeps kill and term off the producer, so the load never stops. All by default</summary>
+    private static bool WorkersOnly => Environment.GetEnvironmentVariable("CHAOS_TARGETS") == "workers";
+
+    private static (int min, int max) range(string variable, int min, int max) =>
+        Environment.GetEnvironmentVariable(variable) is { Length: > 0 } spec && spec.Split('-') is [var low, var high]
+            ? (int.Parse(low), int.Parse(high))
+            : (min, max);
+
+    /// <summary>CHAOS_FAULT_GAP=min-max, in seconds between faults. 2-7 by default</summary>
+    private static readonly (int min, int max) FaultGap = range("CHAOS_FAULT_GAP", 2, 7);
+
+    /// <summary>CHAOS_RESTART_DELAY=min-max, in milliseconds a killed or stopped process stays down. 300-3000 by default</summary>
+    private static readonly (int min, int max) RestartDelay = range("CHAOS_RESTART_DELAY", 300, 3000);
+
+    private TimeSpan restartDelay() => TimeSpan.FromMilliseconds(_random.Next(RestartDelay.min, RestartDelay.max));
+
+    /// <summary>GH-6937. The actor report attributes every handover to the fault behind it, so each fault is recorded</summary>
+    private static Task recordFaultAsync(string kind, string target, DateTimeOffset started) =>
+        ChaosActors.Enabled ? ActorLedger.RecordFaultAsync(kind, target, started, DateTimeOffset.UtcNow) : Task.CompletedTask;
+
     private void log(string message) => Console.WriteLine($"{DateTime.Now:HH:mm:ss.fff} {message}");
 
     private void schedule(string message)
@@ -77,6 +102,14 @@ public class Driver
                  $"chaos for {_chaos}, faults [{string.Join(", ", _faults.Select(x => $"{x.fault}:{x.weight}"))}], " +
                  $"poison {Environment.GetEnvironmentVariable("CHAOS_POISON") ?? "off"}, short timeouts " +
                  $"{Environment.GetEnvironmentVariable("CHAOS_SHORT_TIMEOUTS") ?? "off"}, logs in {_dir}");
+
+        if (ChaosActors.Enabled)
+        {
+            schedule($"actors: {ChaosActors.Describe()}; a node is stale after {Node.StaleNodeTimeout.TotalSeconds:0.#}s, " +
+                     $"health is checked every {Node.HealthCheckPollingTime.TotalSeconds:0.#}s" +
+                     (Node.DefaultTimings ? " (Wolverine's defaults)" : "") +
+                     $"; faults {FaultGap.min}-{FaultGap.max}s apart, aimed at {(WorkersOnly ? "workers only" : "workers and the producer")}");
+        }
 
         await resetAsync();
 
@@ -95,7 +128,7 @@ public class Driver
         var ending = started.Add(_chaos);
         while (DateTime.UtcNow < ending)
         {
-            await Task.Delay(TimeSpan.FromMilliseconds(_random.Next(2000, 7000)));
+            await Task.Delay(TimeSpan.FromMilliseconds(_random.Next(FaultGap.min * 1000, FaultGap.max * 1000)));
 
             if (Poison && !_poisonFixed && DateTime.UtcNow - started > _chaos * 0.4) await shipThePoisonFixAsync();
             if (_poisonFixed) await replayDeadLettersAsync();
@@ -118,12 +151,25 @@ public class Driver
 
         var report = await settleAsync();
 
+        // GH-6937. The actors' measurements are read once, at the end: they take the whole ledger
+        if (ChaosActors.Enabled)
+        {
+            var measured = await Report.ReadAsync(measures: true);
+            if (measured.LostWork >= 0) report = measured;
+        }
+
         foreach (var process in _processes.Values.Where(x => !x.HasExited))
         {
             process.Kill(true);
         }
 
         schedule(report.ToString());
+        await File.WriteAllTextAsync(Path.Combine(_dir, "report.txt"), report + Environment.NewLine);
+        if (report.Measures != null)
+        {
+            await ActorLedger.WriteHandoversAsync(Path.Combine(_dir, "handovers.csv"), report.Measures);
+        }
+
         return report.Clean ? 0 : 1;
     }
 
@@ -184,35 +230,67 @@ public class Driver
     {
         // The producer is a fifth of the process targets, so outbox recovery gets its share
         var name = _random.NextDouble() < 0.2 ? "producer" : $"w{_random.Next(1, _workers + 1)}";
+
+        // CHAOS_TARGETS=workers: the load keeps coming, which the time-without-an-owner measurements want
+        if (name == "producer" && WorkersOnly) name = $"w{_random.Next(1, _workers + 1)}";
         var role = name == "producer" ? "producer" : "worker";
+        var began = DateTimeOffset.UtcNow;
 
         switch (fault)
         {
             case "kill":
+            {
+                var hit = incarnationOf(name);
                 schedule($"SIGKILL {name}");
                 _processes[name].Kill(entireProcessTree: true);
                 await _processes[name].WaitForExitAsync();
-                await Task.Delay(TimeSpan.FromMilliseconds(_random.Next(300, 3000)));
+                await recordFaultAsync(fault, hit, began);
+                await Task.Delay(restartDelay());
                 start(name, role);
                 break;
+            }
 
             case "term":
+            {
+                var hit = incarnationOf(name);
                 schedule($"SIGTERM {name}");
                 await terminateAsync(name);
-                await Task.Delay(TimeSpan.FromMilliseconds(_random.Next(300, 3000)));
+                await recordFaultAsync(fault, hit, began);
+                await Task.Delay(restartDelay());
                 start(name, role);
+                break;
+            }
+
+            case "roll":
+                // GH-6937. A rolling restart: every worker is stopped and started again, one after another, each
+                // given time to join the cluster before the next one goes
+                for (var i = 1; i <= _workers; i++)
+                {
+                    var worker = $"w{i}";
+                    var hit = incarnationOf(worker);
+                    var stopped = DateTimeOffset.UtcNow;
+                    schedule($"rolling restart: SIGTERM {worker}");
+                    await terminateAsync(worker);
+                    await recordFaultAsync(fault, hit, stopped);
+                    await Task.Delay(restartDelay());
+                    start(worker, "worker");
+                    await Task.Delay(Node.HealthCheckPollingTime + TimeSpan.FromSeconds(3));
+                }
+
                 break;
 
             case "pause":
             {
-                // Past the 10 second stale node timeout, so the cluster gives its agents away while it sleeps
+                // Past the stale node timeout (10 seconds with the rig's timings), so the cluster gives its agents
+                // away while it sleeps
                 var worker = $"w{_random.Next(1, _workers + 1)}";
-                var seconds = _random.Next(12, 22);
+                var seconds = _random.Next(12, 22) + (int)(Node.StaleNodeTimeout.TotalSeconds - 10);
                 schedule($"SIGSTOP {worker} for {seconds}s");
                 signal(worker, "STOP");
                 await Task.Delay(TimeSpan.FromSeconds(seconds));
                 signal(worker, "CONT");
                 schedule($"SIGCONT {worker}");
+                await recordFaultAsync(fault, incarnationOf(worker), began);
                 break;
             }
 
@@ -224,6 +302,7 @@ public class Driver
                 await Task.Delay(TimeSpan.FromSeconds(seconds));
                 await dockerAsync($"unpause {DatabaseContainer}");
                 schedule($"docker unpause {DatabaseContainer}");
+                await recordFaultAsync(fault, DatabaseContainer, began);
                 break;
             }
 
@@ -231,6 +310,7 @@ public class Driver
             {
                 var description = await Toxiproxy.InjectAsync(_random);
                 schedule($"toxiproxy: {description}");
+                await recordFaultAsync(fault, "toxiproxy", began);
                 break;
             }
 
@@ -256,6 +336,7 @@ public class Driver
                 }
 
                 schedule("RabbitMQ accepts publishes again");
+                await recordFaultAsync(fault, "wolverine-rabbitmq-1", began);
                 break;
             }
 
@@ -267,6 +348,7 @@ public class Driver
                 await Task.Delay(TimeSpan.FromSeconds(seconds));
                 await dockerAsync("unpause wolverine-rabbitmq-1");
                 schedule("docker unpause wolverine-rabbitmq-1");
+                await recordFaultAsync(fault, "wolverine-rabbitmq-1", began);
                 break;
             }
         }
@@ -340,12 +422,14 @@ public class Driver
             RedirectStandardError = true,
             UseShellExecute = false
         };
+        var incarnation = _starts[name] = _starts.GetValueOrDefault(name) + 1;
         info.Environment["CHAOS_NODE"] = name;
         info.Environment["CHAOS_DIR"] = _dir;
+        info.Environment["CHAOS_INCARNATION"] = incarnation.ToString();
 
         var process = Process.Start(info)!;
         var file = new StreamWriter(Path.Combine(_dir, $"{name}.log"), append: true) { AutoFlush = true };
-        file.WriteLine($"===== {DateTime.Now:HH:mm:ss.fff} started pid {process.Id}");
+        file.WriteLine($"===== {DateTime.Now:HH:mm:ss.fff} started pid {process.Id} as {name}.{incarnation}");
         process.OutputDataReceived += (_, e) => { if (e.Data != null) lock (file) file.WriteLine(e.Data); };
         process.ErrorDataReceived += (_, e) => { if (e.Data != null) lock (file) file.WriteLine("ERR " + e.Data); };
         process.BeginOutputReadLine();
@@ -414,8 +498,8 @@ public class Driver
             await setRabbitWritePermissionAsync(".*");
         }
 
-        // GH-6937. The actors' run table, written outside the actors' own transactions
-        if (ChaosActors.Enabled) await ChaosActors.CreateRunsTableAsync();
+        // GH-6937. The actors' tables that are written outside the actors' own transactions
+        if (ChaosActors.Enabled) await ActorLedger.CreateTablesAsync();
 
         log("reset the database schemas");
     }
@@ -463,12 +547,19 @@ public class Report
     public long DeadLetters { get; private set; }
     public long RabbitDeadLetters { get; private set; }
 
-    /// <summary>GH-6937. Actors whose own applied count and hash disagree with the ledger</summary>
-    public long ActorMismatches { get; private set; }
+    /// <summary>GH-6937. Messages one actor sent another that were never applied</summary>
+    public long LostHops { get; private set; }
+
+    /// <summary>GH-6937. What the actor checks found: see <see cref="ActorLedger.CheckAsync" /></summary>
+    public ActorFindings Actors { get; private set; } = new();
+
     public string Latency { get; private set; } = "";
 
-    /// <summary>GH-6937. Overlapping handler runs and time without an owner. Measured, never part of Clean</summary>
-    public string ActorMeasures { get; private set; } = "";
+    /// <summary>
+    /// GH-6937. Overlapping handler runs, time without an owner per kind of fault, reminders and long steps. Measured,
+    /// never part of Clean, and only read when asked for
+    /// </summary>
+    public ActorMeasures? Measures { get; private set; }
 
     public List<string> Details { get; } = new();
 
@@ -483,18 +574,26 @@ public class Report
     public bool Clean => Sent > 0 && LostWork == 0 && LostLocal == 0 && LostDelayed == 0 &&
                          (Duplicates == 0 || DuplicatesExpected) && Incoming == 0 &&
                          Scheduled == 0 && Outgoing == 0 && DeadLetters == 0 && RabbitDeadLetters == 0 &&
-                         ActorMismatches == 0;
+                         LostHops == 0 && Actors.StateMismatches == 0 && Actors.StepProblems == 0 &&
+                         (Actors.StartingEventMissing == 0 || ActorFindings.StartingEventAllowed) &&
+                         Actors.ReminderProblems == 0 && Actors.LongStepProblems == 0 && Actors.Unfinished == 0;
 
     public string Summary =>
         $"sent {Sent}, lost work {LostWork}, lost local {LostLocal}, lost delayed {LostDelayed}, duplicates {Duplicates}" +
         (DuplicatesExpected ? " (at-least-once, not counted)" : "") + ", " +
         $"inbox incoming {Incoming}, inbox scheduled {Scheduled}, outbox {Outgoing}, dead letters {DeadLetters}" +
         (Node.Transport == "rabbit" ? $", rabbit DLQ {RabbitDeadLetters}" : "") +
-        (ChaosActors.Enabled ? $", actors disagreeing with the ledger {ActorMismatches}" : "");
+        (ChaosActors.Enabled
+            ? $", lost hops {LostHops}, actors disagreeing with the ledger {Actors.StateMismatches}, " +
+              $"event-sourced actors missing their starting event {Actors.StartingEventMissing}" +
+              (ActorFindings.StartingEventAllowed ? " (known, not counted)" : "") + ", " +
+              $"step problems {Actors.StepProblems}, reminder problems {Actors.ReminderProblems}, " +
+              $"long step problems {Actors.LongStepProblems}, actors not finished {Actors.Unfinished}"
+            : "");
 
     public override string ToString() =>
         (Clean ? "CLEAN: " : "PROBLEMS: ") + Summary + Environment.NewLine + "  latency: " + Latency +
-        (ActorMeasures == "" ? "" : Environment.NewLine + "  actors: " + ActorMeasures) +
+        (Measures == null ? "" : Environment.NewLine + "  actors: " + Measures) +
         (Details.Count == 0 ? "" : Environment.NewLine + string.Join(Environment.NewLine, Details));
 
     private static bool marten => Db.MartenLedger;
@@ -506,7 +605,11 @@ public class Report
         ? "coalesce(data->>'Node', data->>'node') || '@' || coalesce(data->>'Attempts', data->>'attempts') || '/' || coalesce(data->>'EnvelopeId', data->>'envelopeId', '')"
         : Db.Concat("node", "'@'", Db.Kind == DbKind.Oracle ? "to_char(attempts)" : Db.Kind == DbKind.Postgres ? "attempts::text" : "attempts", "'/'", "coalesce(envelope_id, '')");
 
-    public static async Task<Report> ReadAsync()
+    /// <param name="measures">
+    /// GH-6937. Also read the actor workload's measurements, which take the whole ledger. The driver leaves them out
+    /// while it polls for the cluster to settle
+    /// </param>
+    public static async Task<Report> ReadAsync(bool measures = false)
     {
         var s = Node.Schema;
         var report = new Report();
@@ -535,12 +638,13 @@ public class Report
 
             if (ChaosActors.Enabled)
             {
-                await using var conn = Db.Open(Db.NodeConnectionString);
+                // The driver's own connection, never through the proxy
+                await using var conn = Db.Open(Db.ConnectionString);
                 await conn.OpenAsync();
-                var mismatches = await ChaosActors.CompareWithLedgerAsync(conn);
-                report.ActorMismatches = mismatches.Count;
-                report.Details.AddRange(mismatches);
-                report.ActorMeasures = await ChaosActors.MeasureAsync(conn);
+                report.LostHops = await scalar(conn, lost("hop", Flags.Hop));
+                report.Actors = await ActorLedger.CheckAsync(conn);
+                report.Details.AddRange(report.Actors.Details);
+                if (measures) report.Measures = await ActorLedger.MeasureAsync(conn);
             }
 
             var latencies = new List<string>();
@@ -648,7 +752,10 @@ public class Report
             }
         }
 
-        foreach (var (stage, flag) in new[] { ("work", 0), ("local", Flags.Local), ("delayed", Flags.Delayed) })
+        var stages = new List<(string, int)> { ("work", 0), ("local", Flags.Local), ("delayed", Flags.Delayed) };
+        if (ChaosActors.Enabled) stages.Add(("hop", Flags.Hop));
+
+        foreach (var (stage, flag) in stages)
         {
             await rows("lost", $"select sent.id, sent.flags, '{stage}' from {sentTable} sent " +
                                $"where {(flag == 0 ? "1 = 1" : $"{Db.BitAnd("sent.flags", flag)} <> 0")} " +
@@ -659,5 +766,8 @@ public class Report
         await rows("inbox", $"select id, status, owner_id, attempts, message_type, received_at, execution_time from {Db.Incoming} where status <> 'Handled'");
         await rows("outbox", $"select id, owner_id, destination, attempts, message_type from {Db.Outgoing}");
         await rows("dead letter", $"select id, message_type, exception_type, exception_message, replayable from {Db.DeadLetters}");
+
+        // GH-6937. Which actors are stuck, what is left in their slots' queues and which reminders are still stored
+        if (ChaosActors.Enabled) report.Details.AddRange(await ActorLedger.StuckAsync(conn));
     }
 }

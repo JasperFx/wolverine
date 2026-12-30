@@ -77,10 +77,54 @@ public sealed partial class ActorType
     public bool HasCustomPlacement => _placementRule != null;
 
     /// <summary>
-    ///     GH-6947. Place this type by the rule configured with <c>PlaceBy()</c> or <c>PlaceWith&lt;T&gt;()</c>, once every
-    ///     actor type is known
+    ///     GH-6947. Place each actor type by the rule configured for it with <c>PlaceBy()</c> or
+    ///     <c>PlaceWith&lt;T&gt;()</c>, once every actor type is known
     /// </summary>
-    internal void UsePlacement(ActorPlacementRule rule, IReadOnlyDictionary<Type, ActorType> types)
+    internal static void UsePlacements(IReadOnlyDictionary<Type, ActorType> types,
+        Func<Type, ActorPlacementRule?> placementOf)
+    {
+        foreach (var type in types.Values)
+        {
+            if (placementOf(type.Type) is { } placement) type.usePlacement(placement, types);
+        }
+
+        // GH-7096. Only once every type has its placement: the types come in no particular order, so the type this one
+        // is placed with may not have had its turn yet
+        assertNoPlacementChains(types.Values);
+    }
+
+    // GH-7096. An actor type may not be placed with one that is itself placed with another. The refusal starts at the
+    // beginning of the chain, so it reads the same whatever order the types came in
+    private static void assertNoPlacementChains(IEnumerable<ActorType> types)
+    {
+        var placed = types.Where(x => x._placedWith != null).OrderBy(x => x.Type.FullName, StringComparer.Ordinal)
+            .ToArray();
+
+        var chained = placed.Where(x => x._placedWith!._placedWith != null).ToArray();
+        if (chained.Length == 0) return;
+
+        // In a circle every type has another placed with it, so any of them will do
+        var first = chained.FirstOrDefault(x => placed.All(other => !ReferenceEquals(other._placedWith, x))) ?? chained[0];
+
+        var chain = new List<ActorType>();
+        var last = first;
+        while (last._placedWith != null && !chain.Contains(last))
+        {
+            chain.Add(last);
+            last = last._placedWith;
+        }
+
+        var description = chain.Select(x => $"{x.Type.FullNameInCode()} with {x._placedWith!.Type.FullNameInCode()}")
+            .Join(", ");
+        var advice = last._placedWith == null
+            ? "Place it with the type at the end of that chain"
+            : "That chain goes round in a circle, so place one of its types by its identity or by a key";
+
+        throw new InvalidActorException(
+            $"Actor type {first.Type.FullNameInCode()} is placed with {first._placedWith!.Type.FullNameInCode()}, which is itself placed with another actor type ({description}). {advice}");
+    }
+
+    private void usePlacement(ActorPlacementRule rule, IReadOnlyDictionary<Type, ActorType> types)
     {
         if (TenantPlacement)
         {
@@ -100,12 +144,6 @@ public sealed partial class ActorType
             {
                 throw new InvalidActorException(
                     $"Actor type {Type.FullNameInCode()} is placed with {rule.WithType.FullNameInCode()}, which is on another topology ({other.Topology.Name}). Actors share a slot only on the same topology");
-            }
-
-            if (other._placementRule?.WithType != null || ReferenceEquals(other, this))
-            {
-                throw new InvalidActorException(
-                    $"Actor type {Type.FullNameInCode()} is placed with {rule.WithType.FullNameInCode()}, which is itself placed with another actor type. Place it with the type at the end of that chain");
             }
 
             _placedWith = other;
@@ -156,6 +194,14 @@ public sealed partial class ActorType
     ///     The saga storage that keeps this actor type
     /// </summary>
     internal IActorPersistenceSupport? Persistence { get; set; }
+
+    /// <summary>
+    ///     GH-6957. The actor type's <c>OnActivated</c> and <c>OnPassivating</c> methods, or null when it declares neither
+    /// </summary>
+    internal ActorLifecycle? Lifecycle { get; set; }
+
+    /// <summary>GH-6957. Whether this actor type declares an <c>OnPassivating</c> method</summary>
+    internal bool HasOnPassivating => Lifecycle?.HasOnPassivating ?? false;
 
     /// <summary>
     ///     The actor id in its own type, from the string in the actor's identity, or null when it cannot be parsed

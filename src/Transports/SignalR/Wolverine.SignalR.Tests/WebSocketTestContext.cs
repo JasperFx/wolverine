@@ -266,7 +266,8 @@ internal class TestAuthenticationHandler : AuthenticationHandler<TestAuthenticat
         if (authToken != "supersecrettoken")
             return Task.FromResult(AuthenticateResult.Fail("Invalid token"));
 
-        var identity = new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "wolverine")], Scheme.Name);
+        var identity = new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, "wolverine"), new Claim("account", "acme")], Scheme.Name);
         var principal = new ClaimsPrincipal(identity);
         var ticket = new AuthenticationTicket(principal, Scheme.Name);
 

@@ -1,6 +1,7 @@
 using Bobcat;
 using Bobcat.Xunit;
 using JasperFx.Core;
+using JasperFx.Resources;
 using Wolverine;
 using Wolverine.Actors;
 
@@ -16,6 +17,10 @@ namespace ActorTests.Specs;
 // - the control lane is opt-in (ActorOptions.ControlLane) in this version, so a control stays ordered with the actor's
 //   own messages unless an application turns the lane on
 // - the two-node, flooding and metric specifications stay Pending below
+// - CHANGED 12/29 (Jeremy): Wolverine's own controls get past a full mailbox whether or not the control lane is on.
+//   Until then only the lane kept them out of the limit's way, and with it off a control was dead-lettered, discarded
+//   or the cause of a parking like any message. With the lane off a control still waits its turn in the mailbox: it is
+//   only never turned away, and it is not counted against the limit
 [BobcatFeature("Mailbox limits")]
 public class mailbox_limits(ActorSpecHost app) : ActorSpec(app), IClassFixture<ActorSpecHost>, IAsyncDisposable
 {
@@ -198,6 +203,123 @@ public class a_full_mailbox_parks(ParkingMailboxSpecHost app)
 
         await ThenPumpReadings(thePump, "20, 20.5, 21, 21.5, 22");
         await ThenRegisteredAs(typeof(Pump), thePump, ActorStatus.Active);
+    }
+}
+
+/// <summary>
+///     Pumps whose mailboxes hold at most 3 messages and dead-letter what arrives beyond that, in an application of its
+///     own so that nothing but these specifications is in its dead letter queue. The control lane is off, as it is by
+///     default
+/// </summary>
+public class ControlsAtAFullMailboxSpecHost : ActorSpecHost
+{
+    protected override string Schema => "actor_specs_mailbox_controls";
+
+    protected override void ConfigureActors(WolverineOptions opts, ActorOptions actors) =>
+        actors.ForActor<Pump>(x => x.MailboxLimit(3, ActorMailboxOverflow.DeadLetter));
+}
+
+// Decided 12/29. Before it, a control got past a full mailbox only with the control lane on
+[BobcatFeature("Mailbox limits: Wolverine's own controls")]
+[BobcatRule("Wolverine's own controls always get past a full mailbox, with the control lane on or off: they are never turned away, and they take no room from the actor's messages")]
+public class controls_get_past_a_full_mailbox(ControlsAtAFullMailboxSpecHost app)
+    : ActorSpec(app), IClassFixture<ControlsAtAFullMailboxSpecHost>, IAsyncLifetime
+{
+    private readonly Guid thePump = Guid.NewGuid();
+
+    // Each specification reads the application's dead letter queue, so each one starts with it empty
+    public async ValueTask InitializeAsync() => await App.Host.ResetResourceState();
+
+    public ValueTask DisposeAsync() => CleanUpLongRunningWorkAsync();
+
+    [BobcatSpec]
+    public async Task a_stop_is_taken_in_at_a_full_mailbox_and_handled_in_its_turn()
+    {
+        await GivenPump(thePump);
+        await GivenPumpBusy(thePump, 20.0);
+        await GivenPumpReadingsWaiting("20.5, 21, 21.5", thePump);
+
+        await WhenPumpStopAsked(thePump);
+
+        await ThenPumpQueue(4, thePump);
+        await ThenNoControlDeadLettered();
+
+        await WhenPumpLetThrough(thePump);
+
+        await ThenPumpCompleted(thePump);
+        await ThenNoPumpReadingDeadLettered();
+    }
+
+    [BobcatSpec]
+    public async Task a_passivation_is_taken_in_at_a_full_mailbox_and_handled_in_its_turn()
+    {
+        await GivenPump(thePump);
+        await GivenPumpBusy(thePump, 20.0);
+        await GivenPumpReadingsWaiting("20.5, 21, 21.5", thePump);
+
+        await WhenPumpPassivationAsked(thePump);
+
+        await ThenPumpQueue(4, thePump);
+        await ThenNoControlDeadLettered();
+
+        await WhenPumpLetThrough(thePump);
+
+        await ThenPumpReadings(thePump, "20, 20.5, 21, 21.5");
+        await ThenNoLongerInMemory(typeof(Pump), thePump);
+        await ThenRegisteredAs(typeof(Pump), thePump, ActorStatus.Passivated);
+    }
+
+    [BobcatSpec]
+    public async Task a_reminder_control_is_taken_in_at_a_full_mailbox_and_handled_in_its_turn()
+    {
+        await GivenPump(thePump);
+        await GivenPumpBusy(thePump, 20.0);
+        await GivenPumpReadingsWaiting("20.5, 21, 21.5", thePump);
+
+        await WhenPumpReminderCancelAsked("self-test", thePump);
+
+        await ThenPumpQueue(4, thePump);
+        await ThenNoControlDeadLettered();
+
+        await WhenPumpLetThrough(thePump);
+
+        await ThenPumpReadings(thePump, "20, 20.5, 21, 21.5");
+        await ThenPumpReminderGone(thePump, "self-test");
+    }
+
+    [BobcatSpec]
+    public async Task a_control_that_waits_in_the_mailbox_takes_no_room_from_the_messages()
+    {
+        await GivenPump(thePump);
+        await GivenPumpBusy(thePump, 20.0);
+        await GivenPumpReadingsWaiting("20.5, 21", thePump);
+        await GivenPumpPassivationAsked(thePump);
+
+        // Three things wait in a mailbox that holds three messages, and one of them is a control
+        await WhenPumpReadingArrives(21.5, thePump);
+
+        await ThenPumpQueue(4, thePump);
+        await ThenNoPumpReadingDeadLettered();
+
+        await WhenPumpLetThrough(thePump);
+
+        await ThenPumpReadings(thePump, "20, 20.5, 21, 21.5");
+    }
+
+    [BobcatSpec]
+    public async Task a_message_that_arrives_behind_the_control_is_still_turned_away()
+    {
+        DeadLettersFailTheAct = false;
+        await GivenPump(thePump);
+        await GivenPumpBusy(thePump, 20.0);
+        await GivenPumpReadingsWaiting("20.5, 21, 21.5", thePump);
+        await GivenPumpPassivationAsked(thePump);
+
+        await WhenPumpReadingArrives(22.0, thePump);
+        await WhenPumpLetThrough(thePump);
+
+        await ThenDeadLetteredForAFullMailbox(22.0);
+        await ThenPumpReadings(thePump, "20, 20.5, 21, 21.5");
     }
 }
 

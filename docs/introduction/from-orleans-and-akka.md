@@ -142,7 +142,7 @@ public static async Task Handle(DeviceWentQuietOutside quiet, IMessageBus bus, I
     await bus.ScheduleAsync(new CheckDevice(quiet.DeviceId), 15.Minutes(), new DeliveryOptions { GroupId = groupId });
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L238-L252' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_keyed_reminder_outside_an_actor' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L265-L279' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_keyed_reminder_outside_an_actor' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ::: info
@@ -208,7 +208,7 @@ public class DeviceWentQuiet;
 
 public class CheckDeviceHealth;
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L259-L305' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_device_actor' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L286-L332' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_device_actor' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Every message for one device goes to the one node that owns it and waits in that device's own mailbox, so a slow
@@ -217,6 +217,14 @@ and if its node goes away, another node takes over its slot and picks it back up
 sample in [CritterStackSamples](https://github.com/JasperFx/CritterStackSamples/tree/main/SagasVsDurableWorkflows) works
 the same way as a plain saga on global partitioning, which is still a perfectly good choice when you don't need the
 state held in memory.
+
+If your grain builds something in `OnActivateAsync()`, or your Akka.NET actor in `PreStart()`, that isn't its state --
+a cache, a parsed model, a connection -- a Wolverine actor does that in
+[`OnActivated`](/guide/durability/actors#onactivated-and-onpassivating) <Badge type="tip" text="7.5" />. It runs each
+time the actor comes into memory, before the next message it handles, and its parameters are services, like a
+handler's. `OnPassivating` is where `OnDeactivateAsync()` or `PostStop()` code goes. Two things are different from
+what you're used to. `OnActivated` can't send messages or change what's saved, because Wolverine repeats a load after
+any failed message. And `OnPassivating` is best effort, as it really is everywhere: nothing runs when a process dies.
 
 ::: warning
 Even an actor saves its state on every message. That's perfectly fine at the volumes most business systems see, and
@@ -264,21 +272,18 @@ We'd rather be upfront about where Wolverine isn't the right tool:
   message bus and a database on every heartbeat is a waste, actors or not.
 * **Multiplayer games and lobbies.** Games want millisecond request/reply against a small, hot object in memory, which
   is where Orleans has been proven at scale, all the way back to Halo.
-* **Request/reply to an entity held in memory.** Wolverine can do request/reply, but it goes through a handler and the
-  database, not straight to an object already sitting in memory, and `InvokeAsync()` on an actor's message runs
-  outside that actor's mailbox. <!-- Jeremy to review --> Since 7.5 you can
+* **Request/reply to an entity held in memory.** Wolverine can do request/reply, but a plain `InvokeAsync()` on an
+  actor's message runs outside that actor's mailbox, against a copy loaded from the database. Since 7.5 you can
   [ask an actor through its mailbox](/guide/durability/actors#asking-an-actor-through-its-mailbox) and wait for the
   answer, and actors can talk to each other with
   [request, then continue](/guide/durability/actors#request-then-continue) without waiting at all. Both still go through
   the database. Reading an actor's saved state without a
   message, `IActorRegistry.StateAsync()`, is [already there](/guide/durability/actors#reading-an-actor-s-state).
 
-<!-- Jeremy to review -->
 For the first two, the open questions are tracked, and none of them is promised yet: committing many messages for one
 hot actor in a single transaction ([#6956](https://github.com/JasperFx/wolverine/issues/6956)) and saving an actor's
 state behind its messages instead of with each one ([#6959](https://github.com/JasperFx/wolverine/issues/6959)).
 
-<!-- Jeremy to review -->
 And two things you'll go looking for next that Wolverine actors don't have, with what to use instead:
 
 * **Streams.** There's no counterpart to Orleans Streams or Akka Streams, which several of the well-known samples are
@@ -287,8 +292,10 @@ And two things you'll go looking for next that Wolverine actors don't have, with
   If the actor's state is an [event stream](/guide/durability/actors#event-sourced-actors), a Marten
   [event subscription](/guide/durability/marten/subscriptions) reads everything it appended, in order, and pushing
   updates out to browsers is [SignalR through `WolverineFx.SignalR`](/guide/messaging/transports/signalr). <!-- Jeremy to review -->
-  Pushing from an actor to a client and callbacks are discussed in
-  [#6958](https://github.com/JasperFx/wolverine/issues/6958).
+  [Following an actor from a browser](/guide/durability/actor-recipes#following-an-actor-from-a-browser) shows an actor
+  pushing its changes, and the progress of a long-running step, to the clients that follow it, and
+  [callback tokens](/guide/durability/actor-recipes#callback-tokens) are how something outside Wolverine answers an
+  actor later <Badge type="tip" text="7.5" />. Both are written up as recipes. <!-- Jeremy to review -->
 * **Supervision.** There are no supervision trees, restart strategies or parent actors to escalate to. An actor that
   throws is handled by Wolverine's [error handling policies](/guide/handlers/error-handling) for that message: retry,
   retry with a cool-down, requeue, schedule a retry, or move it to the dead letter queue, and the actor's copy in memory
@@ -296,8 +303,8 @@ And two things you'll go looking for next that Wolverine actors don't have, with
   than a parent deciding what to do with a crashed child, each message type says what to do when it fails, and an actor
   that needs to react to another message failing handles `Fault<T>` like any saga. <!-- Jeremy to review --> For an
   actor that fails over and over, a [failure budget](/guide/durability/actors#parking-a-broken-actor) parks it, as a
-  circuit breaker for one actor rather than a supervisor <Badge type="tip" text="7.5" />. Activation
-  hooks and timers that live only in memory are discussed in [#6957](https://github.com/JasperFx/wolverine/issues/6957).
+  circuit breaker for one actor rather than a supervisor <Badge type="tip" text="7.5" />. Timers that live only in
+  memory, next to the durable reminders, are discussed in [#6957](https://github.com/JasperFx/wolverine/issues/6957).
 
 If those are your main use cases, use Orleans or Akka.NET for that part of the system. Wolverine and Marten work well
 next to an actor framework for everything around it: the durable workflows, the event store, and the messaging to and

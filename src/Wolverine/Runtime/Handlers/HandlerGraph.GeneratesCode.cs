@@ -76,6 +76,17 @@ public partial class HandlerGraph
             ? Discovery.DiscoverConventionalMessageTypes()
             : [];
 
+        // GH-6957. The code that calls actors' OnActivated and OnPassivating methods: a file for each actor type that
+        // declares either, generated, written, attached and rooted beside the handlers
+        if (Container?.Services.GetService(typeof(WolverineOptions)) is WolverineOptions { Actors: { } actors })
+        {
+            foreach (var lifecycle in actors.LifecycleCodeFiles())
+            {
+                generatedHandlerTypeNames.Add(lifecycle.FileName);
+                yield return lifecycle;
+            }
+        }
+
         yield return new HandlerRegistryCodeFile(handlerTypes, messageTypes, generatedHandlerTypeNames,
             chainMessageTypes.Distinct().ToList(), responseAwareTypes, aotRootTypes, sideEffectTypes);
     }

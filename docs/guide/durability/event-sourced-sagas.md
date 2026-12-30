@@ -252,9 +252,11 @@ public class ReturnRequest : EventSourcedSaga
 
     public ReturnedItemsReceived Handle(ReceiveReturnedItems received) => new();
 
-    // Refunding the return ends it
+    // Refunding the return ends it. A refund is refused until the items have arrived
     public IEnumerable<object> Handle(RefundReturn refund, PaymentLedger ledger)
     {
+        if (!ItemsReceived) throw new ReturnedItemsNotReceivedException(Id);
+
         ledger.Record(Id, Amount);
         return [new ReturnRefunded(Amount), new SagaCompleted()];
     }
@@ -284,7 +286,7 @@ public class ReturnRequest : EventSourcedSaga
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/EventSourcedSagas/ReturnRequest.cs#L33-L78' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_event_sourced_saga_with_evolve' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/EventSourcedSagas/ReturnRequest.cs#L38-L85' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_event_sourced_saga_with_evolve' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Wolverine's own events (`SagaCompleted` and the compensation events below) still reach the base type's `Apply` methods:

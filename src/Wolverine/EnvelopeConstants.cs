@@ -60,6 +60,12 @@ public static class EnvelopeConstants
     public const string ActorRequestIdKey = "actor-request-id";
 
     /// <summary>
+    ///     GH-7088. Marks a reply to an actor's request that was given with the request's reply token, from outside a
+    ///     Wolverine handler. The value is when the token expires, in Unix milliseconds, and never the token itself
+    /// </summary>
+    public const string ActorReplyTokenExpiryKey = "actor-reply-token-expiry";
+
+    /// <summary>
     ///     GH-6939. Marks an ask through an actor's mailbox: the caller waits for the answer, and every actor in the
     ///     envelope's <see cref="ActorCallChainKey" /> waits with it
     /// </summary>

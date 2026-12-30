@@ -5,6 +5,7 @@ using JasperFx.Core.Reflection;
 using JasperFx.Events;
 using Microsoft.Extensions.Logging;
 using Wolverine.Configuration;
+using Wolverine.Persistence.EventSourcing;
 using Wolverine.Runtime;
 
 namespace Wolverine.Actors;
@@ -20,6 +21,42 @@ public static class ActorExecution
     ///     is the last thing an actor message does before its transaction commits
     /// </summary>
     internal static Func<string, Task>? AfterRemindersAppliedForTesting;
+
+    /// <summary>
+    ///     GH-6957. Run the actor's <c>OnActivated</c> method if this copy of the actor has not been activated yet: it was
+    ///     just loaded from storage, by this message or by its slot when the slot started, or it is the copy a
+    ///     <c>Start</c> left in memory. A copy that has been activated goes straight on. A failure is the message's
+    ///     failure: the handler is not called on a copy that was not prepared, and the copy is not kept
+    /// </summary>
+    public static ValueTask ActivateAsync(MessageContext context, Saga? actor, CancellationToken cancellation)
+    {
+        if (actor is not IActorCopy copy || copy.Activated) return ValueTask.CompletedTask;
+
+        if (context.Runtime is not WolverineRuntime { Actors: ActorRuntime actors } runtime ||
+            actors.TypeFor(actor.GetType())?.Lifecycle is not { } lifecycle)
+        {
+            copy.Activated = true;
+            return ValueTask.CompletedTask;
+        }
+
+        // An actor type with only OnPassivating: the copy still counts as activated, so OnPassivating runs for it
+        if (!lifecycle.HasOnActivated)
+        {
+            copy.Activated = true;
+            return ValueTask.CompletedTask;
+        }
+
+        return activateAsync(runtime, lifecycle, actor, copy, context.TenantId, cancellation);
+    }
+
+    private static async ValueTask activateAsync(WolverineRuntime runtime, ActorLifecycle lifecycle, Saga actor,
+        IActorCopy copy, string? tenantId, CancellationToken cancellation)
+    {
+        await lifecycle.ActivatedAsync(runtime, actor, tenantId, cancellation).ConfigureAwait(false);
+
+        // Only now: a copy whose OnActivated threw is never handed to a handler, and is not kept
+        copy.Activated = true;
+    }
 
     /// <summary>
     ///     Keep the actor in memory after its message succeeded, or forget it if the message completed it
@@ -51,8 +88,18 @@ public static class ActorExecution
     ///     through the actor's own mailbox, the event store's write cache serves this actor from the copy its slot keeps
     ///     in memory (<see cref="ActorAggregateWriteCache" />), and gets the fast-forwarded copy back after the commit
     /// </summary>
-    public static void EnterEventSourced(MessageContext context, Type actorType, object? actorId)
+    /// <param name="rebuilt">GH-7097. What <see cref="RebuildEventSourcedAsync" /> returned for this message</param>
+    public static void EnterEventSourced(MessageContext context, Type actorType, object? actorId,
+        RebuiltActor? rebuilt = null)
     {
+        // GH-7097. Under ReloadOnEveryMessage the fetch is served the rebuilt actor, in or out of the mailbox. The slot
+        // has no copy to give and keeps none
+        if (rebuilt != null)
+        {
+            ActorAggregateWriteCache.Enter(null, actorType, ActorIdentity.IdToString(actorId!), rebuilt);
+            return;
+        }
+
         var activation = context.Envelope?.ActorActivation as ActorActivation;
         if (activation == null || actorId == null || context.Runtime is not WolverineRuntime { Actors: ActorRuntime actors })
         {
@@ -71,6 +118,41 @@ public static class ActorExecution
         }
 
         ActorAggregateWriteCache.Enter(activation, actorType, id);
+    }
+
+    /// <summary>
+    ///     GH-7097. With <see cref="ActorOptions.ReloadOnEveryMessage" /> on, the actor rebuilt from its stream's events
+    ///     alone, for a store whose fetch would read the inline snapshot instead. The snapshot can hold a member a handler
+    ///     changed without an event, which is the mistake the switch is there to catch. Null with the switch off, for a
+    ///     store that folds the events itself, and for an actor that does not exist
+    /// </summary>
+    public static ValueTask<RebuiltActor?> RebuildEventSourcedAsync(MessageContext context, Type actorType,
+        object? actorId, CancellationToken cancellation)
+    {
+        if (actorId == null || context.Runtime is not WolverineRuntime { Actors: ActorRuntime actors } runtime ||
+            !actors.Options.ReloadOnEveryMessage ||
+            actors.TypeFor(actorType)?.Persistence is not IEventSourcingFrameProvider eventStore)
+        {
+            return ValueTask.FromResult<RebuiltActor?>(null);
+        }
+
+        return rebuildAsync(runtime, eventStore, actorType, actorId, context.TenantId, cancellation);
+    }
+
+    private static async ValueTask<RebuiltActor?> rebuildAsync(WolverineRuntime runtime,
+        IEventSourcingFrameProvider eventStore, Type actorType, object actorId, string? tenantId,
+        CancellationToken cancellation)
+    {
+        // The rebuild stops at this version, so the two reads agree whatever is appended between them. If the stream has
+        // moved on by the time of the fetch, the fetch does not take the rebuilt actor
+        var version = await eventStore.FindSnapshottedStreamVersionAsync(runtime, actorId, tenantId, cancellation)
+            .ConfigureAwait(false);
+        if (version is not > 0) return null;
+
+        var actor = await eventStore.AggregateStreamAsync(runtime, actorType, actorId, version.Value, tenantId, cancellation)
+            .ConfigureAwait(false) as Saga;
+
+        return actor == null ? null : new RebuiltActor(actor, version.Value);
     }
 
     /// <summary>
@@ -105,6 +187,11 @@ public static class ActorExecution
     private static void keepWhatTheStoreDidNotWriteBack<TActor>(MessageContext context, ActorType type, string id,
         IEventStream<TActor> stream, TActor? actor) where TActor : EventSourcedSaga
     {
+        // GH-7090. No store handed out an aggregate, so this message created the actor. Whatever instance its Start or
+        // StartOrHandle ran on was made by the generated code and never had the starting events applied, so it is not the
+        // actor at the committed version. The next message loads the actor from the store
+        if (stream.Aggregate == null) return;
+
         if (actor == null || stream.Events.Count == 0 || stream.CurrentVersion is not { } committed || committed <= 0) return;
         if (context.Envelope?.ActorActivation is not ActorActivation activation || activation.IsLoaded) return;
         if (type.IdentityFor(id, context.TenantId) != activation.ActorUri) return;
@@ -386,24 +473,49 @@ public static class ActorExecution
         // reply's change to the actor, so exactly one of the reply or the timeout is handled, for a reply in time
         if (context.Envelope is { } incoming && incoming.ActorId == identity && ActorRequests.IsReply(incoming))
         {
-            var name = ActorRequests.ReminderNameFor(ActorRequests.RequestIdOf(incoming)!.Value);
-            changes.TryAdd(name, ActorReminderChange.Delete(identity, name));
+            // GH-7088. For a request made with a reply token, it is also remembered that the token was used
+            var actors = (ActorRuntime)((WolverineRuntime)context.Runtime).Actors!;
+            await ActorReplyTokens.AssertStillPendingAsync(actors, incoming, cancellation).ConfigureAwait(false);
+
+            var answered = await ActorReplyTokens.ChangeForReplyAsync(actors,
+                actors.SlotFor(type, identity, context.TenantId), identity, ActorRequests.RequestIdOf(incoming)!.Value, now,
+                cancellation).ConfigureAwait(false);
+            if (answered != null) changes.TryAdd(answered.Name, answered);
         }
 
         if (outgoing != null)
         {
             foreach (var request in outgoing)
             {
+                // GH-7088. A token for a reply this actor could never handle would only fail once somebody used it
+                if (request.ReplyType is { } replyType && !type.Handles(replyType))
+                {
+                    throw new InvalidActorException(
+                        $"Actor type {type.Type.FullNameInCode()} made a request to be answered with {replyType.FullNameInCode()}, which it does not handle. Give it a handler method for {replyType.FullNameInCode()}");
+                }
+
+                var due = now.Add(request.Timeout);
+                var prepared = request.Prepare(identity, due);
+
                 // The timeout is a durable one-time reminder named for the request
                 var name = ActorRequests.ReminderNameFor(request.Id);
-                var timeout = new ActorReminderRequest(name, request.TimedOut, now.Add(request.Timeout), null, null);
-                changes[name] = ActorReminderChange.Replace(timeout.ToReminder(type, identity, context.TenantId, now));
+                var timeout = new ActorReminderRequest(name, prepared.TimedOut, due, null, null)
+                    .ToReminder(type, identity, context.TenantId, now);
+
+                // GH-7088. The timeout holds the request, and the request holds its reply token, of which only the hash in
+                // the request's id may be stored. A token has no character that JSON escapes
+                if (prepared.Token is { } token)
+                {
+                    timeout = timeout with { Body = timeout.Body.Replace(token, "", StringComparison.Ordinal) };
+                }
+
+                changes[name] = ActorReminderChange.Replace(timeout);
 
                 // Through the message's outbox, so it is sent only once the actor's transaction commits
                 var options = new DeliveryOptions();
                 ActorCallChain.Write(options.Headers, [identity]);
                 options.Headers[EnvelopeConstants.ActorRequestIdKey] = request.Id.ToString();
-                await context.SendAsync(request.Message, options).ConfigureAwait(false);
+                await context.SendAsync(prepared.Message, options).ConfigureAwait(false);
             }
         }
 
@@ -578,11 +690,12 @@ internal class EventSourcedActorFrame : AsyncFrame
 [FSharpEmit(Skip = true,
     Reason = "Only an event-sourced actor's chain uses it, and event-sourced saga chains refuse F# code generation in " +
              "7.0 (EventSourcedSagaGuardFrame), so F# never reaches it.")]
-internal class EnterEventSourcedActorFrame : SyncFrame
+internal class EnterEventSourcedActorFrame : AsyncFrame
 {
     private readonly Type _actorType;
     private readonly Variable _actorId;
     private Variable? _context;
+    private Variable? _cancellation;
 
     public EnterEventSourcedActorFrame(Type actorType, Variable actorId)
     {
@@ -595,13 +708,19 @@ internal class EnterEventSourcedActorFrame : SyncFrame
     {
         _context = chain.FindVariable(typeof(MessageContext));
         yield return _context;
+
+        _cancellation = chain.FindVariable(typeof(CancellationToken));
+        yield return _cancellation;
     }
 
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
     {
         writer.WriteComment("Let the event store's write cache serve this actor from the copy its slot keeps in memory");
+        var execution = typeof(ActorExecution).FullNameInCode();
+        var arguments = $"{_context!.Usage}, typeof({_actorType.FullNameInCode()}), {_actorId.Usage}";
+        // Entered by the handler itself, not inside the awaited call: only then does the store's fetch see the scope
         writer.Write(
-            $"{typeof(ActorExecution).FullNameInCode()}.{nameof(ActorExecution.EnterEventSourced)}({_context!.Usage}, typeof({_actorType.FullNameInCode()}), {_actorId.Usage});");
+            $"{execution}.{nameof(ActorExecution.EnterEventSourced)}({arguments}, await {execution}.{nameof(ActorExecution.RebuildEventSourcedAsync)}({arguments}, {_cancellation!.Usage}).ConfigureAwait(false));");
         Next?.GenerateCode(method, writer);
     }
 }

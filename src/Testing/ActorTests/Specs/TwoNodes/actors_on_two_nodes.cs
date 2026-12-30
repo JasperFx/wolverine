@@ -47,6 +47,30 @@ public class actors_on_two_nodes : TwoNodeActorSpec, IClassFixture<TwoNodeSpecHo
         await ThenRegisteredAs(typeof(Beacon), theBeacon, ActorStatus.Active);
     }
 
+    // GH-6939. Pending in ask_through_the_mailbox.cs until GH-7088, which found that the answer never came back
+    [BobcatSpec(Rule = "An ask reaches the actor on whichever node owns its slot, and the answer comes back to the caller")]
+    public async Task an_ask_from_another_node_is_answered_by_the_owner()
+    {
+        GivenOwnedBy("one", theBeacon);
+        await GivenSentFrom(new LightBeacon(theBeacon), "one");
+
+        await WhenAskedFrom("two", new WhereWereYouLit(theBeacon));
+
+        ThenTheAnswerIs("lit on one, asked on one");
+    }
+
+    // The nodes of this cluster have no broker, so the answer comes back through the database control queue
+    [BobcatSpec(Rule = "Over the database control queue, an ask of an actor on another node waits 15 seconds unless the caller says otherwise")]
+    public async Task an_ask_of_another_node_leaves_time_for_the_database_control_queue()
+    {
+        GivenOwnedBy("one", theBeacon);
+        await GivenSentFrom(new LightBeacon(theBeacon), "one");
+
+        await WhenAskedWithNoTimeoutFrom("two", new WatchTheHorizon(theBeacon));
+
+        ThenTheAskTimedOut("15 seconds");
+    }
+
     [BobcatSpec(Rule = "InvokeAsync() runs an actor's message on the node that invoked it, whichever node owns the actor's slot")]
     public async Task an_invoked_message_runs_on_the_node_that_invoked_it()
     {

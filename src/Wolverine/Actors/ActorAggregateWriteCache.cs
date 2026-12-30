@@ -70,9 +70,9 @@ public sealed class ActorAggregateWriteCache : IAggregateWriteCache
     ///     Set by the generated code of an event-sourced actor's message just before it fetches the actor's stream. Only
     ///     the handler's own async flow sees it
     /// </summary>
-    internal static void Enter(IActorActivation activation, Type actorType, string id)
+    internal static void Enter(IActorActivation? activation, Type actorType, string id, RebuiltActor? rebuilt = null)
     {
-        _scope.Value = new ActorCacheScope(activation, actorType, id);
+        _scope.Value = new ActorCacheScope(activation, actorType, id) { Rebuilt = rebuilt };
     }
 
     internal static void Leave() => _scope.Value = null;
@@ -95,7 +95,16 @@ public sealed class ActorAggregateWriteCache : IAggregateWriteCache
     {
         if (tryFindScope(key, out var scope))
         {
-            if (scope.Activation.TryTakeEventSourced(out var saga, out version))
+            // GH-7097. Handed out once, like any other copy
+            if (scope.Rebuilt is { } rebuilt)
+            {
+                scope.Rebuilt = null;
+                aggregate = rebuilt.Actor;
+                version = rebuilt.Version;
+                return true;
+            }
+
+            if (scope.Activation != null && scope.Activation.TryTakeEventSourced(out var saga, out version))
             {
                 aggregate = saga;
                 return true;
@@ -120,7 +129,7 @@ public sealed class ActorAggregateWriteCache : IAggregateWriteCache
     {
         if (tryFindScope(key, out var scope))
         {
-            if (aggregate is Saga saga) scope.Activation.RetainEventSourced(saga, version);
+            if (aggregate is Saga saga) scope.Activation?.RetainEventSourced(saga, version);
             return;
         }
 
@@ -133,7 +142,7 @@ public sealed class ActorAggregateWriteCache : IAggregateWriteCache
     {
         if (tryFindScope(key, out var scope))
         {
-            return aggregate is Saga saga && scope.Activation.RetainEventSourced(saga, version);
+            return aggregate is Saga saga && scope.Activation?.RetainEventSourced(saga, version) == true;
         }
 
         if (isActorType(key.DocumentType)) return false;
@@ -145,7 +154,7 @@ public sealed class ActorAggregateWriteCache : IAggregateWriteCache
     {
         if (tryFindScope(key, out var scope))
         {
-            scope.Activation.Evict();
+            scope.Activation?.Evict();
             return;
         }
 
@@ -156,6 +165,16 @@ public sealed class ActorAggregateWriteCache : IAggregateWriteCache
 }
 
 /// <summary>
-///     The event-sourced actor whose message is running in this async flow
+///     The event-sourced actor whose message is running in this async flow. No activation means the message runs outside
+///     the actor's mailbox, and nothing is kept from it
 /// </summary>
-internal sealed record ActorCacheScope(IActorActivation Activation, Type ActorType, string Id);
+internal sealed record ActorCacheScope(IActorActivation? Activation, Type ActorType, string Id)
+{
+    /// <summary>GH-7097. The actor rebuilt from its events for this message, until the store's fetch takes it</summary>
+    public RebuiltActor? Rebuilt { get; set; }
+}
+
+/// <summary>
+///     GH-7097. An event-sourced actor rebuilt from its stream's events alone, and the stream version it reflects
+/// </summary>
+public sealed record RebuiltActor(Saga Actor, long Version);

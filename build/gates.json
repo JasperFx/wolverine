@@ -104,7 +104,7 @@
     {
       "name": "ActorTests",
       "path": "src/Testing/ActorTests/ActorTests.csproj",
-      "ciTargets": "CIActors, CIActorsKafka, CIActorsAmazonSqs, CIActorsNats, CIActorsRedis, CIActorsPulsar, CIActorsPubsub, CIActorsMySql, CIActorsOracle, CIActorsAzureServiceBus",
+      "ciTargets": "CIActors, CIActorFeatures, CIActorsKafka, CIActorsAmazonSqs, CIActorsNats, CIActorsRedis, CIActorsPulsar, CIActorsPubsub, CIActorsMySql, CIActorsOracle, CIActorsAzureServiceBus",
       "workers": 3,
       "postgres": "DatabasePerLane",
       "sqlServer": "DatabasePerLane",
@@ -536,6 +536,14 @@
       "tracks": []
     },
     {
+      "name": "Wolverine.SignalR.Tests",
+      "path": "src/Transports/SignalR/Wolverine.SignalR.Tests/Wolverine.SignalR.Tests.csproj",
+      "ciTargets": "CISignalR",
+      "workers": 1,
+      "services": [],
+      "tracks": []
+    },
+    {
       "name": "Wolverine.Aspire.Hosting.Tests",
       "path": "src/Testing/Wolverine.Aspire.Hosting.Tests/Wolverine.Aspire.Hosting.Tests.csproj",
       "ciTargets": "CIAspireHosting",
@@ -860,7 +868,6 @@
     "PostgresqlTests.LeaderElection": "in no workflow",
     "SlowTests": "wall-clock bound by design; slow-tests.yml runs it by hand (CISlowTests), not on a push",
     "SqlServerTests.LeaderElection": "in no workflow",
-    "Wolverine.HealthChecks.Tests": "in no workflow",
-    "Wolverine.SignalR.Tests": "in no workflow"
+    "Wolverine.HealthChecks.Tests": "in no workflow"
   }
 }

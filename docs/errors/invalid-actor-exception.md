@@ -3,7 +3,6 @@
 `Wolverine.Actors.InvalidActorException` in the `WolverineFx` package. The actor runtime that throws most of them is in
 the `WolverineFx.Actors` package.
 
-<!-- Jeremy to review -->
 Wolverine can't run an actor type, or a message for an actor, the way it's configured. Almost every one of these is
 thrown at startup, while Wolverine checks your actor types and their topology, so the application fails to start
 instead of running actors it can't place or protect. The message names the actor type or message type and says what's
@@ -27,14 +26,20 @@ The usual causes, at startup:
   digits, `-` and `.`, Wolverine can't find the actor's identity member, the type declares `IdNotProvided()`, or an
   `[ActorReminder]` names a message the actor doesn't handle, has no interval or cron schedule, or has no public
   parameterless constructor, or a `[Schedules(..., Reminder = "...")]` on a method names more than one message type, or
-  one the actor doesn't handle. <!-- Jeremy to review -->
+  one the actor doesn't handle.
+- **An `OnActivated` or `OnPassivating` method Wolverine can't use** <Badge type="tip" text="7.5" />: it returns
+  something other than `void`, `Task` or `ValueTask`, it takes an `IMessageBus`, an `IMessageContext` or an
+  `Envelope` (neither method can send messages), it's static or generic, or the actor type has more than one of them.
+  See [`OnActivated` and `OnPassivating`](/guide/durability/actors#onactivated-and-onpassivating).
+- **A declared actor's message is invalid.** A message passed to `actors.Declare()` doesn't carry the actor's id, or
+  isn't handled by exactly one actor type.
 
 And at run time:
 
 - **A message for an actor was sent with its own `GroupId`.** An actor's slot depends only on its identity, so
   Wolverine sets the group id itself and refuses one that disagrees.
-- **The actor's identity is too long**, or a message passed to `IActorRegistry.StartAsync()` (or declared as a
-  well-known actor) doesn't carry the actor's id, or is handled by more than one actor type.
+- **The actor's identity is too long**, or a message passed to `IActorRegistry.StartAsync()` doesn't carry the
+  actor's id, or is handled by more than one actor type.
 
 ## What to do
 

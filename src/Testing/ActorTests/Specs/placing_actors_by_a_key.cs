@@ -122,6 +122,54 @@ public class placing_actors_by_a_key(PlacementSpecHost app)
         ThenRefusedBecause(failure, "is on another topology");
     }
 
+    // GH-7096. Wolverine meets the actor types in an order the application does not choose, but it is the same for both
+    // of these services. They have the shipment and the order line in opposite places in the chain, so one of them has
+    // the start of its chain set up first, and the other the middle
+    private const string NoChains =
+        "An actor type can only be placed with an actor type that is not itself placed with another one";
+
+    [BobcatSpec(Rule = NoChains)]
+    public async Task a_shipment_placed_with_an_order_line_that_is_placed_with_its_order_is_refused_at_startup()
+    {
+        await WhenAServiceStarts(
+            "with Shipment placed with OrderLine, and OrderLine placed with PurchaseOrder",
+            opts => configureChain<Shipment, OrderLine>(opts));
+
+        ThenTheServiceRefusedToStart("which is itself placed with another actor type",
+            typeof(InvalidActorException), typeof(Shipment), typeof(OrderLine), typeof(PurchaseOrder));
+    }
+
+    [BobcatSpec(Rule = NoChains)]
+    public async Task an_order_line_placed_with_a_shipment_that_is_placed_with_its_order_is_refused_at_startup()
+    {
+        await WhenAServiceStarts(
+            "with OrderLine placed with Shipment, and Shipment placed with PurchaseOrder",
+            opts => configureChain<OrderLine, Shipment>(opts));
+
+        ThenTheServiceRefusedToStart("which is itself placed with another actor type",
+            typeof(InvalidActorException), typeof(OrderLine), typeof(Shipment), typeof(PurchaseOrder));
+    }
+
+    // TFirst placed with TMiddle, and TMiddle placed with the purchase order
+    private static void configureChain<TFirst, TMiddle>(WolverineOptions opts) where TFirst : Actor where TMiddle : Actor
+    {
+        opts.Durability.Mode = DurabilityMode.Solo;
+        opts.Discovery.DisableConventionalDiscovery();
+        new PostgresqlActors().PersistMessages(opts, "actor_specs_placement_refused");
+        foreach (var type in new[] { typeof(PurchaseOrder), typeof(OrderLine), typeof(Shipment) })
+        {
+            opts.Discovery.IncludeType(type);
+            opts.AddSagaType(type);
+        }
+
+        opts.UseActors(actors =>
+        {
+            actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues("placement-refused", 2));
+            actors.ForActor<TFirst>(x => x.PlaceWith<TMiddle>(id => id));
+            actors.ForActor<TMiddle>(x => x.PlaceWith<PurchaseOrder>(id => id.Split('/')[0]));
+        });
+    }
+
     [BobcatSpec(Pending = true, Rule = "A message between actors that share a slot never leaves the node")]
     public void an_order_line_reaches_its_order_without_leaving_the_node()
     {

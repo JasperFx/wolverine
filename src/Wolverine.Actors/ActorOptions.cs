@@ -63,7 +63,8 @@ public sealed class ActorOptions
 
     /// <summary>
     ///     GH-6949. A testing switch: keep no actor in memory between messages, so every message runs against the actor
-    ///     freshly loaded from storage, document and event-sourced actors alike. A member that is not saved with the
+    ///     freshly loaded from storage, document and event-sourced actors alike. GH-7097: an event-sourced actor is rebuilt
+    ///     from its stream's events alone, never read from the store's inline snapshot. A member that is not saved with the
     ///     actor's state is then lost by the very next message, in a test, instead of on the day a slot moves in
     ///     production. Slower, since every message loads its actor; Wolverine logs a warning when it is on outside the
     ///     Development environment. Off by default
@@ -154,6 +155,13 @@ public sealed class ActorOptions
     public TimeSpan PassivationPollingTime { get; set; } = 30.Seconds();
 
     /// <summary>
+    ///     GH-6957 (7.5). How long an actor's <c>OnPassivating</c> method gets. After that its
+    ///     <see cref="CancellationToken" /> is cancelled, Wolverine stops waiting for it, and the actor leaves memory all
+    ///     the same. Default 5 seconds
+    /// </summary>
+    public TimeSpan OnPassivatingTimeout { get; set; } = 5.Seconds();
+
+    /// <summary>
     ///     GH-6256. How many registered actors a slot loads into memory at a time when it starts. Default 100
     /// </summary>
     public int LoadBatchSize { get; set; } = 100;
@@ -185,7 +193,9 @@ public sealed class ActorOptions
 
     /// <summary>
     ///     GH-6939. How long <c>AskActorAsync()</c> waits for an answer when the caller names no timeout. Default 5
-    ///     seconds, like <c>DefaultRemoteInvocationTimeout</c>. There is no ask without a timeout
+    ///     seconds, like <c>DefaultRemoteInvocationTimeout</c>. An ask of an actor on another node waits 10 seconds more when
+    ///     the nodes talk to each other through the database control queue, which a quiet node only reads every 5 seconds.
+    ///     There is no ask without a timeout
     /// </summary>
     public TimeSpan DefaultAskTimeout { get; set; } = 5.Seconds();
 

@@ -159,6 +159,9 @@ public sealed partial class WolverineRuntime : IWolverineRuntime, IWolverineRunt
 
         RecoveryLanes = new RecoveryLanes(loggers.CreateLogger<RecoveryLanes>());
 
+        UnconfirmedOutgoing = new UnconfirmedOutgoing(DurabilitySettings, loggers.CreateLogger<UnconfirmedOutgoing>(),
+            Cancellation);
+
         Tracker = new WolverineTracker(Logger);
 
         _endpoints = new EndpointCollection(this);
@@ -246,6 +249,11 @@ public sealed partial class WolverineRuntime : IWolverineRuntime, IWolverineRunt
     /// GH-5587. One durable recovery lane per destination, shared by every message store's durability agent
     /// </summary>
     internal RecoveryLanes RecoveryLanes { get; }
+
+    /// <summary>
+    /// GH-7091. The stored messages of failed handler attempts whose commit may have applied all the same
+    /// </summary>
+    internal UnconfirmedOutgoing UnconfirmedOutgoing { get; }
 
     public HandlerGraph Handlers { get; }
 

@@ -7,6 +7,7 @@ using Wolverine.Attributes;
 using Wolverine.Persistence.Durability;
 using Wolverine.Persistence.Durability.ScheduledMessageManagement;
 using Wolverine.Postgresql;
+using Wolverine.RabbitMQ;
 
 namespace DocumentationSamples;
 
@@ -55,6 +56,32 @@ public static class ActorSamples
         #endregion
     }
 
+    public static async Task actors_with_broker_control_queues()
+    {
+        var connectionString = "Host=localhost;Port=5433;Database=postgres;Username=postgres;password=postgres";
+
+        #region sample_actors_with_broker_control_queues
+
+        using var host = await Host.CreateDefaultBuilder()
+            .UseWolverine(opts =>
+            {
+                opts.PersistMessagesWithPostgresql(connectionString, "myapp");
+
+                // The nodes talk to each other through Rabbit MQ too. Without this call they use a
+                // table in the database, even though the actors' slots are on Rabbit MQ
+                opts.UseRabbitMq()
+                    .AutoProvision()
+                    .EnableWolverineControlQueues();
+
+                opts.UseActors(actors =>
+                {
+                    actors.GlobalPartitioned(t => t.UseShardedRabbitQueues("actors", 8));
+                });
+            }).StartAsync();
+
+        #endregion
+    }
+
     public static async Task use_the_actor_registry(IHost host, Guid deviceId)
     {
         #region sample_actor_registry_usage
@@ -81,7 +108,7 @@ public static class ActorSamples
 
         #region sample_actor_registry_paging
 
-        // The 50 actors that have been quiet the longest, and which node owns each one
+        // The 50 actors that were registered or last changed status the longest ago, and which node owns each one
         var stale = await registry.QuerySnapshotsAsync(new ActorQuery
         {
             Alias = "import",
@@ -391,5 +418,51 @@ public class BackfillActor : Actor
 public record StartBackfill(string Id);
 
 public record RunBackfill(string Id, int Pages);
+
+#endregion
+
+public interface IKioskPriceList
+{
+    Task<IReadOnlyDictionary<string, decimal>> ReadAsync(CancellationToken cancellation);
+}
+
+[WolverineIgnore]
+#region sample_actor_on_activated
+
+[Actor("kiosk")]
+public class KioskActor : Actor
+{
+    public Guid Id { get; set; }
+    public decimal Takings { get; set; }
+
+    // Not part of the kiosk's state. A private field is never saved, whatever the storage
+    private IReadOnlyDictionary<string, decimal>? _prices;
+
+    public static KioskActor Start(OpenKiosk command) => new() { Id = command.KioskId };
+
+    // Runs each time a copy of this kiosk comes into memory, before the next message that copy handles.
+    // Its parameters are services, as a handler's are
+    public async Task OnActivatedAsync(IKioskPriceList prices, CancellationToken cancellation)
+    {
+        _prices = await prices.ReadAsync(cancellation);
+    }
+
+    public void Handle(SellItem command)
+    {
+        // OnActivated has run on this copy by now, so the prices are there
+        Takings += _prices![command.Item];
+    }
+
+    // Runs when the kiosk leaves memory in an orderly way. It's best effort: it never runs after a crash
+    // or a failed message, so nothing here may be needed for the kiosk to be right
+    public void OnPassivating()
+    {
+        _prices = null;
+    }
+}
+
+public record OpenKiosk(Guid KioskId);
+
+public record SellItem(Guid KioskId, string Item);
 
 #endregion

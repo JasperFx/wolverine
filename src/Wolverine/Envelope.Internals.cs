@@ -173,6 +173,12 @@ public partial class Envelope
     internal Actors.ActorAskRefusalNotice? ActorAskRefusal { get; set; }
 
     /// <summary>
+    ///     Set by the executor on an actor ask whose handler failed after it was told to stop at the caller's deadline. The
+    ///     caller is not sent that failure: it stops waiting at the same time, and reports the timeout itself
+    /// </summary>
+    internal bool ActorAskDeadlinePassed { get; set; }
+
+    /// <summary>
     ///     GH-6942. Set by an actor's mailbox on a message that arrived when the actor's mailbox was full: the executor
     ///     dead-letters it, or discards it when <see cref="ActorMailboxOverflowDiscards" />, instead of running it
     /// </summary>
@@ -761,6 +767,11 @@ public partial class Envelope
 
     internal void MaybeCorrectReplyUri()
     {
+        // GH-7088. The answer to an actor ask goes to the caller's node control endpoint, whose transport is rarely the
+        // one the ask arrived on. With the scheme of the slot it named an endpoint that does not exist, so no ask from
+        // another node was ever answered
+        if (HasHeaders && Headers.ContainsKey(EnvelopeConstants.ActorAskKey)) return;
+
         if (ReplyUri != null && Destination != null)
         {
             ReplyUri = ReplyUri.MaybeCorrectScheme(Destination.Scheme);
@@ -879,6 +890,7 @@ public partial class Envelope
         ActorActivation = null;
         ActorReminderTick = null;
         ActorAskRefusal = null;
+        ActorAskDeadlinePassed = false;
         ActorMailboxOverflow = null;
         ActorMailboxOverflowDiscards = false;
         ActorFinalFailure = null;

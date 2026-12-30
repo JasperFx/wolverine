@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using JasperFx.Blocks;
+using Microsoft.Extensions.Logging;
 using Wolverine.Configuration;
 using Wolverine.Runtime;
 
@@ -146,6 +147,18 @@ internal sealed class ActorSlot : IActorSlot
         foreach (var activation in _activations.Values)
         {
             activation.InterruptStep();
+        }
+
+        // GH-6957. Best effort, and before the slot can start anywhere else: this is still inside the stop of the
+        // slot's listener
+        try
+        {
+            await passivateForHandoverAsync(runtime);
+        }
+        catch (Exception e)
+        {
+            runtime.Logger.LogWarning(e, "Could not run {Method} for the actors of slot {Slot}",
+                ActorLifecycleMethods.OnPassivating, External.Uri);
         }
 
         DropAll();
@@ -337,6 +350,107 @@ internal sealed class ActorSlot : IActorSlot
         _activations.TryRemove(new KeyValuePair<string, ActorActivation>(activation.ActorUri, activation));
         return true;
     }
+
+    /// <summary>
+    ///     GH-6957. Passivate one idle actor that is held in memory: drop it as <see cref="TryRemoveIdle" /> does, then
+    ///     run <paramref name="afterDropped" />. An actor whose type has an <c>OnPassivating</c> method is passivated in
+    ///     a turn of its own instead: the method runs on the copy that was in memory, then
+    ///     <paramref name="afterDropped" />, and a message that arrived meanwhile is handled after both. False when the
+    ///     actor turned out to be busy and stays as it is
+    /// </summary>
+    public async ValueTask<bool> TryPassivateIdleAsync(ActorActivation activation, Func<Task> afterDropped,
+        CancellationToken token)
+    {
+        if (Actors is not { } actors || !actors.HasOnPassivating(activation.Alias))
+        {
+            if (!TryRemoveIdle(activation, true)) return false;
+
+            await afterDropped().ConfigureAwait(false);
+            return true;
+        }
+
+        switch (activation.TryBeginPassivating(out var instance))
+        {
+            case ActorPassivation.Busy:
+                return false;
+
+            case ActorPassivation.Dropped:
+                _activations.TryRemove(new KeyValuePair<string, ActorActivation>(activation.ActorUri, activation));
+                await afterDropped().ConfigureAwait(false);
+                return true;
+        }
+
+        try
+        {
+            await actors.RunOnPassivatingAsync(activation.ActorUri, instance, token).ConfigureAwait(false);
+            await afterDropped().ConfigureAwait(false);
+        }
+        finally
+        {
+            if (activation.EndPassivating())
+            {
+                Mailbox?.RunResumed(activation);
+            }
+            else if (activation.IsDropped)
+            {
+                _activations.TryRemove(new KeyValuePair<string, ActorActivation>(activation.ActorUri, activation));
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    ///     GH-6957. This node is giving the slot up in an orderly way, and its mailboxes have drained: run
+    ///     <c>OnPassivating</c> on every copy still in memory that was activated, as many at a time as the slot runs
+    ///     actors, before the slot is let go. Bounded by <c>DurabilitySettings.DrainTimeout</c> for the slot as a whole
+    /// </summary>
+    private async Task passivateForHandoverAsync(IWolverineRuntime runtime)
+    {
+        if (Actors is not { } actors || !actors.Types.Any(x => x.Topology == Topology && x.HasOnPassivating)) return;
+
+        // Take() leaves nothing behind. A message that outlived the drain holds its own copy, which is not passivated
+        var copies = _activations.Values
+            .Where(x => actors.HasOnPassivating(x.Alias))
+            .Select(x => (x.ActorUri, Instance: x.Take()))
+            .Where(x => x.Instance is IActorCopy { Activated: true })
+            .ToArray();
+
+        if (copies.Length == 0) return;
+
+        using var cancellation = new CancellationTokenSource(runtime.Options.Durability.DrainTimeout);
+        try
+        {
+            await Parallel.ForEachAsync(copies,
+                new ParallelOptions
+                {
+                    MaxDegreeOfParallelism = Math.Max(1, Topology.MaxConcurrentActorsPerSlot),
+                    CancellationToken = cancellation.Token
+                },
+                (copy, token) => actors.RunOnPassivatingAsync(copy.ActorUri, copy.Instance, token)).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            runtime.Logger.LogWarning(
+                "Actor slot {Slot} was given up before {Method} had run for all {Count} actor(s) it held in memory: the drain timeout of {Timeout} ran out",
+                External.Uri, ActorLifecycleMethods.OnPassivating, copies.Length, runtime.Options.Durability.DrainTimeout);
+        }
+    }
+}
+
+/// <summary>
+///     GH-6957. What <see cref="ActorActivation.TryBeginPassivating" /> found
+/// </summary>
+internal enum ActorPassivation
+{
+    /// <summary>The actor is running, has messages waiting or is paused, and stays as it is</summary>
+    Busy,
+
+    /// <summary>The actor was dropped at once: no copy in memory had been activated</summary>
+    Dropped,
+
+    /// <summary>The passivation holds the actor's turn, and its copy is handed out for <c>OnPassivating</c></summary>
+    TookTheTurn
 }
 
 /// <summary>
@@ -534,7 +648,12 @@ internal sealed class ActorActivation : IActorActivation
     public ActorEnqueued Enqueue(Envelope envelope, out ActorAskRefusalNotice? refusal, out int depth)
     {
         var type = actorType;
-        var lane = Slot.Actors?.Options.ControlLane == true ? ActorControlLanes.Classify(envelope) : ActorControlLane.None;
+
+        // GH-6942. One of Wolverine's own controls is told apart whether or not the control lane is on. The lane only
+        // decides where a control waits: with it off, a control waits its turn in the mailbox, in arrival order
+        var control = ActorControlLanes.Classify(envelope);
+        var isControl = control != ActorControlLane.None;
+        var lane = Slot.Actors?.Options.ControlLane == true ? control : ActorControlLane.None;
 
         lock (_locker)
         {
@@ -553,14 +672,17 @@ internal sealed class ActorActivation : IActorActivation
                     return ActorEnqueued.Refused;
                 }
 
-                // GH-6942. The bound counts only what waits in the mailbox; Wolverine's own controls are never turned away
-                if (type?.MailboxLimit is { } limit && _mailbox.Count >= limit)
+                // GH-6942. The bound counts only the application's messages that wait in the mailbox. Wolverine's own
+                // controls are never turned away and never counted, with the control lane on or off: a control that
+                // waits here, because the lane is off, takes no room from the messages
+                if (!isControl && type?.MailboxLimit is { } limit && _mailbox.Count - _controlsInMailbox >= limit)
                 {
                     if (type.MailboxOverflow != ActorMailboxOverflow.Park) return ActorEnqueued.Overflowed;
                     parkNow = !_paused;
                 }
 
                 _mailbox.Enqueue((envelope, System.Diagnostics.Stopwatch.GetTimestamp()));
+                if (isControl) _controlsInMailbox++;
             }
             else
             {
@@ -583,6 +705,10 @@ internal sealed class ActorActivation : IActorActivation
             return ActorEnqueued.Start;
         }
     }
+
+    // GH-6942. How many of Wolverine's own controls wait in _mailbox, which is where they wait with the control lane
+    // off. They are left out of the count the mailbox limit is checked against. Under _locker
+    private int _controlsInMailbox;
 
     // GH-6942 / GH-6943. The actor type, for its mailbox limit and failure budget
     private ActorType? _actorType;
@@ -637,6 +763,12 @@ internal sealed class ActorActivation : IActorActivation
             {
                 envelope = queued.Envelope;
                 enqueuedAt = queued.EnqueuedAt;
+
+                // GH-6942. A control that waited here, the control lane being off, has left the mailbox
+                if (_controlsInMailbox > 0 && ActorControlLanes.Classify(envelope) != ActorControlLane.None)
+                {
+                    _controlsInMailbox--;
+                }
             }
 
             // GH-6412. A message taken after a tenant purge is a new message for the actor, not one the purge caught
@@ -852,6 +984,7 @@ internal sealed class ActorActivation : IActorActivation
 
             var count = _mailbox.Count + _control.Count;
             _mailbox.Clear();
+            _controlsInMailbox = 0;
             _control.Clear();
             return count;
         }
@@ -1058,6 +1191,62 @@ internal sealed class ActorActivation : IActorActivation
             _dropped = true;
             _instance = null;
             _resident = false;
+        }
+    }
+
+    /// <summary>
+    ///     GH-6957. Start passivating an idle actor whose type has an <c>OnPassivating</c> method. When the copy in memory
+    ///     was activated, the passivation takes the actor's turn, as a message would, and hands the copy out: a message
+    ///     that arrives meanwhile waits in the mailbox until <see cref="EndPassivating" />. A copy that was never
+    ///     activated has nothing to undo, and is dropped at once as <see cref="TryDropIfIdle" /> drops it
+    /// </summary>
+    public ActorPassivation TryBeginPassivating(out Saga? instance)
+    {
+        lock (_locker)
+        {
+            instance = null;
+            if (_dropped) return ActorPassivation.Dropped;
+            if (_running || _mailbox.Count > 0 || _control.Count > 0 || _paused) return ActorPassivation.Busy;
+
+            if (_instance is not IActorCopy { Activated: true })
+            {
+                _dropped = true;
+                _instance = null;
+                _version = 0;
+                _resident = false;
+                return ActorPassivation.Dropped;
+            }
+
+            // The copy stays where it is until EndPassivating: the actor is in memory for as long as OnPassivating runs
+            _running = true;
+            instance = _instance;
+            return ActorPassivation.TookTheTurn;
+        }
+    }
+
+    /// <summary>
+    ///     GH-6957. The actor's <c>OnPassivating</c> method is over. True when a message arrived while it ran: the
+    ///     activation stays, the caller must start the mailbox runner, and that message loads the actor again. Otherwise
+    ///     the activation is dropped, unless a pause that landed meanwhile holds it
+    /// </summary>
+    public bool EndPassivating()
+    {
+        lock (_locker)
+        {
+            // The next message for the actor records it as Active again
+            IsRegistered = false;
+
+            _instance = null;
+            _version = 0;
+            _resident = false;
+
+            if (_dropped) return false;
+            if (hasRunnable) return true;
+
+            _running = false;
+            LastActivity = Slot.Clock.GetUtcNow();
+            if (!_paused && _mailbox.Count == 0 && _control.Count == 0) _dropped = true;
+            return false;
         }
     }
 

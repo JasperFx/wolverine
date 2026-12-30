@@ -77,18 +77,18 @@ public class tests_matrix_jobs
     }
 
     [Fact]
-    public void the_workflow_matrix_still_runs_every_target_it_ran_before_the_small_suites_were_grouped()
+    public void the_workflow_matrix_runs_every_target_of_the_small_suites()
     {
         var jobs = TestsMatrixJob.Parse(workflowMatrix());
         var targets = jobs.SelectMany(x => x.Targets).ToArray();
 
         targets.ShouldBeUnique();
-        foreach (var target in new[] { "CIAmazonS3", "CIAzureBlobStorage", "CIClaimCheck", "CIExtensions", "CIGrpc", "CIOtel" })
+        foreach (var target in new[] { "CIAmazonS3", "CIAzureBlobStorage", "CIClaimCheck", "CIExtensions", "CIGrpc", "CIOtel", "CISignalR" })
         {
             targets.ShouldContain(target);
         }
 
-        jobs.Single(x => x.Name == "CISmallSuites").Targets.Length.ShouldBe(6);
+        jobs.Single(x => x.Name == "CISmallSuites").Targets.Length.ShouldBe(7);
     }
 
     /// <summary>The TESTS_MATRIX block of .github/workflows/tests.yml, as the plan step hands it to the build.</summary>

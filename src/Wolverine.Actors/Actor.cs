@@ -16,10 +16,19 @@ namespace Wolverine;
 ///     Actors are opt-in: an application with actor types must call <c>opts.UseActors(...)</c>. Name the actor with
 ///     <see cref="Actors.ActorAttribute" /> so renaming the class does not orphan the actors already stored.
 /// </remarks>
-public abstract class Actor : Saga, IActorReminderSource, IActorRequestSource, IActorSaga
+public abstract class Actor : Saga, IActorReminderSource, IActorRequestSource, IActorSaga, IActorCopy
 {
     // Deliberately a private field: never serialized with the actor's state
     private readonly ActorReminderRequests _reminders = new();
+
+    // GH-6957. Also a private field, so a copy that comes out of storage has never been activated
+    private bool _activated;
+
+    bool IActorCopy.Activated
+    {
+        get => _activated;
+        set => _activated = value;
+    }
 
     /// <summary>
     ///     GH-6257. Remind this actor once, at <paramref name="dueAt" />, by delivering <paramref name="message" /> to
@@ -88,6 +97,25 @@ public abstract class Actor : Saga, IActorReminderSource, IActorRequestSource, I
     public Guid Request<TRequest>(TRequest request, TimeSpan timeout) where TRequest : notnull =>
         _requests.Add(request, timeout);
 
+    /// <summary>
+    ///     GH-7088. <see cref="Request{TRequest}(TRequest, TimeSpan)" /> for a request that is answered from outside a
+    ///     Wolverine handler: by a person following a link, or another system calling a webhook.
+    ///     <paramref name="request" /> gets the request's reply token and builds the request with it. Whoever holds the
+    ///     token can answer the request once, until <paramref name="timeout" />, through
+    ///     <see cref="IActorRegistry.ReplyToRequestAsync" />. The <typeparamref name="TReply" /> is then handled like any
+    ///     reply to a request, and its timeout is cancelled. Only a hash of the token is kept with the actor
+    /// </summary>
+    /// <typeparam name="TRequest">The message to send</typeparam>
+    /// <typeparam name="TReply">The one type of reply the token is good for. This actor type has to handle it</typeparam>
+    /// <param name="request">
+    ///     Builds the request around its reply token. Called once, when the handler has finished and right before this
+    ///     actor is saved. In the <see cref="RequestTimedOut{TRequest}" /> the token is taken out of the request's text
+    /// </param>
+    /// <param name="timeout">How long the token is good for</param>
+    /// <returns>The request's id. It is not the token, and the token cannot be worked out from it</returns>
+    public Guid Request<TRequest, TReply>(Func<string, TRequest> request, TimeSpan timeout) where TRequest : notnull =>
+        _requests.Add<TRequest, TReply>(request, timeout);
+
     List<ActorReminderRequest>? IActorReminderSource.TakeReminderRequests() => _reminders.Take();
 
     List<ActorOutgoingRequest>? IActorRequestSource.TakeOutgoingRequests() => _requests.Take();
@@ -104,10 +132,20 @@ public abstract class Actor : Saga, IActorReminderSource, IActorRequestSource, I
 ///     snapshot is written with the events) and everything an <see cref="Actor" /> gets: one slot, its own mailbox, the
 ///     registry and reminders. The stream version is the fence: an append from a stale state fails.
 /// </summary>
-public abstract class EventSourcedActor : EventSourcedSaga, IActorReminderSource, IActorRequestSource, IActorSaga
+public abstract class EventSourcedActor : EventSourcedSaga, IActorReminderSource, IActorRequestSource, IActorSaga,
+    IActorCopy
 {
     // Deliberately a private field: never serialized with the snapshot
     private readonly ActorReminderRequests _reminders = new();
+
+    // GH-6957. Never serialized with the snapshot, so a copy that comes out of the store has never been activated
+    private bool _activated;
+
+    bool IActorCopy.Activated
+    {
+        get => _activated;
+        set => _activated = value;
+    }
 
     /// <inheritdoc cref="Actor.ScheduleReminder(string, object, DateTimeOffset)" />
     public void ScheduleReminder(string name, object message, DateTimeOffset dueAt) =>
@@ -143,6 +181,10 @@ public abstract class EventSourcedActor : EventSourcedSaga, IActorReminderSource
     /// <inheritdoc cref="Actor.Request{TRequest}(TRequest, TimeSpan)" />
     public Guid Request<TRequest>(TRequest request, TimeSpan timeout) where TRequest : notnull =>
         _requests.Add(request, timeout);
+
+    /// <inheritdoc cref="Actor.Request{TRequest, TReply}(Func{string, TRequest}, TimeSpan)" />
+    public Guid Request<TRequest, TReply>(Func<string, TRequest> request, TimeSpan timeout) where TRequest : notnull =>
+        _requests.Add<TRequest, TReply>(request, timeout);
 
     List<ActorReminderRequest>? IActorReminderSource.TakeReminderRequests() => _reminders.Take();
 

@@ -259,6 +259,11 @@ internal class Executor : IExecutor
         {
             await context.SendActorAskFailureAsync(EnvelopeConstants.ActorAskRefusedKey, refusal.Reason, refusal.Message)
                 .ConfigureAwait(false);
+
+            // GH-7088. A refused reply to an actor's request asked for an acknowledgement, which is only for a reply that
+            // was handled
+            if (envelope.AckRequested) await context.ClearAllAsync().ConfigureAwait(false);
+
             _tracker.ExecutionFinished(envelope);
             return MessageSucceededContinuation.Instance;
         }
@@ -286,12 +291,17 @@ internal class Executor : IExecutor
         var limit = _timeout;
 
         // GH-6939. An ask through an actor's mailbox is told to stop at its caller's deadline
+        var stopsAtAskDeadline = false;
         if (envelope.ActorActivation != null && envelope.DeliverBy is { } deadline && envelope.HasHeaders &&
             envelope.Headers.ContainsKey(EnvelopeConstants.ActorAskKey))
         {
             var left = deadline - (envelope.Clock ?? TimeProvider.System).GetUtcNow();
             if (left < TimeSpan.Zero) left = TimeSpan.Zero;
-            if (limit == Timeout.InfiniteTimeSpan || left < limit) limit = left;
+            if (limit == Timeout.InfiniteTimeSpan || left < limit)
+            {
+                limit = left;
+                stopsAtAskDeadline = true;
+            }
         }
 
         if (limit != Timeout.InfiniteTimeSpan) cts.CancelAfter(limit);
@@ -343,6 +353,12 @@ internal class Executor : IExecutor
             var current = Activity.Current;
             current?.SetStatus(ActivityStatusCode.Error, e.GetType().Name);
             current.RecordException(e, _recordExceptions);
+
+            // The deadline is set a moment before the caller's own timer starts, so this failure could reach the caller
+            // first and be reported as a failed handler instead of a timeout
+            envelope.ActorAskDeadlinePassed = stopsAtAskDeadline && cts.IsCancellationRequested &&
+                                              !cancellation.IsCancellationRequested;
+
             return _rules.DetermineExecutionContinuation(e, envelope);
         }
         finally

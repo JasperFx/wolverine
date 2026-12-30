@@ -47,6 +47,9 @@ internal sealed class ActorRuntime : IActorsRuntime
         // GH-6343
         Metrics = new ActorMetrics(this, runtime.Meter, runtime.Options.ServiceName);
 
+        // GH-7094
+        ProgressDeliveries = new ActorProgressDeliveries(runtime.Logger, ActorProgressDeliveries.AfterTheStep);
+
         // GH-6410. Reminders come due on the application's clock, as scheduled messages do (GH-6174)
         Clock = runtime.DurabilitySettings.Clock;
         foreach (var slot in AllSlots())
@@ -69,6 +72,19 @@ internal sealed class ActorRuntime : IActorsRuntime
     ///     GH-6343. The actor runtime's instruments
     /// </summary>
     public ActorMetrics Metrics { get; }
+
+    /// <summary>
+    ///     GH-7094. The ended long-running steps whose observers have yet to hear all of their reports
+    /// </summary>
+    internal ActorProgressDeliveries ProgressDeliveries { get; }
+
+    public Task DrainProgressReportsAsync()
+    {
+        var drain = Runtime.Options.Durability.DrainTimeout;
+        return ProgressDeliveries.DrainAsync(drain < ActorProgressDeliveries.WhenStopping
+            ? drain
+            : ActorProgressDeliveries.WhenStopping);
+    }
 
     public WolverineRuntime Runtime { get; }
     public ActorOptions Options { get; }
@@ -206,6 +222,9 @@ internal sealed class ActorRuntime : IActorsRuntime
 
                 type.Persistence = assertStorageCanHoldActors(options, container, chain);
                 assertNoIdNotProvided(chain.SagaType);
+
+                // GH-6957. Its OnActivated and OnPassivating methods, refused here when Wolverine cannot use them
+                type.Lifecycle = (options.Actors as ActorsFeature)?.Lifecycles.For(chain.SagaType);
             }
 
             // One chain per message type: the actor's slot runs every handler of a message it receives
@@ -231,10 +250,7 @@ internal sealed class ActorRuntime : IActorsRuntime
         }
 
         // GH-6947. Once every actor type is known, since an actor type may be placed with another
-        foreach (var type in types.Values)
-        {
-            if (actorOptions.OptionsFor(type.Type).Placement is { } placement) type.UsePlacement(placement, types);
-        }
+        ActorType.UsePlacements(types, type => actorOptions.OptionsFor(type).Placement);
 
         foreach (var type in types.Values)
         {
@@ -620,6 +636,56 @@ internal sealed class ActorRuntime : IActorsRuntime
         warnAboutUnfencedDatabaseSlots();
         warnAboutAConnectionPoolSmallerThanTheActorsConcurrency();
         await checkLayoutsAsync(token).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    ///     GH-6957. Whether actors of this alias have an <c>OnPassivating</c> method
+    /// </summary>
+    internal bool HasOnPassivating(string alias) => TypeForAlias(alias)?.HasOnPassivating ?? false;
+
+    /// <summary>
+    ///     GH-6957. Call <c>OnPassivating</c> on a copy of an actor that is leaving memory in an orderly way, if its type
+    ///     has one and <c>OnActivated</c> ran for this copy. Best effort: it gets
+    ///     <see cref="ActorOptions.OnPassivatingTimeout" />, and a failure or a timeout is logged and changes nothing
+    ///     else. The caller holds the actor's turn, so no message of the actor runs beside it
+    /// </summary>
+    internal async ValueTask RunOnPassivatingAsync(string identity, Saga? instance, CancellationToken token)
+    {
+        if (instance is not IActorCopy { Activated: true } copy) return;
+        Saga actor = instance;
+
+        // Whatever happens next, this copy is done
+        copy.Activated = false;
+
+        if (TypeFor(instance.GetType())?.Lifecycle is not { HasOnPassivating: true } lifecycle) return;
+
+        TryResolve(identity, out _, out _, out var tenantId);
+
+        var timeout = Options.OnPassivatingTimeout;
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
+        try
+        {
+            cancellation.CancelAfter(timeout);
+
+            // Off this thread, so a method that blocks cannot hold the passivation past its timeout
+            await Task.Run(() => lifecycle.PassivatingAsync(Runtime, actor, tenantId, cancellation.Token),
+                CancellationToken.None).WaitAsync(timeout, token).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            Runtime.Logger.LogWarning(
+                "{Method} of actor {Actor} did not finish within {Timeout}. The actor leaves memory all the same",
+                ActorLifecycleMethods.OnPassivating, identity, timeout);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // The slot moved on, or the application is stopping
+        }
+        catch (Exception e)
+        {
+            Runtime.Logger.LogWarning(e, "{Method} of actor {Actor} failed. The actor leaves memory all the same",
+                ActorLifecycleMethods.OnPassivating, identity);
+        }
     }
 
     private ActorMessageBudget? _messageBudget;

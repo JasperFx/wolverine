@@ -74,6 +74,21 @@ internal interface IActorsFeature
     Frame RetainEventSourcedFrame(Type actorType, Variable stream, Variable actor, Variable actorId);
 
     Frame FlushEventSourcedRemindersFrame(Type actorType, Variable stream, Variable actor, Variable actorId, bool isNew);
+
+    /// <summary>
+    ///     GH-6957. Runs the actor type's <c>OnActivated</c> method on a copy of the actor that has just come into
+    ///     memory, ahead of the handler for the message that follows. Null when the actor type declares neither
+    ///     <c>OnActivated</c> nor <c>OnPassivating</c>, so its generated code is what it was
+    /// </summary>
+    Frame? ActivationFrame(Type actorType, Variable actor);
+
+    /// <summary>
+    ///     GH-6957. The generated code that calls the actor types' <c>OnActivated</c> and <c>OnPassivating</c> methods:
+    ///     one file for each actor type that declares either. They are files of the handler graph, so
+    ///     <c>codegen write</c> and <c>codegen preview</c> see them beside the handlers, and under
+    ///     <c>TypeLoadMode.Static</c> they are found and rooted for Native AOT the way a generated handler is
+    /// </summary>
+    IEnumerable<JasperFx.CodeGeneration.ICodeFile> LifecycleCodeFiles();
 }
 
 /// <summary>
@@ -138,6 +153,12 @@ internal interface IActorsRuntime
     ///     node could not be asked. Read by the generated HTTP status endpoint of an actor
     /// </summary>
     Task<ActorProgress?> ProgressOfAsync(Saga actor, string? tenantId, CancellationToken token);
+
+    /// <summary>
+    ///     GH-7094. The application is stopping, and its long-running steps have ended: wait for the progress observers to
+    ///     hear how, for up to 5 seconds or <see cref="DurabilitySettings.DrainTimeout" />, whichever is shorter
+    /// </summary>
+    Task DrainProgressReportsAsync();
 }
 
 /// <summary>

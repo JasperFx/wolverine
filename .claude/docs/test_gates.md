@@ -231,9 +231,9 @@ code and commit.
 | Suite | Command | Docker services |
 |---|---|---|
 | CoreTests | `./build.sh CoreTests --framework net10.0` | none |
-| ActorTests (GH-6260: every actor specification on PostgreSQL, SQL Server, and Rabbit MQ slots over PostgreSQL; one serial suite, ~9m) | `./build.sh CIActors --framework net10.0` | postgresql, sqlserver, rabbitmq |
+| ActorTests (GH-6260: every actor specification on PostgreSQL, SQL Server, and Rabbit MQ slots over PostgreSQL; one serial suite, ~9m) | `./build.sh CIActors --framework net10.0` and `./build.sh CIActorFeatures --framework net10.0` (two shards; both make the whole suite) | postgresql, sqlserver, rabbitmq |
 | **ActorGate** (the local gate for actor work: ActorTests whole, plus the actor classes of PolecatTests, FisherTests, Wolverine.Bobcat.Tests, TutorialSamples and Wolverine.Http.Tests (GH-6941), as one Bobcat gate through LocalGate's machinery, `build/ActorGate.cs`; `--gate-only ActorTests` runs a slice; its unit durations are kept apart from LocalGate's) | `./build.sh ActorGate --framework net11.0` (`--gate-with AzureServiceBus` adds ActorTests' opt-in Azure Service Bus slot classes and the emulator, GH-6938) | whatever those suites' LocalGate entries name |
-| ActorTests on Azure Service Bus slots (GH-6938, opt-in like the ASB suite: the `ActorBackend=AzureServiceBus` classes, which CIActors and a default gate leave out) | `./build.sh CIActorsAzureServiceBus --framework net10.0` (takes the box's Azure Service Bus lock and starts the emulator fresh) | postgresql, sqlserver, asb-emulator |
+| ActorTests on Azure Service Bus slots (GH-6938, opt-in like the ASB suite: the `ActorBackend=AzureServiceBus` classes, which CIActors, CIActorFeatures and a default gate leave out) | `./build.sh CIActorsAzureServiceBus --framework net10.0` (takes the box's Azure Service Bus lock and starts the emulator fresh) | postgresql, sqlserver, asb-emulator |
 | PostgresqlTests (with PersistenceTests) | `./build.sh CIPostgresql --framework net10.0`, `./build.sh CIPostgresqlFeatures --framework net10.0` and `./build.sh CIPersistence --framework net10.0` (three shards of PostgresqlTests; all three make the whole suite) | postgresql, sqlserver, rabbitmq |
 | MartenTests | `./build.sh CIMartenDistribution --framework net10.0`, `./build.sh CIMartenNaturalKeys --framework net10.0`, `./build.sh CIMartenTenancy --framework net10.0` and `./build.sh CIMarten --framework net10.0` (four shards of one project; all four make the whole suite) | postgresql |
 | EfCoreTests (with EfCoreTests.MultiTenancy) | `./build.sh CIEfCore --framework net10.0` and `./build.sh CIEfCoreMultiTenancy --framework net10.0` | postgresql, sqlserver, rabbitmq |
@@ -279,6 +279,7 @@ own projects.
 | `CIHttpCompat` | Wolverine.Http.Compat.Tests | none | runs net10.0 and net11.0 itself (GH-5147) |
 | `CITutorialSamples` | TutorialSamples (the code in `docs/tutorials`) | postgresql, sqlserver, rabbitmq | net10.0 in CI; the local gate follows `--framework` |
 | `CIGrpc` | Wolverine.Grpc.Tests | none | |
+| `CISignalR` | Wolverine.SignalR.Tests | none | hosts its own hubs on free ports, envelopes in SQLite; net10.0 |
 | `CIAspireHosting` | Wolverine.Aspire.Hosting.Tests | none from compose | starts the AspireWith* sample AppHosts through Aspire.Hosting.Testing, which run their own Pulsar / LocalStack / Pub/Sub emulator containers on random ports; net10.0 |
 | `CIOtel` | TracingTests | rabbitmq | |
 | `CIBobcat` | Wolverine.Bobcat.Tests, Wolverine.Bobcat.Http.Tests, IncidentService.Tests, ProcessManagerViaHandlers.Tests | postgresql, sqlserver | Bobcat.Xunit spec projects |
@@ -431,7 +432,7 @@ For Stoat's resource declarations (JasperFx/stoat#101):
 - **The per-lane databases are shared too.** `CISqlServer` runs four workers against `wolverine_w0..3`
   on SQL Server (the Postgres equivalent, `postgresDatabasePerLane`, is not used by any target today),
   so two runs that use lanes collide on those names.
-- **Suites with no service** (`CoreTests`, `CISqlite`, `CIFisher`, `CIGrpc`,
+- **Suites with no service** (`CoreTests`, `CISqlite`, `CIFisher`, `CIGrpc`, `CISignalR`,
   `CIHttpAspVersioning`, `CIHttpCompat`, `CIExtensions`) only compete for CPU and memory. `CICosmosDb` starts its own
   emulator on dynamic ports, so it does not collide either, but the emulator is heavy. `CIAspireHosting` is the
   same: Aspire starts each broker and emulator itself, on random host ports.
