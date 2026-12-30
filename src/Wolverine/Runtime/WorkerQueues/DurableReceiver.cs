@@ -896,6 +896,17 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
         return EnqueueAsync(envelope);
     }
 
+    /// <summary>
+    ///     GH-7105. <paramref name="envelope" /> went back into its actor's mailbox by its own execution, which is still
+    ///     running. It stays in this receiver's hands, as a requeue does, so inbox recovery leaves it alone and a drain hands
+    ///     it back
+    /// </summary>
+    internal void WaitToStartAgain(Envelope envelope)
+    {
+        enterCustody(envelope);
+        waitToStart(envelope);
+    }
+
     public IHandlerPipeline Pipeline { get; } = null!;
 
     public Uri Uri { get; set; }

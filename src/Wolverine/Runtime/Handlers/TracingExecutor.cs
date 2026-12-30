@@ -178,6 +178,13 @@ internal class TracingExecutor : IExecutor
         return HandBackInterruptedActorStep.Instance;
     }
 
+    private async Task<IContinuation> putBackActorMessageAsync(MessageContext context, Envelope envelope)
+    {
+        _tracker.ExecutionFinished(envelope);
+        await context.ClearAllAsync().ConfigureAwait(false);
+        return PutBackActorMessage.Instance;
+    }
+
     public async Task<IContinuation> ExecuteAsync(MessageContext context, CancellationToken cancellation)
     {
         var envelope = context.Envelope;
@@ -225,6 +232,12 @@ internal class TracingExecutor : IExecutor
             if (InterruptedActorSteps.ShouldHandBack(envelope))
             {
                 return await handBackInterruptedStepAsync(context, envelope).ConfigureAwait(false);
+            }
+
+            // GH-7105. Nor is the failure of an actor's message on a node that may have lost the actor's slot meanwhile
+            if (ActorMessagesOutOfTouch.ShouldPutBack(envelope, e))
+            {
+                return await putBackActorMessageAsync(context, envelope).ConfigureAwait(false);
             }
 
             _messageFailed(_logger, _messageTypeName, envelope.Id, envelope.Destination!.ToString(), e);

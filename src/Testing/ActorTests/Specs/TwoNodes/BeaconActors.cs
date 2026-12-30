@@ -19,6 +19,12 @@ public record Signal([property: SagaIdentity] Guid BeaconId);
 /// <summary>Has the beacon schedule a "dim" reminder for 15 minutes from now</summary>
 public record DimLater([property: SagaIdentity] Guid BeaconId);
 
+/// <summary>GH-7105. One flash of the beacon's lamp, numbered, so the order is known as well as the node</summary>
+public record Flash([property: SagaIdentity] Guid BeaconId, int Number);
+
+/// <summary>GH-7105. A flash that waits for the shutter of its node to open, see <see cref="Shutters" /></summary>
+public record SlowFlash([property: SagaIdentity] Guid BeaconId, int Number);
+
 // A reminder's message is always for the actor whose reminder it is, so it needs no id of its own
 public class DimBeacon;
 
@@ -35,6 +41,16 @@ public class Beacon : Actor
     public static Beacon Start(LightBeacon command, SpecNode node) => new() { Id = command.BeaconId, HandledOn = [node.Name] };
 
     public void Handle(Signal signal, SpecNode node) => HandledOn.Add(node.Name);
+
+    public List<string> Flashes { get; set; } = [];
+
+    public void Handle(Flash flash, SpecNode node) => Flashes.Add($"{flash.Number} on {node.Name}");
+
+    public async Task Handle(SlowFlash flash, SpecNode node)
+    {
+        await Shutters.PassAsync(Id, node.Name);
+        Flashes.Add($"{flash.Number} on {node.Name}");
+    }
 
     public void Handle(DimLater command, SpecNode node, TimeProvider time)
     {
@@ -91,4 +107,42 @@ public static class KeepersTelephone
     public static readonly ConcurrentDictionary<Guid, string> Tokens = new();
 
     public static void Handle(CallTheKeeper call) => Tokens[call.Beacon] = call.Token;
+}
+
+/// <summary>
+///     GH-7105. Holds the slow flashes of a beacon on one node until a specification opens the shutter. On a node whose
+///     shutter was never shut they go right through
+/// </summary>
+public static class Shutters
+{
+    private sealed class Shutter
+    {
+        public readonly TaskCompletionSource Opened = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Waiting;
+        public volatile Exception? Failure;
+    }
+
+    private static readonly ConcurrentDictionary<(Guid, string), Shutter> Shut = new();
+
+    public static void Close(Guid beacon, string node) => Shut[(beacon, node)] = new Shutter();
+
+    public static int WaitingAt(Guid beacon, string node) =>
+        Shut.TryGetValue((beacon, node), out var shutter) ? Volatile.Read(ref shutter.Waiting) : 0;
+
+    /// <summary>Open the shutter, and fail every slow flash that passes it as long as <paramref name="failure" /> is set</summary>
+    public static void Open(Guid beacon, string node, Exception? failure = null)
+    {
+        if (!Shut.TryGetValue((beacon, node), out var shutter)) return;
+        shutter.Failure = failure;
+        shutter.Opened.TrySetResult();
+    }
+
+    internal static async Task PassAsync(Guid beacon, string node)
+    {
+        if (!Shut.TryGetValue((beacon, node), out var shutter)) return;
+
+        Interlocked.Increment(ref shutter.Waiting);
+        await shutter.Opened.Task;
+        if (shutter.Failure is { } failure) throw failure;
+    }
 }

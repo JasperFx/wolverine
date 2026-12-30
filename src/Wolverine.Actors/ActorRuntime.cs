@@ -668,6 +668,9 @@ internal sealed class ActorRuntime : IActorsRuntime
     };
 
     /// <inheritdoc />
+    public bool HoldsSlotsWhenOutOfTouch => AllSlots().Any(x => x.IsHeldWhenOutOfTouch(Runtime));
+
+    /// <inheritdoc />
     public async Task RunStartupChecksAsync(CancellationToken token)
     {
         warnAboutReloadingOutsideDevelopment();

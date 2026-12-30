@@ -56,7 +56,8 @@ public class UnfencedTwoNodeSpecHost : TwoNodeSpecHost
 /// </summary>
 public abstract class HungOwnerSpec(TwoNodeSpecHost app) : TwoNodeActorSpec(app), IAsyncDisposable
 {
-    private readonly List<Func<Task>> _cleanUp = new();
+    // Run at the end of the specification, whatever became of it
+    protected readonly List<Func<Task>> _cleanUp = new();
     private string? _twoCopies;
     private CancellationTokenSource? _watching;
 

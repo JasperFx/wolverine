@@ -525,6 +525,7 @@ public partial class WolverineRuntime : IAgentRuntime
         if (Options.Durability.Mode == DurabilityMode.Balanced)
         {
             NodeController.DeferredWork = new DeferredAgentCommandRunner(this, NodeController, _agentCancellation.Token);
+            if (Actors is { HoldsSlotsWhenOutOfTouch: true }) NodeController.UseOwnershipFences();
         }
     }
 

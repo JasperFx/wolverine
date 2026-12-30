@@ -68,6 +68,18 @@ public sealed class ActorOptions
     public bool RefuseLayoutMismatch { get; set; }
 
     /// <summary>
+    ///     GH-7105. Whether a node that was out of touch holds its actors until it knows it still owns them. Another node takes
+    ///     over the slots of a node that has written no health check for <see cref="DurabilitySettings.StaleNodeTimeout" />,
+    ///     and a node that was frozen that long (a paused VM, a laptop's sleep) does not know it when it wakes up. With this on,
+    ///     such a node runs no actor message and fires no reminder until it has written a health check and read from the message
+    ///     store that the slot is still its own. The same happens after an outage of the message store that lasted that long.
+    ///     It applies to a <see cref="DurabilityMode.Balanced" /> cluster with slots on a transport that does nothing about it
+    ///     by itself, such as RabbitMQ or Azure Service Bus. Slots on database queues have their own fence, see
+    ///     <see cref="DurabilitySettings.FenceExclusiveDatabaseQueueListeners" />. On by default
+    /// </summary>
+    public bool HoldSlotsWhenOutOfTouch { get; set; } = true;
+
+    /// <summary>
     ///     GH-6949. A testing switch: keep no actor in memory between messages, so every message runs against the actor
     ///     freshly loaded from storage, document and event-sourced actors alike. GH-7097: an event-sourced actor is rebuilt
     ///     from its stream's events alone, never read from the store's inline snapshot. A member that is not saved with the
@@ -513,6 +525,12 @@ internal sealed class ActorTopology
     /// <summary>GH-7056. The database queue transports whose actor slots are fenced by default in Balanced mode</summary>
     internal static readonly string[] FencedByDefaultSchemes = ["postgresql", "sqlserver", "mysql", "oracle"];
 
+    /// <summary>
+    ///     GH-7105. The slot transports that keep the last owner of a slot from going on by themselves, or have only one node:
+    ///     the database queues with their fence, SQLite, Kafka's consumer groups and Pulsar's exclusive subscriptions
+    /// </summary>
+    internal static readonly string[] SchemesWithAFenceOfTheirOwn = [..FencedByDefaultSchemes, "sqlite", "kafka", "pulsar"];
+
     public string Name { get; }
 
     public GlobalPartitionedMessageTopology Global { get; }
@@ -525,6 +543,9 @@ internal sealed class ActorTopology
     public int? MaxLoadedActorsPerSlot => _maxLoadedActorsPerSlot() is { } limit and > 0 ? limit : null;
 
     public TimeSpan ReminderRetryDelay => _options.ReminderRetryDelay;
+
+    /// <summary>GH-7105</summary>
+    public bool HoldsSlotsWhenOutOfTouch => _options.HoldSlotsWhenOutOfTouch;
 
     /// <summary>GH-6949</summary>
     public bool ReloadOnEveryMessage => _options.ReloadOnEveryMessage;

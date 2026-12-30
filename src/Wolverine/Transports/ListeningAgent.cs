@@ -1136,7 +1136,7 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         if (recoversOwnInbox())
         {
             _inboxRecovery?.SafeDispose();
-            _inboxRecovery = new ListenerInboxRecoveryLoop(_runtime, this, _logger, holdsFence,
+            _inboxRecovery = new ListenerInboxRecoveryLoop(_runtime, this, _logger, mayRecoverInbox,
                 () => Endpoint.GlobalPartitionCatchUp?.RecoveryFoundNothing(false));
         }
 
@@ -1230,7 +1230,7 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         if (companionQueueToRecover() is not { } companion) return;
 
         _companionInboxRecovery?.SafeDispose();
-        _companionInboxRecovery = new ListenerInboxRecoveryLoop(_runtime, companion, _logger, holdsFence,
+        _companionInboxRecovery = new ListenerInboxRecoveryLoop(_runtime, companion, _logger, mayRecoverInbox,
             () => Endpoint.GlobalPartitionCatchUp?.RecoveryFoundNothing(true));
     }
 
@@ -1240,6 +1240,15 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
     /// holds the lock may still be working through those messages.
     /// </summary>
     private bool holdsFence() => FenceStatus.AllowsExclusiveWork();
+
+    // GH-7105. The same goes for an actor slot while its node does not know whether it still owns it: what its peers released
+    // is for the new owner, which would otherwise handle newer messages of an actor ahead of the ones claimed here
+    private bool mayRecoverInbox() => holdsFence() && !isActorSlotOutOfTouch();
+
+    private bool isActorSlotOutOfTouch() =>
+        Endpoint.GlobalPartitionLocalQueueUri != null &&
+        _runtime.Endpoints.AgentForLocalQueue(Endpoint.GlobalPartitionLocalQueueUri) is IListenerCircuit
+            { Endpoint.ActorSlot.IsOutOfTouch: true };
 
     private void stopInboxRecovery()
     {

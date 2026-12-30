@@ -81,6 +81,43 @@ internal sealed class ActorSlotReminders
         }
     }
 
+    /// <summary>
+    ///     GH-7105. As <see cref="BeginLoad" />, for a slot that already holds reminders and keeps them until they are read
+    /// </summary>
+    public void BeginReload()
+    {
+        lock (_locker) _changed = new ChangedWhileLoading();
+    }
+
+    /// <summary>
+    ///     GH-7105. Make this slot's reminders the ones in the message store. One that is still at the same occurrence is left
+    ///     alone, with its retry time and a delivery that is on its way, and so is one that changed here meanwhile
+    /// </summary>
+    public void Reload(IReadOnlyList<ActorReminder> stored)
+    {
+        lock (_locker)
+        {
+            var changed = _changed;
+            _changed = null;
+
+            var names = stored.Select(x => (x.ActorUri, x.Name)).ToHashSet();
+            foreach (var gone in _entries.Where(x => !names.Contains(x.Key) && changed?.Covers(x.Value.Reminder) != true).ToArray())
+            {
+                _entries.Remove(gone.Key);
+            }
+
+            foreach (var reminder in stored)
+            {
+                if (changed?.Covers(reminder) == true) continue;
+
+                var key = (reminder.ActorUri, reminder.Name);
+                if (_entries.TryGetValue(key, out var entry) && isSame(entry.Reminder, reminder)) continue;
+
+                _entries[key] = new Entry(reminder);
+            }
+        }
+    }
+
     /// <summary>The slot has read its reminders, or will not: there is nothing left to guard against</summary>
     public void EndLoad()
     {

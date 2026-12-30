@@ -98,18 +98,7 @@ internal sealed class ActorSlotOwnership
 
         try
         {
-            var aliases = actors.Types.Where(x => x.Topology == _slot.Topology).Select(x => x.Alias).ToArray();
-            var rows = await store.LoadSlotAsync(aliases, _slot.Index, _slot.Topology.Slots.Length, ActorStatus.Paused,
-                token);
-
-            foreach (var row in rows)
-            {
-                // GH-6943. A parked actor stays parked on the slot's next owner
-                var activation = row.IsParked
-                    ? _slot.Park(row.Uri, row.PausedReason ?? "Parked")
-                    : _slot.Pause(row.Uri, row.PausedReason);
-                activation.IsRegistered = true;
-            }
+            await markPausedActorsAsync(store, token);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -118,6 +107,48 @@ internal sealed class ActorSlotOwnership
         catch (Exception e)
         {
             _runtime.Logger.LogError(e, "Could not load the paused actors of slot {Slot}", _slot.External.Uri);
+        }
+    }
+
+    private async Task markPausedActorsAsync(IActorStore store, CancellationToken token)
+    {
+        var aliases = actors.Types.Where(x => x.Topology == _slot.Topology).Select(x => x.Alias).ToArray();
+        var rows = await store.LoadSlotAsync(aliases, _slot.Index, _slot.Topology.Slots.Length, ActorStatus.Paused,
+            token);
+
+        foreach (var row in rows)
+        {
+            // GH-6943. A parked actor stays parked on the slot's next owner
+            var activation = row.IsParked
+                ? _slot.Park(row.Uri, row.PausedReason ?? "Parked")
+                : _slot.Pause(row.Uri, row.PausedReason);
+            activation.IsRegistered = true;
+        }
+    }
+
+    /// <summary>
+    ///     GH-7105. This node was out of touch for a while and still owns the slot, but another node may have owned it in
+    ///     between: read what the slot keeps in memory besides its actors again. The actors were forgotten, and each one loads
+    ///     with its next message. Throws when it cannot be read, and the slot stays held
+    /// </summary>
+    internal async Task ReloadAsync(CancellationToken token)
+    {
+        var store = actors.Store;
+        if (!store.Enabled) return;
+
+        // The slot may have been given to this node only just now
+        await Loaded.WaitAsync(token);
+        await markPausedActorsAsync(store, token);
+
+        _slot.Reminders.BeginReload();
+        try
+        {
+            var aliases = actors.Types.Where(x => x.Topology == _slot.Topology).Select(x => x.Alias).ToArray();
+            _slot.Reminders.Reload(await store.LoadRemindersAsync(aliases, _slot.Index, _slot.Topology.Slots.Length, token));
+        }
+        finally
+        {
+            _slot.Reminders.EndLoad();
         }
     }
 
@@ -331,6 +362,9 @@ internal sealed class ActorSlotOwnership
     /// </summary>
     internal int FireDueReminders(DateTimeOffset now)
     {
+        // GH-7105. They stay due, and go out once this node knows the slot is still its own
+        if (_slot.IsOutOfTouch) return 0;
+
         var due = _slot.Reminders.TakeDue(now, actors.Options.MaxRemindersPerPoll);
         var fired = 0;
 

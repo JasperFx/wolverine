@@ -180,6 +180,15 @@ internal sealed class ActorMailboxBlock : BlockBase<Envelope>
                     // connection pool: over it, the message waits here instead of failing for want of a connection
                     var budget = messageBudget;
                     await budget.TakeAsync().ConfigureAwait(false);
+
+                    // GH-7105. The node may have been frozen while the message waited for its place
+                    if (_slot.IsOutOfTouch && activation.PutBack(envelope))
+                    {
+                        activation.WentBack(envelope);
+                        budget.Give();
+                        break;
+                    }
+
                     try
                     {
                         envelope.ActorActivation = activation;
@@ -236,7 +245,9 @@ internal sealed class ActorMailboxBlock : BlockBase<Envelope>
                         if (envelope.ActorFinalFailure is { } failure) chargeFailure(activation, failure);
 
                         budget.Give();
-                        finishOne();
+
+                        // GH-7105. Back in the mailbox, it still counts as in flight
+                        if (!activation.WentBack(envelope)) finishOne();
                     }
                 }
             }
