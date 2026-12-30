@@ -6035,14 +6035,13 @@ hold up:
 A message to an actor that lives on the node that sent it skips the queue, and took about half a millisecond. A message
 to an actor on *another* node goes through the slot's queue, and there the kind of queue matters a lot.
 
-The database backed queues are polled. After a read that didn't fill a whole batch, the listener waits for its polling
-interval, which is 5 seconds unless you change it. So on PostgreSQL queues with only moderate traffic, a message to an
-actor on another node took **2.5 seconds** at the median and up to 5 seconds at worst. If that's too slow for you:
+The database backed queues are polled. When this was measured, a quiet slot read its queue every 5 seconds, so a message to
+an actor on another node took **2.5 seconds** at the median and up to 5 seconds at worst. Since 7.5 <Badge type="tip" text="7.5" />
+an actor slot on a PostgreSQL, SQL Server, MySQL or Oracle queue reads it every 250 milliseconds. What that costs, how to
+change it and what queue notifications do is in
+[how often a slot reads its database queue](#how-often-a-slot-reads-its-database-queue).
 
-* On PostgreSQL, turn on [queue notifications](/guide/durability/postgresql#queue-notifications-with-listen-notify). The same messages then
-  took 2.4 ms at the median. This costs an extra open connection for each database on each node, so read about the
-  downsides first.
-* Or use a message broker for the slots, which delivers messages as they arrive instead of polling for them.
+If you need less than that, use a message broker for the slots, which delivers messages as they arrive.
 
 ## Describing Actor Types <Badge type="tip" text="7.0" />
 
