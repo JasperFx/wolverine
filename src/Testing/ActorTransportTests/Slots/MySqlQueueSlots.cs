@@ -4,6 +4,10 @@ namespace ActorTransportTests;
 // the message store in MySQL. CIActorsMySql runs these classes
 
 [Trait(ActorBackends.Trait, ActorBackends.MySql)]
+public class a_stale_copy_of_a_lightweight_actor_on_mysql_queues
+    : a_stale_copy_of_a_lightweight_actor<MySqlQueueActors>;
+
+[Trait(ActorBackends.Trait, ActorBackends.MySql)]
 public class acknowledged_purge_and_cancel_6412_on_mysql_queues : acknowledged_purge_and_cancel_6412<MySqlQueueActors>;
 
 [Trait(ActorBackends.Trait, ActorBackends.MySql)]

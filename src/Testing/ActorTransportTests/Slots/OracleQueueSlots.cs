@@ -4,6 +4,10 @@ namespace ActorTransportTests;
 // the message store in Oracle. CIActorsOracle runs these classes
 
 [Trait(ActorBackends.Trait, ActorBackends.Oracle)]
+public class a_stale_copy_of_a_lightweight_actor_on_oracle_queues
+    : a_stale_copy_of_a_lightweight_actor<OracleQueueActors>;
+
+[Trait(ActorBackends.Trait, ActorBackends.Oracle)]
 public class acknowledged_purge_and_cancel_6412_on_oracle_queues
     : acknowledged_purge_and_cancel_6412<OracleQueueActors>;
 

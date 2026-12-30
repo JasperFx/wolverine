@@ -6,6 +6,10 @@ namespace ActorTransportTests;
 // classes that start a cluster are left out, each with its reason in every_slot_transport_runs_every_actor_test_7095
 
 [Trait(ActorBackends.Trait, ActorBackends.Sqlite)]
+public class a_stale_copy_of_a_lightweight_actor_on_sqlite_queues
+    : a_stale_copy_of_a_lightweight_actor<SqliteQueueActors>;
+
+[Trait(ActorBackends.Trait, ActorBackends.Sqlite)]
 public class actor_fault_replies_6345_on_sqlite_queues : actor_fault_replies_6345<SqliteQueueActors>;
 
 [Trait(ActorBackends.Trait, ActorBackends.Sqlite)]

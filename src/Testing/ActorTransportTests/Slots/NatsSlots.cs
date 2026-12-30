@@ -4,6 +4,9 @@ namespace ActorTransportTests;
 // CIActorsNats runs these classes
 
 [Trait(ActorBackends.Trait, ActorBackends.Nats)]
+public class a_stale_copy_of_a_lightweight_actor_on_nats : a_stale_copy_of_a_lightweight_actor<NatsActors>;
+
+[Trait(ActorBackends.Trait, ActorBackends.Nats)]
 public class acknowledged_purge_and_cancel_6412_on_nats : acknowledged_purge_and_cancel_6412<NatsActors>;
 
 [Trait(ActorBackends.Trait, ActorBackends.Nats)]

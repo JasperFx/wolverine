@@ -4,6 +4,9 @@ namespace ActorTransportTests;
 // CIActorsPulsar runs these classes
 
 [Trait(ActorBackends.Trait, ActorBackends.Pulsar)]
+public class a_stale_copy_of_a_lightweight_actor_on_pulsar : a_stale_copy_of_a_lightweight_actor<PulsarActors>;
+
+[Trait(ActorBackends.Trait, ActorBackends.Pulsar)]
 public class acknowledged_purge_and_cancel_6412_on_pulsar : acknowledged_purge_and_cancel_6412<PulsarActors>;
 
 [Trait(ActorBackends.Trait, ActorBackends.Pulsar)]

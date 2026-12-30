@@ -7,6 +7,9 @@ namespace ActorTransportTests;
 // holds at most 50 queues and topics
 
 [Trait(ActorBackends.Trait, ActorBackends.AzureServiceBus)]
+public class a_stale_copy_of_a_lightweight_actor_on_asb : a_stale_copy_of_a_lightweight_actor<AzureServiceBusActors>;
+
+[Trait(ActorBackends.Trait, ActorBackends.AzureServiceBus)]
 public class acknowledged_purge_and_cancel_6412_on_asb
     : acknowledged_purge_and_cancel_6412<AzureServiceBusActors>, IClassFixture<EmptyAzureServiceBusEmulator>;
 

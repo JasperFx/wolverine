@@ -4,6 +4,9 @@ namespace ActorTransportTests;
 // (the emulator). CIActorsPubsub runs these classes
 
 [Trait(ActorBackends.Trait, ActorBackends.Pubsub)]
+public class a_stale_copy_of_a_lightweight_actor_on_pubsub : a_stale_copy_of_a_lightweight_actor<PubsubActors>;
+
+[Trait(ActorBackends.Trait, ActorBackends.Pubsub)]
 public class acknowledged_purge_and_cancel_6412_on_pubsub : acknowledged_purge_and_cancel_6412<PubsubActors>;
 
 [Trait(ActorBackends.Trait, ActorBackends.Pubsub)]

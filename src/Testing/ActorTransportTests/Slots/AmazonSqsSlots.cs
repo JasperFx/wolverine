@@ -4,6 +4,9 @@ namespace ActorTransportTests;
 // CIActorsAmazonSqs runs these classes
 
 [Trait(ActorBackends.Trait, ActorBackends.AmazonSqs)]
+public class a_stale_copy_of_a_lightweight_actor_on_sqs : a_stale_copy_of_a_lightweight_actor<AmazonSqsActors>;
+
+[Trait(ActorBackends.Trait, ActorBackends.AmazonSqs)]
 public class acknowledged_purge_and_cancel_6412_on_sqs : acknowledged_purge_and_cancel_6412<AmazonSqsActors>;
 
 [Trait(ActorBackends.Trait, ActorBackends.AmazonSqs)]

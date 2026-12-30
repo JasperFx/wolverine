@@ -4,6 +4,9 @@ namespace ActorTransportTests;
 // CIActorsRedis runs these classes
 
 [Trait(ActorBackends.Trait, ActorBackends.Redis)]
+public class a_stale_copy_of_a_lightweight_actor_on_redis : a_stale_copy_of_a_lightweight_actor<RedisActors>;
+
+[Trait(ActorBackends.Trait, ActorBackends.Redis)]
 public class acknowledged_purge_and_cancel_6412_on_redis : acknowledged_purge_and_cancel_6412<RedisActors>;
 
 [Trait(ActorBackends.Trait, ActorBackends.Redis)]
