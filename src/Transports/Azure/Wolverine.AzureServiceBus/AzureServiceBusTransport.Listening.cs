@@ -119,7 +119,7 @@ public partial class AzureServiceBusTransport
     {
         var mapper = subscription.BuildMapper(runtime);
         var listener = await buildListenerForSubscription(runtime, receiver, subscription, mapper,
-            buildSubscriptionRequeueSender(runtime, subscription));
+            buildSubscriptionRequeueSender(runtime, subscription), RetryQueue == null);
         if (Tenants.Any() && subscription.TenancyBehavior == TenancyBehavior.TenantAware)
         {
             // GH-5196: dead letter a received message for a tenant id no registered tenant matches
@@ -133,7 +133,7 @@ public partial class AzureServiceBusTransport
                 var rule = new TenantIdRule(tenant.TenantId);
                 var wrapped = new ReceiverWithRules(receiver, [rule]);
                 var tenantListener = await tenant.Transport.buildListenerForSubscription(runtime, wrapped, subscription,
-                    mapper, buildTenantSubscriptionRequeueSender(runtime, tenant, subscription));
+                    mapper, buildTenantSubscriptionRequeueSender(runtime, tenant, subscription), RetryQueue == null);
                 compound.Inner.Add(tenantListener);
             }
 
@@ -168,7 +168,8 @@ public partial class AzureServiceBusTransport
     }
 
     private async Task<IListener> buildListenerForSubscription(IWolverineRuntime runtime, IReceiver receiver,
-        AzureServiceBusSubscription subscription, IAzureServiceBusEnvelopeMapper mapper, ISender requeue)
+        AzureServiceBusSubscription subscription, IAzureServiceBusEnvelopeMapper mapper, ISender requeue,
+        bool requeuesToTopic)
     {
         // GH-4049: see buildListenerForQueue — native acks and sessions cannot be combined, and this branch
         // is taken ahead of the mode check.
@@ -214,7 +215,10 @@ public partial class AzureServiceBusTransport
 
         var listener = new BatchedAzureServiceBusListener(subscription,
             runtime.LoggerFactory.CreateLogger<BatchedAzureServiceBusListener>(), receiver, messageReceiver, mapper,
-            requeue, runtime.DurabilitySettings.MaximumAckAttempts);
+            requeue, runtime.DurabilitySettings.MaximumAckAttempts)
+        {
+            RequeueReachesOtherSubscriptions = requeuesToTopic
+        };
 
         return listener;
     }
