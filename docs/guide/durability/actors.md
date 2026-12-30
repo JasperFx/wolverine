@@ -3277,6 +3277,9 @@ opts.UseActors(actors =>
 * The message that used up the budget has already gone where its error handling sent it. Parking holds what comes after
 * A parked actor only resumes through `IActorRegistry.ResumeAsync()`, from your code, CritterWatch or the MCP tools,
   which also clears its parked flag. There's no automatic resume yet
+* An actor is normally registered by its first successful message. One that is parked before that, because its first
+  messages all failed, is registered when it is parked, so it can be resumed like any other. If the parking can't be
+  written to the registry right away, Wolverine keeps trying, and a resume waits for it
 * An ask to a parked actor is refused at once with `ActorAskRefusal.Parked`, and isn't kept
 * A parked actor still counts its held messages toward its slot's buffering limits, so give the actor type a
   [mailbox limit](#mailbox-limits) too. Off by default. An actor type declared with `[Actor(Pausable = false)]` can't
