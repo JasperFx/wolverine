@@ -3027,6 +3027,41 @@ as `opts.Policies.OnException<ConcurrencyException>().RetryTimes(3)` is still a 
 - **Then** the beacon `#theBeacon` was dimmed on node `one`
 - **And** node `two` no longer owns the slot of the beacon `#theBeacon`
 
+**Rule: A pause of the slot's listener changes nothing: when it ends the node still holds the slot, and it never brings back a slot that was given up**
+
+*a listener that starts again on a woken node does not end the hold*
+
+- **Given** node `one` is the leader
+- **And** node `two` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `two`
+- **And** node `two` is frozen, and its health checks stop
+- **And** node `two` pauses its listener for the slot of the beacon `#theBeacon` for `8 seconds`
+- **And** the leader gives the slot of the beacon `#theBeacon` to node `one`
+- **And** the slot of the beacon `#theBeacon` is to stay on node `one`
+- **When** the pause of node `two`'s listener for the slot of the beacon `#theBeacon` is over, and it listens again
+- **And** node `two` wakes up, and goes on with `Flash(BeaconId: #theBeacon, Number: 1)` and `Flash(BeaconId: #theBeacon, Number: 2)` before anything else
+- **Then** after `2 seconds`, the beacon `#theBeacon` has not flashed on node `two`
+- **When** node `two` writes a health check again
+- **Then** the beacon `#theBeacon` flashed `1 on one, 2 on one`
+- **And** node `two` no longer owns the slot of the beacon `#theBeacon`
+- **And** no message was dead-lettered
+
+*the end of a pause does not bring back a slot the node gave up*
+
+- **Given** node `one` is the leader
+- **And** node `two` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `two`
+- **And** node `two` is frozen, and its health checks stop
+- **And** the leader gives the slot of the beacon `#theBeacon` to node `one`
+- **And** the slot of the beacon `#theBeacon` is to stay on node `one`
+- **When** node `two` wakes up, and goes on with `Flash(BeaconId: #theBeacon, Number: 1)` and `Flash(BeaconId: #theBeacon, Number: 2)` before anything else
+- **Given** node `two` pauses its listener for the slot of the beacon `#theBeacon` for `15 seconds`
+- **When** node `two` writes a health check again
+- **Then** the beacon `#theBeacon` flashed `1 on one, 2 on one`
+- **And** node `two` no longer owns the slot of the beacon `#theBeacon`
+- **And** after `17 seconds`, node `two` still does not listen to the slot of the beacon `#theBeacon`
+- **And** no message was dead-lettered
+
 **Rule: After an outage of the message store every node finds its slots still its own, and goes on by itself**
 
 *no slot moves and what was held is handled where it was*

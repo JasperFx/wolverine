@@ -55,6 +55,9 @@ public abstract class OutOfTouchSpec(TwoNodeSpecHost app) : HungOwnerSpec(app)
 
     private NodeAgentController controllerOf(string node) => App.Node(node).GetRuntime().NodeController!;
 
+    private IListeningAgent listenerOf(string node, Guid id) =>
+        App.Node(node).GetRuntime().Endpoints.FindListeningAgent(slotOf(App.Node(node), id).External.Uri)!;
+
     private async Task<string> flashesOfAsync(Guid id) => string.Join(", ", (await storedBeaconAsync(id))?.Flashes ?? []);
 
     // What the documentation promises: up to a second until the health check is tried again, one health check period, and
@@ -135,6 +138,14 @@ public abstract class OutOfTouchSpec(TwoNodeSpecHost app) : HungOwnerSpec(app)
         await SpecAssert.EventuallyAsync("being handled", () => Shutters.WaitingAt(flash.BeaconId, node), 1, timeout: Timeout);
     }
 
+    // As an error policy or an outage of the message store pauses it. The slot stays this node's meanwhile
+    [Given("node {node} pauses its listener for the slot of the beacon {id} for {time}")]
+    public async Task GivenTheListenerPaused(string node, Guid id, string time)
+    {
+        await ((IListenerCircuit)listenerOf(node, id)).PauseAsync(Elapsed.Parse(time));
+        SpecAssert.Check($"the listener on node {node}", listenerOf(node, id).Status, ListeningStatus.Paused);
+    }
+
     [Given("the beacon {id} has flashed {flashes}")]
     public Task GivenFlashed(Guid id, string flashes) => ThenFlashed(id, flashes);
 
@@ -146,6 +157,11 @@ public abstract class OutOfTouchSpec(TwoNodeSpecHost app) : HungOwnerSpec(app)
         await App.Node(node).MessageBus().SendAsync(first);
         await App.Node(node).MessageBus().SendAsync(second);
     }
+
+    [When("the pause of node {node}'s listener for the slot of the beacon {id} is over, and it listens again")]
+    public Task WhenThePauseIsOver(string node, Guid id) =>
+        SpecAssert.EventuallyAsync($"the listener on node {node}", () => listenerOf(node, id).Status,
+            ListeningStatus.Accepting, timeout: Timeout);
 
     [When("node {node} writes a health check again")]
     public void WhenHealthChecksGoOn(string node)
@@ -273,6 +289,14 @@ public abstract class OutOfTouchSpec(TwoNodeSpecHost app) : HungOwnerSpec(app)
     public Task ThenNoLongerOwned(string node, Guid id) =>
         SpecAssert.EventuallyAsync($"node {node} owns the slot", () => slotOf(App.Node(node), id).IsOwned, false, timeout: Timeout);
 
+    [Then("after {time}, node {node} still does not listen to the slot of the beacon {id}")]
+    public async Task ThenNotListening(string time, string node, Guid id)
+    {
+        await Task.Delay(Elapsed.Parse(time));
+        SpecAssert.Check($"the listener on node {node}", listenerOf(node, id).Status, ListeningStatus.Stopped);
+        SpecAssert.Check($"node {node} owns the slot", slotOf(App.Node(node), id).IsOwned, false);
+    }
+
     [Then("node {node} still owns the slot of the beacon {id}")]
     public void ThenStillOwned(string node, Guid id) =>
         SpecAssert.Check($"node {node} owns the slot", slotOf(App.Node(node), id).IsOwned, true);
@@ -346,6 +370,73 @@ public class a_reminder_on_a_node_that_wakes_up : OutOfTouchSpec, IClassFixture<
 
         await ThenDimmedOn(theBeacon, "one");
         await ThenNoLongerOwned("two", theBeacon);
+    }
+}
+
+[BobcatFeature("An owner that was out of touch")]
+[BobcatRule("A pause of the slot's listener changes nothing: when it ends the node still holds the slot, and it never brings back a slot that was given up")]
+public class a_pause_that_ends_on_a_node_that_wakes_up : OutOfTouchSpec, IClassFixture<RabbitMqTwoNodeSpecHost>
+{
+    private readonly Guid theBeacon;
+
+    public a_pause_that_ends_on_a_node_that_wakes_up(RabbitMqTwoNodeSpecHost app) : base(app)
+    {
+        theBeacon = IdOfABeaconOwnedBy("two");
+    }
+
+    [BobcatSpec]
+    public async Task a_listener_that_starts_again_on_a_woken_node_does_not_end_the_hold()
+    {
+        await GivenTheLeader("one");
+        GivenOwnedBy("two", theBeacon);
+        await GivenSentFrom(new LightBeacon(theBeacon), "two");
+        GivenHealthChecksStop("two");
+        await GivenTheListenerPaused("two", theBeacon, "8 seconds");
+        await GivenTheSlotGivenTo(theBeacon, "one");
+        await GivenTheSlotStaysOn(theBeacon, "one");
+
+        await WhenThePauseIsOver("two", theBeacon);
+        await WhenItGoesOnWith("two", new Flash(theBeacon, 1), new Flash(theBeacon, 2));
+
+        await ThenNotFlashedOn("2 seconds", theBeacon, "two");
+
+        WhenHealthChecksGoOn("two");
+
+        await ThenFlashed(theBeacon, "1 on one, 2 on one");
+        await ThenNoLongerOwned("two", theBeacon);
+        await ThenNothingDeadLettered();
+    }
+}
+
+[BobcatFeature("An owner that was out of touch")]
+[BobcatRule("A pause of the slot's listener changes nothing: when it ends the node still holds the slot, and it never brings back a slot that was given up")]
+public class a_slot_given_up_during_a_pause : OutOfTouchSpec, IClassFixture<RabbitMqTwoNodeSpecHost>
+{
+    private readonly Guid theBeacon;
+
+    public a_slot_given_up_during_a_pause(RabbitMqTwoNodeSpecHost app) : base(app)
+    {
+        theBeacon = IdOfABeaconOwnedBy("two");
+    }
+
+    [BobcatSpec]
+    public async Task the_end_of_a_pause_does_not_bring_back_a_slot_the_node_gave_up()
+    {
+        await GivenTheLeader("one");
+        GivenOwnedBy("two", theBeacon);
+        await GivenSentFrom(new LightBeacon(theBeacon), "two");
+        GivenHealthChecksStop("two");
+        await GivenTheSlotGivenTo(theBeacon, "one");
+        await GivenTheSlotStaysOn(theBeacon, "one");
+        await WhenItGoesOnWith("two", new Flash(theBeacon, 1), new Flash(theBeacon, 2));
+        await GivenTheListenerPaused("two", theBeacon, "15 seconds");
+
+        WhenHealthChecksGoOn("two");
+
+        await ThenFlashed(theBeacon, "1 on one, 2 on one");
+        await ThenNoLongerOwned("two", theBeacon);
+        await ThenNotListening("17 seconds", "two", theBeacon);
+        await ThenNothingDeadLettered();
     }
 }
 
