@@ -22,6 +22,7 @@ public class NatsListener : IListener, ISupportDeadLetterQueue, IReportConnectio
     private readonly INatsSubscriber _subscriber;
     private readonly ISender _deadLetterSender;
     private int _lostCount;
+    private volatile bool _stopped;
 
     public IHandlerPipeline? Pipeline { get; private set; }
 
@@ -84,7 +85,7 @@ public class NatsListener : IListener, ISupportDeadLetterQueue, IReportConnectio
                     await _subscriber.RepublishAsync(envelope, token);
 
                     // Core NATS drops a message nobody is subscribed to, and does not say so
-                    if (_cancellation.IsCancellationRequested)
+                    if (_stopped)
                     {
                         _logger.LogWarning(
                             "Message {MessageId} ({MessageType}) was published again to subject {Subject} because its listener stopped before handling it. It is lost if no other listener is subscribed",
@@ -231,8 +232,7 @@ public class NatsListener : IListener, ISupportDeadLetterQueue, IReportConnectio
 
         if (_endpoint.Mode == EndpointMode.BufferedInMemory)
         {
-            var hostStopped = natsEnvelope.JetStreamMsg == null && _hostCancellation.IsCancellationRequested;
-            if (natsEnvelope.Acknowledged || hostStopped)
+            if (isLost(natsEnvelope))
             {
                 _logger.LogWarning(
                     "Message {MessageId} ({MessageType}) is lost: the buffered listener on subject {Subject} stopped before handling it and cannot give it back to NATS ({LostCount} lost by this listener so far)",
@@ -245,6 +245,15 @@ public class NatsListener : IListener, ISupportDeadLetterQueue, IReportConnectio
         }
 
         await _defer.PostAsync(natsEnvelope);
+    }
+
+    private bool isLost(NatsEnvelope envelope)
+    {
+        if (envelope.JetStreamMsg != null) return envelope.Acknowledged;
+
+        // Without a queue group every other subscriber already has its own copy
+        return _hostCancellation.IsCancellationRequested ||
+               (_stopped && string.IsNullOrEmpty(_endpoint.EffectiveQueueGroup));
     }
 
     /// <summary>
@@ -374,6 +383,8 @@ public class NatsListener : IListener, ISupportDeadLetterQueue, IReportConnectio
 
     public async ValueTask StopAsync()
     {
+        _stopped = true;
+
         // Stop new deliveries FIRST -- disposing the subscriber ends the consume loop and flushes the
         // durable batching window into the inbox -- while this listener's cancellation token is still
         // live, so the acks for everything just persisted still go out. Cancelling first made the

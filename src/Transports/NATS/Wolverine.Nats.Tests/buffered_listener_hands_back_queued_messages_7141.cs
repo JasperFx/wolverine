@@ -22,10 +22,11 @@ public class buffered_listener_hands_back_queued_messages_7141
     private readonly RecordingLogger _logger = new();
     private readonly RecordingSubscriber _subscriber = new();
 
-    private NatsListener buildListener(EndpointMode mode = EndpointMode.BufferedInMemory)
+    private NatsListener buildListener(EndpointMode mode = EndpointMode.BufferedInMemory, string? queueGroup = "workers")
     {
         var endpoint = new NatsTransport().EndpointForSubject("orders7141");
         endpoint.Mode = mode;
+        endpoint.QueueGroup = queueGroup;
 
         return new NatsListener(endpoint, _subscriber, Substitute.For<IWolverineRuntime>(),
             Substitute.For<IReceiver>(), _logger, new NullSender(), _host.Token);
@@ -49,6 +50,19 @@ public class buffered_listener_hands_back_queued_messages_7141
         envelope.RequeueAttemptCounted.ShouldBeTrue();
 
         // Core NATS cannot tell whether anyone else received it
+        _logger.Warnings.ShouldHaveSingleItem().ShouldContain(envelope.Id.ToString());
+    }
+
+    [Fact]
+    public async Task core_message_without_a_queue_group_is_only_logged_as_lost()
+    {
+        var listener = buildListener(queueGroup: null);
+        await listener.StopAsync();
+
+        var envelope = new NatsEnvelope(null, null);
+        await listener.DeferAsync(envelope);
+
+        _subscriber.Republished.ShouldBeEmpty();
         _logger.Warnings.ShouldHaveSingleItem().ShouldContain(envelope.Id.ToString());
     }
 
