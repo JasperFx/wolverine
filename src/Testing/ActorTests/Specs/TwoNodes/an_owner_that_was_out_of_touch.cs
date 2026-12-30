@@ -344,7 +344,8 @@ public class an_outage_of_the_message_store : OutOfTouchSpec, IClassFixture<Rabb
         await GivenSentFrom(new LightBeacon(theBeacon), "two");
         await GivenTheStoreIsAway();
 
-        await WhenItGoesOnWith("two", new Flash(theBeacon, 1), new Flash(theBeacon, 2));
+        await WhenSentWithoutWaiting(new Flash(theBeacon, 1), "two");
+        await WhenSentWithoutWaiting(new Flash(theBeacon, 2), "two");
 
         await ThenStillFlashed("1 second", theBeacon, "(none)");
 
@@ -374,7 +375,9 @@ public class messages_handed_back_by_a_node_out_of_touch : OutOfTouchSpec, IClas
         GivenOwnedBy("two", theBeacon);
         await GivenSentFrom(new LightBeacon(theBeacon), "two");
         await GivenTheStoreIsAway();
-        await WhenItGoesOnWith("two", new Flash(theBeacon, 1), new Flash(theBeacon, 2));
+
+        await WhenSentWithoutWaiting(new Flash(theBeacon, 1), "two");
+        await WhenSentWithoutWaiting(new Flash(theBeacon, 2), "two");
 
         await WhenHandedBack("two");
 

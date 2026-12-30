@@ -278,6 +278,10 @@ database goes away again before a full round has passed, the round starts over. 
 * The leadership lock is checked on every health check. A leader that was frozen, and was replaced in the meantime, steps
   down on its first health check after it wakes up.
 
+Actors whose slots are on a broker are [held](/guide/durability/actors#a-node-that-was-out-of-touch) on every node after an
+outage that long, until the node has read that its slots are still its own. That takes about one `HealthCheckPollingTime`
+once the database is back.
+
 ### Hosts that pause
 
 Let's say you're running Wolverine on a platform that occasionally freezes your whole container or VM for a few
