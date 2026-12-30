@@ -225,6 +225,61 @@ public class companion_queue_paused_while_its_slot_listens : IAsyncLifetime
         await areHandledOnceInOrderAsync(1, 2, 3, 4, 5);
     }
 
+    // GH-7129. The first of two listeners has delivered to the companion queue by the time the second one cannot be built
+    [Fact]
+    public async Task a_slot_start_that_fails_hands_back_what_its_listener_had_delivered()
+    {
+        await startAsync(PausedBy.ErrorPolicy, false, 1.Minutes());
+        await theRuntime.Endpoints.StopListenerAsync(theSlot, TestContext.Current.CancellationToken);
+
+        var builds = 0;
+        theSlot.ListenerCount = 2;
+        theSlot.BeforeBuild = async () =>
+        {
+            if (++builds < 2) return;
+
+            await theCompanion.PauseAsync(1.Minutes());
+            deliver(1, 5);
+            await waitForAsync(() => theSlot.Deliveries == 5, () => $"Delivered {theSlot.Deliveries}");
+            throw new DivideByZeroException("The broker refused this one");
+        };
+
+        await Should.ThrowAsync<DivideByZeroException>(() =>
+            theRuntime.Endpoints.StartListenerAsync(theSlot, TestContext.Current.CancellationToken));
+
+        // All of them are back in the queue, nobody takes them again, and the companion queue is not left running
+        theSlot.Waiting.ShouldBe(5);
+        await Task.Delay(250.Milliseconds(), TestContext.Current.CancellationToken);
+        theSlot.Deliveries.ShouldBe(5);
+        theCompanionStatus.ShouldNotBe(ListeningStatus.Accepting);
+        CompanionPauseHandler.Handled.ShouldBeEmpty();
+
+        theSlot.ListenerCount = 1;
+        theSlot.BeforeBuild = null;
+        await theRuntime.Endpoints.StartListenerAsync(theSlot, TestContext.Current.CancellationToken);
+        await areHandledOnceInOrderAsync(1, 2, 3, 4, 5);
+    }
+
+    // GH-7129. This node still owns the slot, so what fails is only tried again
+    [Fact]
+    public async Task a_slot_that_fails_to_resume_from_back_pressure_keeps_its_companion_queue_running()
+    {
+        await startAsync(PausedBy.ErrorPolicy, false, 1.Minutes());
+        await theSlotListener.MarkAsTooBusyAndStopReceivingAsync();
+        theSlotListener.Status.ShouldBe(ListeningStatus.TooBusy);
+
+        theSlot.BeforeBuild = () => throw new DivideByZeroException("The broker refused this one");
+        await Should.ThrowAsync<DivideByZeroException>(() => theSlotListener.ResumeFromBackPressureAsync().AsTask());
+
+        theSlotListener.Status.ShouldBe(ListeningStatus.TooBusy);
+        theCompanionStatus.ShouldBe(ListeningStatus.Accepting);
+
+        theSlot.BeforeBuild = null;
+        (await theSlotListener.ResumeFromBackPressureAsync()).ShouldBeTrue();
+        deliver(1, 5);
+        await areHandledOnceInOrderAsync(1, 2, 3, 4, 5);
+    }
+
     // A local queue replaces a receiver that broke down for good on the next message that is sent to it (GH-5358). What came
     // through the slot's listener did not count, and the listener itself only sees the bridge in front of the queue
     [Theory]

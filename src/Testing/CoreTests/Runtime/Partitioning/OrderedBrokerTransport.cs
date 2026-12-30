@@ -85,6 +85,9 @@ internal class OrderedBrokerQueue : Endpoint
     /// <summary>Holds the listener's StopAsync until it is completed</summary>
     public TaskCompletionSource? StopGate { get; set; }
 
+    /// <summary>Runs before each listener is built, and may throw to fail the start (GH-7129)</summary>
+    public Func<Task>? BeforeBuild { get; set; }
+
     public int Deliveries => Volatile.Read(ref _deliveries);
 
     public int Waiting
@@ -138,12 +141,14 @@ internal class OrderedBrokerQueue : Endpoint
         }
     }
 
-    public override ValueTask<IListener> BuildListenerAsync(IWolverineRuntime runtime, IReceiver receiver)
+    public override async ValueTask<IListener> BuildListenerAsync(IWolverineRuntime runtime, IReceiver receiver)
     {
+        if (BeforeBuild != null) await BeforeBuild();
+
         Current = KeepsUnsettledDeliveries
             ? new HoldingOrderedBrokerListener(this, receiver)
             : new OrderedBrokerListener(this, receiver);
-        return ValueTask.FromResult<IListener>(Current);
+        return Current;
     }
 
     protected override ISender CreateSender(IWolverineRuntime runtime) => new OrderedBrokerSender(this);
