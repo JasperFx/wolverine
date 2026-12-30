@@ -33,6 +33,14 @@
   `UseSignalR().BufferedInMemory(new BufferingLimits(5000, 2500))`, or use `ProcessInline()` so that only the connection
   that sends the batched messages waits. See
   [Batching Messages from Clients](/guide/messaging/transports/signalr#batching-messages-from-clients).
+* **MQTT connections have a Receive Maximum of 10,000.** So far Wolverine didn't name one, so an MQTT 5 broker could send
+  up to 65,535 messages that weren't acknowledged yet, and a paused listener kept them all in memory. Mosquitto allowed
+  only 20 for a client that named no number, and now follows the 10,000 too. If you have set `WithReceiveMaximum()`
+  yourself, nothing changes. The limit counts for the whole connection. A paused listener that
+  reaches it also holds up the other topics on that connection.
+* **A paused MQTT listener keeps a limited number of messages at quality of service 0.** That is its
+  `BufferingLimits.Maximum`, 1,000 by default. It drops newer ones and logs how many. See
+  [While a Listener Is Paused](/guide/messaging/transports/mqtt#while-a-listener-is-paused).
 * **Buffered Kafka listeners with a cluster per tenant pause instead of closing.** At its `BufferingLimits` such a
   listener now keeps its consumers and their partitions, as one with a single cluster already did.
 
