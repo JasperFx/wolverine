@@ -181,6 +181,15 @@ public abstract class OutOfTouchSpec(TwoNodeSpecHost app) : HungOwnerSpec(app)
         await Task.Delay(1.Seconds());
     }
 
+    [When("the handler of the beacon {id} that was running on node {node} fails with {message}, every time it runs")]
+    public async Task WhenTheHandlerKeepsFailing(Guid id, string node, string message)
+    {
+        Shutters.Open(id, node, new InvalidOperationException(message));
+
+        // As long as it takes to run it again a few times
+        await Task.Delay(1.Seconds());
+    }
+
     [When("nothing else saves the beacon {id} on node {node} any more")]
     public void WhenNothingElseSaves(Guid id, string node) => Shutters.Open(id, node);
 
@@ -243,6 +252,21 @@ public abstract class OutOfTouchSpec(TwoNodeSpecHost app) : HungOwnerSpec(app)
         SpecAssert.Check("dead letters",
             results.Envelopes.Count == 0 ? "(none)" : string.Join(", ", results.Envelopes.Select(x => $"{x.MessageType}: {x.ExceptionType}")),
             "(none)");
+    }
+
+    [Then("the slow flash of the beacon {id} has run {times} times on node {node}")]
+    public Task ThenRan(Guid id, int times, string node) =>
+        SpecAssert.EventuallyAsync("runs", () => Shutters.WaitingAt(id, node), times, timeout: Timeout);
+
+    [Then("only {messageType} was dead-lettered, with {message}")]
+    public async Task ThenOnlyDeadLettered(string messageType, string message)
+    {
+        await SpecAssert.EventuallyAsync("dead letters", async () =>
+        {
+            var results = await theRuntime.Storage.DeadLetters.QueryAsync(
+                new DeadLetterEnvelopeQuery { PageSize = 10 }, CancellationToken.None);
+            return string.Join(", ", results.Envelopes.Select(x => $"{x.MessageType.Split('.').Last()}: {x.ExceptionMessage}"));
+        }, $"{messageType}: {message}", timeout: Timeout);
     }
 
     [Then("node {node} no longer owns the slot of the beacon {id}")]
@@ -486,6 +510,40 @@ public class a_message_that_fails_out_of_touch : OutOfTouchSpec, IClassFixture<R
 
         await ThenFlashed(theBeacon, "1 on two, 2 on two");
         await ThenNothingDeadLettered();
+    }
+}
+
+[BobcatFeature("An owner that was out of touch")]
+[BobcatRule("A message goes back at most once each time its node was out of touch. A second failure follows the usual error rules")]
+public class a_message_that_fails_again_afterwards : OutOfTouchSpec, IClassFixture<RabbitMqTwoNodeSpecHost>
+{
+    private readonly Guid theBeacon;
+
+    public a_message_that_fails_again_afterwards(RabbitMqTwoNodeSpecHost app) : base(app)
+    {
+        theBeacon = IdOfABeaconOwnedBy("two");
+    }
+
+    [BobcatSpec]
+    public async Task a_message_that_fails_again_once_the_node_is_back_in_touch_is_dead_lettered()
+    {
+        await GivenTheLeader("one");
+        GivenOwnedBy("two", theBeacon);
+        await GivenSentFrom(new LightBeacon(theBeacon), "two");
+        await GivenBeingHandled(new SlowFlash(theBeacon, 1), "two");
+        await GivenTheStoreIsAway();
+        await WhenSentWithoutWaiting(new Flash(theBeacon, 2), "two");
+
+        await WhenTheHandlerKeepsFailing(theBeacon, "two", "The lamp is broken");
+
+        await ThenRan(theBeacon, 1, "two");
+        await ThenNothingDeadLettered();
+
+        WhenTheStoreIsBack();
+
+        await ThenOnlyDeadLettered("SlowFlash", "The lamp is broken");
+        await ThenFlashed(theBeacon, "2 on two");
+        await ThenRan(theBeacon, 2, "two");
     }
 }
 
