@@ -1432,6 +1432,9 @@ public partial class WolverineRuntime
                     // GH-7150. One that can't send looks idle too, and nothing else has a copy of what it holds
                     if (agent is IDrainsAtShutdown { HoldsMessages: true }) continue;
 
+                    // It can still hold replies that have waited too long
+                    (agent as IDrainsAtShutdown)?.WarnAboutUnsentMessages();
+
                     Logger.LogInformation("Removing idle sending agent for {Destination}", agent.Destination);
                     await _endpoints.RemoveSendingAgentAsync(agent.Destination);
                 }

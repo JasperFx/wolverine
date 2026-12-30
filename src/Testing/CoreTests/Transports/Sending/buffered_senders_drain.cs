@@ -615,6 +615,7 @@ public class buffered_senders_drain : IAsyncLifetime
         await waitUntilAsync(() => agent.Latched, "the circuit is open");
 
         await waitUntilAsync(() => !idleAgentIsActive(), "the agent is removed");
+        lossWarnings().ShouldBeEmpty();
     }
 
     // As a handler's context sends one
@@ -631,6 +632,7 @@ public class buffered_senders_drain : IAsyncLifetime
         await waitUntilAsync(() => agent.Latched, "the circuit is open");
 
         await waitUntilAsync(() => !idleAgentIsActive(), "the agent is removed");
+        lossWarnings().ShouldHaveSingleItem().ShouldStartWith("1 message(s) to drain://idle");
     }
 
     [Fact]

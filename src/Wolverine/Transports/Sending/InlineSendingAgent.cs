@@ -134,7 +134,7 @@ public class InlineSendingAgent : ISendingAgent, IAsyncDisposable, ISendingQueue
 
     void IDrainsAtShutdown.WarnAboutUnsentMessages()
     {
-        var held = _scheduledRetries.Waiting;
+        var held = _scheduledRetries.Waiting.Where(x => !ShutdownDrain.IsWolverinesOwn(x)).ToArray();
         ShutdownDrain.LogUnsent(_logger, Destination, QueueDepth + held.Length, held.Length,
             [..held, .._awaitingRetry.Keys]);
     }
