@@ -240,6 +240,13 @@ and can't take the retry or dead letter of a failed message. That message goes b
 starts again once the store answers. See [When the Store Can't Settle a Failed Message](/guide/durability/#store-cant-settle-a-failed-message).
 :::
 
+### When the listener can't start again <Badge type="tip" text="7.5" />
+
+<!-- Jeremy to review -->
+If the broker can't be reached at the moment a pause ends, Wolverine keeps trying to start the listener: after 2 seconds, then
+with a growing delay of up to 30 seconds. It logs a warning each time, and the listener reports `Paused` until it's back. That
+goes for a circuit breaker's pause too. Before 7.5 it tried once, and the listener stayed paused until you restarted it.
+
 ### Observing the pause <Badge type="tip" text="7.0" />
 
 When `AndPauseProcessing()` (or a rate limit) pauses a listener, Wolverine tells `IWolverineObserver.ListenerPaused(endpoint, pauseTime, exception)`

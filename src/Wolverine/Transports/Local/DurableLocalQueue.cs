@@ -246,7 +246,8 @@ internal class DurableLocalQueue : ISendingAgent, IListenerCircuit, ILocalQueue,
             // leaving two restarters behind. Installed before Paused is published: a subscriber that resumes the
             // queue on that event has to find this Restarter to dispose, or it fires later on an accepting queue.
             _restarter?.Dispose();
-            _restarter = new Restarter(() => startAsync(CircuitBreakerResetReason.PauseTimeElapsed), pauseTime);
+            _restarter = new Restarter(() => startAsync(CircuitBreakerResetReason.PauseTimeElapsed), pauseTime,
+                () => _paused && !_drained, Uri, _logger, _runtime.Stopping);
 
             _runtime.Tracker.Publish(
                 new ListenerState(Endpoint.Uri, Endpoint.EndpointName, ListeningStatus.Paused));

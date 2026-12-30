@@ -1683,8 +1683,7 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
             // as a back-pressure TooBusy latch. Both recover on their own, but on different triggers:
             // this one on the Restarter installed here, TooBusy only once the queue drains. Keeping
             // them distinct is what lets BackPressureAgent leave a paused listener alone.
-            if (tryMarkAsPaused(() => new Restarter(
-                    () => startAsync(CircuitBreakerResetReason.PauseTimeElapsed, resumingFromPause: true), pauseTime)))
+            if (tryMarkAsPaused(() => restarterFor(pauseTime, CircuitBreakerResetReason.PauseTimeElapsed)))
             {
                 _logger.LogInformation("Pausing message listening at {Uri}", Uri);
             }
@@ -1694,6 +1693,10 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
             endPause(pausing);
         }
     }
+
+    private Restarter restarterFor(TimeSpan pauseTime, CircuitBreakerResetReason reason) => new(
+        () => startAsync(reason, resumingFromPause: true), pauseTime,
+        () => Status == ListeningStatus.Paused && !_disposed, Uri, _logger, _runtime.Stopping);
 
     private readonly SemaphoreSlim _semaphore = new(1, 1);
 
@@ -1883,9 +1886,13 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
 
         await releaseUnreleasedAsync();
 
-        if (IsPausedForStoreOutage && Status == ListeningStatus.Paused && !_disposed)
+        lock (_backPressureGate)
         {
-            await startAsync(CircuitBreakerResetReason.ExplicitStart, resumingFromPause: true);
+            if (!IsPausedForStoreOutage || Status != ListeningStatus.Paused || _disposed || _givenUp) return;
+
+            // GH-7148. Starts it at once, and keeps trying when that fails
+            _restarter?.SafeDispose();
+            _restarter = restarterFor(TimeSpan.Zero, CircuitBreakerResetReason.ExplicitStart);
         }
     }
 
@@ -2043,25 +2050,73 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
 
 internal class Restarter : IDisposable
 {
-    private readonly CancellationTokenSource _cancellation;
-    private readonly Task<Task> _task;
+    internal static readonly TimeSpan FirstRetry = TimeSpan.FromSeconds(2);
+    internal static readonly TimeSpan MaximumRetry = TimeSpan.FromSeconds(30);
 
-    // GH-5446. A callback rather than the circuit's StartAsync, so the circuit can tell the start a pause's own timer
-    // makes (a breaker recovering after PauseTime) from an explicit one
-    public Restarter(Func<ValueTask> restart, TimeSpan timeSpan)
+    private readonly CancellationTokenSource _cancellation;
+    private readonly Task _task;
+
+    /// <param name="restart">
+    /// GH-5446. A callback rather than the circuit's StartAsync, so the circuit can tell the start a pause's own timer
+    /// makes (a breaker recovering after PauseTime) from an explicit one
+    /// </param>
+    /// <param name="pauseTime">How long to wait before the first try</param>
+    /// <param name="stillPaused">
+    /// GH-7148. Asked after a start that failed, and before the next try: somebody may have started or stopped it since
+    /// </param>
+    /// <param name="uri">What is paused, for the log</param>
+    /// <param name="logger"></param>
+    /// <param name="stopping">Cancelled when the application stops</param>
+    public Restarter(Func<ValueTask> restart, TimeSpan pauseTime, Func<bool> stillPaused, Uri uri, ILogger logger,
+        CancellationToken stopping)
     {
-        _cancellation = new CancellationTokenSource();
-        _task = Task.Delay(timeSpan, _cancellation.Token)
-            .ContinueWith(async _ =>
+        _cancellation = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+        var token = _cancellation.Token;
+        _task = DetachedTask.Run(() => restartAsync(restart, pauseTime, stillPaused, uri, logger, token));
+    }
+
+    // GH-7148. One failed start used to be the end of it, without a word in the log: a broker out of reach at the moment the
+    // pause was over left the listener paused until somebody restarted it
+    private static async Task restartAsync(Func<ValueTask> restart, TimeSpan pauseTime, Func<bool> stillPaused, Uri uri,
+        ILogger logger, CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(pauseTime, token);
+
+            for (var retry = FirstRetry; !token.IsCancellationRequested; retry = longer(retry))
             {
-                if (_cancellation.IsCancellationRequested)
+                try
                 {
+                    await restart();
                     return;
                 }
+                catch (Exception e)
+                {
+                    if (token.IsCancellationRequested) return;
 
-                await restart();
-            }, TaskScheduler.Default);
+                    if (!stillPaused())
+                    {
+                        logger.LogError(e, "Error while ending the pause of {Uri}", uri);
+                        return;
+                    }
+
+                    logger.LogWarning(e, "The pause of {Uri} is over, but it could not start again. Trying again in {Delay}",
+                        uri, retry);
+                }
+
+                await Task.Delay(retry, token);
+                if (!stillPaused()) return;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Started or stopped by somebody else, or paused anew
+        }
     }
+
+    private static TimeSpan longer(TimeSpan retry) =>
+        TimeSpan.FromMilliseconds(Math.Min(retry.TotalMilliseconds * 1.5, MaximumRetry.TotalMilliseconds));
 
     public void Dispose()
     {
