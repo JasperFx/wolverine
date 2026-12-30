@@ -104,7 +104,7 @@
     {
       "name": "ActorTests",
       "path": "src/Testing/ActorTests/ActorTests.csproj",
-      "ciTargets": "CIActors, CIActorsKafka, CIActorsAmazonSqs, CIActorsNats, CIActorsRedis, CIActorsPulsar, CIActorsPubsub, CIActorsMySql, CIActorsOracle, CIActorsAzureServiceBus",
+      "ciTargets": "CIActors, CIActorFeatures, CIActorsKafka, CIActorsAmazonSqs, CIActorsNats, CIActorsRedis, CIActorsPulsar, CIActorsPubsub, CIActorsMySql, CIActorsOracle, CIActorsAzureServiceBus",
       "workers": 3,
       "postgres": "DatabasePerLane",
       "sqlServer": "DatabasePerLane",

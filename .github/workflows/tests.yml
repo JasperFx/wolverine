@@ -80,8 +80,10 @@ jobs:
             # Suites that each spent ~2.5 minutes of a job, most of it building Wolverine and the build itself, and
             # 15-40s running tests. One job builds once: ~6 runner-minutes instead of ~18 a full run for the first six.
             CISmallSuites: CIAmazonS3 CIAzureBlobStorage CIClaimCheck CIExtensions CIGrpc CIOtel CISignalR
-            # GH-6260: every actor specification on PostgreSQL, SQL Server and Rabbit MQ slots
+            # GH-6260: every actor specification on PostgreSQL, SQL Server and Rabbit MQ slots, in two jobs of about
+            # the same length
             CIActors
+            CIActorFeatures
             # GH-6938: the actor specifications of RabbitMQ slots on six more brokers' slots, one target per broker,
             # in one job: each builds nothing new after the first, and runs ~1-2 minutes of tests
             CIActorSlotTransports: CIActorsKafka CIActorsAmazonSqs CIActorsNats CIActorsRedis CIActorsPulsar CIActorsPubsub

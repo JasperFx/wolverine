@@ -277,7 +277,7 @@ partial class Build
         // --gate-with AzureServiceBus, and then the unit holds the emulator's track, because the emulator caps a namespace
         // at 50 entities and those classes empty it as they start
         new("src/Testing/ActorTests/ActorTests.csproj",
-            "CIActors, CIActorsKafka, CIActorsAmazonSqs, CIActorsNats, CIActorsRedis, CIActorsPulsar, CIActorsPubsub, CIActorsMySql, CIActorsOracle, " +
+            "CIActors, CIActorFeatures, CIActorsKafka, CIActorsAmazonSqs, CIActorsNats, CIActorsRedis, CIActorsPulsar, CIActorsPubsub, CIActorsMySql, CIActorsOracle, " +
             "CIActorsAzureServiceBus")
         {
             Postgres = ServerUse.DatabasePerLane, SqlServer = ServerUse.DatabasePerLane, Workers = 3,
