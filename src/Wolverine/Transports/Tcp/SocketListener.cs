@@ -15,6 +15,7 @@ public class SocketListener : IListener, IDisposable
     private readonly int _port;
     private readonly IReceiver _receiver;
     private readonly bool _durable;
+    private readonly LostMessageLog _lost;
     private CancellationToken _cancellationToken;
     private TcpListener? _listener;
     private CancellationTokenSource? _listenerCancellation;
@@ -32,6 +33,7 @@ public class SocketListener : IListener, IDisposable
 
         Address = endpoint.Uri;
         _durable = endpoint.Mode == EndpointMode.Durable;
+        _lost = new LostMessageLog(logger, endpoint.Uri);
 
         _receiver = receiver;
 
@@ -62,6 +64,9 @@ public class SocketListener : IListener, IDisposable
 
     public async ValueTask DisposeAsync()
     {
+        // Ahead of the check, because stopping this listener disposes it before the messages in memory come back
+        _lost.Flush();
+
         if (_disposed)
             return;
         _disposed = true;
@@ -107,6 +112,9 @@ public class SocketListener : IListener, IDisposable
 
     public ValueTask DeferAsync(Envelope envelope)
     {
+        // The sender has had its answer, and a socket has nothing to put the message back into. A durable listener has
+        // it in the inbox
+        if (!_durable) _lost.Add(envelope);
         return ValueTask.CompletedTask;
     }
 

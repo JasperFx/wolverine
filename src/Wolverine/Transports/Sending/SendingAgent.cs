@@ -10,7 +10,7 @@ using Wolverine.Util;
 
 namespace Wolverine.Transports.Sending;
 
-public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCircuit, IAsyncDisposable, ISendingQueueDepth
+public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCircuit, IAsyncDisposable, ISendingQueueDepth, IRetriesSendsLater
 {
     private readonly SemaphoreSlim _failureCountLock = new(1, 1);
     private readonly ILogger _logger;
@@ -252,6 +252,19 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
     // aside before it is sent, so replays that overlap never send one twice
     private async Task replaySetAsideAsync()
     {
+        Interlocked.Increment(ref _replaying);
+        try
+        {
+            await replaySetAsideWithRetriesAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _replaying);
+        }
+    }
+
+    private async Task replaySetAsideWithRetriesAsync()
+    {
         var attempts = 0;
 
         // Nothing is left to send through once the runtime is stopping or the agent is disposed, and the retries would
@@ -280,13 +293,38 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
         }
     }
 
+    // Replays started or about to start. What is set aside is on its way while there is one, even in the moment it is in
+    // neither place
+    private int _replaying;
+
+    /// <summary>
+    ///     Whether something handed to this agent, or taken out of what it set aside, is still on its way to the broker
+    /// </summary>
+    internal bool IsSending => QueueDepth > 0 || Volatile.Read(ref _replaying) > 0 ||
+                               _scheduledRetries is { IsHandingOver: true };
+
+    // Set once a shutdown has warned about everything this agent still held, so nothing warns about it a second time
+    protected bool _warnedAboutUnsent;
+
     private bool isStopping() => _disposed || _settings.Cancellation.IsCancellationRequested;
 
     // For a caller that may be running inside the sender's own block, like the callbacks of a BatchedSender. The blocks
     // of a sender are bounded, so posting to them from inside one, and waiting for room, could wait forever
     private void replaySetAsideInBackground()
     {
-        _ = Task.Run(replaySetAsideAsync);
+        // Counted from here on, not from when the task gets to run
+        Interlocked.Increment(ref _replaying);
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await replaySetAsideAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _replaying);
+            }
+        });
     }
 
     public Endpoint Endpoint { get; }
@@ -459,6 +497,34 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
         Unlatch();
 
         await ((ISenderCircuit)this).ResumeAsync(_settings.Cancellation);
+    }
+
+    // Set by the one last attempt a paused agent makes when the application stops
+    private volatile bool _isLastAttempt;
+
+    /// <summary>
+    ///     Send once more what is held back, because the application stops: a paused agent resumes, and messages that wait
+    ///     for a scheduled retry go out now. False when nothing is held back, when the circuit is open, or when the agent
+    ///     has had its last attempt. Does not wait for the sends
+    /// </summary>
+    internal bool TryResumeForLastAttempt()
+    {
+        if (_isLastAttempt || _circuitWatcher != null || (Latched && _pause == null)) return false;
+
+        var isPaused = Latched;
+        if (!isPaused && scheduledRetries.Waiting.Length == 0) return false;
+
+        _isLastAttempt = true;
+        if (isPaused)
+        {
+            cancelPendingPause();
+            Interlocked.Exchange(ref _failureCount, 0);
+            Unlatch();
+            replaySetAsideInBackground();
+        }
+
+        scheduledRetries.SendAllNow();
+        return true;
     }
 
     /// <summary>
@@ -716,6 +782,16 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
 
     private async Task markFailedAsync(OutgoingMessageBatch batch, Exception? exception = null)
     {
+        // The last attempt before the application stops failed. Without a message store no rule can do more for these
+        // messages than hold them, so that the shutdown's warning names them
+        if (_isLastAttempt && _sendingFailurePolicies is { HasAnyRules: true } &&
+            _runtime?.Storage is null or NullMessageStore)
+        {
+            Latched = true;
+            await EnqueueForRetryAsync(batch);
+            return;
+        }
+
         // Try sending failure policies first
         if (exception != null && await tryApplySendingFailurePoliciesAsync(batch, exception))
         {
@@ -772,6 +848,30 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
         var destination = envelope.Destination ?? Destination;
         return setAsideForRetryAsync(new OutgoingMessageBatch(destination, new[] { envelope }));
     }
+
+    // GH-7145
+    private ScheduledSendRetries? _scheduledRetries;
+
+    // Built on first use, because a durable agent's outbox is not there yet in this class's constructor
+    private protected ScheduledSendRetries scheduledRetries => LazyInitializer.EnsureInitialized(ref _scheduledRetries,
+        () => new ScheduledSendRetries(_settings, _logger, resolveOutbox(), sendScheduledRetryAsync))!;
+
+    void IRetriesSendsLater.RetryAt(Envelope envelope, DateTimeOffset time) => scheduledRetries.Add(envelope, time);
+
+    /// <summary>
+    ///     GH-7145. For a durable agent, before the node gives up its outbox rows: whoever owns them next sends the
+    ///     messages that wait here for a retry
+    /// </summary>
+    internal void StopScheduledRetries() => scheduledRetries.Stop();
+
+    // Straight to the send loop, as every other retry goes: a durable envelope keeps the outbox fence it was stamped with
+    private Task sendScheduledRetryAsync(Envelope envelope) =>
+        Latched ? holdWhileLatchedAsync(envelope) : postToSendingAsync(envelope);
+
+    /// <summary>
+    ///     The message whose failed send paused this agent waits with the others and is sent when sending resumes
+    /// </summary>
+    internal Task HoldUntilResumedAsync(Envelope envelope) => holdWhileLatchedAsync(envelope);
 
     // Sending may have resumed between the caller seeing the agent latched and the batch being set aside, in which case
     // the replay has already run and nothing else would send this batch until the next outage. Resuming unlatches first
@@ -860,7 +960,7 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
                 "Sending {Count} message(s) to {Destination} was interrupted by the application shutting down. They remain in the outbox and will be recovered",
                 batch.Messages.Count, batch.Destination);
         }
-        else
+        else if (!_warnedAboutUnsent)
         {
             _logger.LogWarning(
                 "Sending {Count} message(s) to {Destination} was interrupted by the application shutting down. They were not sent",

@@ -147,6 +147,19 @@ answered 500 with an empty body in a native image, because writing its 400 neede
 it answers 422 ProblemDetails, as it does under the JIT; see [unreadable request bodies](/guide/http/json#unreadable-request-bodies).
 <Badge type="tip" text="7.2" />
 
+An application with [actors](/guide/durability/actors) lists every message its actors handle, the messages of their
+[reminders](/guide/durability/actors#reminders) included, whether a handler schedules the reminder or `[ActorReminder]`
+declares it. In a native image a reminder is written to and read from the reminder table with the metadata of the context
+you gave `UseSystemTextJsonForSerialization()`. Only the metadata is taken from there: the stored JSON is the same as in
+an application that uses reflection, whatever naming policy or converters you set, so nodes of both kinds, and of
+earlier versions, can deliver each other's reminders. The one exception: with `UseStringEnumConverter` on the context, an
+enum type that one message has both as a value and as the key of a dictionary is stored by name, which a node that uses
+reflection can't read. <Badge type="tip" text="7.5" />
+
+You don't list the messages Wolverine sends to actors itself, like `StopActor` or `ControlActorReminder`. `UseActors()`
+puts a context of its own for them at the **end** of that resolver chain, as Wolverine.HTTP does for its shapes. An
+application that already lists them can leave them in. <Badge type="tip" text="7.5" />
+
 A type missing from a context used to fail at runtime, on the first request or message that needed it -- in the
 native binary only, since the JIT can fall back to reflection. **Since 7.2, an application in `TypeLoadMode.Static` with
 reflection-based System.Text.Json off refuses to start instead** (`MissingJsonTypeInfoException`), and the error lists
@@ -249,7 +262,7 @@ Native AOT binaries and runs them, because a startup crash in a native image nev
 | --- | --- |
 | `Wolverine.AotSmoke.Publish` | A host boots through the ordinary `UseWolverine()` path with pre-generated code and dispatches a message to its handler |
 | `Wolverine.AotSmoke.Http` | Wolverine.HTTP boots under `CreateSlimBuilder` through `MapWolverineEndpoints()` and serves a request, and a malformed, empty or wrong-typed JSON body answers a 422 ProblemDetails, not a 500 <Badge type="tip" text="7.2" /> |
-| `Wolverine.AotSmoke.Saga` | A SQLite-backed host drives a saga, so a persistence-composed chain runs in a native image |
+| `Wolverine.AotSmoke.Saga` | A SQLite-backed host drives a saga, so a persistence-composed chain runs in a native image; and an actor on SQLite slots whose `OnActivated` and `OnPassivating` methods run each time it comes into memory and leaves it, and that handles a reminder it scheduled <Badge type="tip" text="7.5" /> |
 | `Wolverine.AotSmoke.Marten` | A Marten-backed Wolverine.HTTP host starts a stream through `IStartStream` and returns `Results<Ok<T>, ProblemHttpResult>`; since 7.2 also `[WriteAggregate]` and `[ReadAggregate]` over an inline snapshot, `Validate` returning `ProblemDetails` or `IEnumerable<string>`, malformed, empty and wrong-typed bodies answering 422, `[Entity]`, `CreationResponse<T>` and `AcceptResponse`, and a cascade through a durable local queue with a source generated serializer |
 | Strict warnings <Badge type="tip" text="7.2" /> | The Marten lane's publish, made with `TrimmerSingleWarn=false`, has no trim or AOT warning whose origin is Wolverine's own source or its `Internal.Generated` code. Warnings from dependencies are listed, not failed on |
 | `Wolverine.AotSmoke.Fisher` | The same endpoint and handler shapes against Fisher |

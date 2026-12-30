@@ -112,10 +112,10 @@ internal static class AgentUriSet
 /// </summary>
 internal static class AgentUriList
 {
-    public static byte[] Write(Uri[] uris)
-    {
-        var texts = uris.Select(x => x.ToString()).ToArray();
+    public static byte[] Write(Uri[] uris) => Write(uris.Select(x => x.ToString()).ToArray());
 
+    internal static byte[] Write(string[] texts)
+    {
         if (texts.Any(x => x.Contains(',')))
         {
             return Encoding.UTF8.GetBytes("\n" + texts.Join("\n"));
@@ -124,12 +124,17 @@ internal static class AgentUriList
         return Encoding.UTF8.GetBytes(texts.Join(","));
     }
 
+    internal static string[] Split(string text)
+        => text.Split(text.StartsWith('\n') ? '\n' : ',', StringSplitOptions.RemoveEmptyEntries);
+
     public static Uri[] Read(byte[] bytes)
     {
         var text = Encoding.UTF8.GetString(bytes);
-        var delimiter = text.StartsWith('\n') ? '\n' : ',';
+        return Parse(Split(text), text);
+    }
 
-        var parts = text.Split(delimiter, StringSplitOptions.RemoveEmptyEntries);
+    internal static Uri[] Parse(string[] parts, string text)
+    {
         var uris = new Uri[parts.Length];
 
         for (var i = 0; i < parts.Length; i++)
@@ -194,7 +199,7 @@ internal record AssignAgents(NodeDestination Destination, Uri[] AgentIds) : IAge
         // is waiting, which is what keeps a mid-start agent from being re-placed onto another node.
         var replyTask = invokeStartsAsync(runtime, startAgents, timeout);
         var confirmed = await AgentWorkConfirmation.AwaitAsync(runtime, Destination, AgentIds, replyTask,
-            AgentPresenceDirection.Running, cancellationToken);
+            AgentPresenceDirection.Running, cancellationToken, sentToDestination: true);
 
         // GH-3750: refresh the pending-assignment ledger BEFORE the dispatcher's in-flight hold drops,
         // so an evaluation running against a node-state snapshot that predates the last assignment rows
@@ -287,6 +292,9 @@ internal record StartAgents(Uri[] AgentUris) : IDeferredAgentWork, ISerializable
 {
     public async Task<AgentCommands> ExecuteAsync(IWolverineRuntime runtime, CancellationToken cancellationToken)
     {
+        // GH-7103: most of a batch waits for its turn, and a leader that asks meanwhile must hear that it is on its way
+        using var expected = (runtime as WolverineRuntime)?.NodeController?.ExpectStarts(AgentUris);
+
         var successful = await StartBatchAsync(runtime, AgentUris,
             async uri =>
             {

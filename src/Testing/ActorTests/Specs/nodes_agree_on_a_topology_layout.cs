@@ -22,8 +22,9 @@ namespace ActorTests.Specs;
 // start records it, and every later node checks itself against it before any of its slots start. Each specification
 // starts nodes of its own; the application of ActorSpecHost is not involved
 [BobcatFeature("Nodes agree on an actor topology's layout")]
-public class nodes_agree_on_a_topology_layout(ActorSpecHost app)
-    : ActorSpec(app), IClassFixture<ActorSpecHost>, IAsyncLifetime
+[Collection<SharedHost<ActorSpecHost>>]
+public abstract class nodes_agree_on_a_topology_layout(ActorSpecHost app)
+    : ActorSpec(app), IAsyncLifetime
 {
     private const string Schema = "actor_specs_layout";
     private const string TopologyName = "layout";
@@ -45,137 +46,173 @@ public class nodes_agree_on_a_topology_layout(ActorSpecHost app)
         }
     }
 
-    [BobcatSpec(Rule = "The first node to start with a layout records it")]
-    public async Task the_first_node_records_the_layout_of_the_topology()
+    [BobcatRule("The first node to start with a layout records it")]
+    public class the_first_node(ActorSpecHost app) : nodes_agree_on_a_topology_layout(app)
     {
-        await WhenANodeStarts(8);
+        [BobcatSpec]
+        public async Task the_first_node_records_the_layout_of_the_topology()
+        {
+            await WhenANodeStarts(8);
 
-        ThenStarted();
-        await ThenRecorded(8, "device=identity;sensor=identity");
+            ThenStarted();
+            await ThenRecorded(8, "device=identity;sensor=identity");
+        }
     }
 
-    [BobcatSpec(Rule = "A node that agrees with the recorded layout starts as usual")]
-    public async Task a_single_node_restarting_with_the_same_layout_is_unaffected()
+    [BobcatRule("A node that agrees with the recorded layout starts as usual")]
+    public class a_node_that_agrees(ActorSpecHost app) : nodes_agree_on_a_topology_layout(app)
     {
-        await GivenANodeStartedAndStopped(8);
+        [BobcatSpec]
+        public async Task a_single_node_restarting_with_the_same_layout_is_unaffected()
+        {
+            await GivenANodeStartedAndStopped(8);
 
-        await WhenANodeStarts(8);
+            await WhenANodeStarts(8);
 
-        ThenStarted();
-        ThenNothingWasLogged();
-        await ThenRecorded(8, "device=identity;sensor=identity");
+            ThenStarted();
+            ThenNothingWasLogged();
+            await ThenRecorded(8, "device=identity;sensor=identity");
+        }
+
+        [BobcatSpec]
+        public async Task a_second_node_with_the_same_layout_joins()
+        {
+            await GivenARunningNode(8);
+
+            await WhenANodeStarts(8);
+
+            ThenStarted();
+            ThenNothingWasLogged();
+        }
     }
 
-    [BobcatSpec(Rule = "A node that agrees with the recorded layout starts as usual")]
-    public async Task a_second_node_with_the_same_layout_joins()
+    [BobcatRule("A node that adds an actor type agrees with the recorded layout, and the type is added to it")]
+    public class a_node_that_adds_a_type(ActorSpecHost app) : nodes_agree_on_a_topology_layout(app)
     {
-        await GivenARunningNode(8);
+        [BobcatSpec]
+        public async Task a_node_that_adds_an_actor_type_joins()
+        {
+            await GivenARunningNodeWithoutSensors(8);
 
-        await WhenANodeStarts(8);
+            await WhenANodeStarts(8);
 
-        ThenStarted();
-        ThenNothingWasLogged();
+            ThenStarted();
+            ThenNothingWasLogged();
+            await ThenRecorded(8, "device=identity;sensor=identity");
+        }
     }
 
-    [BobcatSpec(Rule = "A node that adds an actor type agrees with the recorded layout, and the type is added to it")]
-    public async Task a_node_that_adds_an_actor_type_joins()
+    [BobcatRule("A node that disagrees with the recorded layout while another node is alive starts, and logs an error")]
+    public class a_node_that_disagrees(ActorSpecHost app) : nodes_agree_on_a_topology_layout(app)
     {
-        await GivenARunningNodeWithoutSensors(8);
+        [BobcatSpec]
+        public async Task a_node_with_a_different_slot_count_starts_and_logs_an_error()
+        {
+            await GivenARunningNode(8);
 
-        await WhenANodeStarts(8);
+            await WhenANodeStarts(12);
 
-        ThenStarted();
-        ThenNothingWasLogged();
-        await ThenRecorded(8, "device=identity;sensor=identity");
+            ThenStarted();
+            ThenAnErrorSays("'layout'", "12 slots where 8 are recorded");
+            await ThenRecorded(8, "device=identity;sensor=identity");
+        }
     }
 
-    [BobcatSpec(Rule = "A node that disagrees with the recorded layout while another node is alive starts, and logs an error")]
-    public async Task a_node_with_a_different_slot_count_starts_and_logs_an_error()
+    [BobcatRule("With RefuseLayoutMismatch, a node that disagrees with the recorded layout while another node is alive does not start")]
+    public class refusing_a_mismatch(ActorSpecHost app) : nodes_agree_on_a_topology_layout(app)
     {
-        await GivenARunningNode(8);
+        [BobcatSpec]
+        public async Task a_node_with_a_different_slot_count_refuses()
+        {
+            await GivenARunningNode(8);
 
-        await WhenANodeStarts(12);
+            await WhenANodeStartsRefusingMismatches(12);
 
-        ThenStarted();
-        ThenAnErrorSays("'layout'", "12 slots where 8 are recorded");
-        await ThenRecorded(8, "device=identity;sensor=identity");
+            ThenRefused("'layout'", "12 slots where 8 are recorded");
+            await ThenRecorded(8, "device=identity;sensor=identity");
+        }
+
+        [BobcatSpec]
+        public async Task a_node_that_moves_a_type_onto_slots_of_its_own_refuses()
+        {
+            await GivenARunningNode(8);
+
+            await WhenANodeWithSensorsOnSlotsOfTheirOwnStarts();
+
+            ThenRefused("'layout'", "actor type 'sensor' placed on topology 'sensors'");
+        }
+
+        [BobcatSpec]
+        public async Task a_node_that_places_a_type_by_a_key_when_the_others_do_not_refuses()
+        {
+            await GivenARunningNode(8);
+
+            await WhenANodePlacingSensorsByAKeyStarts();
+
+            ThenRefused("'layout'", "actor type 'sensor' placed by key:site where placement by identity is recorded");
+        }
     }
 
-    [BobcatSpec(Rule = "With RefuseLayoutMismatch, a node that disagrees with the recorded layout while another node is alive does not start")]
-    public async Task a_node_with_a_different_slot_count_refuses()
+    [BobcatRule("A node that disagrees with the recorded layout while no other node is alive records its own, and logs a warning")]
+    public class with_no_other_node_alive(ActorSpecHost app) : nodes_agree_on_a_topology_layout(app)
     {
-        await GivenARunningNode(8);
+        [BobcatSpec]
+        public async Task a_node_with_a_new_layout_records_it_when_every_other_node_is_stopped()
+        {
+            await GivenANodeStartedAndStopped(8);
 
-        await WhenANodeStartsRefusingMismatches(12);
+            await WhenANodeStarts(12);
 
-        ThenRefused("'layout'", "12 slots where 8 are recorded");
-        await ThenRecorded(8, "device=identity;sensor=identity");
+            ThenStarted();
+            ThenAWarningSays("'layout'", "12 slots where 8 are recorded");
+            await ThenRecorded(12, "device=identity;sensor=identity");
+        }
     }
 
-    [BobcatSpec(Rule = "With RefuseLayoutMismatch, a node that disagrees with the recorded layout while another node is alive does not start")]
-    public async Task a_node_that_moves_a_type_onto_slots_of_its_own_refuses()
+    [BobcatRule("LATER (9.4): the layout is changed deliberately, with every other node stopped")]
+    public class changing_the_layout(ActorSpecHost app) : nodes_agree_on_a_topology_layout(app)
     {
-        await GivenARunningNode(8);
+        [BobcatSpec(Pending = true)]
+        public void the_change_of_layout_is_refused_while_another_node_is_alive()
+        {
+            // Given two running nodes whose actors live on a topology of 8 slots, recorded as 8 slots
 
-        await WhenANodeWithSensorsOnSlotsOfTheirOwnStarts();
+            // When the deliberate change of that topology to 12 slots is asked for
 
-        ThenRefused("'layout'", "actor type 'sensor' placed on topology 'sensors'");
+            // Then the change is refused, because another node is alive
+            // And the recorded layout is still 8 slots
+        }
     }
 
-    [BobcatSpec(Rule = "With RefuseLayoutMismatch, a node that disagrees with the recorded layout while another node is alive does not start")]
-    public async Task a_node_that_places_a_type_by_a_key_when_the_others_do_not_refuses()
+    [BobcatRule("LATER (9.4): a deliberate change of layout loses no actor and no reminder")]
+    public class actors_after_the_change(ActorSpecHost app) : nodes_agree_on_a_topology_layout(app)
     {
-        await GivenARunningNode(8);
+        [BobcatSpec(Pending = true)]
+        public void every_actor_and_reminder_is_found_by_its_new_slot_after_the_change()
+        {
+            // Given every node is stopped
+            // And 100 devices are registered on a topology recorded as 8 slots, each with a reminder due in 15 minutes
 
-        await WhenANodePlacingSensorsByAKeyStarts();
+            // When the topology is deliberately changed to 12 slots, a node starts, and 15 minutes pass
 
-        ThenRefused("'layout'", "actor type 'sensor' placed by key:site where placement by identity is recorded");
+            // Then each device is held in memory in the slot its identity gives among 12
+            // And each device handles its reminder once
+        }
     }
 
-    [BobcatSpec(Rule = "A node that disagrees with the recorded layout while no other node is alive records its own, and logs a warning")]
-    public async Task a_node_with_a_new_layout_records_it_when_every_other_node_is_stopped()
+    [BobcatRule("LATER (9.4): a deliberate change of layout loses no message waiting in the old slots")]
+    public class messages_after_the_change(ActorSpecHost app) : nodes_agree_on_a_topology_layout(app)
     {
-        await GivenANodeStartedAndStopped(8);
+        [BobcatSpec(Pending = true)]
+        public void messages_waiting_in_the_old_slots_are_not_lost()
+        {
+            // Given every node is stopped
+            // And 50 numbered readings for devices are still waiting, unhandled, in the slots of a topology recorded as 8 slots
 
-        await WhenANodeStarts(12);
+            // When the topology is deliberately changed to 12 slots, and a node starts
 
-        ThenStarted();
-        ThenAWarningSays("'layout'", "12 slots where 8 are recorded");
-        await ThenRecorded(12, "device=identity;sensor=identity");
-    }
-
-    [BobcatSpec(Pending = true, Rule = "LATER (9.4): the layout is changed deliberately, with every other node stopped")]
-    public void the_change_of_layout_is_refused_while_another_node_is_alive()
-    {
-        // Given two running nodes whose actors live on a topology of 8 slots, recorded as 8 slots
-
-        // When the deliberate change of that topology to 12 slots is asked for
-
-        // Then the change is refused, because another node is alive
-        // And the recorded layout is still 8 slots
-    }
-
-    [BobcatSpec(Pending = true, Rule = "LATER (9.4): a deliberate change of layout loses no actor and no reminder")]
-    public void every_actor_and_reminder_is_found_by_its_new_slot_after_the_change()
-    {
-        // Given every node is stopped
-        // And 100 devices are registered on a topology recorded as 8 slots, each with a reminder due in 15 minutes
-
-        // When the topology is deliberately changed to 12 slots, a node starts, and 15 minutes pass
-
-        // Then each device is held in memory in the slot its identity gives among 12
-        // And each device handles its reminder once
-    }
-
-    [BobcatSpec(Pending = true, Rule = "LATER (9.4): a deliberate change of layout loses no message waiting in the old slots")]
-    public void messages_waiting_in_the_old_slots_are_not_lost()
-    {
-        // Given every node is stopped
-        // And 50 numbered readings for devices are still waiting, unhandled, in the slots of a topology recorded as 8 slots
-
-        // When the topology is deliberately changed to 12 slots, and a node starts
-
-        // Then every one of the 50 readings is handled exactly once, by the device it was sent to
+            // Then every one of the 50 readings is handled exactly once, by the device it was sent to
+        }
     }
 
     // ---- steps -----------------------------------------------------------------------------

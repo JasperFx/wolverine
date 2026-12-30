@@ -31,11 +31,23 @@ public class DbContextOutbox<T> : MessageContext, IDbContextOutbox<T> where T : 
         {
             await scraper.ScrapeEvents(DbContext, this);
         }
-        
-        await DbContext.SaveChangesAsync(token);
-        if (DbContext.Database.CurrentTransaction != null)
+
+        // GH-7098: a commit can apply and still report an error. Its outgoing messages are then stored, owned by this node,
+        // with nothing left to send them, so the message store is asked for them in the background. They also stay in
+        // this outbox, for an application that tries again with it
+        try
         {
-            await DbContext.Database.CommitTransactionAsync(token).ConfigureAwait(false);
+            await DbContext.SaveChangesAsync(token);
+
+            if (DbContext.Database.CurrentTransaction != null)
+            {
+                await DbContext.Database.CommitTransactionAsync(token).ConfigureAwait(false);
+            }
+        }
+        catch (Exception)
+        {
+            CommitFailures.RememberUnconfirmedMessages(this);
+            throw;
         }
 
         // An explicit flush from user code, so MultiFlushMode governs it (GH-5886). Under ServerlessWithOutbox
@@ -96,11 +108,22 @@ public class DbContextOutbox : MessageContext, IDbContextOutbox
             await scraper.ScrapeEvents(ActiveContext, this);
         }
 
-        await ActiveContext.SaveChangesAsync(token);
-
-        if (ActiveContext.Database.CurrentTransaction != null)
+        // GH-7098: a commit can apply and still report an error. Its outgoing messages are then stored, owned by this node,
+        // with nothing left to send them, so the message store is asked for them in the background. They also stay in
+        // this outbox, for an application that tries again with it
+        try
         {
-            await ActiveContext.Database.CommitTransactionAsync(token).ConfigureAwait(false);
+            await ActiveContext.SaveChangesAsync(token);
+
+            if (ActiveContext.Database.CurrentTransaction != null)
+            {
+                await ActiveContext.Database.CommitTransactionAsync(token).ConfigureAwait(false);
+            }
+        }
+        catch (Exception)
+        {
+            CommitFailures.RememberUnconfirmedMessages(this);
+            throw;
         }
 
         // An explicit flush from user code, so MultiFlushMode governs it (GH-5886). Under ServerlessWithOutbox

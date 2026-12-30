@@ -48,12 +48,17 @@
         <Compile Include="Storage.fs" />
         <Compile Include="InMemoryGenerated.fs" />
         <Compile Include="StoresGenerated.fs" />
+        <!-- GH-7093: F# actors with OnActivated and OnPassivating methods, and the F# generated for them -->
+        <Compile Include="Actors.fs" />
+        <Compile Include="ActorsGenerated.fs" />
     </ItemGroup>
 
     <ItemGroup>
         <ProjectReference Include="..\Wolverine.Core.FSharpContracts\Wolverine.Core.FSharpContracts.csproj" />
         <!-- GH-6753: the lightweight saga tables, rendered from a SQLite-backed host -->
         <ProjectReference Include="..\..\Persistence\Wolverine.Sqlite\Wolverine.Sqlite.csproj" />
+        <!-- GH-7093 -->
+        <ProjectReference Include="..\..\Wolverine.Actors\Wolverine.Actors.csproj" />
         <!-- GH-6893 -->
         <ProjectReference Include="..\..\Persistence\Wolverine.InMemory\Wolverine.InMemory.csproj" />
         <ProjectReference Include="..\..\Transports\Redis\Wolverine.Redis\Wolverine.Redis.csproj" />

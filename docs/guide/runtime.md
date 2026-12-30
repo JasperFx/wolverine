@@ -237,6 +237,48 @@ are ephemeral or expire and throughput is more important than delivery guarantee
 in memory queues can be lost in the case of the application shutting down unexpectedly -- but Wolverine tries to "drain"
 the in memory queues on normal application shutdown.
 
+#### What a Shutdown Does with Waiting Outgoing Messages <Badge type="tip" text="7.5" />
+
+<!-- Jeremy to review -->
+
+On a normal shutdown Wolverine first lets the handlers finish. Then it waits until its buffered senders have sent what
+they still hold in memory. A batch that isn't full yet goes out right away. All senders do this at the same time, and
+messages keep their order. If a send fails during the shutdown, Wolverine tries it again as usual, behind the messages
+that were already on their way.
+
+The wait has a limit: `opts.Durability.DrainTimeout`, 30 seconds by default, for all senders together. It comes after the
+time the handlers get, which has the same limit. When nothing is waiting, the shutdown takes no longer.
+
+The host has a limit of its own, `HostOptions.ShutdownTimeout`, and that one always ends the wait. It covers the whole
+shutdown and is 30 seconds by default as well. So a single handler that runs for 30 seconds uses up all the time, and the
+senders get none. Make the host's limit longer than `DrainTimeout` plus the time your senders need:
+
+```csharp
+builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSeconds(90));
+```
+
+Whatever stops your process has to allow for that too, like `terminationGracePeriodSeconds` in Kubernetes.
+
+When sending is [paused](/guide/messaging/sending-error-handling#pausing-the-sender), or when messages wait for a
+[scheduled retry](/guide/messaging/sending-error-handling#scheduling-a-retry), Wolverine makes one last attempt with the
+messages it holds, for 5 seconds at most. The broker may be back by now, and the messages would be lost otherwise.
+There is no such attempt when the [sending circuit](/guide/messaging/sending-error-handling#sending-circuit-breaker) is
+open, because then Wolverine already knows that the broker doesn't answer.
+
+You can still lose outgoing messages of a buffered endpoint when:
+
+* the broker is down, or the sending circuit is open.
+* the broker is so slow that the time runs out.
+* the process is killed or crashes, or the machine goes down.
+
+In the first two cases Wolverine logs one warning for each endpoint, with the number of messages, their types and the
+first ids. A message that was on its way when the time ran out is in that warning too, although it may have arrived.
+Nothing can log the last case.
+
+If you can't afford to lose these messages, a [durable endpoint](#durable-endpoints) is the way to go. It writes each
+message to the outbox in your database before it sends it, and what wasn't sent is sent after the restart. That costs
+you database work for every message, so it's your choice for each endpoint. It isn't the default.
+
 ### Durable Endpoints
 
 **Durable** endpoints behave like **buffered** endpoints, but also use the [durable inbox/outbox message storage](/guide/durability/) to create much

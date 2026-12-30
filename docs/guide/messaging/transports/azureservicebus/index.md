@@ -272,7 +272,9 @@ Without system queues there is no response queue and no retry queue, and that ha
   Bus endpoint need the per-node response queue for the reply (or acknowledgement) to come back to.
 * **A requeue or native scheduled retry from a topic subscription fans out.** That copy normally goes to the
   `wolverine.retries.[service name]` queue. Without it, Wolverine publishes the copy to the subscription's *topic*, so
-  every subscription on that topic, including other services' subscriptions, receives the message again. Wolverine logs a
+  every subscription on that topic, including other services' subscriptions, receives the message again. Since 7.5 the
+  same goes for the messages that still wait in a buffered listener's memory
+  [when it stops](/guide/messaging/listeners#when-a-buffered-listener-stops). Wolverine logs a
   warning at startup for each subscription listener in this situation. Call `AssertSubscriptionRequeuesDoNotFanOut()`
   on the Azure Service Bus configuration to make it a startup failure instead.
 

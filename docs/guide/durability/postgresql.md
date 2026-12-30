@@ -333,9 +333,10 @@ opts.Policies.OnException<NpgsqlException>(ex => ex.IsTransient)
     .AndPauseProcessing(10.Seconds());
 ```
 
-<Badge type="tip" text="7.0" /> For the transient failures themselves, `opts.Policies.OnTransientPostgresFailure()` is a
-narrower opt-in rule: it matches a transient `NpgsqlException` and the `ObjectDisposedException` on `NpgsqlTransaction`,
-but not this one on `ManualResetEventSlim`, so keep the `Or<ObjectDisposedException>()` above if you see it. See
+<Badge type="tip" text="7.5" /> For the transient failures themselves, `opts.Policies.OnTransientPostgresqlFailure()` is a
+narrower opt-in rule, and you don't need Marten for it. It matches a transient `NpgsqlException` and the
+`ObjectDisposedException` on `NpgsqlTransaction`, inside EF Core's own exceptions too, but not this one on
+`ManualResetEventSlim`, so keep the `Or<ObjectDisposedException>()` above if you see it. See
 [Transient Database Failures](/guide/handlers/error-handling#transient-database-failures). <!-- Jeremy to review -->
 
 ## PostgreSQL Messaging Transport <Badge type="tip" text="2.5" />
@@ -450,6 +451,9 @@ opts.ListenToPostgresqlQueue("inbound").PollingInterval(2.Seconds());
 ```
 
 When not set, the queue falls back to the global `DurabilitySettings.ScheduledJobPollingTime`.
+The queues of actor slots are the exception: since 7.5 they're read
+[every 250 milliseconds](/guide/durability/actors#how-often-a-slot-reads-its-database-queue) unless you set this, or turn
+on [queue notifications](#queue-notifications-with-listen-notify).
 
 #### Draining a Backlog <Badge type="tip" text="7.3" />
 
@@ -533,6 +537,10 @@ the outbox, or a scheduled message coming due -- it also issues a `pg_notify()` 
 queue get woken up and immediately poll. The notification is *only* a wake up call. It doesn't carry the message, and
 polling still runs on its normal schedule as a safety net, so a lost notification just means that message gets picked
 up by the next regular poll like it would have been anyway.
+
+Since 7.5, the queues of [actor slots](/guide/durability/actors#how-often-a-slot-reads-its-database-queue) are read every
+250 milliseconds without notifications. With them, a slot goes back to the normal schedule, `ScheduledJobPollingTime`,
+and only reads every 250 milliseconds while its node has lost the notification connection.
 
 This feature is completely off by default, and honestly, it should stay off unless you know you need it.
 

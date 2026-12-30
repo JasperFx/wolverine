@@ -43,6 +43,11 @@
         root and cannot be given one — see the handoff note on
         HandlerGraph.aotRootsOf. Only the policy-placed close matters here.
 
+        GH-7093: also an ACTOR with OnActivated and OnPassivating methods, on
+        SQLite slots. ActorRuntime finds the generated code that calls them by
+        name, and it belongs to no handler chain, so it too lives only by the
+        emitted roots. No other lane has an actor.
+
         Carries NO hand-written roots, deliberately — same stance as
         Wolverine.AotSmoke.Http and the opposite of Wolverine.AotSmoke.Publish.
         A regression in the emitted rooting block has to fail this lane outright
@@ -77,6 +82,7 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <ProjectReference Include="..\..\Wolverine.Actors\Wolverine.Actors.csproj" />
         <ProjectReference Include="..\..\Persistence\Wolverine.Sqlite\Wolverine.Sqlite.csproj" />
     </ItemGroup>
 

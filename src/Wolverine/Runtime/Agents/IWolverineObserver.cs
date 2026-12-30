@@ -58,11 +58,13 @@ public interface IWolverineObserver
     /// own classification (jasperfx#912), passed through rather than re-derived, so a consumer does not
     /// have to parse it back out of the exception text.
     ///
-    /// <para>With <see cref="ShardStartFailureReason.RebuildIncomplete" /> or
-    /// <see cref="ShardStartFailureReason.DefinitionChanged" /> the agent isn't broken but waiting. In the first case a
+    /// <para>With <see cref="ShardStartFailureReason.RebuildIncomplete" />,
+    /// <see cref="ShardStartFailureReason.DefinitionChanged" /> or
+    /// <see cref="ShardStartFailureReason.ShardCountChanged" /> the agent isn't broken but waiting. In the first case a
     /// rebuild of its projection was interrupted or abandoned, and the store refuses the shard until the rebuild is
     /// resumed or the projection is rebuilt. In the second the projection changed without a new version, and the store
-    /// refuses the shard until it is rebuilt or the changed definition is accepted. The agent stays assigned to this
+    /// refuses the shard until it is rebuilt or the changed definition is accepted. In the third its number of shards
+    /// changed without a new version, and only a rebuild gets the shard running. The agent stays assigned to this
     /// node, and <see cref="AgentStarted" /> follows once the shard runs. The exception's message says what is wrong.
     /// Fires again when that message changes, for example because the unfinished rebuild was abandoned.</para>
     ///

@@ -311,6 +311,11 @@ partial class Build
         // build/TestDurations.cs for the whole loop.
         supervisor.KnownTestDurations = knownDurationsFor(projectName, framework);
 
+        // GH-7087: a feature of the actor specifications is an outer class with a nested class per rule, which share one
+        // application through an xUnit collection. Lanes are filled class by class, so without this the rules of one
+        // feature would be spread over the lanes, and every lane would start that application again.
+        if (projectName == "ActorTests") supervisor.PartitionKey = outerClassOf;
+
         // GH-5019: announce the run to a Bobcat monitor (`bobcat ui`, or the one a Stoat plan
         // gates on) when one answers at BOBCAT_MONITOR_URL (default http://localhost:5525). The
         // supervisor owns the run bracket and forwards every test's start and verdict, stalls,
@@ -320,6 +325,14 @@ partial class Build
         supervisor.PublishToMonitor = true;
 
         if (!DisableTestRetry) supervisor.AddFailurePolicy(new RetryFailuresInFreshProcess());
+    }
+
+    /// <summary>The class a test is in, or for a nested class the outermost one it is nested in</summary>
+    static string outerClassOf(WorkerTest test)
+    {
+        var testClass = WorkPlan.ClassOf(test);
+        var nested = testClass.IndexOf('+');
+        return nested < 0 ? testClass : testClass[..nested];
     }
 
     /// <summary>

@@ -280,6 +280,21 @@ public interface IMessageStore : IAsyncDisposable
         return incoming;
     }
 
+    /// <summary>
+    ///     Hand incoming envelopes back to any node, but only those that <paramref name="ownerId" /> still owns.
+    ///     Implementations should check the owner and release the envelope atomically, so an envelope another node has
+    ///     claimed meanwhile stays that node's.
+    /// </summary>
+    /// <remarks>
+    ///     The default preserves compatibility with external message stores, but releases every envelope whoever owns it.
+    /// </remarks>
+    Task ReleaseClaimedIncomingAsync(int ownerId, IReadOnlyList<Envelope> incoming)
+    {
+        return incoming.Count == 0
+            ? Task.CompletedTask
+            : ReassignIncomingAsync(Transports.TransportConstants.AnyNode, incoming);
+    }
+
     void PromoteToMain(IWolverineRuntime runtime);
     void DemoteToAncillary();
 }

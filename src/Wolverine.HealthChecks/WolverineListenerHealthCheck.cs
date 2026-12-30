@@ -17,13 +17,13 @@ namespace Wolverine.HealthChecks;
 /// Status mapping:
 /// <list type="bullet">
 ///   <item><description><c>Healthy</c> — every listener is <see cref="ListeningStatus.Accepting"/>.</description></item>
-///   <item><description><c>Degraded</c> — at least one listener is <see cref="ListeningStatus.TooBusy"/> or <see cref="ListeningStatus.GloballyLatched"/>,
+///   <item><description><c>Degraded</c> — at least one listener is <see cref="ListeningStatus.TooBusy"/>, <see cref="ListeningStatus.Paused"/> or <see cref="ListeningStatus.GloballyLatched"/>,
 ///   or (GH-6800) a listener that is not stopped is not actually consuming: its transport connection or channel is
 ///   <see cref="TransportConnectionState.Disconnected"/> or <see cref="TransportConnectionState.Reconnecting"/>, or its
 ///   receive loop is <see cref="ReceiveLoopStatus.Faulted"/>, <see cref="ReceiveLoopStatus.EntityMissing"/> or
 ///   <see cref="ReceiveLoopStatus.NotAuthorized"/>. That covers a reply queue, subscription or stream the broker
 ///   refused, or one that was never created. The <c>unreachable</c> data entry names each such listener.</description></item>
-///   <item><description><c>Unhealthy</c> — every listener is <see cref="ListeningStatus.Stopped"/>, or no listeners exist when one is expected.</description></item>
+///   <item><description><c>Unhealthy</c> — every listener is <see cref="ListeningStatus.Stopped"/> or <see cref="ListeningStatus.Paused"/>, or no listeners exist when one is expected.</description></item>
 /// </list>
 ///
 /// Pass an optional <c>filter</c> when constructing the check to scope it down to
@@ -64,6 +64,7 @@ public sealed class WolverineListenerHealthCheck : IHealthCheck
             [ListeningStatus.Accepting] = 0,
             [ListeningStatus.TooBusy] = 0,
             [ListeningStatus.Stopped] = 0,
+            [ListeningStatus.Paused] = 0,
             [ListeningStatus.Unknown] = 0,
             [ListeningStatus.GloballyLatched] = 0
         };
@@ -86,6 +87,7 @@ public sealed class WolverineListenerHealthCheck : IHealthCheck
             ["accepting"] = counts[ListeningStatus.Accepting],
             ["tooBusy"] = counts[ListeningStatus.TooBusy],
             ["stopped"] = counts[ListeningStatus.Stopped],
+            ["paused"] = counts[ListeningStatus.Paused],
             ["unknown"] = counts[ListeningStatus.Unknown],
             ["globallyLatched"] = counts[ListeningStatus.GloballyLatched],
             ["listeners"] = perListener,
@@ -99,11 +101,21 @@ public sealed class WolverineListenerHealthCheck : IHealthCheck
                 data: data));
         }
 
-        if (counts[ListeningStatus.Stopped] == listeners.Count)
+        // GH-7102. A paused listener comes back by itself, but until then it receives nothing, exactly like a stopped one
+        if (counts[ListeningStatus.Stopped] + counts[ListeningStatus.Paused] == listeners.Count)
         {
             return Task.FromResult(new HealthCheckResult(
                 context.Registration.FailureStatus,
-                description: "All Wolverine listeners are stopped.",
+                description: counts[ListeningStatus.Paused] > 0
+                    ? "All Wolverine listeners are stopped or paused."
+                    : "All Wolverine listeners are stopped.",
+                data: data));
+        }
+
+        if (counts[ListeningStatus.Paused] > 0)
+        {
+            return Task.FromResult(HealthCheckResult.Degraded(
+                description: "One or more Wolverine listeners are paused.",
                 data: data));
         }
 

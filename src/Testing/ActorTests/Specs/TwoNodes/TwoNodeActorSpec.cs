@@ -12,9 +12,11 @@ using Microsoft.Extensions.Hosting;
 using Wolverine;
 using Wolverine.Actors;
 using Wolverine.Bobcat;
+using Wolverine.Postgresql.Transport;
 using Wolverine.RDBMS;
 using Wolverine.Runtime;
 using Wolverine.Tracking;
+using Wolverine.Transports;
 
 namespace ActorTests.Specs.TwoNodes;
 
@@ -206,13 +208,16 @@ public abstract class TwoNodeActorSpec(TwoNodeSpecHost app) : ActorVocabulary(ap
     // A message for a slot another node owns travels through the slot's queue, which that node polls
     private static readonly TimeSpan CrossesTheCluster = 30.Seconds();
 
+    /// <summary>What the last message sent from a node caused, on every running node</summary>
+    protected ITrackedSession? LastSession { get; private set; }
+
     // Waits for everything the message caused on any running node, and fails the step when handling it failed
     private async Task sendFromAsync(string node, object message)
     {
         var session = App.Node(node).TrackActivity().Timeout(CrossesTheCluster);
         foreach (var other in App.Running.Where(x => x != node)) session = session.AlsoTrack(App.Node(other));
 
-        await session.SendMessageAndWaitAsync(message);
+        LastSession = await session.SendMessageAndWaitAsync(message);
     }
 
     private IActorRegistry registryOn(string node) => App.Node(node).Services.GetRequiredService<IActorRegistry>();
@@ -251,6 +256,32 @@ public abstract class TwoNodeActorSpec(TwoNodeSpecHost app) : ActorVocabulary(ap
 
     [When("{message} is sent from node {node}")]
     public Task WhenSentFrom(object message, string node) => sendFromAsync(node, message);
+
+    private TimeSpan _signalsTook;
+
+    // GH-7113. Real time: how long a message waits in the queue of a slot another node owns
+    [When("node {node} sends the beacon {id} {count} signals, each one once the one before it has been handled")]
+    public async Task WhenSignalledInTurnFrom(string node, Guid id, int count)
+    {
+        var started = Stopwatch.GetTimestamp();
+        for (var i = 0; i < count; i++) await sendFromAsync(node, new Signal(id));
+        _signalsTook = Stopwatch.GetElapsedTime(started);
+    }
+
+    [Then("all of the signals were handled within {time}")]
+    public void ThenTheSignalsTookLessThan(string time) =>
+        SpecAssert.Check($"handled within {time}", _signalsTook < Elapsed.Parse(time) ? $"within {time}" : $"after {_signalsTook}",
+            $"within {time}");
+
+    // GH-7113
+    [Then("node {node} reads the queue of the beacon {id} every {time}")]
+    public void ThenTheSlotIsReadEvery(string node, Guid id, string time)
+    {
+        var host = App.Node(node);
+        var agent = host.GetRuntime().Endpoints.FindListeningAgent(slotOf(host, id).External.Uri) as ListeningAgent;
+        SpecAssert.Check("read every", (agent?.Listener as PostgresqlQueueListener)?.PollingInterval.ToString() ?? "(no listener)",
+            Elapsed.Parse(time).ToString());
+    }
 
     [When("{message} is invoked on node {node}")]
     public Task WhenInvokedOn(object message, string node) => App.Node(node).MessageBus().InvokeAsync(message);

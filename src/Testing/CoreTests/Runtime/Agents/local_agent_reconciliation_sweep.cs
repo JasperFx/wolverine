@@ -3,6 +3,7 @@ using JasperFx;
 using JasperFx.Core;
 using JasperFx.Events.Daemon;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using Wolverine.Configuration;
 using Wolverine.Runtime;
@@ -472,6 +473,63 @@ public class local_agent_reconciliation_sweep
 
         agent.SimulateProgressionOutOfOrder();
         await tick(5);
+
+        agent.StartCount.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task does_not_restart_a_shard_stopped_on_progression_out_of_order_while_another_node_is_starting_it()
+    {
+        var uri = new Uri("test-family://one");
+        var agent = _family.AddSubscription(uri);
+        await _controller.StartAgentAsync(uri);
+
+        // This node was frozen for long enough to be ejected, and the shard went on elsewhere, so its own copy stops on
+        // ProgressionOutOfOrder when it wakes up. The node that had the shard is gone too by then, and the leader has just
+        // sent it to a third. That one has no row yet, so this node gets its old claim back
+        _persistence.MarkHealthCheckAsync(Arg.Any<WolverineNode>(), Arg.Any<CancellationToken>()).Returns(false, true);
+        _persistence.TryClaimAssignmentAsync(Arg.Any<Guid>(), uri, Arg.Any<CancellationToken>()).Returns(true);
+        agent.SimulateProgressionOutOfOrder();
+
+        var peer = Row(Guid.NewGuid(), 3);
+        ClusterIs(Self(uri), peer);
+        nodeReports(peer, new AgentPresenceReport([]) { Starting = [uri] });
+
+        await tick();
+        agent.StartCount.ShouldBe(1);
+
+        // Nothing came of it there, so this is the only copy after all
+        nodeReports(peer, new AgentPresenceReport([]) { Starting = [] });
+        await tick();
+        agent.StartCount.ShouldBe(2);
+    }
+
+    private void nodeReports(WolverineNode node, AgentPresenceReport report)
+    {
+        _runtime.Agents
+            .InvokeAsync<AgentPresenceReport>(Arg.Is<NodeDestination>(x => x.NodeId == node.NodeId),
+                Arg.Any<IAgentCommand>(), Arg.Any<TimeSpan?>())
+            .Returns(report);
+    }
+
+    [Fact]
+    public async Task asks_a_node_that_was_only_silent_because_the_database_was_away()
+    {
+        var uri = new Uri("test-family://one");
+        var agent = _family.AddSubscription(uri);
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        _controller.TimeProvider = clock;
+
+        await _controller.StartAgentAsync(uri);
+
+        // GH-7104: the peer runs the other copy, and could not write its heartbeat for as long as this node could not
+        var peer = Row(Guid.NewGuid(), 2);
+        ClusterIs(Self(uri), peer);
+        NodeReportsRunning(peer, uri);
+        agent.SimulateProgressionOutOfOrder();
+        clock.Advance(3.Minutes());
+
+        await tick();
 
         agent.StartCount.ShouldBe(1);
     }

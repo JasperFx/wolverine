@@ -530,7 +530,18 @@ internal partial class OracleMessageStore
         return list;
     }
 
-    public async Task ReassignIncomingAsync(int ownerId, IReadOnlyList<Envelope> incoming)
+    public Task ReassignIncomingAsync(int ownerId, IReadOnlyList<Envelope> incoming)
+    {
+        return reassignIncomingAsync(ownerId, incoming, null);
+    }
+
+    public Task ReleaseClaimedIncomingAsync(int ownerId, IReadOnlyList<Envelope> incoming)
+    {
+        return reassignIncomingAsync(TransportConstants.AnyNode, incoming, ownerId);
+    }
+
+    // With onlyFrom, only the envelopes that node still owns
+    private async Task reassignIncomingAsync(int ownerId, IReadOnlyList<Envelope> incoming, int? onlyFrom)
     {
         if (incoming.Count == 0) return;
 
@@ -547,10 +558,12 @@ internal partial class OracleMessageStore
             // destination's copy of a fanned-out message that a node was running, and recovery ran it again
             await using var cmd = conn.CreateCommand(
                 $"UPDATE {SchemaName}.{DatabaseConstants.IncomingTable} SET {DatabaseConstants.OwnerId} = :owner{restartClock} " +
-                $"WHERE id = :id AND {DatabaseConstants.ReceivedAt} = :uri");
+                $"WHERE id = :id AND {DatabaseConstants.ReceivedAt} = :uri" +
+                (onlyFrom.HasValue ? $" AND {DatabaseConstants.OwnerId} = :onlyFrom" : string.Empty));
             cmd.BindByName = true;
             cmd.Transaction = tx;
             cmd.With("owner", ownerId);
+            if (onlyFrom.HasValue) cmd.With("onlyFrom", onlyFrom.Value);
             cmd.With("id", envelope.Id);
             cmd.With("uri", envelope.Destination?.ToString() ?? string.Empty);
             await cmd.ExecuteNonQueryAsync(_cancellation);

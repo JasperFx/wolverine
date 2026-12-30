@@ -111,7 +111,7 @@ public class ListenerConfiguration<TSelf, TEndpoint> : DelayedEndpointConfigurat
     /// throws at bootstrap, because an Inline endpoint has no local execution block to shard
     /// and the group id guarantee would silently not exist. See GH-3712. If you want partitioned
     /// processing together with native broker acks, that is what
-    /// <see cref="ProcessInParallelWithNativeAcks"/> is for -- see GH-3708.
+    /// <see cref="ProcessInParallelWithNativeAcks()"/> is for -- see GH-3708.
     /// </summary>
     /// <param name="numberOfSlots"></param>
     /// <returns></returns>
@@ -438,8 +438,9 @@ public class ListenerConfiguration<TSelf, TEndpoint> : DelayedEndpointConfigurat
     /// </para>
     ///
     /// <para>
-    /// Back pressure is the broker's prefetch window rather than <see cref="BufferingLimits"/>, and the ordering
-    /// guarantee is that messages sharing a group id never run concurrently -- NOT that they run in original
+    /// Back pressure is the broker's prefetch window where it has one. On Amazon SQS, Redis Streams, Pulsar and Azure
+    /// Service Bus with prefetch switched off, which have none, it is <see cref="BufferingLimits"/> (GH-7118). The
+    /// ordering guarantee is that messages sharing a group id never run concurrently -- NOT that they run in original
     /// delivery order, which no native-ack retry scheme can promise. Use the durable inbox if you need that.
     /// </para>
     /// </summary>
@@ -457,19 +458,33 @@ public class ListenerConfiguration<TSelf, TEndpoint> : DelayedEndpointConfigurat
     }
 
     /// <summary>
+    /// The same as <see cref="ProcessInParallelWithNativeAcks()"/>, with the limits on how many messages the listener
+    /// holds. They apply where the broker does not limit unacknowledged messages itself (Amazon SQS, Redis Streams,
+    /// Pulsar, Azure Service Bus without prefetch), and on every broker to messages that wait in batches. Anywhere else
+    /// Wolverine logs a warning at startup: set the broker's own limit, such as the prefetch count, instead. See GH-7118.
+    /// </summary>
+    public TSelf ProcessInParallelWithNativeAcks(BufferingLimits limits)
+    {
+        // First, because it refuses a local queue
+        var configuration = ProcessInParallelWithNativeAcks();
+        add(e => e.BufferingLimits = limits);
+        return configuration;
+    }
+
+    /// <summary>
     /// GH-3710. Remember the message ids this process has already handled on this endpoint, and drop --
     /// after settling -- any redelivery of one within the window. This is the non-durable analogue of the
     /// durable inbox's duplicate detection: same outcome (ack the duplicate, never execute it), no database.
     ///
     /// <para>
-    /// Chiefly for <see cref="ProcessInParallelWithNativeAcks"/>, which is at-least-once by design and
+    /// Chiefly for <see cref="ProcessInParallelWithNativeAcks()"/>, which is at-least-once by design and
     /// deliberately produces a burst of redeliveries -- bounded by the broker's prefetch depth -- on every
     /// rolling deploy. Also valid on <see cref="BufferedInMemory()"/> and <see cref="ProcessInline"/>.
     /// Inert on <see cref="UseDurableInbox()"/>, whose inbox primary key already does this properly.
     /// </para>
     ///
     /// <para>
-    /// As of Wolverine 7.0 (GH-5200) a <see cref="ProcessInParallelWithNativeAcks"/> endpoint gets this guard by
+    /// As of Wolverine 7.0 (GH-5200) a <see cref="ProcessInParallelWithNativeAcks()"/> endpoint gets this guard by
     /// default with the default window and ceiling, so call this there only to change them. Opt out with
     /// <see cref="WithoutInMemoryIdempotency"/>.
     /// </para>

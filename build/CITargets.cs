@@ -1968,6 +1968,9 @@ partial class Build
             // Guid-keyed saga through start and advance and asserts the saga actually handled the second
             // message -- the vacuity guard matters, because an earlier revision of this smoke booted
             // perfectly while the saga never ran at all.
+            //
+            // GH-7093: and an actor with OnActivated and OnPassivating methods, taken out of memory and brought
+            // back. The code that calls those methods belongs to no handler chain, so nothing else here covers it.
             lane(failures, "Wolverine.AotSmoke.Saga",
                 () => runNativeAotLane("Wolverine.AotSmoke.Saga", "aot-saga"));
 

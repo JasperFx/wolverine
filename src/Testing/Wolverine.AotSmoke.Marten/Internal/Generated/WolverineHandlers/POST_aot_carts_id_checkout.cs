@@ -91,9 +91,18 @@ namespace Internal.Generated.WolverineHandlers
 
                 // This response type customizes the HTTP response
                 ApplyHttpAware(acceptResponse_response, httpContext);
-                
-                // Save all pending changes to this Marten session
-                await documentSession.SaveChangesAsync(httpContext.RequestAborted).ConfigureAwait(false);
+                try
+                {
+                    
+                    // Save all pending changes to this Marten session
+                    await documentSession.SaveChangesAsync(httpContext.RequestAborted).ConfigureAwait(false);
+                }
+                catch (System.Exception)
+                {
+                    // GH-7098. The commit may have applied. If it did, its outgoing messages are recovered
+                    Wolverine.Runtime.CommitFailures.RememberUnconfirmedMessages(messageContext);
+                    throw;
+                }
 
                 // Writing the response body to JSON because this was the first 'return variable' in the method signature
                 await WriteJsonAsync(httpContext, acceptResponse_response, 404);

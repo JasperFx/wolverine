@@ -25,7 +25,8 @@ namespace Wolverine.Runtime.WorkerQueues;
 /// or a closed channel makes the broker redeliver it. That is also why <see cref="DrainAsync"/> does not need
 /// to guarantee it finishes -- whatever it cannot drain in time is simply never settled.</item>
 /// <item>Back pressure is the broker's prefetch window rather than an in-process BackPressureAgent: the broker
-/// stops delivering once its unacked ceiling is reached. See <see cref="Endpoint.ShouldEnforceBackPressure"/>.</item>
+/// stops delivering once its unacked ceiling is reached. A broker without such a ceiling (Amazon SQS, Redis Streams,
+/// Pulsar) does need the agent, GH-7118. See <see cref="Endpoint.ShouldEnforceBackPressure"/>.</item>
 /// </list>
 ///
 /// <para>
@@ -140,8 +141,9 @@ internal class NativeAckReceiver : IReceiver, IFaultTrackingReceiver, ILatchedRe
     public PartitionedLaneDepth? LaneDepth => _sharded?.LaneDepth;
 
     /// <summary>
-    /// GH-4186. Stamped on receipt rather than derived from a depth change, because this mode runs no
-    /// BackPressureAgent and the change-detection heuristic that agent drives is the only other writer -- so
+    /// GH-4186. Stamped on receipt rather than derived from a depth change, because this mode runs a
+    /// BackPressureAgent only where the broker has no limit of its own, and the change-detection heuristic that agent
+    /// drives is the only other writer -- so
     /// LastQueueActivityAt sat frozen at listener construction for the whole life of the process.
     /// </summary>
     public DateTimeOffset? LastReceivedAt

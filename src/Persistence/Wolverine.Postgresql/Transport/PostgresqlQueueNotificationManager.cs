@@ -5,6 +5,19 @@ using Weasel.Core;
 namespace Wolverine.Postgresql.Transport;
 
 /// <summary>
+/// One queue listener's subscription to the wakeups of its database
+/// </summary>
+internal interface IQueueNotificationRegistration : IAsyncDisposable
+{
+    /// <summary>
+    /// GH-7113. Whether the database's notification session is connected and has run LISTEN. Every subscriber is woken
+    /// when this changes, so a queue that is read less often while it is true does not sleep through a lost session,
+    /// and reads once more after a new one for whatever was written in between
+    /// </summary>
+    bool IsListening { get; }
+}
+
+/// <summary>
 /// Shares one PostgreSQL notification connection among every native queue listener using the same
 /// data source. Notifications are only wakeups; the queue remains the source of truth.
 /// </summary>
@@ -14,7 +27,7 @@ internal sealed class PostgresqlQueueNotificationManager
     private readonly Dictionary<NpgsqlDataSource, DatabaseListener> _listeners = new(ReferenceEqualityComparer.Instance);
     private long _nextSubscriptionId;
 
-    public async ValueTask<IAsyncDisposable> RegisterAsync(NpgsqlDataSource dataSource, string databaseName,
+    public async ValueTask<IQueueNotificationRegistration> RegisterAsync(NpgsqlDataSource dataSource, string databaseName,
         string queueKey, Action wake, ILogger logger, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -72,9 +85,11 @@ internal sealed class PostgresqlQueueNotificationManager
     }
 
     private sealed class Registration(PostgresqlQueueNotificationManager owner, NpgsqlDataSource dataSource,
-        DatabaseListener listener, string queueKey, long subscriptionId) : IAsyncDisposable
+        DatabaseListener listener, string queueKey, long subscriptionId) : IQueueNotificationRegistration
     {
         private int _disposed;
+
+        public bool IsListening => listener.IsListening;
 
         public ValueTask DisposeAsync()
         {
@@ -99,6 +114,9 @@ internal sealed class PostgresqlQueueNotificationManager
         private readonly object _subscriptionsLock = new();
         private readonly Dictionary<string, Dictionary<long, Action>> _subscriptions = new(StringComparer.Ordinal);
         private Task? _task;
+        private volatile bool _isListening;
+
+        public bool IsListening => _isListening;
 
         public DatabaseListener(NpgsqlDataSource dataSource, string databaseName, string applicationName,
             ILogger logger)
@@ -168,6 +186,26 @@ internal sealed class PostgresqlQueueNotificationManager
                     : [];
             }
 
+            wake(callbacks);
+        }
+
+        private void listeningChanged(bool isListening)
+        {
+            if (_isListening == isListening) return;
+
+            _isListening = isListening;
+
+            Action[] callbacks;
+            lock (_subscriptionsLock)
+            {
+                callbacks = _subscriptions.Values.SelectMany(x => x.Values).ToArray();
+            }
+
+            wake(callbacks);
+        }
+
+        private void wake(Action[] callbacks)
+        {
             foreach (var callback in callbacks)
             {
                 try
@@ -206,6 +244,7 @@ internal sealed class PostgresqlQueueNotificationManager
                         await applicationName.ExecuteScalarAsync(_cancellation.Token);
                     }
 
+                    listeningChanged(true);
                     _firstListenAttempt.TrySetResult(true);
 
                     if (failures > 0)
@@ -246,6 +285,8 @@ internal sealed class PostgresqlQueueNotificationManager
                 }
                 finally
                 {
+                    listeningChanged(false);
+
                     if (connection != null)
                     {
                         connection.Notification -= onNotification;

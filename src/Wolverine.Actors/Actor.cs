@@ -24,11 +24,9 @@ public abstract class Actor : Saga, IActorReminderSource, IActorRequestSource, I
     // GH-6957. Also a private field, so a copy that comes out of storage has never been activated
     private bool _activated;
 
-    bool IActorCopy.Activated
-    {
-        get => _activated;
-        set => _activated = value;
-    }
+    bool IActorCopy.IsActivated() => _activated;
+
+    void IActorCopy.MarkActivated(bool activated) => _activated = activated;
 
     /// <summary>
     ///     GH-6257. Remind this actor once, at <paramref name="dueAt" />, by delivering <paramref name="message" /> to
@@ -141,11 +139,9 @@ public abstract class EventSourcedActor : EventSourcedSaga, IActorReminderSource
     // GH-6957. Never serialized with the snapshot, so a copy that comes out of the store has never been activated
     private bool _activated;
 
-    bool IActorCopy.Activated
-    {
-        get => _activated;
-        set => _activated = value;
-    }
+    bool IActorCopy.IsActivated() => _activated;
+
+    void IActorCopy.MarkActivated(bool activated) => _activated = activated;
 
     /// <inheritdoc cref="Actor.ScheduleReminder(string, object, DateTimeOffset)" />
     public void ScheduleReminder(string name, object message, DateTimeOffset dueAt) =>

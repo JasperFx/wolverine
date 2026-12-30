@@ -50,6 +50,7 @@ public class actors_in_a_mysql_message_store(MySqlSpecHost app)
 {
     private readonly Guid theParcel = Guid.NewGuid();
     private readonly Guid theDevice = Guid.NewGuid();
+    private readonly Guid theSubscription = Guid.NewGuid();
 
     // Every specification here reads the whole registry, so each one starts with an empty one
     public async ValueTask InitializeAsync()
@@ -126,6 +127,23 @@ public class actors_in_a_mysql_message_store(MySqlSpecHost app)
 
         await ThenDeviceIsOffline(theDevice);
         await ThenNoReminder(typeof(Device), theDevice, "went-quiet");
+    }
+
+    // Half a second off a whole one, the due time MySQL keeps is not the one the slot holds
+    [BobcatSpec(Rule = "MySQL keeps a reminder's due time in whole seconds, and a reminder whose message failed still waits for its retry")]
+    public async Task a_failed_reminder_waits_for_its_retry_delay()
+    {
+        GivenTheClockReads("09:00");
+        GivenElapsedUnnoticed("400 milliseconds");
+        await GivenReceived(new StartSubscription(theSubscription));
+        await GivenReceived(new BillEvery(theSubscription, Minutes: 30));
+        await GivenReceived(new CardDeclined(theSubscription));
+        GivenElapsedUnnoticed("30 minutes");
+
+        // The bill comes due, and fails
+        await WhenSlotsLookForDueReminders();
+
+        ThenNoReminderToDeliver();
     }
 
     [BobcatSpec(Rule = "The registry in a MySQL message store does everything the registry does elsewhere")]

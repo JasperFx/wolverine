@@ -101,8 +101,8 @@ Inline's no-loss guarantee, and no database involvement.**
 
 | | Broker ack timing | Loss window | Parallelism | Group partitioning | DB cost |
 | --- | --- | --- | --- | --- | --- |
-| `Inline` | after handler success | none | `ListenerCount` only | none | none |
-| `NativeAck` | after handler success | none | `MaximumParallelMessages` | ✔️ | none |
+| `Inline` | after handler success | none, except for [batched messages](/guide/handlers/batching#durability-and-message-settlement) | `ListenerCount` only | none | none |
+| `NativeAck` | after handler success | none, except for [batched messages](/guide/handlers/batching#durability-and-message-settlement) | `MaximumParallelMessages` | ✔️ | none |
 | `BufferedInMemory` | at receipt, **before** the handler | crash loses buffered messages | `MaximumParallelMessages` | ✔️ | none |
 | `Durable` | after the inbox insert | none | `MaximumParallelMessages` | ✔️ | inbox insert + mark-handled |
 
@@ -130,12 +130,20 @@ the durable inbox.
 
 Three consequences follow from never acking at receipt, and all three are the point rather than side effects:
 
-* **Back pressure is the broker's prefetch window**, not `BufferingLimits`. The broker stops delivering once
-  its unacked ceiling is reached, so no `BackPressureAgent` is created. On RabbitMQ the prefetch default
+* **Back pressure is the broker's prefetch window, where the broker has one.** RabbitMQ, NATS JetStream, Google
+  Cloud Pub/Sub and Azure Service Bus with prefetch stop delivering once the listener holds a set number of
+  unacknowledged messages, so `BufferingLimits` are not used there. On RabbitMQ the prefetch default
   covers every lane that can be busy at once -- the partition slot count when group-partitioned, otherwise
   `MaximumParallelMessages` -- doubled so a lane never starves.
+  <br/><Badge type="tip" text="7.5" /> Amazon SQS, Redis Streams, Pulsar and Azure Service Bus with
+  `PrefetchCount(0)` have no such limit. On those, `BufferingLimits` apply: above 1,000 messages the listener stops
+  receiving, and at 500 it goes on. It keeps its connection meanwhile, and goes on handling, acknowledging and
+  renewing the messages it holds, so none of them is redelivered because of the pause. See
+  [What limits how many messages a listener holds](#what-limits-how-many-messages-a-listener-holds).
 * **A dying node loses nothing.** Anything queued but not yet completed is still unacknowledged, so closing
-  the channel or crashing hands every one of those deliveries back to the broker.
+  the channel or crashing hands every one of those deliveries back to the broker. The exception is a message that
+  waits in a [batch](/guide/handlers/batching#durability-and-message-settlement): it is acknowledged when it enters the
+  batch, so a crash loses it. Use the durable inbox if you batch messages you can't lose.
 * **Shutdown redelivers, but redelivery is not the same as duplicate execution.** Graceful drain finishes the
   handlers already running and settles them; whatever it never started is simply not settled, and the broker
   redelivers it. Those redeliveries are bounded by the prefetch window -- but almost all of them are messages
@@ -398,17 +406,20 @@ ordinary ones are the wrong numbers on these two modes.
 
 ### The depth needs the right ceiling
 
-`QueueCount` is real for `Inline` and `NativeAck` -- but `BufferLimit` is **null** on both, and that is
-deliberate rather than missing. Neither mode builds a `BackPressureAgent`, so nothing enforces
-`BufferingLimits` there even if you set it; reporting it would render as `234 of 1,000` and offer headroom
-that does not exist.
+`QueueCount` is real for `Inline` and `NativeAck` -- but `BufferLimit` is **null** on `Inline`, and on `NativeAck`
+where the broker has a limit of its own. That is deliberate rather than missing. No `BackPressureAgent` is built
+there, so nothing enforces `BufferingLimits` even if you set it; reporting it would render as `234 of 1,000` and
+offer headroom that does not exist. A `NativeAck` listener on Amazon SQS, Redis Streams, Pulsar or Azure Service Bus
+with `PrefetchCount(0)` does enforce `BufferingLimits`, so it reports `BufferLimit` <Badge type="tip" text="7.5" />.
 
-The ceiling that *does* bound these modes is the broker's prefetch window, reported as `InFlightLimit`:
+The ceiling that bounds the others is the broker's prefetch window, reported as `InFlightLimit`:
 
 | Transport | `InFlightLimit` |
 | --- | --- |
 | RabbitMQ | `PreFetchCount` -- a genuine cap on unacknowledged deliveries, applied with `BasicQosAsync` |
 | Azure Service Bus | `PrefetchCount`, or null when prefetch is disabled |
+| NATS JetStream <Badge type="tip" text="7.5" /> | `MaxAckPending`, when Wolverine or you set it. Nodes that share a consumer share this limit |
+| Google Cloud Pub/Sub <Badge type="tip" text="7.5" /> | `MaxOutstandingMessages`, for `Inline` and `NativeAck` |
 | Everything else | null |
 
 Null means *this transport has no such ceiling*, which is a real answer. Render the depth without a
@@ -465,6 +476,45 @@ Requeue error actions just put the failed message back into the in memory queue 
 Because the broker ack happens at receipt, a `Buffered` endpoint sees a redelivery only when the broker itself
 resends one (a closed channel with the ack still in flight, say). The
 [in-memory idempotency guard](#in-memory-idempotency-guard) is available here too if that matters to you.
+
+### When a Buffered Listener Stops <Badge type="tip" text="7.5" /> {#when-a-buffered-listener-stops}
+
+A pause and a normal shutdown, and so every deployment, stop the listener and wait for the running handlers, but not for
+the messages that still wait behind them in memory. The broker already has its acknowledgement for those, so Wolverine
+has to put them back itself. Not every transport can do that, and on some of them other subscribers get the message a
+second time:
+
+| Transport | Messages still waiting in memory | Who can get a second copy |
+|---|---|---|
+| Rabbit MQ, Amazon SQS, Redis, database queues | Go back to the queue or stream | Nobody |
+| Azure Service Bus queue | Go back to the queue | Nobody |
+| Azure Service Bus subscription | Go to the [retry queue](/guide/messaging/transports/azureservicebus/listening#how-a-requeue-works), or to the topic if there is none | Without the retry queue, every other subscription on the topic |
+| Google Cloud Pub/Sub | Go back to the topic. Lost if Wolverine [doesn't know the topic](/guide/messaging/transports/gcp-pubsub/listening#requeueing-a-message) of an existing subscription | Every other subscription on the topic |
+| Pulsar | Go back to the topic. Lost at a shutdown by default, because that [deletes the subscription](/guide/messaging/transports/pulsar#subscription-behavior-when-closing-connection), and always if you [disabled requeues](/guide/messaging/transports/pulsar#read-only-subscriptions) | Every other subscription on the topic |
+| NATS, core and JetStream | Lost | Nobody |
+| MQTT | Kept for the listener that follows a pause. Lost at a shutdown | Nobody |
+| Kafka, Azure Event Hubs | Read again, because these listeners commit their position after the handler | Nobody else, but this application can handle some messages again |
+| SignalR, gRPC, TCP | Lost | Nobody |
+
+Listeners for SignalR, gRPC and TCP log one warning for the messages they lose, with their number, message types and ids.
+A process that crashes puts nothing back, so it loses them on every transport but Kafka and Event Hubs, and without a
+warning.
+
+**Make your handlers idempotent**, so that handling the same message twice does no harm. If that isn't possible, let the
+[durable inbox](/guide/durability/idempotency) of the subscriber discard the second copy. A copy keeps the envelope id of
+the original, and the inbox remembers the ids it has handled for 5 minutes by default
+(`Durability.KeepAfterMessageHandling`).
+
+A message that wasn't sent by Wolverine may have no envelope id of its own. Each subscription can then give it a different
+one, so another subscription doesn't recognize the copy. Use
+[logical message deduplication](/guide/durability/idempotency#logical-message-deduplication) there, with an id from the
+message itself.
+
+If you can't lose messages, don't use a buffered listener. Use a [durable](#durable-endpoints) one, or
+[native acks](#native-ack-endpoints) where the transport supports them. Both keep a message until its handler has
+finished. On Pulsar, combine native acks with [`UseNativeRedelivery()`](/guide/messaging/transports/pulsar#per-message-redelivery),
+or a stop can send copies to the other subscriptions there too. SignalR and gRPC support neither mode, but with
+`ProcessInline()` no message waits in memory.
 
 ## Durable Endpoints
 
@@ -535,6 +585,56 @@ Or set a global default for all listening endpoints using a policy:
 opts.Policies.AllListeners(x => x.MaximumParallelMessages = 5);
 ```
 
+## What limits how many messages a listener holds <Badge type="tip" text="7.5" /> {#what-limits-how-many-messages-a-listener-holds}
+
+A listener that receives faster than its handlers work has to stop receiving at some point, or its messages fill the
+memory. What stops it depends on the endpoint mode and, for `Inline` and `NativeAck`, on the broker.
+
+| Mode | What limits it |
+| --- | --- |
+| `BufferedInMemory`, `Durable` | `BufferingLimits`, on every transport: receiving stops above `Maximum` (1,000) and goes on at `Restart` (500) |
+| `Inline` | Each listener handles one message at a time, unless you raise the transport's own concurrency. The broker's client may hold more messages, such as RabbitMQ's prefetch |
+| `NativeAck` | The broker's limit on unacknowledged messages, or else `BufferingLimits`. See the next table |
+
+For a `NativeAck` listener:
+
+| Transport | Limit | If you switch that limit off |
+| --- | --- | --- |
+| RabbitMQ | `PreFetchCount` | With 0 there is no limit but the memory block of 10,000 messages |
+| NATS JetStream | `MaxAckPending` | With -1 there is no limit but the memory block of 10,000 messages |
+| Google Cloud Pub/Sub | `MaxOutstandingMessages` and `MaxOutstandingByteCount`, whichever comes first | -- |
+| Azure Service Bus | `PrefetchCount` | With 0 `BufferingLimits` apply |
+| Amazon SQS, Redis Streams, Pulsar | `BufferingLimits` | -- |
+
+With [message batching](/guide/handlers/batching), an `Inline` or `NativeAck` listener acknowledges a message when it
+enters its batch, so the broker's limit doesn't see the messages that wait in batches. There `BufferingLimits` apply on
+every transport: with 1,000 messages in batches, the next one waits, unacknowledged, until a batch is finished. See
+[How many messages wait in batches](/guide/handlers/batching#how-many-messages-wait-in-batches).
+
+`BufferingLimits` count messages, not bytes. Lower them if your messages are large. They are checked every two seconds,
+so a fast listener can go over `Maximum` by what it receives in that time. Messages that wait in a
+[batch](/guide/handlers/batching#how-many-messages-wait-in-batches) count too, except on queues with a database per tenant.
+
+To set them for a `NativeAck` listener <Badge type="tip" text="7.5" />:
+
+```csharp
+opts.ListenToSqsQueue("webhooks")
+    .ProcessInParallelWithNativeAcks(new BufferingLimits(5000, 2500));
+```
+
+If you call more than one of the methods that set the mode, the last one wins. Where the broker has a limit of its own
+these numbers do nothing, and Wolverine logs a warning at startup. Set the broker's limit there instead. The warning is
+left out when the application [batches messages](/guide/handlers/batching), because they limit those.
+
+When `BufferingLimits` stop a `NativeAck` listener, or a buffered Kafka or Azure Event Hubs listener, it only pauses. It keeps its connection
+and goes on settling what it holds. In every other case the listener is closed and started again later.
+
+::: warning Core NATS loses messages while it is paused
+Core NATS keeps nothing for a subscriber that is not there. When `BufferingLimits` stop a core NATS listener, the
+messages published meanwhile are lost, unless another member of the same queue group receives them. Use JetStream if you
+can't lose messages.
+:::
+
 ## Which settings apply in which mode
 
 Several listener settings only mean something for a mode that has a *local execution block* -- the in-memory
@@ -546,7 +646,7 @@ callback. Settings that size or shard that block therefore do nothing on an `Inl
 | --- | --- | --- | --- | --- |
 | `MaximumParallelMessages(n)` / `Sequential()` | ignored (warns) | ✔️ | ✔️ | ✔️ |
 | `PartitionProcessingByGroupId(slots)` | **throws at startup** | ✔️ | ✔️ | ✔️ |
-| `BufferedInMemory(limits)` / `UseDurableInbox(limits)` back pressure | ignored (warns) | n/a -- broker prefetch | ✔️ | ✔️ |
+| `BufferedInMemory(limits)` / `UseDurableInbox(limits)` back pressure | only for [messages in batches](/guide/handlers/batching#how-many-messages-wait-in-batches), otherwise ignored (warns) | [only where the broker has no limit](#what-limits-how-many-messages-a-listener-holds) | ✔️ | ✔️ |
 | `ListenerCount(n)` | ✔️ | ✔️ | ✔️ | ✔️ |
 | `ListenWithStrictOrdering()` / `ListenOnlyAtLeader()` | ✔️ (exclusivity only) | ✔️ | ✔️ | ✔️ |
 | `ExclusiveNodeWithParallelism(n)` | ✔️ exclusivity, parallelism ignored (warns) | ✔️ | ✔️ | ✔️ |
@@ -560,7 +660,8 @@ As of Wolverine 6.30, these combinations are no longer silently accepted:
   sharing a group id never run concurrently -- and an `Inline` endpoint cannot make it, so failing to start
   is preferable to quietly not honoring it.
 * `ProcessInline()` together with an explicit parallelism or `BufferingLimits` logs a warning at startup, and
-  Wolverine normalizes `MaxDegreeOfParallelism` to 1.
+  Wolverine normalizes `MaxDegreeOfParallelism` to 1. The warning about `BufferingLimits` is left out when the
+  application [batches messages](/guide/handlers/batching), because they limit those <Badge type="tip" text="7.5" />.
 * `ProcessInline()` on a [local queue](/guide/messaging/transports/local) throws a `NotSupportedException`
   right where you call it, because a local queue has no transport listener to be inline with -- the queue
   itself *is* the local execution block. A local queue that reaches `Inline` through one of the lazily

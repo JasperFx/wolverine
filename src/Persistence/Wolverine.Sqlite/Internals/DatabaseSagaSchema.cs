@@ -43,6 +43,10 @@ public class DatabaseSagaSchema<T, TId> : IDatabaseSagaSchema<TId, T>, ISqliteSa
     private readonly string _deleteSql;
     private readonly string _loadSql;
 
+    // GH-7110. An actor kept in memory can have been changed by another node since. Completing it from such a copy is
+    // refused, like an update from one. Any other saga was loaded by the message that completes it
+    private readonly bool _deleteChecksVersion;
+
     public DatabaseSagaSchema(SagaTableDefinition definition, DatabaseSettings settings)
     {
         _settings = settings;
@@ -61,6 +65,8 @@ public class DatabaseSagaSchema<T, TId> : IDatabaseSagaSchema<TId, T>, ISqliteSa
         _loadSql = $"select body, version, last_modified from {tableName} where {DatabaseConstants.Id} = @id";
 
         _deleteSql = $"delete from {tableName} where id = @id";
+        _deleteChecksVersion = Wolverine.Actors.ActorTypes.IsActorType(typeof(T));
+        if (_deleteChecksVersion) _deleteSql += $" and {DatabaseConstants.Version} = @version";
 
         var table = new Table(new SqliteObjectName(tableName));
         table.AddColumn("id", idColumn).AsPrimaryKey();
@@ -262,9 +268,16 @@ public class DatabaseSagaSchema<T, TId> : IDatabaseSagaSchema<TId, T>, ISqliteSa
 
         var id = IdSource(document);
 
-        await tx.CreateCommand(_deleteSql)
-            .With("id", id?.ToString() ?? throw new InvalidOperationException("Saga id cannot be null"))
-            .ExecuteNonQueryAsync(cancellationToken);
+        var cmd = tx.CreateCommand(_deleteSql)
+            .With("id", id?.ToString() ?? throw new InvalidOperationException("Saga id cannot be null"));
+        if (_deleteChecksVersion) cmd.With("version", document.Version);
+
+        var count = await cmd.ExecuteNonQueryAsync(cancellationToken);
+        if (_deleteChecksVersion && count == 0)
+        {
+            throw new SagaConcurrencyException(
+                $"Actor of type {document.GetType().FullNameInCode()} and id {id} cannot be completed because it was changed or completed since this copy of it was loaded");
+        }
     }
 }
 

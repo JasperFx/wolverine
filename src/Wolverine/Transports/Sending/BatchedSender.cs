@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using JasperFx.Blocks;
 using JasperFx.Core;
 using Microsoft.Extensions.Logging;
@@ -18,6 +19,12 @@ public class BatchedSender : ISender, ISenderRequiresCallback, IConditionalNativ
     internal ISenderProtocol Protocol => _protocol;
     private readonly int _batchSize;
     private readonly IBlock<Envelope> _serializing;
+    private readonly BatchingChannel<Envelope> _batching;
+
+    // The batches made and not yet through SendBatchAsync, only so that a shutdown that has to give some up can say
+    // which messages they held. One entry per batch, never per message
+    private readonly ConcurrentDictionary<OutgoingMessageBatch, bool> _unsentBatches =
+        new(ReferenceEqualityComparer.Instance);
     private ISenderCallback? _callback;
     private int _queued;
 
@@ -31,9 +38,14 @@ public class BatchedSender : ISender, ISenderRequiresCallback, IConditionalNativ
 
         var sender = new Block<OutgoingMessageBatch>(destination.MessageBatchMaxDegreeOfParallelism, SendBatchAsync);
         var transforming =
-            sender.PushUpstream<Envelope[]>(envelopes => new OutgoingMessageBatch(Destination, envelopes));
+            sender.PushUpstream<Envelope[]>(envelopes =>
+            {
+                var batch = new OutgoingMessageBatch(Destination, envelopes);
+                _unsentBatches[batch] = true;
+                return batch;
+            });
 
-        var batching = transforming.BatchUpstream(destination.MessageBatchTimeout, batchSize:destination.MessageBatchSize);
+        _batching = new BatchingChannel<Envelope>(destination.MessageBatchTimeout, transforming, destination.MessageBatchSize);
 
         // GH-3825: this stage MUST stay single threaded. It is the only thing between
         // SendAsync() and the outgoing batch, so any parallelism here hands envelopes to the
@@ -46,7 +58,7 @@ public class BatchedSender : ISender, ISenderRequiresCallback, IConditionalNativ
         //
         // EnsureDataAsync lets IAsyncMessageSerializer implementations (schema registry, encryption)
         // serialize without blocking; plain serializers fall through to the synchronous Write.
-        _serializing = batching.PushUpstream<Envelope>(1, async (e, _) =>
+        _serializing = _batching.PushUpstream<Envelope>(1, async (e, _) =>
         {
             try
             {
@@ -70,6 +82,17 @@ public class BatchedSender : ISender, ISenderRequiresCallback, IConditionalNativ
     ///     or in a batch being sent. The same as <see cref="QueuedCount" />
     /// </summary>
     int ISendingQueueDepth.QueueDepth => Volatile.Read(ref _queued);
+
+    /// <summary>
+    ///     Send the batch that is filling up now, rather than when it is full or its timeout runs out. Used by the
+    ///     drain at shutdown. Keeps the order, and the sender goes on taking messages
+    /// </summary>
+    internal void FlushBatch() => _batching.TriggerBatch();
+
+    /// <summary>
+    ///     The messages in the batches that were made and not sent yet, for the warning about what a shutdown lost
+    /// </summary>
+    internal IEnumerable<Envelope> UnsentInBatches() => _unsentBatches.Keys.SelectMany(x => x.Messages);
 
     public bool Latched { get; private set; }
 
@@ -223,6 +246,7 @@ public class BatchedSender : ISender, ISenderRequiresCallback, IConditionalNativ
 
     public async Task SendBatchAsync(OutgoingMessageBatch batch, CancellationToken _)
     {
+        // The runtime has stopped. Its shutdown waited for this sender and has already warned about what it still held
         if (_cancellation.IsCancellationRequested)
         {
             return;
@@ -253,6 +277,7 @@ public class BatchedSender : ISender, ISenderRequiresCallback, IConditionalNativ
 
         finally
         {
+            _unsentBatches.TryRemove(batch, out var _);
             Interlocked.Add(ref _queued, -batch.Messages.Count);
         }
     }

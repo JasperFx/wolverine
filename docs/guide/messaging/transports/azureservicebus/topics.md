@@ -46,7 +46,8 @@ To fully utilize subscription listening, be careful with using [Requeue error ha
 that work, Wolverine tries to build out a queue called `wolverine.retries.[Your Wolverine service name]` specifically for
 requeues from subscription listening. If your Wolverine application doesn't have permissions to create queues at runtime,
 you may want to build that queue manually or forgo using "Requeue" as an error handling technique. Without that queue
-(system queues disabled), a requeued message is published back to the topic and every subscription receives it again.
+(system queues disabled), a requeued message is published back to the topic and every subscription receives it again. The
+same happens to the messages that still wait in a buffered listener's memory when it stops.
 See [How a Requeue Works](/guide/messaging/transports/azureservicebus/listening#how-a-requeue-works).
 
 ## Topics Owned by Another Application <Badge type="tip" text="6.62" />

@@ -4,6 +4,8 @@ using JasperFx.Core;
 using JasperFx.Resources;
 using Wolverine;
 using Wolverine.Actors;
+using Wolverine.Transports;
+using Wolverine.Configuration;
 
 namespace ActorTests.Specs;
 
@@ -16,13 +18,14 @@ namespace ActorTests.Specs;
 // - Defer was decided out of the first version (5.1)
 // - the control lane is opt-in (ActorOptions.ControlLane) in this version, so a control stays ordered with the actor's
 //   own messages unless an application turns the lane on
-// - the two-node, flooding and metric specifications stay Pending below
+// - the two-node specification is in TwoNodes/several_actors_on_two_nodes.cs
 // - CHANGED 12/29 (Jeremy): Wolverine's own controls get past a full mailbox whether or not the control lane is on.
 //   Until then only the lane kept them out of the limit's way, and with it off a control was dead-lettered, discarded
 //   or the cause of a parking like any message. With the lane off a control still waits its turn in the mailbox: it is
 //   only never turned away, and it is not counted against the limit
 [BobcatFeature("Mailbox limits")]
-public class mailbox_limits(ActorSpecHost app) : ActorSpec(app), IClassFixture<ActorSpecHost>, IAsyncDisposable
+[Collection<HostOf<mailbox_limits, ActorSpecHost>>]
+public abstract class mailbox_limits(ActorSpecHost app) : ActorSpec(app), IAsyncDisposable
 {
     private readonly Guid thePump = Guid.NewGuid();
     private readonly Guid pumpA = Guid.NewGuid();
@@ -30,63 +33,53 @@ public class mailbox_limits(ActorSpecHost app) : ActorSpec(app), IClassFixture<A
 
     public ValueTask DisposeAsync() => CleanUpLongRunningWorkAsync();
 
-    [BobcatSpec(Rule = "A mailbox has no limit unless one is set")]
-    public async Task a_mailbox_with_no_limit_takes_every_message()
+    [BobcatRule("A mailbox has no limit unless one is set")]
+    public class no_limit_by_default(ActorSpecHost app) : mailbox_limits(app)
     {
-        await GivenPump(thePump);
-        await GivenPumpBusy(thePump, 1.0);
+        [BobcatSpec]
+        public async Task a_mailbox_with_no_limit_takes_every_message()
+        {
+            await GivenPump(thePump);
+            await GivenPumpBusy(thePump, 1.0);
 
-        await GivenPumpReadingsWaiting("2, 3, 4, 5, 6, 7, 8, 9, 10, 11", thePump);
+            await GivenPumpReadingsWaiting("2, 3, 4, 5, 6, 7, 8, 9, 10, 11", thePump);
 
-        await ThenPumpQueue(10, thePump);
-        await ThenNoPumpReadingDeadLettered();
+            await ThenPumpQueue(10, thePump);
+            await ThenNoPumpReadingDeadLettered();
+        }
     }
 
-    [BobcatSpec(Rule = "The depth of one actor's mailbox can be seen")]
-    public async Task the_registry_says_how_many_messages_wait_in_an_actors_mailbox()
+    [BobcatRule("The depth of one actor's mailbox can be seen")]
+    public class the_depth_of_a_mailbox(ActorSpecHost app) : mailbox_limits(app)
     {
-        await GivenPump(thePump);
-        await GivenPumpBusy(thePump, 1.0);
-        await GivenPumpReadingsWaiting("2, 3, 4, 5, 6, 7, 8", thePump);
+        [BobcatSpec]
+        public async Task the_registry_says_how_many_messages_wait_in_an_actors_mailbox()
+        {
+            await GivenPump(thePump);
+            await GivenPumpBusy(thePump, 1.0);
+            await GivenPumpReadingsWaiting("2, 3, 4, 5, 6, 7, 8", thePump);
 
-        await WhenPumpLookedUp(thePump);
+            await WhenPumpLookedUp(thePump);
 
-        ThenSnapshotDepth(7);
-    }
+            ThenSnapshotDepth(7);
+        }
 
-    [BobcatSpec(Rule = "The depth of one actor's mailbox can be seen")]
-    public async Task the_deepest_mailboxes_are_reported_deepest_first()
-    {
-        Label(typeof(Pump), pumpA, "pump A");
-        Label(typeof(Pump), pumpB, "pump B");
-        await GivenPump(pumpA);
-        await GivenPump(pumpB);
-        await GivenPumpBusy(pumpA, 1.0);
-        await GivenPumpBusy(pumpB, 1.0);
-        await GivenPumpReadingsWaiting("2, 3", pumpB);
-        await GivenPumpReadingsWaiting("2, 3, 4, 5, 6", pumpA);
+        [BobcatSpec]
+        public async Task the_deepest_mailboxes_are_reported_deepest_first()
+        {
+            Label(typeof(Pump), pumpA, "pump A");
+            Label(typeof(Pump), pumpB, "pump B");
+            await GivenPump(pumpA);
+            await GivenPump(pumpB);
+            await GivenPumpBusy(pumpA, 1.0);
+            await GivenPumpBusy(pumpB, 1.0);
+            await GivenPumpReadingsWaiting("2, 3", pumpB);
+            await GivenPumpReadingsWaiting("2, 3, 4, 5, 6", pumpA);
 
-        await WhenDeepestAskedFor(2);
+            await WhenDeepestAskedFor(2);
 
-        ThenDeepest("pump A with 5, pump B with 2");
-    }
-
-    [BobcatSpec(Pending = true, Rule = "The depth of one actor's mailbox can be seen")]
-    public void the_deepest_mailboxes_across_two_nodes()
-    {
-        // Given two nodes that share the slots between them
-        // And pump A on the first node has 900 messages waiting, pump B on the second node has 400
-        // When the 2 deepest mailboxes are asked for on the first node
-        // Then the answer is pump A with 900 and pump B with 400, in that order
-    }
-
-    [BobcatSpec(Pending = true, Rule = "A flooded actor with a mailbox limit does not stop the other actors in its slot")]
-    public void a_flooded_actor_with_a_limit_does_not_pause_its_slots_listener()
-    {
-        // Given pumps whose mailboxes hold at most 500 messages, in a slot whose listener is paused at 1,000 in flight
-        // And pump A is slow, and is sent 5,000 readings
-        // When pump B, in the same slot, receives a reading
-        // Then pump B handles it as promptly as it does when the slot is quiet, and the listener was never paused
+            ThenDeepest("pump A with 5, pump B with 2");
+        }
     }
 }
 
@@ -332,56 +325,123 @@ public class ControlLaneSpecHost : ActorSpecHost
 }
 
 [BobcatFeature("The control lane")]
-public class the_control_lane(ControlLaneSpecHost app) : ActorSpec(app), IClassFixture<ControlLaneSpecHost>, IAsyncDisposable
+[Collection<HostOf<the_control_lane, ControlLaneSpecHost>>]
+public abstract class the_control_lane(ControlLaneSpecHost app) : ActorSpec(app), IAsyncDisposable
 {
     private readonly Guid thePump = Guid.NewGuid();
 
     public ValueTask DisposeAsync() => CleanUpLongRunningWorkAsync();
 
-    [BobcatSpec(Rule = "With the control lane, a paused actor can be stopped, and its reminders changed, without resuming it")]
-    public async Task a_paused_pump_can_be_stopped()
+    [BobcatRule("With the control lane, a paused actor can be stopped, and its reminders changed, without resuming it")]
+    public class controlling_a_paused_actor(ControlLaneSpecHost app) : the_control_lane(app)
     {
-        await GivenPump(thePump);
-        await GivenPaused(typeof(Pump), thePump, "The pump is being serviced");
-        await GivenPumpReadingsWaiting("20.5, 21", thePump);
+        [BobcatSpec]
+        public async Task a_paused_pump_can_be_stopped()
+        {
+            await GivenPump(thePump);
+            await GivenPaused(typeof(Pump), thePump, "The pump is being serviced");
+            await GivenPumpReadingsWaiting("20.5, 21", thePump);
 
-        await WhenPumpStoppedWithoutResume(thePump);
+            await WhenPumpStoppedWithoutResume(thePump);
 
-        await ThenPumpCompleted(thePump);
+            await ThenPumpCompleted(thePump);
+        }
+
+        [BobcatSpec]
+        public async Task a_paused_pumps_reminder_can_be_cancelled()
+        {
+            await GivenPump(thePump);
+            await GivenPaused(typeof(Pump), thePump, "The pump is being serviced");
+            await GivenPumpReadingsWaiting("20.5", thePump);
+
+            await WhenPumpReminderCancelledWithoutResume(thePump, "self-test");
+
+            await SpecAssert.EventuallyAsync("self-test reminder",
+                async () => (await theRegistry.RemindersAsync(UriOf(typeof(Pump), thePump))).Any(x => x.Name == "self-test"),
+                false, timeout: Timeout);
+            await ThenHolding(typeof(Pump), thePump, 1);
+        }
     }
 
-    [BobcatSpec(Rule = "With the control lane, a paused actor can be stopped, and its reminders changed, without resuming it")]
-    public async Task a_paused_pumps_reminder_can_be_cancelled()
+    [BobcatRule("Passivating a paused actor still waits for it to be resumed")]
+    public class passivating_a_paused_actor(ControlLaneSpecHost app) : the_control_lane(app)
     {
-        await GivenPump(thePump);
-        await GivenPaused(typeof(Pump), thePump, "The pump is being serviced");
-        await GivenPumpReadingsWaiting("20.5", thePump);
+        [BobcatSpec]
+        public async Task passivating_a_paused_pump_waits_for_the_resume()
+        {
+            await GivenPump(thePump);
+            await GivenPaused(typeof(Pump), thePump, "The pump is being serviced");
 
-        await WhenPumpReminderCancelledWithoutResume(thePump, "self-test");
+            await WhenPumpPassivationAsked(thePump);
+            await Task.Delay(500.Milliseconds());
 
-        await SpecAssert.EventuallyAsync("self-test reminder",
-            async () => (await theRegistry.RemindersAsync(UriOf(typeof(Pump), thePump))).Any(x => x.Name == "self-test"),
-            false, timeout: Timeout);
-        await ThenHolding(typeof(Pump), thePump, 1);
+            ThenInMemory(typeof(Pump), thePump);
+        }
     }
 
-    [BobcatSpec(Rule = "Passivating a paused actor still waits for it to be resumed")]
-    public async Task passivating_a_paused_pump_waits_for_the_resume()
+    [BobcatRule("A control message waits for the message that is running, not for the backlog")]
+    public class ahead_of_the_backlog(ControlLaneSpecHost app) : the_control_lane(app)
     {
-        await GivenPump(thePump);
-        await GivenPaused(typeof(Pump), thePump, "The pump is being serviced");
+        [BobcatSpec]
+        public async Task a_stop_is_handled_ahead_of_a_hundred_waiting_messages()
+        {
+            await GivenPump(thePump);
+            await GivenPumpBusy(thePump, 20.0);
+            await GivenMorePumpReadingsWaiting(100, thePump);
+            await GivenPumpStopAsked(thePump);
 
-        await WhenPumpPassivationAsked(thePump);
-        await Task.Delay(500.Milliseconds());
+            await WhenPumpLetThroughWithoutWaiting(thePump);
 
-        ThenInMemory(typeof(Pump), thePump);
+            await ThenPumpCompleted(thePump);
+            ThenPumpTook(thePump, 1);
+        }
+    }
+}
+
+/// <summary>
+///     Pumps whose mailboxes hold at most 10 messages, on slots whose listener stops taking in messages at 100 waiting
+/// </summary>
+public class FloodedPumpSpecHost : ActorSpecHost
+{
+    protected override string Schema => "actor_specs_flooded";
+
+    protected override void ConfigureActors(WolverineOptions opts, ActorOptions actors) =>
+        actors.ForActor<Pump>(x => x.MailboxLimit(10));
+
+    protected override void Configure(WolverineOptions opts) =>
+        opts.Policies.Add(new LambdaEndpointPolicy<Endpoint>((e, _) =>
+        {
+            if (e.Uri.Scheme != "local" && e.IsListener) e.BufferingLimits = new BufferingLimits(100, 50);
+        }));
+}
+
+// Without a limit the same flood stops the whole slot: "One hot actor and its slot"
+[BobcatFeature("Mailbox limits: a flooded actor and its slot")]
+[BobcatRule("A flooded actor with a mailbox limit does not stop the other actors in its slot")]
+public class a_flooded_actor_with_a_mailbox_limit : ActorSpec, IClassFixture<FloodedPumpSpecHost>, IAsyncDisposable
+{
+    private readonly Guid pumpA = Guid.NewGuid();
+    private readonly Guid pumpB;
+
+    public a_flooded_actor_with_a_mailbox_limit(FloodedPumpSpecHost app) : base(app)
+    {
+        pumpB = IdInTheSameSlotAs(typeof(Pump), pumpA);
     }
 
-    [BobcatSpec(Pending = true, Rule = "A control message waits for the message that is running, not for the backlog")]
-    public void a_stop_is_handled_ahead_of_a_thousand_waiting_messages()
+    public ValueTask DisposeAsync() => CleanUpLongRunningWorkAsync();
+
+    [BobcatSpec]
+    public async Task a_flooded_actor_with_a_limit_does_not_pause_its_slots_listener()
     {
-        // Given a pump in the middle of a reading, with 1,000 more readings waiting in its mailbox
-        // When the pump is stopped through the registry
-        // Then the pump finishes the reading it was handling, and the stop is handled next
+        await GivenPump(pumpA);
+        await GivenPump(pumpB);
+        await GivenPumpBusy(pumpA, 1.0);
+        await GivenPumpFloodedInWaves(300, 50, pumpA);
+
+        await WhenReceived(new PumpReading(pumpB, 20.5));
+
+        await ThenPumpReadings(pumpB, "20.5");
+        await ThenPumpQueue(10, pumpA);
+        ThenPumpsListenerNeverPaused(pumpA);
     }
 }

@@ -97,6 +97,34 @@ public class WolverineListenerHealthCheckTests
         result.Data["stopped"].ShouldBe(2);
     }
 
+    // GH-7102. A paused listener made the check throw: Paused was not one of the statuses it counts
+    [Fact]
+    public async Task degraded_when_a_listener_is_paused()
+    {
+        var runtime = RuntimeWithListeners(
+            FakeListener(ListeningStatus.Paused, "rabbitmq://orders"),
+            FakeListener(ListeningStatus.Accepting, "local://default")
+        );
+
+        var result = await new WolverineListenerHealthCheck(runtime).CheckHealthAsync(ContextFor(), TestContext.Current.CancellationToken);
+
+        result.Status.ShouldBe(HealthStatus.Degraded);
+        result.Data["paused"].ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task unhealthy_when_every_listener_is_stopped_or_paused()
+    {
+        var runtime = RuntimeWithListeners(
+            FakeListener(ListeningStatus.Paused, "rabbitmq://orders"),
+            FakeListener(ListeningStatus.Stopped, "rabbitmq://payments")
+        );
+
+        var result = await new WolverineListenerHealthCheck(runtime).CheckHealthAsync(ContextFor(), TestContext.Current.CancellationToken);
+
+        result.Status.ShouldBe(HealthStatus.Unhealthy);
+    }
+
     [Fact]
     public async Task healthy_with_note_when_no_listeners_match()
     {

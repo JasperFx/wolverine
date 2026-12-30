@@ -44,6 +44,7 @@ public sealed class Elapsed
 
         return parts[1].TrimEnd('s') switch
         {
+            "millisecond" => TimeSpan.FromMilliseconds(amount),
             "second" => TimeSpan.FromSeconds(amount),
             "minute" => TimeSpan.FromMinutes(amount),
             "hour" => TimeSpan.FromHours(amount),
@@ -69,7 +70,7 @@ public abstract partial class ActorSpec
     // What the registry answered to the last "an operator asks..." step
     private ActorControlResult? _registryAnswer;
 
-    private ActorSlot reminderSlotOf(Type actorType, Guid id)
+    private protected ActorSlot reminderSlotOf(Type actorType, Guid id)
     {
         var identity = UriOf(actorType, id).ToString();
         var actors = theRuntime.ActorRuntime()!;
@@ -130,6 +131,10 @@ public abstract partial class ActorSpec
         theRuntime.ActorRuntime()!.FireDueReminders();
         await dueRemindersAreHandledAsync();
     }
+
+    [Then("no reminder is ready to be delivered")]
+    public void ThenNoReminderToDeliver() =>
+        SpecAssert.Check("delivered", theRuntime.ActorRuntime()!.FireDueReminders(), 0);
 
     // A delivered reminder is on its way until its message has succeeded, and its state is saved, or has failed
     private protected async Task dueRemindersAreHandledAsync()

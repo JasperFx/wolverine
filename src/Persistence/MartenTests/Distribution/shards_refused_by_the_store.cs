@@ -23,9 +23,10 @@ namespace MartenTests.Distribution;
 
 /// <summary>
 /// jasperfx#1569, against what Marten 10.8 really refuses: a shard whose rebuild by identity was interrupted
-/// (<see cref="ShardStartFailureReason.RebuildIncomplete" />), and one whose projection changed without a new version
-/// (<see cref="ShardStartFailureReason.DefinitionChanged" />, marten#6006). The agent waits on one node, and starts by
-/// itself once somebody has acted.
+/// (<see cref="ShardStartFailureReason.RebuildIncomplete" />), one whose projection changed without a new version
+/// (<see cref="ShardStartFailureReason.DefinitionChanged" />, marten#6006), and one whose projection had another number of
+/// shards before (<see cref="ShardStartFailureReason.ShardCountChanged" />, marten#6005). The agent waits on one node, and
+/// starts by itself once somebody has acted.
 /// </summary>
 public class shards_refused_by_the_store : IAsyncLifetime
 {
@@ -157,6 +158,9 @@ public class shards_refused_by_the_store : IAsyncLifetime
             m.Projections.TrackDefinitions(ProjectionDefinitionTracking.Throw);
         });
 
+    private Task<IHost> startGaugeHostAsync(int shardCount) => startHostAsync(m => m.Projections.Add(
+        new GaugeProjectionBefore(), ProjectionLifecycle.Async, asyncConfiguration: x => x.ShardCount = shardCount));
+
     private static async Task<Guid> aGaugeAsync(IHost host, params object[] events)
     {
         await using var session = host.Services.GetRequiredService<IDocumentStore>().LightweightSession();
@@ -237,6 +241,46 @@ public class shards_refused_by_the_store : IAsyncLifetime
 
         await waitForAsync("the shard to run", () => Task.FromResult(isRunning(owner)));
         await waitForAsync("the later events", async () => await levelAsync(owner, later) == 2);
+        owners().ShouldBe([owner]);
+    }
+
+    [Fact]
+    public async Task a_changed_shard_count_is_waited_on_until_the_projection_is_rebuilt()
+    {
+        // The deployment before the change runs the projection in two shards
+        var before = await startGaugeHostAsync(shardCount: 2);
+        var old = new List<Guid>();
+        for (var i = 1; i <= 6; i++) old.Add(await aGaugeAsync(before, new GaugeRead(i)));
+        for (var i = 0; i < 6; i++)
+        {
+            var (id, level) = (old[i], i + 1);
+            await waitForAsync("the projection", async () => await levelAsync(before, id) == level);
+        }
+
+        await stopHostAsync(before);
+
+        // Now it is one shard again, still as version 1
+        var first = await startGaugeHostAsync(shardCount: 1);
+        var second = await startGaugeHostAsync(shardCount: 1);
+
+        await waitForAsync("the refusal",
+            () => Task.FromResult(_hosts.Any(x => isWaiting(x, ShardStartFailureReason.ShardCountChanged))));
+        var owner = owners().ShouldHaveSingleItem();
+        agentOn(owner)!.StartRefusal!.InnerException.ShouldBeOfType<ShardCountChangedException>();
+
+        var later = await aGaugeAsync(first, new GaugeRead(5));
+        await staysWithAsync(owner, ShardStartFailureReason.ShardCountChanged, "Gauge:All");
+        (await levelAsync(first, later)).ShouldBeNull();
+
+        await (await daemonOfAsync(owner)).RebuildProjectionAsync("Gauge", TestContext.Current.CancellationToken);
+
+        await waitForAsync("the shard to run", () => Task.FromResult(isRunning(owner)));
+        for (var i = 0; i < 6; i++) (await levelAsync(owner, old[i])).ShouldBe(i + 1);
+        (await levelAsync(owner, later)).ShouldBe(5);
+
+        // And it goes on from the end of the rebuild
+        var last = await aGaugeAsync(second, new GaugeRead(7));
+        await waitForAsync("a later event", async () => await levelAsync(second, last) == 7);
         owners().ShouldBe([owner]);
     }
 }

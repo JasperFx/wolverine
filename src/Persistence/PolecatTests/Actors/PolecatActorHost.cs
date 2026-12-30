@@ -17,7 +17,7 @@ namespace PolecatTests.Actors;
 internal static class PolecatActorHost
 {
     public static void Configure(WolverineOptions opts, string schema, string slots, int slotCount,
-        Action<ActorOptions>? configure = null)
+        Action<ActorOptions>? configure = null, Action<StoreOptions>? configureStore = null)
     {
         opts.Durability.Mode = DurabilityMode.Solo;
 
@@ -25,6 +25,7 @@ internal static class PolecatActorHost
         {
             m.ConnectionString = Servers.SqlServerConnectionString;
             m.DatabaseSchemaName = schema;
+            configureStore?.Invoke(m);
         }).IntegrateWithWolverine(w =>
         {
             w.MessageStorageSchemaName = $"{schema}_wolverine";

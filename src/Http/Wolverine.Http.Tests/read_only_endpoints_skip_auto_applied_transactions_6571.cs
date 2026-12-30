@@ -7,8 +7,12 @@ using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.OpenApi;
+using Npgsql;
 using Shouldly;
 using Swashbuckle.AspNetCore.Swagger;
+using Weasel.Core;
+using Weasel.Postgresql;
+using Weasel.Postgresql.Tables;
 using Wolverine.Attributes;
 using Wolverine.EntityFrameworkCore;
 using Wolverine.Marten;
@@ -63,6 +67,14 @@ public class read_only_endpoints_skip_auto_applied_transactions_6571 : IAsyncLif
         });
 
         theDocument = theHost.Services.GetRequiredService<ISwaggerProvider>().GetSwagger("default");
+
+        // The EF Core endpoint really runs its query, and nothing else in this host creates the table
+        await using var conn = new NpgsqlConnection(Servers.PostgresConnectionString);
+        await conn.OpenAsync();
+        var table = new Table("items");
+        table.AddColumn<Guid>("Id").AsPrimaryKey();
+        table.AddColumn<string>("Name");
+        await table.ApplyChangesAsync(conn);
     }
 
     async ValueTask IAsyncDisposable.DisposeAsync()

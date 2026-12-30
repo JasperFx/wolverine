@@ -25,6 +25,10 @@
         <Compile Include="..\..\Servers.cs">
             <Link>Servers.cs</Link>
         </Compile>
+        <!-- GH-7093: takes the database away from one connection, for transient_failures_of_a_real_connection_7093 -->
+        <Compile Include="..\..\Testing\ActorTests\DatabaseProxy.cs">
+            <Link>DatabaseProxy.cs</Link>
+        </Compile>
         <!-- GH-6375: one run of this suite per server at a time (TestRunGuard) -->
         <Compile Include="..\..\TestRunGuards\TestRunGuard.cs">
             <Link>TestRunGuards\TestRunGuard.cs</Link>

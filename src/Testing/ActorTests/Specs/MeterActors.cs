@@ -74,6 +74,14 @@ public abstract class MeterSpec(MeterSpecHost app) : MartenActorSpec(app)
         if (meter != null) SpecAssert.Check("kWh", meter.Kwh, kwh);
     }
 
+    private Meter? _read;
+
+    [When("the state of the meter {id} of tenant {tenant} is read through the registry")]
+    public async Task WhenMeterStateRead(Guid id, string tenant) => _read = await theRegistry.StateAsync<Meter>(id, tenant);
+
+    [Then("the answer is a meter that has recorded {kwh} kWh")]
+    public void ThenTheAnswerSays(int kwh) => SpecAssert.Check("kWh", _read?.Kwh.ToString() ?? "(no meter)", kwh.ToString());
+
     [Then("tenant {tenant} has no state for the meter {id}")]
     public Task ThenNoMeter(string tenant, Guid id) =>
         SpecAssert.EventuallyAsync("stored", async () => await storedMeterAsync(id, tenant) != null, false);

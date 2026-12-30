@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Reflection;
 using JasperFx;
 using JasperFx.CodeGeneration;
@@ -848,14 +849,14 @@ public partial class WolverineRuntime
             return inFlight;
         }
 
-        return runShutdownAsync(completion);
+        return runShutdownAsync(completion, cancellationToken);
     }
 
-    private async Task runShutdownAsync(TaskCompletionSource completion)
+    private async Task runShutdownAsync(TaskCompletionSource completion, CancellationToken cancellationToken)
     {
         try
         {
-            await shutdownAsync();
+            await shutdownAsync(cancellationToken);
         }
         finally
         {
@@ -869,8 +870,10 @@ public partial class WolverineRuntime
         }
     }
 
-    private async Task shutdownAsync()
+    private async Task shutdownAsync(CancellationToken cancellationToken)
     {
+        var timeForSenders = DurabilitySettings.DrainTimeout;
+
         // GH-6925. While everything still runs, so an agent is only down for its own move
 #pragma warning disable VSTHRD003 // Started on the stop signal, and never throws
         await beginLeavingCluster();
@@ -905,6 +908,10 @@ public partial class WolverineRuntime
             {
                 await _accumulator.Value.DrainAsync();
             }
+
+            // After everything that handles messages, because a handler sends messages until it ends. Before the stores
+            // release what this node owns, so that a durable sender goes on for no longer than it has to after that
+            timeForSenders = await drainSendersAsync(timeForSenders, cancellationToken);
         }
 
         if (_stores.IsValueCreated && StopMode == StopMode.Normal)
@@ -956,6 +963,10 @@ public partial class WolverineRuntime
             // GH-7094. Last, so a step the drain interrupted has had the time to end. A bounded wait, and none at all
             // when every report was delivered
             if (Actors != null) await Actors.DrainProgressReportsAsync();
+
+            // What was sent since the first time, in what is left of the same DrainTimeout. Nothing is sent after this
+            await drainSendersAsync(timeForSenders, cancellationToken);
+            _endpoints.WarnAboutUnsentMessages();
         }
 
         DurabilitySettings.Cancel();
@@ -965,6 +976,21 @@ public partial class WolverineRuntime
         {
             await d.DisposeAsync();
         }
+    }
+
+    // Answers the time that is left
+    private async Task<TimeSpan> drainSendersAsync(TimeSpan time, CancellationToken cancellationToken)
+    {
+        var isUnlimited = time == Timeout.InfiniteTimeSpan;
+        if (time <= TimeSpan.Zero && !isUnlimited) return TimeSpan.Zero;
+
+        var started = Stopwatch.GetTimestamp();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(time);
+
+        await _endpoints.DrainSendersAsync(timeout.Token);
+
+        return isUnlimited ? time : time - Stopwatch.GetElapsedTime(started);
     }
 
     // GH-7021. Only a Balanced node that drains is seen by peers that could eject it. A quick stop is a crash stand-in
@@ -1266,7 +1292,7 @@ public partial class WolverineRuntime
         var hasMessageStore = Storage.GetType() != typeof(NullMessageStore) || Stores.HasAnyAncillaryStores();
 
         ListenerConfigurationValidator.AssertValid(listeners, Logger, requeuePoliciesConfigured,
-            Handlers.AnyPausePolicies(), hasMessageStore);
+            Handlers.AnyPausePolicies(), hasMessageStore, Options.BatchDefinitions.Count > 0);
 
         // GH-5139. Needs the compiled endpoints above, because endpoint policies are what settle the durable mode.
         // A warning rather than a startup failure: the envelope ids only collide when the BROKER copies one message

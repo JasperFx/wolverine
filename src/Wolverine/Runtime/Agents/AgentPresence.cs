@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace Wolverine.Runtime.Agents;
 
 /// <summary>
@@ -19,10 +21,15 @@ internal record QueryAgentPresence(Uri[] AgentUris) : IAgentCommand, ISerializab
 {
     public Task<AgentCommands> ExecuteAsync(IWolverineRuntime runtime, CancellationToken cancellationToken)
     {
+        // GH-7103: what is on its way is read first. An agent goes from there to running, so read the other way around, one
+        // that came up in between would be in neither
+        var starting = (runtime as WolverineRuntime)?.NodeController?.StartsUnderWay(AgentUris);
+
         var running = new HashSet<Uri>(runtime.Agents.AllRunningAgentUris());
         var present = AgentUris.Where(running.Contains).ToArray();
 
-        return Task.FromResult<AgentCommands>([new AgentPresenceReport(present)]);
+        return Task.FromResult<AgentCommands>(
+            [new AgentPresenceReport(present) { Starting = starting?.Where(x => !running.Contains(x)).ToArray() }]);
     }
 
     // See AgentUriSet: value equality over the agents, independent of their order.
@@ -45,26 +52,59 @@ internal record QueryAgentPresence(Uri[] AgentUris) : IAgentCommand, ISerializab
 /// <summary>
 ///     The answer to <see cref="QueryAgentPresence" />: which of the queried agents are running on the
 ///     answering node. See that type for the protocol.
+///
+///     <para>GH-7103: a node also says which of them it is still starting, or has queued to start. An agent in neither list
+///     is one the node knows nothing about, which is how a leader learns that its start command never arrived.</para>
+///
+///     <para>On the wire, that part travels as extra entries of the same list, under a <c>wolverine://</c> prefix that no
+///     agent has. A node before 7.5 reads the list as the agents that run, and only ever looks for the agents it asked
+///     about, so it passes over these. The first of them is the prefix on its own, which tells "none" from a node that
+///     does not say.</para>
 /// </summary>
 internal record AgentPresenceReport(Uri[] Running) : IAgentCommand, ISerializable
 {
+    internal const string StartingPrefix = "wolverine://starting/";
+
+    /// <summary>
+    ///     GH-7103. The queried agents that are not running yet, but whose start is under way or queued on the answering
+    ///     node. Null when the node does not say, because it runs a Wolverine before 7.5.
+    /// </summary>
+    public Uri[]? Starting { get; init; }
+
     public Task<AgentCommands> ExecuteAsync(IWolverineRuntime runtime, CancellationToken cancellationToken)
     {
         return Task.FromResult(AgentCommands.Empty);
     }
 
     public virtual bool Equals(AgentPresenceReport? other)
-        => other is not null && AgentUriSet.AreEquivalent(Running, other.Running);
+        => other is not null && AgentUriSet.AreEquivalent(Running, other.Running)
+                             && AgentUriSet.AreEquivalent(Starting, other.Starting);
 
     public override int GetHashCode() => AgentUriSet.HashOf(Running);
 
     public byte[] Write()
     {
-        return AgentUriList.Write(Running);
+        if (Starting == null) return AgentUriList.Write(Running);
+
+        return AgentUriList.Write([
+            .. Running.Select(x => x.ToString()),
+            StartingPrefix,
+            .. Starting.Select(x => StartingPrefix + Uri.EscapeDataString(x.ToString()))
+        ]);
     }
 
     public static object Read(byte[] bytes)
     {
-        return new AgentPresenceReport(AgentUriList.Read(bytes));
+        var payload = Encoding.UTF8.GetString(bytes);
+        var entries = AgentUriList.Split(payload).ToLookup(x => x.StartsWith(StartingPrefix, StringComparison.Ordinal));
+
+        var starting = entries[true].Select(x => x[StartingPrefix.Length..]).ToArray();
+
+        return new AgentPresenceReport(AgentUriList.Parse(entries[false].ToArray(), payload))
+        {
+            Starting = starting.Length == 0
+                ? null
+                : AgentUriList.Parse(starting.Where(x => x.Length > 0).Select(Uri.UnescapeDataString).ToArray(), payload)
+        };
     }
 }

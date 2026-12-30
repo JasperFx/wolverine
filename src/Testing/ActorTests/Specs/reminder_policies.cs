@@ -17,7 +17,8 @@ namespace ActorTests.Specs;
 // occurrences are spread out, and how late one may still be delivered. Plus a cap on how many due reminders a slot
 // delivers per poll. Catching up on missed occurrences (11.1) and cron with a time zone (11.3) are out
 [BobcatFeature("Reminder policies")]
-public class reminder_policies(ActorSpecHost app) : ActorSpec(app), IClassFixture<ActorSpecHost>, IAsyncLifetime
+[Collection<HostOf<reminder_policies, ActorSpecHost>>]
+public abstract class reminder_policies(ActorSpecHost app) : ActorSpec(app), IAsyncLifetime
 {
     private readonly Guid theSensor = Guid.NewGuid();
     private readonly Guid theOtherSensor = Guid.NewGuid();
@@ -32,272 +33,328 @@ public class reminder_policies(ActorSpecHost app) : ActorSpec(app), IClassFixtur
         return ValueTask.CompletedTask;
     }
 
-    [BobcatSpec(Rule = "A reminder with no policy fires once for all the occurrences it missed")]
-    public async Task a_reminder_with_no_policy_fires_once_after_its_slot_was_without_an_owner()
+    [BobcatRule("A reminder with no policy fires once for all the occurrences it missed")]
+    public class with_no_policy(ActorSpecHost app) : reminder_policies(app)
     {
-        GivenTheClockReads("12:00");
-        await GivenReceived(new InstallSensor(theSensor));
-        await GivenReceived(new PollSensorEvery(theSensor, 5));
+        [BobcatSpec]
+        public async Task a_reminder_with_no_policy_fires_once_after_its_slot_was_without_an_owner()
+        {
+            GivenTheClockReads("12:00");
+            await GivenReceived(new InstallSensor(theSensor));
+            await GivenReceived(new PollSensorEvery(theSensor, 5));
 
-        await WhenTheSlotHasNoOwner(theSensor, "12:01", "12:23");
+            await WhenTheSlotHasNoOwner(theSensor, "12:01", "12:23");
 
-        await ThenPolled(theSensor, 1);
-        await ThenPollNextDueAt(theSensor, "12:28");
+            await ThenPolled(theSensor, 1);
+            await ThenPollNextDueAt(theSensor, "12:28");
+        }
+
+        [BobcatSpec]
+        public async Task a_reminder_with_no_policy_fires_once_when_its_paused_actor_is_resumed()
+        {
+            GivenTheClockReads("12:00");
+            await GivenReceived(new InstallSensor(theSensor));
+            await GivenReceived(new PollSensorEvery(theSensor, 5));
+            await GivenPausedUntil(theSensor, "12:01", "12:23");
+
+            await WhenResumedAndTheSlotsLook(theSensor);
+
+            await ThenPolled(theSensor, 1);
+        }
     }
 
-    [BobcatSpec(Rule = "A reminder with no policy fires once for all the occurrences it missed")]
-    public async Task a_reminder_with_no_policy_fires_once_when_its_paused_actor_is_resumed()
+    [BobcatRule("A reminder that skips missed occurrences fires nothing for them, and carries on from the first occurrence of its schedule after now")]
+    public class skipping_missed_occurrences(ActorSpecHost app) : reminder_policies(app)
     {
-        GivenTheClockReads("12:00");
-        await GivenReceived(new InstallSensor(theSensor));
-        await GivenReceived(new PollSensorEvery(theSensor, 5));
-        await GivenPausedUntil(theSensor, "12:01", "12:23");
+        [BobcatSpec]
+        public async Task a_skipping_reminder_fires_nothing_for_the_occurrences_missed_while_its_slot_had_no_owner()
+        {
+            GivenTheClockReads("12:00");
+            await GivenReceived(new InstallSensor(theSensor));
+            await GivenReceived(new PollSensorEvery(theSensor, 5, SkipMissed: true));
 
-        await WhenResumedAndTheSlotsLook(theSensor);
+            await WhenTheSlotHasNoOwner(theSensor, "12:01", "12:23");
 
-        await ThenPolled(theSensor, 1);
+            await ThenPolled(theSensor, 0);
+            await ThenPollNextDueAt(theSensor, "12:25");
+        }
+
+        [BobcatSpec]
+        public async Task a_skipping_reminder_fires_nothing_for_the_occurrences_missed_while_its_actor_was_paused()
+        {
+            GivenTheClockReads("12:00");
+            await GivenReceived(new InstallSensor(theSensor));
+            await GivenReceived(new PollSensorEvery(theSensor, 5, SkipMissed: true));
+            await GivenPausedUntil(theSensor, "12:01", "12:23");
+
+            await WhenResumedAndTheSlotsLook(theSensor);
+
+            await ThenPolled(theSensor, 0);
+            await ThenPollNextDueAt(theSensor, "12:25");
+        }
+
+        [BobcatSpec]
+        public async Task a_skipping_reminder_still_fires_every_occurrence_it_does_not_miss()
+        {
+            GivenTheClockReads("12:00");
+            await GivenReceived(new InstallSensor(theSensor));
+            await GivenReceived(new PollSensorEvery(theSensor, 5, SkipMissed: true));
+
+            await WhenElapsed("20 minutes");
+
+            await ThenPolled(theSensor, 4);
+        }
     }
 
-    [BobcatSpec(Rule = "A reminder that skips missed occurrences fires nothing for them, and carries on from the first occurrence of its schedule after now")]
-    public async Task a_skipping_reminder_fires_nothing_for_the_occurrences_missed_while_its_slot_had_no_owner()
+    [BobcatRule("A reminder with an end time deletes itself once that time has passed")]
+    public class an_end_time(ActorSpecHost app) : reminder_policies(app)
     {
-        GivenTheClockReads("12:00");
-        await GivenReceived(new InstallSensor(theSensor));
-        await GivenReceived(new PollSensorEvery(theSensor, 5, SkipMissed: true));
+        [BobcatSpec]
+        public async Task a_reminder_stops_and_is_deleted_after_its_end_time()
+        {
+            GivenTheClockReads("12:00");
+            await GivenReceived(new InstallSensor(theSensor));
+            await GivenReceived(new PollSensorEvery(theSensor, 5, Until: Elapsed.At("12:30")));
 
-        await WhenTheSlotHasNoOwner(theSensor, "12:01", "12:23");
+            await WhenElapsed("1 hour");
 
-        await ThenPolled(theSensor, 0);
-        await ThenPollNextDueAt(theSensor, "12:25");
+            await ThenPolled(theSensor, 6);
+            await ThenNoPollReminder(theSensor);
+        }
+
+        [BobcatSpec]
+        public async Task a_reminder_whose_end_time_passed_while_its_slot_had_no_owner_is_deleted()
+        {
+            GivenTheClockReads("11:50");
+            await GivenReceived(new InstallSensor(theSensor));
+            await GivenReceived(new PollSensorEvery(theSensor, 5, Until: Elapsed.At("12:00")));
+
+            await WhenTheSlotHasNoOwner(theSensor, "11:58", "12:30");
+
+            await ThenPolled(theSensor, 0);
+            await ThenNoPollReminder(theSensor);
+        }
     }
 
-    [BobcatSpec(Rule = "A reminder that skips missed occurrences fires nothing for them, and carries on from the first occurrence of its schedule after now")]
-    public async Task a_skipping_reminder_fires_nothing_for_the_occurrences_missed_while_its_actor_was_paused()
+    [BobcatRule("A reminder with a limit on how many times it fires deletes itself after that many firings")]
+    public class a_limit_on_firings(ActorSpecHost app) : reminder_policies(app)
     {
-        GivenTheClockReads("12:00");
-        await GivenReceived(new InstallSensor(theSensor));
-        await GivenReceived(new PollSensorEvery(theSensor, 5, SkipMissed: true));
-        await GivenPausedUntil(theSensor, "12:01", "12:23");
+        [BobcatSpec]
+        public async Task a_reminder_is_deleted_after_its_last_allowed_firing()
+        {
+            GivenTheClockReads("12:00");
+            await GivenReceived(new InstallSensor(theSensor));
+            await GivenReceived(new PollSensorEvery(theSensor, 5, Times: 3));
 
-        await WhenResumedAndTheSlotsLook(theSensor);
+            await WhenElapsed("30 minutes");
 
-        await ThenPolled(theSensor, 0);
-        await ThenPollNextDueAt(theSensor, "12:25");
+            await ThenPolled(theSensor, 3);
+            await ThenNoPollReminder(theSensor);
+        }
     }
 
-    [BobcatSpec(Rule = "A reminder that skips missed occurrences fires nothing for them, and carries on from the first occurrence of its schedule after now")]
-    public async Task a_skipping_reminder_still_fires_every_occurrence_it_does_not_miss()
+    [BobcatRule("A skipped occurrence of one reminder does not hold up the reminders that come due after it")]
+    public class a_skipped_occurrence(ActorSpecHost app) : reminder_policies(app)
     {
-        GivenTheClockReads("12:00");
-        await GivenReceived(new InstallSensor(theSensor));
-        await GivenReceived(new PollSensorEvery(theSensor, 5, SkipMissed: true));
+        // The specifications of this class share one application and its slots, so a reminder that skips missed
+        // occurrences, left behind by an earlier specification at an earlier time of day, is found missed by the next one.
+        // Skipping it delivers nothing, and that must not end the time that is passing
+        [BobcatSpec]
+        public async Task a_skipped_occurrence_does_not_hold_up_a_later_reminder()
+        {
+            GivenTheClockReads("11:00");
+            await GivenReceived(new InstallSensor(theOtherSensor));
+            await GivenReceived(new PollSensorEvery(theOtherSensor, 5, SkipMissed: true));
+            GivenTheClockReads("12:00");
+            await GivenReceived(new InstallSensor(theSensor));
+            await GivenReceived(new PollSensorEvery(theSensor, 5, Times: 3));
 
-        await WhenElapsed("20 minutes");
+            await WhenElapsed("30 minutes");
 
-        await ThenPolled(theSensor, 4);
+            await ThenPolled(theSensor, 3);
+        }
     }
 
-    [BobcatSpec(Rule = "A reminder with an end time deletes itself once that time has passed")]
-    public async Task a_reminder_stops_and_is_deleted_after_its_end_time()
+    [BobcatRule("A reminder with jitter moves each occurrence later by a random amount, never more than its bound")]
+    public class jitter_on_an_occurrence(ActorSpecHost app) : reminder_policies(app)
     {
-        GivenTheClockReads("12:00");
-        await GivenReceived(new InstallSensor(theSensor));
-        await GivenReceived(new PollSensorEvery(theSensor, 5, Until: Elapsed.At("12:30")));
+        [BobcatSpec]
+        public async Task each_occurrence_is_moved_by_no_more_than_the_jitter()
+        {
+            GivenTheClockReads("12:00");
+            var sensors = await GivenSensorsPolling(20, 5, 30);
 
-        await WhenElapsed("1 hour");
+            var delivered = await WhenTheOccurrencesAreWorkedOut(sensors);
 
-        await ThenPolled(theSensor, 6);
-        await ThenNoPollReminder(theSensor);
+            ThenEveryOccurrenceIsWithin(delivered, "12:05", 30);
+        }
     }
 
-    [BobcatSpec(Rule = "A reminder with an end time deletes itself once that time has passed")]
-    public async Task a_reminder_whose_end_time_passed_while_its_slot_had_no_owner_is_deleted()
+    [BobcatRule("The jitter of one occurrence of one reminder is always the same, so a restart does not reshuffle it")]
+    public class the_same_jitter_every_time(ActorSpecHost app) : reminder_policies(app)
     {
-        GivenTheClockReads("11:50");
-        await GivenReceived(new InstallSensor(theSensor));
-        await GivenReceived(new PollSensorEvery(theSensor, 5, Until: Elapsed.At("12:00")));
+        [BobcatSpec]
+        public async Task the_jitter_of_an_occurrence_is_the_same_after_the_slot_restarts()
+        {
+            GivenTheClockReads("12:00");
+            await GivenReceived(new InstallSensor(theSensor));
+            await GivenReceived(new PollSensorEvery(theSensor, 5, JitterSeconds: 30));
+            var before = await GivenTheOccurrenceWorkedOut(theSensor);
 
-        await WhenTheSlotHasNoOwner(theSensor, "11:58", "12:30");
+            await WhenTheSlotHasNoOwner(theSensor, "12:01", "12:02");
 
-        await ThenPolled(theSensor, 0);
-        await ThenNoPollReminder(theSensor);
+            await ThenTheOccurrenceIsStill(theSensor, before);
+        }
     }
 
-    [BobcatSpec(Rule = "A reminder with a limit on how many times it fires deletes itself after that many firings")]
-    public async Task a_reminder_is_deleted_after_its_last_allowed_firing()
+    [BobcatRule("A one-time reminder found later than its delivery window is dropped, not fired")]
+    public class a_delivery_window(ActorSpecHost app) : reminder_policies(app)
     {
-        GivenTheClockReads("12:00");
-        await GivenReceived(new InstallSensor(theSensor));
-        await GivenReceived(new PollSensorEvery(theSensor, 5, Times: 3));
+        [BobcatSpec]
+        public async Task a_one_time_reminder_that_is_too_late_is_not_fired()
+        {
+            GivenTheClockReads("11:40");
+            await GivenReceived(new InstallSensor(theSensor));
+            await GivenReceived(new WarnOwnerAt(theSensor, Elapsed.At("12:00"), DeliverWithinMinutes: 15));
 
-        await WhenElapsed("30 minutes");
+            await WhenTheSlotHasNoOwner(theSensor, "11:50", "13:00");
 
-        await ThenPolled(theSensor, 3);
-        await ThenNoPollReminder(theSensor);
+            await ThenWarned(theSensor, 0);
+            await ThenNoReminders(typeof(Sensor), theSensor);
+        }
+
+        [BobcatSpec]
+        public async Task a_one_time_reminder_found_inside_its_delivery_window_still_fires()
+        {
+            GivenTheClockReads("11:40");
+            await GivenReceived(new InstallSensor(theSensor));
+            await GivenReceived(new WarnOwnerAt(theSensor, Elapsed.At("12:00"), DeliverWithinMinutes: 15));
+
+            await WhenTheSlotHasNoOwner(theSensor, "11:50", "12:10");
+
+            await ThenWarned(theSensor, 1);
+        }
     }
 
-    // The specifications of this class share one application and its slots, so a reminder that skips missed
-    // occurrences, left behind by an earlier specification at an earlier time of day, is found missed by the next one.
-    // Skipping it delivers nothing, and that must not end the time that is passing
-    [BobcatSpec(Rule = "A skipped occurrence of one reminder does not hold up the reminders that come due after it")]
-    public async Task a_skipped_occurrence_does_not_hold_up_a_later_reminder()
+    [BobcatRule("A one-time reminder with no delivery window fires however late it is found")]
+    public class no_delivery_window(ActorSpecHost app) : reminder_policies(app)
     {
-        GivenTheClockReads("11:00");
-        await GivenReceived(new InstallSensor(theOtherSensor));
-        await GivenReceived(new PollSensorEvery(theOtherSensor, 5, SkipMissed: true));
-        GivenTheClockReads("12:00");
-        await GivenReceived(new InstallSensor(theSensor));
-        await GivenReceived(new PollSensorEvery(theSensor, 5, Times: 3));
+        [BobcatSpec]
+        public async Task a_late_one_time_reminder_with_no_delivery_window_still_fires()
+        {
+            GivenTheClockReads("11:40");
+            await GivenReceived(new InstallSensor(theSensor));
+            await GivenReceived(new WarnOwnerAt(theSensor, Elapsed.At("12:00")));
 
-        await WhenElapsed("30 minutes");
+            await WhenTheSlotHasNoOwner(theSensor, "11:50", "23:50");
 
-        await ThenPolled(theSensor, 3);
+            await ThenWarned(theSensor, 1);
+        }
     }
 
-    [BobcatSpec(Rule = "A reminder with jitter moves each occurrence later by a random amount, never more than its bound")]
-    public async Task each_occurrence_is_moved_by_no_more_than_the_jitter()
+    [BobcatRule("An occurrence of a recurring reminder found later than its delivery window is skipped, and the reminder carries on")]
+    public class a_late_recurring_reminder(ActorSpecHost app) : reminder_policies(app)
     {
-        GivenTheClockReads("12:00");
-        var sensors = await GivenSensorsPolling(20, 5, 30);
+        [BobcatSpec]
+        public async Task a_late_occurrence_of_a_recurring_reminder_is_skipped()
+        {
+            GivenTheClockReads("11:00");
+            await GivenReceived(new InstallSensor(theSensor));
+            await GivenReceived(new PollSensorEvery(theSensor, 60, DeliverWithinMinutes: 15));
 
-        var delivered = await WhenTheOccurrencesAreWorkedOut(sensors);
+            await WhenTheSlotHasNoOwner(theSensor, "11:50", "12:40");
 
-        ThenEveryOccurrenceIsWithin(delivered, "12:05", 30);
+            await ThenPolled(theSensor, 0);
+            await ThenPollNextDueAt(theSensor, "13:00");
+        }
     }
 
-    [BobcatSpec(Rule = "The jitter of one occurrence of one reminder is always the same, so a restart does not reshuffle it")]
-    public async Task the_jitter_of_an_occurrence_is_the_same_after_the_slot_restarts()
+    [BobcatRule("A slot delivers no more due reminders per poll than its limit, the earliest first")]
+    public class a_limit_for_each_poll(ActorSpecHost app) : reminder_policies(app)
     {
-        GivenTheClockReads("12:00");
-        await GivenReceived(new InstallSensor(theSensor));
-        await GivenReceived(new PollSensorEvery(theSensor, 5, JitterSeconds: 30));
-        var before = await GivenTheOccurrenceWorkedOut(theSensor);
+        [BobcatSpec]
+        public async Task a_backlog_of_overdue_reminders_is_spread_over_several_polls()
+        {
+            GivenTheClockReads("12:00");
+            await GivenNoOtherRemindersAreWaiting();
+            var sensors = await GivenSensorsWithAWarningAt(5, "12:05");
 
-        await WhenTheSlotHasNoOwner(theSensor, "12:01", "12:02");
+            GivenAtMostRemindersPerPoll(2);
+            GivenTheClockReads("12:30");
 
-        await ThenTheOccurrenceIsStill(theSensor, before);
+            var counts = await WhenTheSlotsLookThreeTimes();
+
+            ThenSpreadOverPolls(counts, 2, 5);
+            await ThenEveryOneWarnedOnce(sensors);
+        }
+
+        [BobcatSpec]
+        public async Task a_slot_with_no_limit_delivers_every_due_reminder_at_its_first_poll()
+        {
+            GivenTheClockReads("12:00");
+            await GivenNoOtherRemindersAreWaiting();
+            var sensors = await GivenSensorsWithAWarningAt(5, "12:05");
+
+            GivenTheClockReads("12:30");
+
+            var counts = await WhenTheSlotsLookThreeTimes();
+
+            ThenAllAtTheFirstPoll(counts, 5);
+        }
     }
 
-    [BobcatSpec(Rule = "A one-time reminder found later than its delivery window is dropped, not fired")]
-    public async Task a_one_time_reminder_that_is_too_late_is_not_fired()
+    [BobcatRule("A reminder declared on the actor type takes the same policies as one a handler schedules")]
+    public class policies_of_a_declared_reminder(ActorSpecHost app) : reminder_policies(app)
     {
-        GivenTheClockReads("11:40");
-        await GivenReceived(new InstallSensor(theSensor));
-        await GivenReceived(new WarnOwnerAt(theSensor, Elapsed.At("12:00"), DeliverWithinMinutes: 15));
+        [BobcatSpec]
+        public async Task a_declared_reminder_carries_its_policies_to_every_actor_of_the_type()
+        {
+            await WhenReceived(new InstallBeacon(theBeacon));
 
-        await WhenTheSlotHasNoOwner(theSensor, "11:50", "13:00");
-
-        await ThenWarned(theSensor, 0);
-        await ThenNoReminders(typeof(Sensor), theSensor);
+            await ThenPingPolicyIs(theBeacon, "skips missed occurrences");
+        }
     }
 
-    [BobcatSpec(Rule = "A one-time reminder found later than its delivery window is dropped, not fired")]
-    public async Task a_one_time_reminder_found_inside_its_delivery_window_still_fires()
+    [BobcatRule("An actor's reminders are listed with their policies")]
+    public class listing_the_policies(ActorSpecHost app) : reminder_policies(app)
     {
-        GivenTheClockReads("11:40");
-        await GivenReceived(new InstallSensor(theSensor));
-        await GivenReceived(new WarnOwnerAt(theSensor, Elapsed.At("12:00"), DeliverWithinMinutes: 15));
+        [BobcatSpec]
+        public async Task the_registry_lists_a_reminders_policies()
+        {
+            GivenTheClockReads("12:00");
+            await GivenReceived(new InstallSensor(theSensor));
 
-        await WhenTheSlotHasNoOwner(theSensor, "11:50", "12:10");
+            await WhenReceived(new PollSensorEvery(theSensor, 5, SkipMissed: true, Times: 100, JitterSeconds: 30,
+                Until: Elapsed.At("12:00").AddDays(30)));
 
-        await ThenWarned(theSensor, 1);
+            await ThenPollPolicyIs(theSensor,
+                "skips missed occurrences, until 2027-03-31 12:00:00Z, at most 100 times, jitter of 00:00:30");
+        }
+
+        [BobcatSpec]
+        public void the_description_of_an_actor_type_shows_the_policies_of_its_declared_reminders()
+        {
+            var description = WhenBeaconTypeDescribed();
+
+            ThenDescribedAs(description, "skips missed occurrences");
+        }
     }
 
-    [BobcatSpec(Rule = "A one-time reminder with no delivery window fires however late it is found")]
-    public async Task a_late_one_time_reminder_with_no_delivery_window_still_fires()
+    [BobcatRule("A reminder stored before policies existed behaves as it always did")]
+    public class reminders_from_before_the_upgrade(ActorSpecHost app) : reminder_policies(app)
     {
-        GivenTheClockReads("11:40");
-        await GivenReceived(new InstallSensor(theSensor));
-        await GivenReceived(new WarnOwnerAt(theSensor, Elapsed.At("12:00")));
+        [BobcatSpec]
+        public async Task a_reminder_stored_before_the_upgrade_keeps_firing_once_for_missed_occurrences()
+        {
+            GivenTheClockReads("12:00");
+            await GivenReceived(new InstallSensor(theSensor));
+            await GivenAPollStoredWithNoPolicy(theSensor, "12:05", 5);
 
-        await WhenTheSlotHasNoOwner(theSensor, "11:50", "23:50");
+            await WhenTheSlotHasNoOwner(theSensor, "12:01", "12:23");
 
-        await ThenWarned(theSensor, 1);
-    }
-
-    [BobcatSpec(Rule = "An occurrence of a recurring reminder found later than its delivery window is skipped, and the reminder carries on")]
-    public async Task a_late_occurrence_of_a_recurring_reminder_is_skipped()
-    {
-        GivenTheClockReads("11:00");
-        await GivenReceived(new InstallSensor(theSensor));
-        await GivenReceived(new PollSensorEvery(theSensor, 60, DeliverWithinMinutes: 15));
-
-        await WhenTheSlotHasNoOwner(theSensor, "11:50", "12:40");
-
-        await ThenPolled(theSensor, 0);
-        await ThenPollNextDueAt(theSensor, "13:00");
-    }
-
-    [BobcatSpec(Rule = "A slot delivers no more due reminders per poll than its limit, the earliest first")]
-    public async Task a_backlog_of_overdue_reminders_is_spread_over_several_polls()
-    {
-        GivenTheClockReads("12:00");
-        await GivenNoOtherRemindersAreWaiting();
-        var sensors = await GivenSensorsWithAWarningAt(5, "12:05");
-
-        GivenAtMostRemindersPerPoll(2);
-        GivenTheClockReads("12:30");
-
-        var counts = await WhenTheSlotsLookThreeTimes();
-
-        ThenSpreadOverPolls(counts, 2, 5);
-        await ThenEveryOneWarnedOnce(sensors);
-    }
-
-    [BobcatSpec(Rule = "A slot delivers no more due reminders per poll than its limit, the earliest first")]
-    public async Task a_slot_with_no_limit_delivers_every_due_reminder_at_its_first_poll()
-    {
-        GivenTheClockReads("12:00");
-        await GivenNoOtherRemindersAreWaiting();
-        var sensors = await GivenSensorsWithAWarningAt(5, "12:05");
-
-        GivenTheClockReads("12:30");
-
-        var counts = await WhenTheSlotsLookThreeTimes();
-
-        ThenAllAtTheFirstPoll(counts, 5);
-    }
-
-    [BobcatSpec(Rule = "A reminder declared on the actor type takes the same policies as one a handler schedules")]
-    public async Task a_declared_reminder_carries_its_policies_to_every_actor_of_the_type()
-    {
-        await WhenReceived(new InstallBeacon(theBeacon));
-
-        await ThenPingPolicyIs(theBeacon, "skips missed occurrences");
-    }
-
-    [BobcatSpec(Rule = "An actor's reminders are listed with their policies")]
-    public async Task the_registry_lists_a_reminders_policies()
-    {
-        GivenTheClockReads("12:00");
-        await GivenReceived(new InstallSensor(theSensor));
-
-        await WhenReceived(new PollSensorEvery(theSensor, 5, SkipMissed: true, Times: 100, JitterSeconds: 30,
-            Until: Elapsed.At("12:00").AddDays(30)));
-
-        await ThenPollPolicyIs(theSensor,
-            "skips missed occurrences, until 2027-03-31 12:00:00Z, at most 100 times, jitter of 00:00:30");
-    }
-
-    [BobcatSpec(Rule = "An actor's reminders are listed with their policies")]
-    public void the_description_of_an_actor_type_shows_the_policies_of_its_declared_reminders()
-    {
-        var description = WhenBeaconTypeDescribed();
-
-        ThenDescribedAs(description, "skips missed occurrences");
-    }
-
-    [BobcatSpec(Rule = "A reminder stored before policies existed behaves as it always did")]
-    public async Task a_reminder_stored_before_the_upgrade_keeps_firing_once_for_missed_occurrences()
-    {
-        GivenTheClockReads("12:00");
-        await GivenReceived(new InstallSensor(theSensor));
-        await GivenAPollStoredWithNoPolicy(theSensor, "12:05", 5);
-
-        await WhenTheSlotHasNoOwner(theSensor, "12:01", "12:23");
-
-        await ThenPolled(theSensor, 1);
-        await ThenPollPolicyIs(theSensor, "no policy");
+            await ThenPolled(theSensor, 1);
+            await ThenPollPolicyIs(theSensor, "no policy");
+        }
     }
 
     // ---- steps -----------------------------------------------------------------------------

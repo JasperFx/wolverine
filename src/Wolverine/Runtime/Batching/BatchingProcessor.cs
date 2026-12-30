@@ -90,10 +90,44 @@ public class BatchingProcessor<T> : MessageHandler, IAsyncDisposable
         }
         catch
         {
-            _pendingCounts?.Decrement(envelope.Listener?.Address);
-            _pipeline?.Decrement();
+            releaseUnbatched(envelope);
             throw;
         }
+    }
+
+    // For a member that no batch envelope carries, so that no batch's terminal can release it
+    private void releaseUnbatched(Envelope member)
+    {
+        _pendingCounts?.Decrement(member.Listener?.Address);
+        _pipeline?.Decrement();
+        member.ReleaseBatchPlace();
+    }
+
+    private Envelope[] groupMembers(Envelope[] live)
+    {
+        Envelope[] batches;
+        try
+        {
+            batches = Batcher.Group(live).ToArray();
+        }
+        catch
+        {
+            foreach (var member in live) releaseUnbatched(member);
+            throw;
+        }
+
+        // GH-7118. A custom batcher may leave messages out. They still counted against their listener's limit, and
+        // enough of them would have kept it waiting for good
+        if (batches.Sum(x => x.Batch?.Length ?? 0) < live.Length)
+        {
+            var batched = batches.SelectMany(x => x.Batch ?? []).ToHashSet(ReferenceEqualityComparer.Instance);
+            foreach (var member in live)
+            {
+                if (!batched.Contains(member)) releaseUnbatched(member);
+            }
+        }
+
+        return batches;
     }
 
     private async Task processEnvelopes(Envelope[] envelopes, CancellationToken _)
@@ -123,7 +157,7 @@ public class BatchingProcessor<T> : MessageHandler, IAsyncDisposable
             await carrierQueue.EnqueueAsync(carrier);
         }
 
-        foreach (var grouped in Batcher.Group(live))
+        foreach (var grouped in groupMembers(live))
         {
             // GH-3867 — the destination is per batch, not per processor: a batch that carries a group
             // id lands on that group's partition slot, so it is sequenced against the unbatched

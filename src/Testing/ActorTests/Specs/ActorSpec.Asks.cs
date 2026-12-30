@@ -24,6 +24,10 @@ public abstract partial class ActorSpec
         foreach (var value in parseReadings(readings)) await GivenReceived(new RecordTemperature(id, value));
     }
 
+    [Given("something outside the thermostat {id}'s mailbox, an InvokeAsync(), has recorded {value}")]
+    public Task GivenRecordedOutsideTheMailbox(Guid id, double value) =>
+        App.Host.MessageBus().InvokeAsync(new RecordTemperature(id, value));
+
     [Given("the thermostat {id} is in the middle of recording {value} slowly")]
     public async Task GivenThermostatBusy(Guid id, double value)
     {

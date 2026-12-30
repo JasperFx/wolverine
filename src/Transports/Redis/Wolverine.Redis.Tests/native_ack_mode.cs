@@ -198,10 +198,10 @@ public class native_ack_mode : IAsyncLifetime
         var endpoint = runtime.Endpoints.EndpointByName(streamKey).ShouldNotBeNull().ShouldBeOfType<RedisStreamEndpoint>();
         endpoint.Mode.ShouldBe(EndpointMode.NativeAck);
 
-        // Back pressure is the execution block plus the read batch, not a BackPressureAgent
-        endpoint.ShouldEnforceBackPressure().ShouldBeFalse();
+        // GH-7118: Redis does not limit how many entries stay pending, so the BufferingLimits do
+        endpoint.ShouldEnforceBackPressure().ShouldBeTrue();
 
-        // ...and the read batch, this transport's prefetch equivalent, has to cover every lane
+        // The read batch has to cover every lane
         endpoint.BatchSize.ShouldBe(endpoint.MaxDegreeOfParallelism * 2);
     }
 

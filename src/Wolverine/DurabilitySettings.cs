@@ -306,7 +306,8 @@ public class DurabilitySettings : IDescribeMyself
     /// <remarks>
     /// Defaults to 1 hour since 7.0 (GH-5519), and to 60 seconds under <see cref="DurabilityMode.ServerlessWithOutbox"/>.
     /// The outbox has no heartbeat, so this has to be longer than any time a live node legitimately holds an outgoing
-    /// row it owns -- a sender latched by its circuit breaker through a broker outage, say -- or the row is sent twice.
+    /// row it owns -- a sender latched by its circuit breaker through a broker outage, or all the delays of a ScheduleRetry() rule for
+    /// sending failures together, say -- or the row is sent twice.
     /// Orphaned rows of a node that died are recovered without it, so this is only a backstop for rows a live node
     /// owns and has lost track of. <see cref="WolverineOptions.RestoreV6Defaults"/> restores 6.x's null outside
     /// ServerlessWithOutbox. A value set explicitly always wins, and outside ServerlessWithOutbox an explicit null turns it off.
@@ -698,11 +699,11 @@ public class DurabilitySettings : IDescribeMyself
     ///     connection that the listener also polls through. A node that is hung or cut off from the leader then cannot go on reading the queue
     ///     beside the node the leader reassigned it to: the new owner waits for the lock instead.
     ///
-    ///     The cost is one database connection per fenced queue on the node that owns it. The default is false.
-    ///     SQLite queues are not fenced.
+    ///     The cost is one database connection per fenced queue on the node that owns it. SQLite queues are not fenced.
     ///
-    ///     GH-7056 (7.5). Left unset, the slots of an actor topology on PostgreSQL, SQL Server, MySQL or Oracle queues
-    ///     are fenced anyway in <see cref="DurabilityMode.Balanced"/> mode, and nothing else is. Set this to false to
+    ///     GH-7056 (7.5). This is unset by default, and then it reads as false. Left unset, the slots of an actor
+    ///     topology on PostgreSQL, SQL Server, MySQL or Oracle queues are fenced anyway in
+    ///     <see cref="DurabilityMode.Balanced"/> mode, and nothing else is. Set this to false to
     ///     turn the fence off for those slots too, or to true to fence every exclusive database queue listener. A node
     ///     with a fenced Oracle queue listener fails at startup when its database user lacks <c>EXECUTE</c> on
     ///     <c>SYS.DBMS_LOCK</c>.
@@ -1292,7 +1293,11 @@ public class DurabilitySettings : IDescribeMyself
 
     /// <summary>
     /// Age of health check data before a node is considered to be "stale" or dormant and
-    /// will be recovered by the durability agent
+    /// will be recovered by the durability agent.
+    ///
+    /// <para>GH-7104 (7.5). A node that could not write its own health check for nearly this long, because the message store
+    /// was down or because it was frozen itself, does not count the silence of the other nodes in that time. They get one
+    /// more <see cref="HealthCheckPollingTime" /> to write theirs.</para>
     /// </summary>
     public TimeSpan StaleNodeTimeout { get; set; } = 1.Minutes();
 
@@ -1631,6 +1636,11 @@ public class DurabilitySettings : IDescribeMyself
     ///     <para>The node that starts or stops an agent waits no longer than this for that one agent either, and then goes
     ///     on with the others. A start that is still out after this long times
     ///     <see cref="MaxAgentStartFailuresBeforeRelease" /> is released to another node, as one that keeps failing is.</para>
+    ///
+    ///     <para>GH-7103 (7.5). This is not how long a start command that got lost costs. A node also says what it is
+    ///     starting or has queued to start, and an agent it knows nothing about on two polls in a row
+    ///     (<see cref="AgentProgressPollInterval" />) is not waited for any longer. The leader starts it again once
+    ///     twice the <see cref="CheckAssignmentPeriod" /> has passed since the first command.</para>
     /// </summary>
     public TimeSpan AgentProgressStallTimeout { get; set; } = 5.Minutes();
 
@@ -2039,7 +2049,9 @@ public class DurabilitySettings : IDescribeMyself
 
     /// <summary>
     /// Maximum time to wait for in-flight message handlers to complete during graceful
-    /// shutdown before proceeding with the shutdown sequence. Default is 30 seconds.
+    /// shutdown before proceeding with the shutdown sequence. Default is 30 seconds. After that, a
+    /// shutdown waits for the same time at most until the senders without an outbox have sent what
+    /// they still hold in memory, all of them together.
     /// </summary>
     public TimeSpan DrainTimeout { get; set; } = 30.Seconds();
 

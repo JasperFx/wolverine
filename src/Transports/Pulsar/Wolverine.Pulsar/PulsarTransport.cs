@@ -184,8 +184,46 @@ public class PulsarTransport : TransportBase<PulsarEndpoint>, IAsyncDisposable, 
     //    }
     //}
 
+    private readonly Dictionary<(PulsarEndpoint, string?), PulsarSender> _requeueSenders = new();
+
+    /// <summary>
+    ///     GH-7147. The producer that puts messages of a listener back into a topic, null for the endpoint's own. A handler
+    ///     can outlast the listener that received its message, and the messages behind it come back only then, so the
+    ///     producer lives as long as this transport. The next listener of the endpoint uses it as well: with producer
+    ///     deduplication Pulsar refuses a second producer of the same name.
+    /// </summary>
+    internal PulsarSender RequeueSenderFor(IWolverineRuntime runtime, PulsarEndpoint endpoint, string? topic,
+        CancellationToken cancellation)
+    {
+        lock (_requeueSenders)
+        {
+            if (_requeueSenders.TryGetValue((endpoint, topic), out var existing))
+            {
+                if (!existing.IsFinished) return existing;
+
+                _ = existing.DisposeAsync().AsTask();
+            }
+
+            var sender = new PulsarSender(runtime, endpoint, this, cancellation, topic, forRequeue: true);
+            _requeueSenders[(endpoint, topic)] = sender;
+            return sender;
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
+        PulsarSender[] requeueSenders;
+        lock (_requeueSenders)
+        {
+            requeueSenders = _requeueSenders.Values.ToArray();
+            _requeueSenders.Clear();
+        }
+
+        foreach (var sender in requeueSenders)
+        {
+            await sender.DisposeAsync();
+        }
+
         if (Client != null)
         {
             await Client.DisposeAsync();

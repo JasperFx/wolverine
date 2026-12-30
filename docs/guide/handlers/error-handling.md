@@ -240,6 +240,13 @@ and can't take the retry or dead letter of a failed message. That message goes b
 starts again once the store answers. See [When the Store Can't Settle a Failed Message](/guide/durability/#store-cant-settle-a-failed-message).
 :::
 
+### When the listener can't start again <Badge type="tip" text="7.5" />
+
+<!-- Jeremy to review -->
+If the broker can't be reached at the moment a pause ends, Wolverine keeps trying to start the listener: after 2 seconds, then
+with a growing delay of up to 30 seconds. It logs a warning each time, and the listener reports `Paused` until it's back. That
+goes for a circuit breaker's pause too. Before 7.5 it tried once, and the listener stayed paused until you restarted it.
+
 ### Observing the pause <Badge type="tip" text="7.0" />
 
 When `AndPauseProcessing()` (or a rate limit) pauses a listener, Wolverine tells `IWolverineObserver.ListenerPaused(endpoint, pauseTime, exception)`
@@ -369,7 +376,8 @@ the transient failures, the ones that are about the moment and not about the mes
 
 | Database | Package | Rule | Classifier | Weasel migration lock timeout |
 |----------|---------|------|------------|-------------------------------|
-| PostgreSQL / Marten | `WolverineFx.Marten` | `opts.Policies.OnTransientPostgresFailure()` | `TransientPostgresFailure.Is(Exception)` | Yes |
+| Marten | `WolverineFx.Marten` | `opts.Policies.OnTransientPostgresFailure()` | `TransientPostgresFailure.Is(Exception)` | Yes |
+| PostgreSQL <Badge type="tip" text="7.5" /> | `WolverineFx.Postgresql` | `opts.Policies.OnTransientPostgresqlFailure()` | `TransientPostgresqlFailure.Is(Exception)` | Yes |
 | SQL Server / Polecat | `WolverineFx.SqlServer` | `opts.Policies.OnTransientSqlServerFailure()` | `TransientSqlServerFailure.Is(Exception)` | Yes |
 | MySQL | `WolverineFx.MySql` | `opts.Policies.OnTransientMySqlFailure()` | `TransientMySqlFailure.Is(Exception)` | Yes |
 | SQLite / Fisher | `WolverineFx.Sqlite` | `opts.Policies.OnTransientSqliteFailure()` | `TransientSqliteFailure.Is(Exception)` | Yes |
@@ -388,12 +396,15 @@ opts.Policies.OnTransientSqlServerFailure()
 Roughly, "transient" means:
 
 * **PostgreSQL** -- a `NpgsqlException` where `IsTransient` is true (unreachable server, failover, dropped connection,
-  deadlock, serialization failure), a `MartenCommandException` wrapping one, the `ObjectDisposedException` on
-  `NpgsqlTransaction` a handler sees after its connection broke mid-transaction, and Weasel's
-  `MigrationLockTimeoutException` (see below)
-* **SQL Server** -- deadlock victims, lock timeouts, client timeouts, broken or refused connections and the Azure SQL
-  "busy, failing over or throttled" errors (the list is `TransientSqlServerFailure.ErrorNumbers`), the
-  `ObjectDisposedException` on `SqlTransaction`, and Weasel's `MigrationLockTimeoutException`, which covers Polecat too
+  deadlock, serialization failure), the `ObjectDisposedException` on `NpgsqlTransaction` a handler sees after its
+  connection broke mid-transaction, and Weasel's `MigrationLockTimeoutException` (see below). The Marten rule and the
+  PostgreSQL rule match exactly the same failures. They have different names so that an application with both packages
+  can call either one
+* **SQL Server** -- deadlock victims, lock timeouts, client timeouts and the Azure SQL "busy, failing over or throttled"
+  errors (the list is `TransientSqlServerFailure.ErrorNumbers`), broken or refused connections, the
+  `ObjectDisposedException` on `SqlTransaction`, and Weasel's `MigrationLockTimeoutException`, which covers Polecat too.
+  A broken or refused connection is recognized by its error class, 20 or 21, whatever its error number is
+  <Badge type="tip" text="7.5" />. A server name that's wrong looks just like a server that's down, so that matches as well
 * **MySQL** -- anything MySqlConnector reports as `IsTransient` (deadlocks, lock wait timeouts, connection failures),
   plus server shutdown, aborted or lost connections, command timeouts, the `ObjectDisposedException` on `MySqlTransaction`
   and Weasel's `MigrationLockTimeoutException`
@@ -408,9 +419,13 @@ Roughly, "transient" means:
   (read session not available). The Cosmos DB client
   already retries throttled requests on its own, honoring `RetryAfter`, so a 429 that reaches Wolverine has used those up
 
-All of them except PostgreSQL look through `InnerException` at any depth, so the same failure wrapped by EF Core,
-Polecat or Fisher still matches. Rules are first match wins, so declare these before a broader rule that also matches
-the same exception type. The classifiers are public if you want them in your own predicates.
+All of them look through `InnerException` at any depth, so the same failure wrapped by EF Core, Marten, Polecat or Fisher
+still matches. Before 7.5, the Marten rule only looked inside a `MartenCommandException`, and missed what EF Core wrapped.
+<Badge type="tip" text="7.5" /> The two PostgreSQL rules match an `AggregateException` only if every exception in it is
+transient, because the others would fail the message again.
+
+Rules are first match wins, so declare these before a broader rule that also matches the same exception type. The
+classifiers are public if you want them in your own predicates.
 
 ### Weasel's migration lock timeout <Badge type="tip" text="7.0" />
 
@@ -418,7 +433,7 @@ Before Weasel applies the schema for a feature at runtime, or creates a tenant d
 that two threads in the same process don't both try. A thread that waits too long for it fails with
 `Weasel.Core.Migrations.MigrationLockTimeoutException`, which carries the `Timeout` it waited and a `Description` of
 what the other thread was doing. The other thread is usually waiting on a slow or paused database, and the same work
-succeeds once it finishes, so all five relational rules above treat it as transient. The lock lives in Weasel's
+succeeds once it finishes, so all six relational rules above treat it as transient. The lock lives in Weasel's
 `DatabaseBase`, which Marten, Polecat, Fisher and Wolverine's own message stores share.
 
 `MigrationLockTimeoutException` derives from `System.TimeoutException`, but none of the rules match a plain

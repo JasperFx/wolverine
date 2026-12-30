@@ -37,10 +37,16 @@ type POST_fsharp_points(wolverineHttpOptions: Wolverine.Http.WolverineHttpOption
                 // The actual HTTP request handler execution
                 Wolverine.Http.FSharpContracts.ReadYourWritesEndpoints.Post(command, documentSession)
 
-                
-                // Save all pending changes to this Marten session
-                do! documentSession.SaveChangesAsync(httpContext.RequestAborted)
+                try
+                    
+                    // Save all pending changes to this Marten session
+                    do! documentSession.SaveChangesAsync(httpContext.RequestAborted)
 
+                    ()
+                with unconfirmedCommitException ->
+                    // GH-7098. The commit may have applied. If it did, its outgoing messages are recovered
+                    Wolverine.Runtime.CommitFailures.RememberUnconfirmedMessages(messageContext)
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(unconfirmedCommitException).Throw()
 
                 // [WaitForProjection]: wait for PointsView to process the events this session appended
                 let! projectionWait = Wolverine.Persistence.EventSourcing.ReadYourWrites.WaitForAppendedEventsAsync(_documentStore, documentSession, [| typeof<Wolverine.Http.FSharpContracts.PointsView> |], 5000, messageContext, httpContext.RequestAborted)

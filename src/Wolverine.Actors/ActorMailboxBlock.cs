@@ -186,7 +186,7 @@ internal sealed class ActorMailboxBlock : BlockBase<Envelope>
                         activation.MessageSucceeded = false;
                         if (envelope.ActorReminderTick is { } reminder)
                         {
-                            await executeReminderAsync(envelope, reminder).ConfigureAwait(false);
+                            await executeReminderAsync(activation, envelope, reminder).ConfigureAwait(false);
                         }
                         else
                         {
@@ -196,7 +196,17 @@ internal sealed class ActorMailboxBlock : BlockBase<Envelope>
                                 await ActorReplyTokens.RefuseUnlessPendingAsync(actors, envelope).ConfigureAwait(false);
                             }
 
-                            await _execute(envelope, CancellationToken.None).ConfigureAwait(false);
+                            try
+                            {
+                                await _execute(envelope, CancellationToken.None).ConfigureAwait(false);
+                            }
+                            finally
+                            {
+                                if (activation.RemindersMayBeStale)
+                                {
+                                    await refreshRemindersAsync(activation).ConfigureAwait(false);
+                                }
+                            }
                         }
                     }
                     catch (Exception e)
@@ -257,7 +267,7 @@ internal sealed class ActorMailboxBlock : BlockBase<Envelope>
 
     // GH-6257. A reminder's envelope never touched the inbox, so it runs straight through the pipeline with nothing to
     // acknowledge. A failure leaves the reminder as it was, and it is delivered again after the retry delay
-    private async Task executeReminderAsync(Envelope envelope, ActorReminder reminder)
+    private async Task executeReminderAsync(ActorActivation activation, Envelope envelope, ActorReminder reminder)
     {
         // GH-6333. Cancelled, replaced or purged while its tick waited here: running it now would load the actor and
         // write the reminder's next occurrence back
@@ -269,9 +279,28 @@ internal sealed class ActorMailboxBlock : BlockBase<Envelope>
         }
         finally
         {
+            // It did not move on: its message failed, or another node has fired it, or completed the actor
+            if (activation.RemindersMayBeStale || _slot.Reminders.IsCurrent(reminder))
+            {
+                await refreshRemindersAsync(activation).ConfigureAwait(false);
+            }
+
             // GH-6410. On the application's clock, which the slot judges the retry by
             _slot.Reminders.Finished(reminder, _slot.Clock.GetUtcNow().Add(_reminderRetryDelay));
         }
+    }
+
+    // The slot reads its reminders when it starts, and its own messages keep them current. Another node that owned the slot
+    // for a short time as well may have changed them meanwhile: after a version conflict, and after a delivered reminder
+    // that did not move on, they are read again here, in the actor's own turn. That covers a reminder the other node
+    // fired, one it scheduled, and the reminders of an actor it completed
+    private async ValueTask refreshRemindersAsync(ActorActivation activation)
+    {
+        if (_slot.Actors is not { } actors) return;
+
+        activation.RemindersMayBeStale = !await actors.RefreshRemindersAsync(_slot, activation.ActorUri,
+            () => activation.Generation == _slot.Generation && !activation.PurgedWhileRunning,
+            actors.Runtime.Cancellation).ConfigureAwait(false);
     }
 
     // GH-6939. Answered with the refusal by the executor, out of the actor's mailbox: it never waits behind the actor

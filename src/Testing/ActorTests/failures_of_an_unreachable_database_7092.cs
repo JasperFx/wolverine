@@ -196,49 +196,6 @@ public class Turnover : Actor, IRevisioned
     }
 }
 
-#region sample_unreachable_postgresql_through_any_wrapper
-
-public static class UnreachablePostgresql
-{
-    // EF Core wraps what Npgsql throws, up to three deep, so look through every inner exception
-    public static bool Is(Exception? exception)
-    {
-        for (var e = exception; e != null; e = e.InnerException)
-        {
-            if (e is NpgsqlException { IsTransient: true }) return true;
-
-            // What the next command sees when the connection broke in the middle of a transaction
-            if (e is ObjectDisposedException { ObjectName: nameof(NpgsqlTransaction) }) return true;
-        }
-
-        return false;
-    }
-}
-
-#endregion
-
-#region sample_unreachable_sql_server
-
-public static class UnreachableSqlServer
-{
-    public static bool Is(Exception? exception)
-    {
-        // Timeouts, deadlocks, Azure SQL failing over and more, through every inner exception
-        if (TransientSqlServerFailure.Is(exception)) return true;
-
-        // A refused or broken connection, whatever error number the platform gives it. SqlClient reports an error that
-        // ends the connection, or that kept it from being made, with a class of 20 or more
-        for (var e = exception; e != null; e = e.InnerException)
-        {
-            if (e is SqlException { Class: >= 20 }) return true;
-        }
-
-        return false;
-    }
-}
-
-#endregion
-
 // ---- the stores ----------------------------------------------------------------------------------
 
 public abstract class failures_of_an_unreachable_postgresql_7092(ITestOutputHelper output)
@@ -293,7 +250,7 @@ public class failures_of_an_unreachable_postgresql_7092_in_the_saga_tables(ITest
     }
 
     protected override PolicyExpression DocumentedRule(WolverineOptions opts) =>
-        opts.Policies.OnException(UnreachablePostgresql.Is, "Unreachable PostgreSQL");
+        opts.Policies.OnTransientPostgresqlFailure();
 }
 
 public class failures_of_an_unreachable_postgresql_7092_in_ef_core(ITestOutputHelper output)
@@ -310,7 +267,7 @@ public class failures_of_an_unreachable_postgresql_7092_in_ef_core(ITestOutputHe
     }
 
     protected override PolicyExpression DocumentedRule(WolverineOptions opts) =>
-        opts.Policies.OnException(UnreachablePostgresql.Is, "Unreachable PostgreSQL");
+        opts.Policies.OnTransientPostgresqlFailure();
 }
 
 public class failures_of_an_unreachable_postgresql_7092_in_ef_core_that_retries(ITestOutputHelper output)
@@ -329,7 +286,7 @@ public class failures_of_an_unreachable_postgresql_7092_in_ef_core_that_retries(
     }
 
     protected override PolicyExpression DocumentedRule(WolverineOptions opts) =>
-        opts.Policies.OnException(UnreachablePostgresql.Is, "Unreachable PostgreSQL");
+        opts.Policies.OnTransientPostgresqlFailure();
 }
 
 public abstract class failures_of_an_unreachable_sql_server_7092(ITestOutputHelper output)
@@ -354,8 +311,7 @@ public abstract class failures_of_an_unreachable_sql_server_7092(ITestOutputHelp
     protected override void UseSlots(ActorOptions actors) =>
         actors.GlobalPartitioned(t => t.UseShardedSqlServerQueues("outage", 2));
 
-    protected override PolicyExpression DocumentedRule(WolverineOptions opts) => 
-        opts.Policies.OnException(UnreachableSqlServer.Is, "Unreachable SQL Server");
+    protected override PolicyExpression DocumentedRule(WolverineOptions opts) => opts.Policies.OnTransientSqlServerFailure();
 }
 
 public class failures_of_an_unreachable_sql_server_7092_in_the_saga_tables(ITestOutputHelper output)

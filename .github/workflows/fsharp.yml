@@ -86,7 +86,8 @@ jobs:
       # obj/Debug/.../refint/Wolverine.dll (IOException "used by another process"). Serializing avoids it.
       # GH-6893: also compiles the F# generated for F# handlers on the in-memory store, Redis, Amazon S3 and Azure Blob
       # Storage, and runs the in-memory ones on that F# under TypeLoadMode.Static. GH-6895: and the Redis, S3 and Blob
-      # Storage ones too, against the containers started above
+      # Storage ones too, against the containers started above. GH-7093: and F# actors with OnActivated and OnPassivating
+      # methods, in a SQLite file
       - name: Compile-gate + fsharp-coverage (Core surface)
         run: dotnet test --project src/Testing/Wolverine.Core.FSharpTests/Wolverine.Core.FSharpTests.csproj -c "$config"
 

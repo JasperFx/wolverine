@@ -13,15 +13,20 @@ internal class GrpcListener : IListener
     private readonly IReceiver _receiver;
     private readonly IWolverineRuntime _runtime;
     private readonly ILogger<GrpcListener> _logger;
+    private readonly LostMessageLog? _lost;
     private WebApplication? _app;
 
-    public GrpcListener(Uri address, int port, IReceiver receiver, IWolverineRuntime runtime, ILogger<GrpcListener> logger)
+    public GrpcListener(Uri address, int port, IReceiver receiver, IWolverineRuntime runtime, ILogger<GrpcListener> logger,
+        bool buffered = true)
     {
         Address = address;
         Port = port;
         _receiver = receiver;
         _runtime = runtime;
         _logger = logger;
+
+        // Only a buffered listener has messages waiting in memory when it stops
+        if (buffered) _lost = new LostMessageLog(logger, address);
     }
 
     public int Port { get; }
@@ -55,7 +60,12 @@ internal class GrpcListener : IListener
 
     public ValueTask CompleteAsync(Envelope envelope) => ValueTask.CompletedTask;
 
-    public ValueTask DeferAsync(Envelope envelope) => ValueTask.CompletedTask;
+    public ValueTask DeferAsync(Envelope envelope)
+    {
+        // The sender has had its answer, and nothing here can put the message back
+        _lost?.Add(envelope);
+        return ValueTask.CompletedTask;
+    }
 
     public async ValueTask StopAsync()
     {
@@ -74,5 +84,7 @@ internal class GrpcListener : IListener
             await _app.DisposeAsync();
             _app = null;
         }
+
+        _lost?.Flush();
     }
 }

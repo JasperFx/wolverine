@@ -71,6 +71,9 @@ internal class MySqlQueueListener : IListener, IFencedListener, IReportGlobalPar
     private readonly string _schemaName;
     private readonly string _scheduledTableName;
     private readonly TimeSpan _pollingInterval;
+
+    // GH-7113: an actor slot reads its queue often, but a node waiting for the slot's lock does not
+    private readonly TimeSpan _lockRetryInterval;
     private readonly TimeSpan _scheduledPollingInterval;
     private bool _deterministicQueueOrdering;
     private string _queueOrderBy = null!;
@@ -86,6 +89,16 @@ internal class MySqlQueueListener : IListener, IFencedListener, IReportGlobalPar
     /// </summary>
     internal TimeSpan ScheduledPollingInterval => _scheduledPollingInterval;
 
+    /// <summary>
+    ///     The resolved interval between reads of the queue while it does not fill a batch
+    /// </summary>
+    internal TimeSpan PollingInterval => _pollingInterval;
+
+    /// <summary>
+    ///     The resolved interval between attempts to take the queue's lock while another node holds it
+    /// </summary>
+    internal TimeSpan LockRetryInterval => _lockRetryInterval;
+
     public MySqlQueueListener(MySqlQueue queue, IWolverineRuntime runtime, IReceiver receiver,
         MySqlDataSource dataSource, string? databaseName)
     {
@@ -96,8 +109,8 @@ internal class MySqlQueueListener : IListener, IFencedListener, IReportGlobalPar
         _databaseName = databaseName;
         _logger = runtime.LoggerFactory.CreateLogger<MySqlQueueListener>();
         _settings = runtime.DurabilitySettings;
-        _pollingInterval = queue.PollingInterval ?? _settings.ScheduledJobPollingTime;
-        _scheduledPollingInterval = queue.ScheduledMessagePollingInterval ?? _pollingInterval;
+        (_pollingInterval, _lockRetryInterval, _scheduledPollingInterval) = DatabaseQueuePolling.For(queue,
+            queue.PollingInterval, queue.ScheduledMessagePollingInterval, _settings);
 
         _sender = new MySqlQueueSender(queue, _dataSource, databaseName);
 
@@ -370,7 +383,8 @@ WHERE id IN (SELECT id FROM {_tempMoveTable})");
         return count;
     }
 
-    private async Task<PoppedBatch> popAsync(CancellationToken token)
+    // Null when nothing was read because this node does not hold the queue's lock
+    private async Task<PoppedBatch?> popAsync(CancellationToken token)
     {
         if (_fence == null)
         {
@@ -380,9 +394,9 @@ WHERE id IN (SELECT id FROM {_tempMoveTable})");
         }
 
         // GH-6340. No lock, no poll: another session holds it, most likely the node that owned this listener
-        // before, and it may still be reading the queue. The polling interval paces the next attempt.
+        // before, and it may still be reading the queue. The lock retry interval paces the next attempt.
         var connection = await _fence.EnterAsync(token);
-        if (connection == null) return PoppedBatch.Empty;
+        if (connection == null) return null;
 
         Exception? failure = null;
         try
@@ -435,6 +449,14 @@ WHERE id IN (SELECT id FROM {_tempMoveTable})");
                 var popped = await popAsync(_cancellation.Token);
 
                 failedCount = 0;
+
+                // GH-7113: another session holds the queue's lock, so nothing was read. Tried again after the interval the
+                // application polls at, whether the slot is an actor's, or is still catching up, or neither
+                if (popped == null)
+                {
+                    if (!await pauseAsync(_lockRetryInterval)) break;
+                    continue;
+                }
 
                 if (popped.Envelopes.Count > 0)
                 {

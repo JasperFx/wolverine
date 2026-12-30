@@ -227,3 +227,9 @@ A requeue from a queue goes back to that queue. A requeue from a subscription go
 `wolverine.retries.[service name]`. With [system queues disabled](/guide/messaging/transports/azureservicebus/#disabling-system-queues)
 there is no retry queue, and the copy is published to the subscription's topic, where every subscription on the topic
 receives it again.
+
+Since 7.5 a buffered listener does the same for the messages that still wait in its memory when it is paused or shut
+down. Before, they were lost. Without the retry queue every pause and every deployment can therefore give the other
+subscriptions second copies. See
+[When a Buffered Listener Stops](/guide/messaging/listeners#when-a-buffered-listener-stops) for how to handle those, or
+use `ProcessInParallelWithNativeAcks()` or `UseDurableInbox()`, which send no copies when they stop.

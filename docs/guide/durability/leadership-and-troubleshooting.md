@@ -52,6 +52,23 @@ then starts its listeners. The Rabbit MQ control queue is declared then even wit
 listener always declared it anyway. The database control queues need none of this, because their table exists before
 the node registers.
 
+## A Start Command That Gets Lost <Badge type="tip" text="7.5" /> {#a-start-command-that-gets-lost}
+
+<!-- Jeremy to review -->
+The leader starts an agent on another node by sending it a command, and a command can get lost, for instance while the
+network between the nodes and the database is failing. While the leader waits for the answer, it asks the node every
+`opts.Durability.AgentProgressPollInterval` (default: 10 seconds) which of those agents are running.
+
+Since 7.5 the node also says which of them it is still starting, or has queued to start. An agent it's neither running
+nor starting on two answers in a row isn't coming, so the leader stops waiting and logs a warning with
+`neither running nor starting` in it. The next assignment check after `opts.Durability.CheckAssignmentPeriod` times two,
+counted from the lost command, places the agent again. With the defaults the agent runs again 60 to 75 seconds after the
+command got lost. Before 7.5 the leader waited the whole `AgentProgressStallTimeout`, so it took more than five minutes.
+
+A start that's just slow is waited for as before, and so is one that waits behind others on the same node. During a
+rolling upgrade a node that's still on an older version doesn't report what it's starting, and the leader waits for it
+as it did before.
+
 ## Agents That Do Not Start or Stop <Badge type="tip" text="7.5" />
 
 A node waits at most `opts.Durability.AgentProgressStallTimeout` (default: 5 minutes) for one agent to start or stop.
@@ -237,6 +254,29 @@ it restores the assignments of the agents it's still running only where no other
 surviving node already took over stays with that node, and the returning node's reconciliation sweep stops its own
 copy after `opts.Durability.LocalAgentReconciliationThreshold` consecutive health checks. With that threshold at 0 the
 sweep is off and the copy keeps running.
+
+### When the database goes away <Badge type="tip" text="7.5" /> {#when-the-database-goes-away}
+
+<!-- Jeremy to review -->
+No node can write its health check while the message database is down. After an outage of about `StaleNodeTimeout` or
+longer, every node looks silent to whichever node gets through first. Before 7.5, if that was the leader, it started all
+the agents of the cluster on itself, while the other nodes were still running them, and gave them back a few seconds
+later.
+
+Since 7.5 a node that couldn't write its own health check for a while doesn't count the silence of the others in that
+time. It logs a warning, and the others get one full health check round (`HealthCheckPollingTime`) to write theirs. "A
+while" is one `HealthCheckPollingTime` less than `StaleNodeTimeout`, so 50 seconds with the defaults, and never less
+than two `HealthCheckPollingTime`. A health check that hung until the database was back is written a second time at
+once, because it carries the time from before the outage.
+
+A node that really died during the outage is found one round later than before: its agents are placed again 10 to 20
+seconds after the database is back instead of within 10, and its row is ejected one check after that. When the
+database goes away again before a full round has passed, the round starts over. These cases work as before:
+
+* A node that was already silent for longer than `StaleNodeTimeout` when the outage began stays gone.
+* A node that was [leaving the cluster](#shutting-down-a-node) is still judged by `LeavingNodeStaleTimeout` alone.
+* The leadership lock is checked on every health check. A leader that was frozen, and was replaced in the meantime, steps
+  down on its first health check after it wakes up.
 
 ### Hosts that pause
 
