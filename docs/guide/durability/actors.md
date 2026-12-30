@@ -5842,6 +5842,70 @@ slots of its own, [`OnlyOnNodesWith()`](#keeping-slots-to-some-nodes) <Badge typ
 [`PlaceBy()` / `PlaceWith<T>()`](#placing-related-actors-together) <Badge type="tip" text="7.5" />,
 [`MailboxLimit()`](#mailbox-limits) <Badge type="tip" text="7.5" /> and [`ParkAfter()`](#parking-a-broken-actor) <Badge type="tip" text="7.5" />.
 
+### How Often a Slot Reads Its Database Queue <Badge type="tip" text="7.5" /> {#how-often-a-slot-reads-its-database-queue}
+
+<!-- Jeremy to review -->
+A message to an actor on the node that sent it skips the queue, and takes about half a millisecond. A message to an actor
+on *another* node goes through the slot's queue, and a database queue is polled: the message sits in the table until the
+slot's owner reads it again.
+
+Since 7.5, the queue of an actor slot is read **every 250 milliseconds** by default on PostgreSQL, SQL Server, MySQL and
+Oracle, so a message from another node waits an eighth of a second on average and a quarter at worst. Before 7.5 a slot
+was read every 5 seconds, like any other database queue. In Wolverine's performance rig, at 250 messages a second between
+two nodes, that came to this on PostgreSQL:
+
+| Slots | Median | Slowest 1% |
+|---|---|---|
+| PostgreSQL queues, read every 5 seconds | 2,510 ms | 4,953 ms |
+| PostgreSQL queues with `EnableQueueNotifications()` | 2.4 ms | 4.9 ms |
+
+Only the queues of actor slots changed. Your other database queues still wait for
+`opts.Durability.ScheduledJobPollingTime`, and so do three things about the slots themselves: the look for scheduled
+messages, the next try for a slot whose lock another node holds, and SQLite queues, whose actors run on a single node
+anyway.
+
+**What it costs.** @COST@ A database per tenant multiplies that, since each slot has a queue in every tenant's database.
+
+**To change it**, set the interval on the slots' queues. Yours wins, wherever you set it. It's then also used for the
+slot's scheduled messages, unless you give those their own with `ScheduledMessagePollingInterval()`, and for the next try
+for a lock that another node holds.
+
+```cs
+opts.UseActors(actors =>
+{
+    actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues("actors", 8, slots =>
+        slots.ConfigureListening(x => x.PollingInterval(2.Seconds()))));
+});
+```
+
+A longer interval makes sense when your nodes rarely send messages to each other's actors, or when you have a lot of
+slots or tenant databases and the reads show up in your database's load.
+
+::: warning
+Raising `opts.Durability.ScheduledJobPollingTime` does **not** slow the actor slots down. If you raised it to spare your
+database, the slots are now read every 250 milliseconds anyway, and you have to set the interval on their queues as
+shown above. A `ScheduledJobPollingTime` *under* 250 milliseconds does count: the slots are then read that often.
+:::
+
+**To make it faster on PostgreSQL**, turn on
+[queue notifications](/guide/durability/postgresql#queue-notifications-with-listen-notify) rather than polling even more
+often. A message then wakes the slot's owner as it's written, so the queue is only read every
+`ScheduledJobPollingTime` in between, 5 seconds by default, in case a notification gets lost. An interval you set on the
+slots' queues still wins. If a node loses the connection it listens on, it reads its slots every 250 milliseconds until
+that connection is back.
+
+Turn notifications on for every node, because it's the *sender* that notifies. A message from a node without them, or
+through a connection pooler that doesn't deliver notifications, can wait for up to 5 seconds. Notifications also cost one
+more open connection for each database on each node, so read about the
+[downsides](/guide/durability/postgresql#the-downsides) first. On the other databases, a message broker for the slots
+does the same job.
+
+<!-- spec: Actors on a cluster of two nodes/messages from another node arrive within moments -->
+<!-- endSpec -->
+
+<!-- spec: Actors on a cluster of two nodes with queue notifications/a message from another node wakes the slots owner -->
+<!-- endSpec -->
+
 ### Concurrency and the Connection Pool <Badge type="tip" text="7.5" /> {#concurrency-and-the-connection-pool}
 
 Every actor message a slot runs holds a database connection for its transaction, and a slot runs up to
@@ -5971,14 +6035,13 @@ hold up:
 A message to an actor that lives on the node that sent it skips the queue, and took about half a millisecond. A message
 to an actor on *another* node goes through the slot's queue, and there the kind of queue matters a lot.
 
-The database backed queues are polled. After a read that didn't fill a whole batch, the listener waits for its polling
-interval, which is 5 seconds unless you change it. So on PostgreSQL queues with only moderate traffic, a message to an
-actor on another node took **2.5 seconds** at the median and up to 5 seconds at worst. If that's too slow for you:
+The database backed queues are polled. When this was measured, a quiet slot read its queue every 5 seconds, so a message to
+an actor on another node took **2.5 seconds** at the median and up to 5 seconds at worst. Since 7.5 <Badge type="tip" text="7.5" />
+an actor slot on a PostgreSQL, SQL Server, MySQL or Oracle queue reads it every 250 milliseconds. What that costs, how to
+change it and what queue notifications do is in
+[how often a slot reads its database queue](#how-often-a-slot-reads-its-database-queue).
 
-* On PostgreSQL, turn on [queue notifications](/guide/durability/postgresql#queue-notifications-with-listen-notify). The same messages then
-  took 2.4 ms at the median. This costs an extra open connection for each database on each node, so read about the
-  downsides first.
-* Or use a message broker for the slots, which delivers messages as they arrive instead of polling for them.
+If you need less than that, use a message broker for the slots, which delivers messages as they arrive.
 
 ## Describing Actor Types <Badge type="tip" text="7.0" />
 

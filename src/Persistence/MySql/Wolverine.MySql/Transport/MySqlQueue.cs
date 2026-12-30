@@ -152,6 +152,7 @@ public class MySqlQueue : Endpoint, IBrokerQueue, IDatabaseBackedEndpoint, IStor
     /// <summary>
     ///     How often to poll for new messages when the queue is idle.
     ///     If null, falls back to DurabilitySettings.ScheduledJobPollingTime (default 5s).
+    ///     The queue of an actor slot is read every 250 milliseconds instead, unless you set this.
     /// </summary>
     public TimeSpan? PollingInterval { get; set; }
 

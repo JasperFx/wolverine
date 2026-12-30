@@ -264,6 +264,8 @@ opts.ListenToMySqlQueue("inbound").PollingInterval(2.Seconds());
 ```
 
 When not set, the queue falls back to the global `DurabilitySettings.ScheduledJobPollingTime`.
+The queues of actor slots are the exception: since 7.5 they're read
+[every 250 milliseconds](/guide/durability/actors#how-often-a-slot-reads-its-database-queue) unless you set this.
 
 #### Draining a Backlog <Badge type="tip" text="7.3" />
 

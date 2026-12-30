@@ -45,6 +45,24 @@ public abstract class actors_on_two_nodes : TwoNodeActorSpec
         }
     }
 
+    [BobcatRule("The owner of a slot on a database queue reads the queue every 250 milliseconds, so a message from another node does not wait long")]
+    public class a_message_from_another_node_does_not_wait_long(TwoNodeSpecHost app) : actors_on_two_nodes(app)
+    {
+        // GH-7113. At the 5 seconds every other database queue is read at, these take 15 seconds or more: each of them
+        // is sent just after a read
+        [BobcatSpec]
+        public async Task messages_from_another_node_arrive_within_moments()
+        {
+            GivenOwnedBy("one", theBeacon);
+            await GivenSentFrom(new LightBeacon(theBeacon), "one");
+
+            await WhenSignalledInTurnFrom("two", theBeacon, 4);
+
+            ThenTheSignalsTookLessThan("5 seconds");
+            await ThenHandledOn(theBeacon, "one, one, one, one, one");
+        }
+    }
+
     [BobcatRule("An actor's first message can come from a node that does not own its slot")]
     public class starting_from_any_node(TwoNodeSpecHost app) : actors_on_two_nodes(app)
     {
