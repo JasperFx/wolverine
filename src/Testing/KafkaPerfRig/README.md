@@ -111,7 +111,8 @@ handler knows how late each firing reached it.
 `transport` (PostgreSQL against RabbitMQ at saturation, skipped without RabbitMQ) and `population` (cell 5). A failed
 run is logged in `rig-results/actors-<time>-failures.log` and the script goes on; every process has a time limit
 (`RUN_LIMIT_S`, 900 s). Rows go to `rig-results/actors-<time>.tsv` and `actors-reminders-<time>.tsv`, and the median and
-min-max over the rounds to the matching `-aggregate.tsv`. Not built yet: cell 7 (graceful handover under load).
+min-max over the rounds to the matching `-aggregate.tsv`. Cell 7 (graceful handover under load) is measured by the
+durability chaos rig instead (`src/Testing/DurabilityChaosRig/actor-night.sh`).
 
 ### Actors (GH-6936) — measured 2026-12-27
 
@@ -195,6 +196,57 @@ dead-lettered for `NpgsqlException`. The cell now seeds with `MaxConcurrentActor
 
 What these numbers are for: the 8.0 default mailbox bound (decision 5.3) — a hot actor's unbounded mailbox grew to
 seconds of wait here — and the gated #6956 (group commit, 0.81 ms per message at stake) and #6957. They decide neither.
+
+### Actors (GH-6936) — measured 2026-12-29
+
+`./cells-actors.sh all`, 3 rounds, arms in turns, medians, at e7e353c6e (the Wolverine 7.5 Actors batch). Apple M5 Max (18
+cores, 128 GB), postgres:17 and rabbitmq:4-management in Docker, nothing else building. No run failed. The handler only
+counts, as above. These replace the numbers of 12/27 for the cells they share.
+
+**Saga vs. actor**, 100 actors:
+
+| store | saga | actor reloaded every message | actor in memory |
+|---|---|---|---|
+| lightweight | 2,351/s (2,257-2,823, backlog); execution p50 2.84 ms | 2,893/s; 2.91 ms | **3,154/s; 1.97 ms** |
+| Marten | 3,181/s; 2.82 ms | 3,160/s; 2.83 ms | **3,589/s; 1.84 ms** |
+
+**One hot actor** sending its own next message, and where its time goes (`hot-actor-split`, means):
+
+| store | messages/s | from message to message | before the handler | after the handler | of that, in the database |
+|---|---|---|---|---|---|
+| lightweight | 818 | 1.22 ms | 0.002 ms | 1.217 ms | 0.876 ms (72%) |
+| Marten | 1,474 | 0.68 ms | 0.002 ms | 0.675 ms | 0.339 ms (50%) |
+
+With outside publishers at full rate: 689/s and 1,006/s, with a backlog. So the most that sharing one commit between
+messages (#6956) could give one hot actor is about 3.5 times (lightweight) and 2 times (Marten), and only when it gets more
+messages than that by itself. The lightweight store sends the state's update and the inbox update as statements of their
+own where Marten sends one batch. That looks like the reason Marten is faster here, but it has not been tested.
+
+**Actors at once per slot**, 1,000 and 10,000 actors: a limit of 1 gives 1,469/s and 1,450/s with a backlog; 10, 50 and
+200 all give 3,135-3,151/s.
+
+**Two nodes at a fixed rate** (`transport-latency`, 100 actors), the receiving node's messages, which cross the slot
+queue: PostgreSQL polled, total p50 **2,510 ms**, p99 4,953 ms; with `EnableQueueNotifications` **2.4 ms**, p99 4.9 ms.
+The publishing node's own slots take the shortcut: 0.50-0.56 ms. The polled number is the listener's 5 second polling
+interval after every batch that is not full.
+
+**Transports at saturation**: PostgreSQL 1,310/s into the receiving node plus 1,390/s on the publishing one; RabbitMQ
+1,114/s plus 1,062/s.
+
+**Noisy neighbour** (one actor at 50 ms a message): the quiet actors' total p50 0.61 to 0.67 ms, p99 1.09 to 5.33 ms.
+
+**Population** (one run each): 10,000 actors, `StartAsync()` 0.85 s, slots loaded 0.95 s; 100,000 actors, 1.3 s and 5.2 s,
+1.3 KB per actor, first message handled 167 ms after it was sent.
+
+**Reminders**, 100,000 actors:
+
+| arm | fired/s | lateness p50 / p99 | CPU ms per second |
+|---|---|---|---|
+| no reminders | 0 | | 9.5 |
+| none due | 0 | | 15 |
+| each every 100 s | 1,001 | 578 / 1,086 ms | 433 |
+| each every 20 s | 5,000 | 783 / 1,442 ms | 2,072 |
+| all overdue at start | 5,812 | all fired 18.0 s after start | |
 
 ### Redis (GH-4329) — measured 2026-09-06
 

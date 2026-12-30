@@ -5515,6 +5515,41 @@ that ([#7061](https://github.com/JasperFx/wolverine/issues/7061)).
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_connection_pool_smaller_than_the_actors_concurrency.cs' title='Specification source'>a_connection_pool_smaller_than_the_actors_concurrency.cs</a></sup>
 <!-- endSpec -->
 
+### What to Expect From One Node {#what-to-expect-from-one-node}
+
+These numbers come from Wolverine's own performance rig (`src/Testing/KafkaPerfRig`), on one laptop (an Apple M5 Max,
+PostgreSQL 17 in Docker) with handlers that do nothing but count. So they're what Wolverine itself costs you, before
+your own code does anything. Your hardware and your network to the database will change them, but the proportions should
+hold up:
+
+* **One actor handles its messages one at a time, so it has a ceiling of its own.** That was about 800 messages a second
+  with Wolverine's lightweight saga storage and about 1,500 a second with Marten. Nearly all of that time is saving the
+  actor's state and marking the message as handled. If one actor needs more than that, split it into several actors.
+* **A node running many actors got through about 3,150 messages a second**, whether there were 1,000 or 10,000 actors, and
+  whether `MaxConcurrentActorsPerSlot` was 10, 50 or 200. Only a limit of 1 was slower, at less than half. The default
+  of 50 is a good place to stay.
+* **Registered actors are cheap.** 100,000 of them took about 1.3 KB of memory each, and a new node had them all loaded
+  about 5 seconds after it started. A message doesn't wait for that: the first one was answered within 0.2 seconds.
+* **Reminders cost a message each.** 100,000 actors with a reminder that wasn't due cost next to nothing. A thousand
+  reminders coming due every second took a bit under half of one CPU core, and five thousand a second took two cores.
+  Reminders usually arrived within a second or so of their time, because a slot looks for them once a second.
+* **A slow actor doesn't hold up the others in its slot.** Next to one that took 50 ms for each message, the median for the
+  other actors went from 0.6 to 0.7 ms, and their slowest 1% went from 1 to 5 ms.
+
+#### Messages Between Nodes on Database Queues
+
+A message to an actor that lives on the node that sent it skips the queue, and took about half a millisecond. A message
+to an actor on *another* node goes through the slot's queue, and there the kind of queue matters a lot.
+
+The database backed queues are polled. After a read that didn't fill a whole batch, the listener waits for its polling
+interval, which is 5 seconds unless you change it. So on PostgreSQL queues with only moderate traffic, a message to an
+actor on another node took **2.5 seconds** at the median and up to 5 seconds at worst. If that's too slow for you:
+
+* On PostgreSQL, turn on [queue notifications](/guide/durability/postgresql#queue-notifications-with-listen-notify). The same messages then
+  took 2.4 ms at the median. This costs an extra open connection for each database on each node, so read about the
+  downsides first.
+* Or use a message broker for the slots, which delivers messages as they arrive instead of polling for them.
+
 ## Describing Actor Types <Badge type="tip" text="7.0" />
 
 A monitoring tool such as CritterWatch lists actor instances with `IActorRegistry.QueryAsync()`, and reads how each actor
