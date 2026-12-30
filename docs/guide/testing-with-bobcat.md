@@ -9,7 +9,7 @@ the reference for all of it:
 * the Given/When/Then vocabulary for a Wolverine application: arrange events, act through Wolverine's tracked
   session, and assert what the act appended, what it cascaded, and what the aggregates and read models became
 * the store-only vocabulary for an application on Marten, Polecat or Fisher with no message bus
-* the store helpers underneath both, [`SpecIdentityAudit`](#spec-identity-audit), handler warm-up, transport draining and [container checks](#container-checks)
+* the store helpers underneath both, [`SpecIdentityAudit`](#spec-identity-audit), handler warm-up, transport draining, [container checks](#container-checks) and [captures of what the stores held when a soak failed](#soak-captures)
 
 Every call is a step, and every step renders. For writing specifications in general (step helpers, `SpecAssert`,
 tables, binding a test to an Event Model slice) and for running them, see the
@@ -1348,6 +1348,94 @@ or database shows up as every test that touches it failing with its own connecti
 with the rest of the run is in
 [Parallel-Ready Suites](https://bobcat.jasperfx.net/parallel-ready-suites).
 
+## What the stores held when a soak failed <Badge type="tip" text="7.5" /> {#soak-captures}
+
+`bobcat soak` repeats a specification to find out how often it fails. By the time you read "3 of 100 failed", the
+store has moved on. `CaptureSoakFailures()` writes down what the application's stores held at the moment each attempt
+failed, before the next attempt starts. Call it once for each host, where the suite starts it:
+
+<!-- snippet: sample_bobcat_capture_soak_failures -->
+<a id='snippet-sample_bobcat_capture_soak_failures'></a>
+```cs
+public async ValueTask InitializeAsync()
+{
+    await BeforeStartAsync();
+
+    Host = await Microsoft.Extensions.Hosting.Host.CreateDefaultBuilder()
+        .UseWolverine(configure)
+        .StartAsync();
+
+    // When a specification fails in `bobcat soak`, write down what this host's stores held.
+    // In an ordinary run this does nothing
+    Host.CaptureSoakFailures();
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Bobcat/Wolverine.Bobcat.Tests/SoakCaptureSpecs/Parcels.cs#L92-L105' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_bobcat_capture_soak_failures' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+It registers a [Bobcat soak capture](https://bobcat.jasperfx.net/bobcat-tool#soak-captures), so it needs Bobcat 1.7.0,
+the `bobcat` tool included. **Outside a soak it does nothing at all**: it registers nothing, reads nothing and keeps no
+reference to the host.
+
+A failed attempt gets up to three JSON files for each host, named after the service, beside the soak's ledger or
+wherever [`--captures`](https://bobcat.jasperfx.net/bobcat-tool#soak-captures) says:
+
+| File | What is in it |
+|---|---|
+| `{service}.event-stores.json` | for each event store: every database's highest event sequence, each projection's and subscription's progress and how far behind it is (one that never ran included), how many events a projection dead-lettered, the streams the attempt touched with their newest 100 events, and the store's newest 100 events. Then the documents and sagas the attempt touched, and whether each one exists |
+| `{service}.messages.json` | for each message store: the counts, the message types in it, the incoming, outgoing and scheduled envelopes (200 of each at most) and the 50 newest dead letters. The envelopes the attempt's own acts sent come first, marked `fromTheAct` |
+| `{service}.nodes.json` | this node's number, mode and running agents, every node in storage with its last health check and the agents assigned to it, agent restrictions, and the 50 newest node records |
+
+It reads Marten, Polecat and Fisher through JasperFx.Events, and Wolverine's message storage through its own
+`IMessageStore`, so it needs no package you don't already have. A host with no event store, or no message storage, gets
+no file for it, except that sagas the attempt touched are listed in the first file wherever they are kept.
+
+*Touched* means what the specification's own steps named or did: the streams it arranged, read, or appended to, and the
+documents and sagas it stored or asked for by id. A test that uses none of these steps gets the newest events instead,
+and the file says so. The stores are read when the attempt has failed, not when the step ran, so a document that came
+a moment too late for `ThenReadModel` may be there in the capture.
+
+**It cannot fail or hang the soak.** Each read has a few seconds. A read that fails is a line under `problems`, and a
+store that does not answer is not asked again. A file that would be over
+[Bobcat's caps](https://bobcat.jasperfx.net/bobcat-tool#soak-captures) loses its oldest rows until it fits, and
+`leftOut` says how many of what are missing. If a whole file had to be left out, `left-out.json` names it.
+
+::: warning
+Reading a store can create it. If the store creates its schema on demand (`AutoCreate.CreateOrUpdate` in Marten, for
+example), a capture that asks for a missing table may create an empty one, as any other read would.
+:::
+
+A host that has already been stopped can't be read. If a test starts and stops a host of its own, that host is gone by
+the time the attempt is over, so capture from a host that a fixture keeps running.
+
+### What a capture never holds {#soak-capture-privacy}
+
+A capture may end up as a CI artifact that many people can open, so by default the files hold ids, type names, versions,
+times, statuses and counts, and none of the values your application wrote:
+
+- never a message body, and never the *value* of an envelope's or an event's header, only the header names
+- no event data, no document, and no tag values
+- a dead letter's exception type, without its message. The text of a read that failed is written only when the database
+  driver, the network or a timeout raised it
+- never a connection string, a password, a token or an authorization header. Every string is checked for these last of
+  all, wherever it came from
+
+Two things to know before you upload one. **Identifiers are written as they are**: if your stream keys, saga ids or
+tenant ids are personal data, such as an e-mail address, they are in the files, and so are server and database names.
+And Bobcat's own `capture.json`, beside these files, holds the specification's failure message, which quotes the values
+that were compared.
+
+When you need the values, and the captures stay with people who may see them, ask for them:
+
+```cs
+Host.CaptureSoakFailures(includeData: true);
+```
+
+This adds the data of the events, the documents, tag values and dead-letter exception messages. A member marked
+`[JasperFx.Pii]`, on the property, the field or the record's parameter, is written as `***`, and so is one named like a
+credential (`Password`, `ApiKey`, `AccessToken`). Message bodies and header values are still never written. Only what is
+marked is masked: personal data in an unmarked member, or quoted in an exception message, is written.
+
 ## Without Wolverine: the store-only vocabulary {#store-only}
 
 `CritterStackScenario` and `CritterStackSpec`, in `Bobcat.CritterStack`, are the store-only Given/When/Then
@@ -1570,6 +1658,7 @@ store-agnostic:
 | `services.EventStore(storeName?)` / `services.EventStores()` | the registered store: the only one, the one named, or the one main store among several |
 | `services.MainEventStores()` / `services.IsMainEventStore(store)` | the stores registered as an application's main store (`AddMarten`, `AddPolecat`, `AddFisher`), not under a marker interface |
 | `host.ResetEventStoresAsync()` | empty **every** store the host registers: documents *and* event streams. The snapshots are documents, the events that produced them are not, and deleting one half leaves the other. Every async daemon is paused around the delete and resumed after it, as Marten's own `ResetAllMartenDataAsync` does, so a running daemon never sees its store emptied under it |
+| `host.CaptureSoakFailures()` <Badge type="tip" text="7.5" /> | write what the host's stores held when a specification fails in a soak; see [What the stores held when a soak failed](#soak-captures) |
 | `host.ClearStatefulResourcesAsync()` | clear every JasperFx `IStatefulResource` the host registers, such as Wolverine's envelope storage |
 | `services.ProjectionCoordinators()` | every projection coordinator the host runs, an ancillary store's included: what the reset pauses |
 | `host.WaitForNonStaleProjectionsAsync(…)` | wait for the async daemon rather than sleeping |
