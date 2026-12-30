@@ -47,10 +47,10 @@ internal class BufferedSendingAgent : SendingAgent, IDrainsAtShutdown
         {
             lock (_queueLock)
             {
-                if (_queued.Any(ShutdownDrain.IsWorthKeeping)) return true;
+                if (_queued.Any(x => ShutdownDrain.IsWorthKeeping(x, _settings))) return true;
             }
 
-            return scheduledRetries.Waiting.Any(ShutdownDrain.IsWorthKeeping) || IsSending;
+            return scheduledRetries.Waiting.Any(x => ShutdownDrain.IsWorthKeeping(x, _settings)) || IsSending;
         }
     }
 

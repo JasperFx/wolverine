@@ -92,11 +92,15 @@ internal static class ShutdownDrain
 
     /// <summary>
     ///     Not when it has expired. Nor when it is one of Wolverine's own: a command for a node that has gone would keep
-    ///     the agent for that node's control endpoint for ever (GH-1908)
+    ///     the agent for that node's control endpoint for ever (GH-1908). So would a reply, which carries no expiry of its
+    ///     own, so it counts only until it has waited for a whole idle timeout
     /// </summary>
-    public static bool IsWorthKeeping(Envelope envelope)
+    public static bool IsWorthKeeping(Envelope envelope, DurabilitySettings settings)
     {
-        return !envelope.IsExpired() && envelope.Message is not (IAgentCommand or IInternalMessage or INotToBeRouted);
+        if (envelope.IsExpired() || envelope.Message is IAgentCommand or IInternalMessage or INotToBeRouted) return false;
+
+        return !envelope.IsResponse ||
+               settings.Clock.GetUtcNow() - envelope.SentAt < settings.SendingAgentIdleTimeout;
     }
 
     public static void FlushBatches(ISender sender)
