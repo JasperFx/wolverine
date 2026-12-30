@@ -75,6 +75,11 @@ public class PulsarEndpoint : Endpoint<IPulsarEnvelopeMapper, PulsarEnvelopeMapp
     internal IReadOnlyList<string> AllTopicPaths() => [PulsarTopic(), .. AdditionalTopics];
 
     public bool EnableRequeue { get; internal set; } = true;
+
+    /// <summary>
+    ///     Delete the subscription when the application shuts down. A listener that is only paused, or that moves to
+    ///     another node, keeps it. The default is true.
+    /// </summary>
     public bool UnsubscribeOnClose { get; internal set; } = true;
 
     /// <summary>

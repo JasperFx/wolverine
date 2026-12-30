@@ -43,6 +43,9 @@
   [While a Listener Is Paused](/guide/messaging/transports/mqtt#while-a-listener-is-paused).
 * **Buffered Kafka listeners with a cluster per tenant pause instead of closing.** At its `BufferingLimits` such a
   listener now keeps its consumers and their partitions, as one with a single cluster already did.
+* **A paused Pulsar listener keeps its subscription.** `UnsubscribeOnClose`, which is on by default, used to delete the
+  subscription at every pause, and the messages published during the pause were lost. Now only a shutdown of the
+  application deletes it. A listener that is paused at that moment leaves its subscription behind.
 * **Subscribers can get second copies when a buffered listener stops.** A buffered listener on Azure Service Bus, or on
   core NATS with a queue group, now puts the messages that still wait in its memory back when it is paused or shut down.
   Before 7.5 they were lost. For an Azure Service Bus subscription without system queues, and on core NATS, the copy goes

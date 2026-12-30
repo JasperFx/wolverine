@@ -249,7 +249,8 @@ public static class PulsarTransportExtensions
     }
 
     /// <summary>
-    ///     Set the specified unsubscribe on close setting for all Pulsar endpoints.
+    ///     Set whether the subscriptions of all Pulsar endpoints are deleted when the application shuts down. A listener
+    ///     that is only paused keeps its subscription.
     /// </summary>
     /// <param name="options"></param>
     /// <param name="unsubscribeOnClose"></param>
@@ -769,7 +770,9 @@ public class PulsarListenerConfiguration : InteroperableListenerConfiguration<Pu
     }
 
     /// <summary>
-    ///     Set whether the subscription should be unsubscribed when the listener is closed.
+    ///     Set whether the subscription is deleted when the application shuts down. A listener that is only paused keeps
+    ///     its subscription. The default is true; set it to false if you can't lose the messages published while the
+    ///     application is down.
     /// </summary>
     /// <param name="unsubscribeOnClose"></param>
     /// <returns></returns>

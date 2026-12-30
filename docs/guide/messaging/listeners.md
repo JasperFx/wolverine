@@ -490,7 +490,7 @@ second time:
 | Azure Service Bus queue | Go back to the queue | Nobody |
 | Azure Service Bus subscription | Go to the [retry queue](/guide/messaging/transports/azureservicebus/listening#how-a-requeue-works), or to the topic if there is none | Without the retry queue, every other subscription on the topic |
 | Google Cloud Pub/Sub | Go back to the topic. Lost if Wolverine [doesn't know the topic](/guide/messaging/transports/gcp-pubsub/listening#requeueing-a-message) of an existing subscription | Every other subscription on the topic |
-| Pulsar | Lost by default, because the listener [deletes its subscription](/guide/messaging/transports/pulsar#subscription-behavior-when-closing-connection) when it stops. If you switch that off, they go back to the topic, unless a handler runs longer than `Durability.DrainTimeout` or you [disabled requeues](/guide/messaging/transports/pulsar#read-only-subscriptions) | Every other subscription on the topic |
+| Pulsar | Go back to the topic. Lost at a shutdown by default, because that [deletes the subscription](/guide/messaging/transports/pulsar#subscription-behavior-when-closing-connection), and always if you [disabled requeues](/guide/messaging/transports/pulsar#read-only-subscriptions) | Every other subscription on the topic |
 | Core NATS with a queue group | Go to another member of the group. Lost if there is none at that moment | Every other queue group and every subscriber without a group |
 | Core NATS without a queue group, JetStream | Lost | Nobody |
 | MQTT | Kept for the listener that follows a pause. Lost at a shutdown | Nobody |
