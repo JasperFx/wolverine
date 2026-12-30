@@ -2437,6 +2437,14 @@ To turn it off, say so:
 opts.Durability.FenceExclusiveDatabaseQueueListeners = false;
 ```
 
+::: tip The setting reads `false` when you haven't set it
+`FenceExclusiveDatabaseQueueListeners` is about *every* exclusive listener on a database queue, and for those the default
+is still off. So if you print your settings without having set it, you'll see `false`, even though your actor slots
+are fenced. Setting it to `false` yourself is what turns the fence off for the actor slots too, and setting it to
+`true` also fences your other exclusive database queue listeners. To see what a running slot really does, look at
+[who holds the lock](#who-holds-the-lock).
+:::
+
 If you do, give your actors a rule for the conflicts a hung node causes. After an actor's one retry for a version
 conflict, your own error handling for a `ConcurrencyException` decides, and without a rule a message that loses its
 version check a second time goes to the dead letter queue. The durability chaos rig measured it: a three-node
@@ -3485,7 +3493,7 @@ opts.UseActors(actors =>
     // A device's mailbox holds at most 500 waiting messages. Anything beyond that is dead-lettered
     actors.ForActor<Device>(x => x.MailboxLimit(500, ActorMailboxOverflow.DeadLetter));
 
-    // Only the latest gauge reading matters
+    // Losing a gauge reading does no harm: the next one is on its way
     actors.ForActor<Gauge>(x => x.MailboxLimit(50, ActorMailboxOverflow.Discard));
 
     // A full mailbox means something is wrong with the pump: park it
@@ -3496,10 +3504,11 @@ opts.UseActors(actors =>
 | Policy | What happens to a message that arrives at a full mailbox |
 |--------|-------------------------------------------------------------|
 | `DeadLetter` | It goes to the dead letter queue with an `ActorMailboxFullException` |
-| `Discard` | It's dropped, logged and counted |
+| `Discard` | It's dropped, logged and counted. The older messages in the mailbox stay |
 | `Park` | It's kept, and the actor is [parked](#parking-a-broken-actor): the limit is a trip wire |
 
-* A mailbox has no limit unless you set one, and there's no default limit yet
+* A mailbox has no limit unless you set one. Most applications don't need one, see
+  [When to Set a Limit](#when-to-set-a-limit)
 * The messages that were accepted keep their order, whatever the policy
 * Under `DeadLetter` and `Discard`, a message over the limit is settled at once and never counts toward the slot's
   buffering limit, so the slot's other actors keep going. Under `Park` it is kept, and counts like any other held message
@@ -3759,7 +3768,8 @@ opts.UseActors(actors =>
 
 ### A Limit on the Actors a Slot Keeps in Memory <Badge type="tip" text="7.5" />
 
-`MaxLoadedActorsPerSlot` caps how many actors one slot keeps in memory. It's off by default:
+`MaxLoadedActorsPerSlot` caps how many actors one slot keeps in memory. It's off by default, and most applications
+can leave it off, see [When to Set a Limit](#when-to-set-a-limit):
 
 ```cs
 opts.UseActors(actors =>
@@ -3911,6 +3921,80 @@ first message instead, which spreads the reads out over time.
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_limit_on_loaded_actors.cs' title='Specification source'>a_limit_on_loaded_actors.cs</a></sup>
 <!-- endSpec -->
 :::
+
+### When to Set a Limit <Badge type="tip" text="7.5" /> {#when-to-set-a-limit}
+
+<!-- Jeremy to review -->
+Four settings bound how much actor work a node takes on, and their names are easy to mix up:
+
+| Setting | What it bounds | Default |
+|---------|----------------|---------|
+| `MaxConcurrentActorsPerSlot` | Actors *running* at the same moment in one slot | 50 |
+| `MaxConcurrentActorMessagesPerNode` | Actor messages *running* at the same moment on one node, over all its slots | sized from the [connection pool](#concurrency-and-the-connection-pool) |
+| `MaxLoadedActorsPerSlot` | Actors *in memory* in one slot, busy or not | off |
+| `MailboxLimit()` | Messages *waiting* for one actor | off |
+
+The first two protect your database, and you can leave them alone. The last two are off because most applications don't
+need them, and because the right number depends on your actors:
+
+* **Actors in memory are cheap.** On our own rig, 100,000 small actors took about 1.3 KB of memory each, and a new node
+  had them all loaded in 5.2 seconds. That's roughly 130 MB. A limit that's too low costs you a lot more than that,
+  because every actor it drops has to be read from the database again for its next message
+* **Waiting messages are already bounded.** A slot's listener stops reading its queue when more than 1,000 messages are
+  waiting in the slot, and starts again at 500. The rest stay safely in the queue. A mailbox limit doesn't
+  wait like that. It turns messages away
+
+#### How Many Actors in Memory
+
+Start with `IdleTimeout`. If nobody talks to an actor for ten minutes, let it go, and you may never need a hard limit.
+
+Set `MaxLoadedActorsPerSlot` when you have more registered actors than fit in memory, and `IdleTimeout` on its own isn't
+enough: too many of them are active within the timeout, or a burst of traffic wakes up all of them at once. To
+find the number:
+
+1. **Measure how big one of your actors is.** Load a known number of them on a test node, 10,000 say, and
+   compare the size of the managed heap before and after (`dotnet-counters` shows it). Our 1.3 KB is for an actor with almost no state. One
+   that holds a list of 500 readings is a different story, so measure your own
+2. **Decide how much memory a node may spend on actors.** Leave room for everything else the node does
+3. **Divide by the most slots one node may have to own**, and count that for the day a node is missing. With 8 slots on
+   3 nodes, a node owns 3 of them at the most, but 4 when one of the nodes is gone
+
+With 2 GB for actors, 20 KB for each of them, and 4 slots on a node, that's 2 GB / 20 KB / 4 = 25,000 actors per slot.
+
+Then watch it. `wolverine.actors.loaded` counts the actors in memory, and the limit counts the actors it drops
+under the reason `limit` on `wolverine.actors.passivations`. A few of those are the limit doing its job. If they keep
+coming, and `wolverine.actors.activations` goes up along with them, the same actors are being dropped and
+loaded over and over. The limit is then lower than the number of actors that are really in use, so raise it, or add nodes.
+
+Don't set it when most of your actors are busy most of the time. An actor that's running, has messages waiting or is
+paused is never dropped, so the limit can't help you there. More nodes can.
+
+#### How Many Messages in a Mailbox
+
+Set a `MailboxLimit()` when one actor can get so many messages that it holds up the other actors in its slot: a device
+that goes haywire and reports a thousand times a second, for example. To find the number:
+
+1. **Set `DeepMailboxWarning` first**, and no limit. It turns nothing away. It logs a warning with the actor's identity, and counts it in
+   `wolverine.actors.mailbox.deep`, each time a mailbox reaches that many messages. 100 is a fair place to start:
+
+   ```cs
+   opts.UseActors(actors =>
+   {
+       actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues("actors", 8));
+       actors.DeepMailboxWarning = 100;
+   });
+   ```
+
+2. **Look at what's normal.** `wolverine.actors.mailbox.depth_at_enqueue` shows, for each actor type, how many messages were already
+   waiting when the next one arrived. Look at the highest values over a few busy days, not at the average
+3. **Pick a number well above your worst normal burst, and well below 1,000**, where the listener stops for the
+   whole slot. If a busy actor sometimes has 60 messages waiting, 300 is fine
+
+Don't use it to slow a sender down. With the default, `DeadLetter`, everything over the limit goes to the dead letter
+queue, and those are often perfectly good messages that only came too fast. Use `Discard` only if you can lose a message
+without any harm, because it's gone for good. And note *which* message it drops: the one that just arrived, not the oldest
+one in the mailbox. If the actor is simply too slow for its normal traffic, a limit won't fix that either. Split it into
+several actors, or make its handler faster.
 
 ### Purging Tenants and Declaring Well-Known Actors <Badge type="tip" text="7.0" />
 
@@ -5580,7 +5664,7 @@ Everything else on `UseActors()` has a default you rarely need to change:
 | `PassivationPollingTime`     | 30 seconds | How often a slot looks for actors that have sat idle longer than their type's `IdleTimeout`      |
 | `OnPassivatingTimeout` <Badge type="tip" text="7.5" /> | 5 seconds | How long an actor's `OnPassivating` method gets before Wolverine stops waiting for it. See [`OnActivated` and `OnPassivating`](#onactivated-and-onpassivating) |
 | `LoadBatchSize`              | 100        | How many registered actors a slot loads into memory at a time when it starts                    |
-| `MaxLoadedActorsPerSlot` <Badge type="tip" text="7.5" /> | none | How many actors one slot keeps in memory. See [the limit](#a-limit-on-the-actors-a-slot-keeps-in-memory) |
+| `MaxLoadedActorsPerSlot` <Badge type="tip" text="7.5" /> | none | How many actors one slot keeps in memory. See [the limit](#a-limit-on-the-actors-a-slot-keeps-in-memory) and [when to set it](#when-to-set-a-limit) |
 | `EagerLoad` <Badge type="tip" text="7.5" /> | `true` | Whether a slot loads its registered actors into memory as it starts |
 | `RefuseLayoutMismatch` <Badge type="tip" text="7.5" /> | `false` | Whether a node that disagrees with the recorded topology layout, while another node is alive, refuses to start. See [the layout check](#nodes-agree-on-a-topologys-layout) |
 | `ReloadOnEveryMessage` <Badge type="tip" text="7.5" /> | `false` | A testing switch: keep no actor in memory between messages, so every message loads its actor from storage. Logs a warning outside `Development`. See [testing actors](#testing-actors) |
@@ -5588,14 +5672,16 @@ Everything else on `UseActors()` has a default you rarely need to change:
 | `ReminderRetryDelay`         | 30 seconds | How long after a failed reminder message the reminder is delivered again                         |
 | `MaxRemindersPerPoll` <Badge type="tip" text="7.5" /> | none | How many due reminders one slot delivers at each poll, the earliest first. See [reminder policies](#reminder-policies) |
 | `ExpectProgressWithin`       | none       | The default for how long a [long-running step](#long-running-work) may go without reporting progress |
-| `DefaultAskTimeout` | 5 seconds | How long `AskActorAsync()` waits for an answer when the caller names no timeout. 10 seconds more for an actor on another node over the database control queue |
-| `MaxAskChainLength` | 8 | The most actors one chain of asks may span, the actor asked included |
-| `DeepMailboxWarning` | none | Log a warning, and count it, when an actor's mailbox reaches this many waiting messages |
-| `ControlLane` | `false` | Whether Wolverine's own controls wait only for the message that is running |
+| `DefaultAskTimeout` <Badge type="tip" text="7.5" /> | 5 seconds | How long `AskActorAsync()` waits for an answer when the caller names no timeout. 10 seconds more for an actor on another node over the database control queue |
+| `MaxAskChainLength` <Badge type="tip" text="7.5" /> | 8 | The most actors one chain of asks may span, the actor asked included |
+| `DeepMailboxWarning` <Badge type="tip" text="7.5" /> | none | Log a warning, and count it, when an actor's mailbox reaches this many waiting messages. See [when to set a limit](#when-to-set-a-limit) |
+| `ControlLane` <Badge type="tip" text="7.5" /> | `false` | Whether Wolverine's own controls wait only for the message that is running |
 
 And per actor type, through `ForActor<T>(x => ...)`: `IdleTimeout`, `KeepCompletedFor`, `ExpectProgressWithin`,
 `MaxConcurrentActorsPerSlot`, `MaxLoadedActorsPerSlot` <Badge type="tip" text="7.5" />, `GlobalPartitioned(...)` for
-slots of its own, `OnlyOnNodesWith()`, `PlaceBy()` / `PlaceWith<T>()`, `MailboxLimit()` and `ParkAfter()`.
+slots of its own, [`OnlyOnNodesWith()`](#keeping-slots-to-some-nodes) <Badge type="tip" text="7.5" />,
+[`PlaceBy()` / `PlaceWith<T>()`](#placing-related-actors-together) <Badge type="tip" text="7.5" />,
+[`MailboxLimit()`](#mailbox-limits) <Badge type="tip" text="7.5" /> and [`ParkAfter()`](#parking-a-broken-actor) <Badge type="tip" text="7.5" />.
 
 ### Concurrency and the Connection Pool <Badge type="tip" text="7.5" /> {#concurrency-and-the-connection-pool}
 
