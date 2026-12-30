@@ -900,23 +900,49 @@ partial class Build
     Target CIActorsOracle => _ => _.ProceedAfterFailure().Executes(() => runActorSlotTransport("Oracle", "oracle", "rabbitmq"));
 
     /// <summary>
-    /// GH-6938. The same on Azure Service Bus slots in the emulator. The emulator is started fresh and held under the
-    /// box's Azure Service Bus lock, as Wolverine.AzureServiceBus.Tests' own shards do (runAzureServiceBusShard), because
-    /// the classes empty it as they start. One lane: the emulator holds at most 50 queues and topics
+    /// GH-6938. The same on Azure Service Bus slots in the emulator, without the classes of
+    /// <see cref="ActorsAzureServiceBusStepsShard"/>
     /// </summary>
     Target CIActorsAzureServiceBus => _ => _
         .ProceedAfterFailure()
-        .Executes(() =>
-        {
-            LaunchDockerServices("postgresql");
-            BuildTestProjects(ActorTransportTests);
+        .Executes(() => runActorsOnAzureServiceBus(t => !inActorsAzureServiceBusSteps(t)));
 
-            using var asbLock = acquireAzureServiceBusLock();
-            StartServicesFresh("asb-emulator");
-            AwaitDockerServices("postgresql");
+    /// <summary>The other half, see <see cref="ActorsAzureServiceBusStepsShard"/></summary>
+    Target CIActorsAzureServiceBusSteps => _ => _
+        .ProceedAfterFailure()
+        .Executes(() => runActorsOnAzureServiceBus(inActorsAzureServiceBusSteps));
 
-            RunTestProject(ActorTransportTests, testFilter: t => onSlotTransport(t, "AzureServiceBus"), heal: ["asb"]);
-        });
+    // GH-7095. The slowest transport by far: a host spends most of its start creating queues in the emulator. Every class
+    // on one lane took 21 minutes on a developer box (2026-12-30): these 616 seconds of it, all others 647
+    static readonly string[] ActorsAzureServiceBusStepsShard =
+    [
+        "ActorTransportTests.interrupted_steps_resume_",      // 143s
+        "ActorTransportTests.actor_registry_and_lifecycle_",  // 116s
+        "ActorTransportTests.long_running_",                  // 179s, both classes
+        "ActorTransportTests.acknowledged_purge_and_cancel_", //  91s
+        "ActorTransportTests.actor_reminders_6257_"           //  87s
+    ];
+
+    static bool inActorsAzureServiceBusSteps(WorkerTest test)
+        => ActorsAzureServiceBusStepsShard.Any(x => test.DisplayName.StartsWith(x, StringComparison.Ordinal));
+
+    /// <summary>
+    /// The emulator is started fresh and held under the box's Azure Service Bus lock, as Wolverine.AzureServiceBus.Tests'
+    /// own shards do (runAzureServiceBusShard). Two lanes: a class empties the emulator of its own lane's queues only
+    /// (EmptyAzureServiceBusEmulator), and two classes at a time stay well below its cap of 50 queues and topics
+    /// </summary>
+    void runActorsOnAzureServiceBus(Func<WorkerTest, bool> shard)
+    {
+        LaunchDockerServices("postgresql");
+        BuildTestProjects(ActorTransportTests);
+
+        using var asbLock = acquireAzureServiceBusLock();
+        StartServicesFresh("asb-emulator");
+        AwaitDockerServices("postgresql");
+
+        RunTestProject(ActorTransportTests, testFilter: t => onSlotTransport(t, "AzureServiceBus") && shard(t), workers: 2,
+            postgresDatabasePerLane: true, heal: ["asb"]);
+    }
 
     /// <summary>
     /// PostgresqlTests shard: the agent, bug regression, durability, multi-tenancy and saga namespaces,

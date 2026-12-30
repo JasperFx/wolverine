@@ -84,18 +84,16 @@ jobs:
             CIActors
             CIActorFeatures
             # GH-7095: every backend-neutral actor test again on each other slot transport, one target per transport,
-            # each starting only that transport's services and PostgreSQL
-            CIActorsRabbitMQ
-            CIActorsKafka
-            CIActorsAmazonSqs
-            CIActorsNats
-            CIActorsRedis
-            CIActorsPulsar
-            CIActorsPubsub
-            CIActorsSqlite
+            # each starting only that transport's services and PostgreSQL. The first group is ~5.5 minutes of tests on a
+            # developer box, the second ~7, the third ~9, and a CI runner is about 25% slower; Azure Service Bus is ~21,
+            # in two targets of two lanes each
+            CIActorSlotsRabbitMQRedisSqlite: CIActorsRabbitMQ CIActorsRedis CIActorsSqlite
+            CIActorSlotsKafkaSqsNats: CIActorsKafka CIActorsAmazonSqs CIActorsNats
+            CIActorSlotsPulsarPubsub: CIActorsPulsar CIActorsPubsub
             CIActorsMySql
             CIActorsOracle
             CIActorsAzureServiceBus
+            CIActorsAzureServiceBusSteps
             # AWS is split three ways: the SQS project is far and away the heavier of the two, so it is further
             # split into its compliance batteries and everything else. See #3350.
             CIAWSSqs

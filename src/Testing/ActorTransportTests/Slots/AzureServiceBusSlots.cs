@@ -1,8 +1,8 @@
 namespace ActorTransportTests;
 
 // GH-7095. Every backend-neutral actor test of ActorTests, with the actor topology's slots on Azure Service Bus
-// queues (the emulator). CIActorsAzureServiceBus runs these classes
-// Opt-in, like Wolverine.AzureServiceBus.Tests: only CIActorsAzureServiceBus, or LocalGate and ActorGate with
+// queues (the emulator). CIActorsAzureServiceBus and CIActorsAzureServiceBusSteps run these classes
+// Opt-in, like Wolverine.AzureServiceBus.Tests: only those two targets, or LocalGate and ActorGate with
 // --gate-with AzureServiceBus, run them. Each class starts from an empty emulator (EmptyAzureServiceBusEmulator), which
 // holds at most 50 queues and topics
 

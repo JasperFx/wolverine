@@ -285,7 +285,7 @@ partial class Build
         // at 50 entities and those classes empty it as they start
         new("src/Testing/ActorTransportTests/ActorTransportTests.csproj",
             "CIActorsRabbitMQ, CIActorsKafka, CIActorsAmazonSqs, CIActorsNats, CIActorsRedis, CIActorsPulsar, CIActorsPubsub, CIActorsSqlite, " +
-            "CIActorsMySql, CIActorsOracle, CIActorsAzureServiceBus")
+            "CIActorsMySql, CIActorsOracle, CIActorsAzureServiceBus, CIActorsAzureServiceBusSteps")
         {
             Postgres = ServerUse.DatabasePerLane, Workers = 4,
             Services = ["rabbitmq", "kafka", "localstack", "nats", "redis-server", "pulsar", "gcp-pubsub", "mysql", "oracle"],
