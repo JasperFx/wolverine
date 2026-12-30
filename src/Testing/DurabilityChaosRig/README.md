@@ -88,7 +88,7 @@ Five kinds of actor run at once (`Actors.cs`):
 | `ChaosActor` (document) and `ChaosEventActor` (event-sourced) | The population. The producer's batches go to them, each message to the actor its id maps to, so the report can work the actor out again. With `CHAOS_ACTOR_STORE=both` every other actor is event-sourced. |
 | The same two, as senders | A share of the producer's messages (`CHAOS_ACTOR_HOPS`) makes its actor send a numbered message on to another actor, one to three actors along, through the outbox. Document actors send to event-sourced ones and the other way round. |
 | `ChaosStepper` | Stepped work: every step is a message the actor sends itself, and the cursor is saved with the step. |
-| `ChaosReminderActor` | An interval reminder every 2 seconds, declared with `[ActorReminder]`. Every tick arms a one-time reminder due 0.5 to 3 seconds later. |
+| `ChaosReminderActor` | An interval reminder every 2 seconds, declared with `[ActorReminder]`. Every tick arms a one-time reminder due 0.5 to 3 seconds later. It keeps the numbers of the ones still out, and completes only when none is. It used to count firings, so one that fired twice hid one that had not fired yet, and the report called that one lost. |
 | `ChaosLongStepActor` | A long `ActorStep`: 20 pages of 250 ms, with a checkpoint per page in a table of its own (`chaos_step_checkpoints`), because the actor's state rolls back with an interrupted step. One step after another. |
 
 The producer starts the steppers, the reminder actors and the long steps with its first batch. A marker row is
