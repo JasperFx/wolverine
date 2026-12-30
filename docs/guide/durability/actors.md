@@ -1511,6 +1511,12 @@ a message that loses its version check a second time is dead-lettered. Attempts 
 message that already failed once for another reason does not get the actor's own retry. Before 7.5, the actor's retry
 hid your own rules for a `ConcurrencyException`, and a second conflict was always dead-lettered.
 
+<!-- Jeremy to review -->
+That goes for an unreachable database too. Wolverine doesn't retry an actor's message because a connection dropped, so
+without a rule of your own a short outage sends it to the dead letter queue after one attempt, and an actor that drives
+itself stops there. See [Actors and an Unreachable Database](/guide/durability/actor-error-handling) for the rule to
+add. <Badge type="tip" text="7.5" />
+
 <!-- spec: An actor's version conflicts -->
 **Rule: After an actor's own retry for a version conflict, the application's own error handling decides**
 

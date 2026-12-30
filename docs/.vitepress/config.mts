@@ -434,6 +434,7 @@ const config: UserConfig<DefaultTheme.Config> = {
                             ]},
                         {text: 'Event-Sourced Sagas', link: '/guide/durability/event-sourced-sagas'},
                         {text: 'Actors', link: '/guide/durability/actors'},
+                        {text: 'Actors and an Unreachable Database', link: '/guide/durability/actor-error-handling'},
                         {text: 'Unit Testing Aggregate Handlers', link: '/guide/durability/unit-testing-aggregate-handlers'},
                         {text: 'Marten Integration', link: '/guide/durability/marten/',  collapsed: false, items: [
                                 {text: 'Transactional Middleware', link: '/guide/durability/marten/transactional-middleware'},
