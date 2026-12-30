@@ -814,21 +814,22 @@ partial class Build
         });
 
     /// <summary>
-    /// GH-6260. Every actor specification on every actor backend: PostgreSQL, SQL Server, and Rabbit MQ slots over
-    /// PostgreSQL. Two lanes, each its own test host and databases (GH-6983). GH-6938: the classes whose slots
-    /// are on another broker are left to their own targets below, and the classes of <see cref="ActorFeaturesShard"/> to
-    /// <see cref="CIActorFeatures"/>. A new class runs here unless it is listed there.
+    /// GH-6260. Every backend-neutral actor test on PostgreSQL and SQL Server, message store and slots both, on two lanes,
+    /// each its own test host and databases (GH-6983). The classes of <see cref="ActorFeaturesShard"/> are left to
+    /// <see cref="CIActorFeatures"/>; a new class runs here unless it is listed there. GH-7095: the same tests on every
+    /// other slot transport are ActorTransportTests, one target per transport below.
     /// </summary>
     Target CIActors => _ => _
         .ProceedAfterFailure()
-        .Executes(() => runActorShard(t => !inActorFeatures(t)));
+        .Executes(() => runActorShard(t => !inActorFeatures(t), "postgresql", "sqlserver"));
 
     /// <summary>
-    /// The other half of <see cref="CIActors"/>, on the same services: see <see cref="ActorFeaturesShard"/>
+    /// The other half of ActorTests, see <see cref="ActorFeaturesShard"/>. RabbitMQ is for the Marten classes and the
+    /// specifications whose slots are on it
     /// </summary>
     Target CIActorFeatures => _ => _
         .ProceedAfterFailure()
-        .Executes(() => runActorShard(inActorFeatures));
+        .Executes(() => runActorShard(inActorFeatures, "postgresql", "sqlserver", "rabbitmq"));
 
     // Two lanes in one job took 18 minutes on main, and the Actors batch of 7.5 ran past the job's 20-minute cap. Shares
     // of the test time, from a local ActorGate run (2026-12-29): these about 54%, all others 46%
@@ -845,36 +846,43 @@ partial class Build
     static bool inActorFeatures(WorkerTest test)
         => ActorFeaturesShard.Any(x => test.DisplayName.StartsWith(x, StringComparison.Ordinal));
 
-    void runActorShard(Func<WorkerTest, bool> testFilter)
+    void runActorShard(Func<WorkerTest, bool> testFilter, params string[] services)
     {
-        LaunchDockerServices("postgresql", "sqlserver", "rabbitmq");
+        LaunchDockerServices(services);
         BuildTestProjects(ActorTests);
-        AwaitDockerServices("postgresql", "sqlserver", "rabbitmq");
+        AwaitDockerServices(services);
 
         // GH-6983: two lanes, each on its own PostgreSQL and SQL Server database (RunScope keeps their broker names apart)
-        RunTestProject(ActorTests, testFilter: t => !onActorBackend(t, null) && testFilter(t), workers: 2,
+        RunTestProject(ActorTests, testFilter: testFilter, workers: 2,
             postgresDatabasePerLane: true, sqlServerDatabasePerLane: true);
     }
 
-    // GH-6938. Whether a test's class carries the trait ActorTests puts on a specification class whose backend needs a
-    // service CIActors does not start (ActorTests.Backends.ActorBackends): that backend's, or any (null)
-    static bool onActorBackend(WorkerTest test, string backend)
-        => test.Traits.TryGetValue("ActorBackend", out var value) && (backend is null || value.Contains(backend));
+    AbsolutePath ActorTransportTests =>
+        RootDirectory / "src" / "Testing" / "ActorTransportTests" / "ActorTransportTests.csproj";
+
+    // GH-6938. The tests of one slot transport, by the trait each class of ActorTransportTests carries
+    // (ActorTransportTests.Backends.ActorBackends), and the few that carry none because they need no broker
+    static bool onSlotTransport(WorkerTest test, string transport)
+        => !test.Traits.TryGetValue("ActorBackend", out var value) || value.Contains(transport);
 
     /// <summary>
-    /// GH-6938. The actor specifications that run on RabbitMQ slots, on one other broker's slots: only that broker and
-    /// PostgreSQL (SQL Server for ActorTests' one-run-at-a-time guard)
+    /// GH-7095. Every backend-neutral actor test, with the actor topology's slots on one transport: only that transport's
+    /// services and PostgreSQL, which holds the actors on the broker transports and the suite's one-run guard on all.
+    /// Two lanes, each on a PostgreSQL database of its own; every name on a broker or another database server follows
+    /// from the lane's database (ActorTests.RunScope)
     /// </summary>
     void runActorSlotTransport(string transport, params string[] services)
     {
-        string[] all = ["postgresql", "sqlserver", .. services];
+        string[] all = ["postgresql", .. services];
         LaunchDockerServices(all);
-        BuildTestProjects(ActorTests);
+        BuildTestProjects(ActorTransportTests);
         AwaitDockerServices(all);
 
-        RunTestProject(ActorTests, testFilter: t => onActorBackend(t, transport));
+        RunTestProject(ActorTransportTests, testFilter: t => onSlotTransport(t, transport), workers: 2,
+            postgresDatabasePerLane: true);
     }
 
+    Target CIActorsRabbitMQ => _ => _.ProceedAfterFailure().Executes(() => runActorSlotTransport("RabbitMq", "rabbitmq"));
     Target CIActorsKafka => _ => _.ProceedAfterFailure().Executes(() => runActorSlotTransport("Kafka", "kafka"));
     Target CIActorsAmazonSqs => _ => _.ProceedAfterFailure().Executes(() => runActorSlotTransport("AmazonSqs", "localstack"));
     Target CIActorsNats => _ => _.ProceedAfterFailure().Executes(() => runActorSlotTransport("Nats", "nats"));
@@ -882,30 +890,32 @@ partial class Build
     Target CIActorsPulsar => _ => _.ProceedAfterFailure().Executes(() => runActorSlotTransport("Pulsar", "pulsar"));
     Target CIActorsPubsub => _ => _.ProceedAfterFailure().Executes(() => runActorSlotTransport("Pubsub", "gcp-pubsub"));
 
-    // GH-6953. Actors in a MySQL message store, with their slots on RabbitMQ
+    // A SQLite file: PostgreSQL only for the suite's one-run guard
+    Target CIActorsSqlite => _ => _.ProceedAfterFailure().Executes(() => runActorSlotTransport("Sqlite"));
+
+    // GH-7046. Slots on MySQL queues; GH-6953: and a MySQL message store with its slots on RabbitMQ
     Target CIActorsMySql => _ => _.ProceedAfterFailure().Executes(() => runActorSlotTransport("MySql", "mysql", "rabbitmq"));
 
-    // GH-6954. Actors in an Oracle message store, with their slots on RabbitMQ
+    // GH-7056. Slots on Oracle queues; GH-6954: and an Oracle message store with its slots on RabbitMQ
     Target CIActorsOracle => _ => _.ProceedAfterFailure().Executes(() => runActorSlotTransport("Oracle", "oracle", "rabbitmq"));
 
     /// <summary>
-    /// GH-6938. The actor specifications that run on RabbitMQ slots, on Azure Service Bus slots in the emulator. The
-    /// emulator is started fresh and held under the box's Azure Service Bus lock, as Wolverine.AzureServiceBus.Tests' own
-    /// shards do (runAzureServiceBusShard), because the classes empty it as they start
+    /// GH-6938. The same on Azure Service Bus slots in the emulator. The emulator is started fresh and held under the
+    /// box's Azure Service Bus lock, as Wolverine.AzureServiceBus.Tests' own shards do (runAzureServiceBusShard), because
+    /// the classes empty it as they start. One lane: the emulator holds at most 50 queues and topics
     /// </summary>
     Target CIActorsAzureServiceBus => _ => _
         .ProceedAfterFailure()
         .Executes(() =>
         {
-            string[] databases = ["postgresql", "sqlserver"];
-            LaunchDockerServices(databases);
-            BuildTestProjects(ActorTests);
+            LaunchDockerServices("postgresql");
+            BuildTestProjects(ActorTransportTests);
 
             using var asbLock = acquireAzureServiceBusLock();
             StartServicesFresh("asb-emulator");
-            AwaitDockerServices(databases);
+            AwaitDockerServices("postgresql");
 
-            RunTestProject(ActorTests, testFilter: t => onActorBackend(t, "AzureServiceBus"), heal: ["asb"]);
+            RunTestProject(ActorTransportTests, testFilter: t => onSlotTransport(t, "AzureServiceBus"), heal: ["asb"]);
         });
 
     /// <summary>

@@ -52,7 +52,7 @@ stoat gate run {plan}/{node}                        # from the worktree; the nod
   on its newest. `--framework all` runs every framework a suite declares (net10.0 and net11.0).
 - **Local gating runs .NET 11 only** (Jeremy, 12/28): gate a change with `--framework net11.0`
   (`./build.sh LocalGate --framework net11.0`, `./build.sh ActorGate --framework net11.0`, a slice with
-  `--gate-only`), not both frameworks. Since 12/28 the actor suites honour it: ActorTests, PolecatTests, FisherTests,
+  `--gate-only`), not both frameworks. Since 12/28 the actor suites honour it: ActorTests, ActorTransportTests, PolecatTests, FisherTests,
   Wolverine.Http.Tests, Wolverine.Bobcat.Tests and TutorialSamples target net10.0;net11.0 and carry no `Frameworks`
   pin in `build/LocalGate.cs`, so the gate runs them on net11.0 (the ledger's `framework` says so). CI's own targets
   still pin net10.0 (`--framework net10.0` in the workflows, `frameworkOverride: "net10.0"` for CIPolecat and
@@ -231,9 +231,10 @@ code and commit.
 | Suite | Command | Docker services |
 |---|---|---|
 | CoreTests | `./build.sh CoreTests --framework net10.0` | none |
-| ActorTests (GH-6260: every actor specification on PostgreSQL, SQL Server, and Rabbit MQ slots over PostgreSQL; one serial suite, ~9m) | `./build.sh CIActors --framework net10.0` and `./build.sh CIActorFeatures --framework net10.0` (two shards; both make the whole suite) | postgresql, sqlserver, rabbitmq |
-| **ActorGate** (the local gate for actor work: ActorTests whole, plus the actor classes of PolecatTests, FisherTests, Wolverine.Bobcat.Tests, TutorialSamples and Wolverine.Http.Tests (GH-6941), as one Bobcat gate through LocalGate's machinery, `build/ActorGate.cs`; `--gate-only ActorTests` runs a slice; its unit durations are kept apart from LocalGate's) | `./build.sh ActorGate --framework net11.0` (`--gate-with AzureServiceBus` adds ActorTests' opt-in Azure Service Bus slot classes and the emulator, GH-6938) | whatever those suites' LocalGate entries name |
-| ActorTests on Azure Service Bus slots (GH-6938, opt-in like the ASB suite: the `ActorBackend=AzureServiceBus` classes, which CIActors, CIActorFeatures and a default gate leave out) | `./build.sh CIActorsAzureServiceBus --framework net10.0` (takes the box's Azure Service Bus lock and starts the emulator fresh) | postgresql, sqlserver, asb-emulator |
+| ActorTests (GH-6260: every actor test on PostgreSQL and SQL Server) | `./build.sh CIActors --framework net10.0` and `./build.sh CIActorFeatures --framework net10.0` (two shards; both make the whole suite) | postgresql, sqlserver, and rabbitmq for `CIActorFeatures` |
+| **ActorGate** (the local gate for actor work: ActorTests and ActorTransportTests whole, plus the actor classes of PolecatTests, FisherTests, Wolverine.Bobcat.Tests, TutorialSamples and Wolverine.Http.Tests (GH-6941), as one Bobcat gate through LocalGate's machinery, `build/ActorGate.cs`; `--gate-only ActorTests` runs a slice; its unit durations are kept apart from LocalGate's) | `./build.sh ActorGate --framework net11.0` (`--gate-with AzureServiceBus` adds ActorTransportTests' opt-in Azure Service Bus slot classes and the emulator, GH-6938) | whatever those suites' LocalGate entries name |
+| ActorTransportTests (GH-7095: the backend-neutral actor tests on every other slot transport, one target per transport: each runs the classes with its `ActorBackend` trait) | `./build.sh CIActorsRabbitMQ --framework net10.0`, and the same with `CIActorsKafka`, `CIActorsAmazonSqs`, `CIActorsNats`, `CIActorsRedis`, `CIActorsPulsar`, `CIActorsPubsub`, `CIActorsSqlite`, `CIActorsMySql`, `CIActorsOracle` | postgresql and the transport's own: rabbitmq, kafka, localstack, nats, redis-server, pulsar, gcp-pubsub, none, mysql + rabbitmq, oracle + rabbitmq |
+| ActorTransportTests on Azure Service Bus slots (GH-6938, opt-in like the ASB suite: the `ActorBackend=AzureServiceBus` classes, which a default gate leaves out) | `./build.sh CIActorsAzureServiceBus --framework net10.0` (takes the box's Azure Service Bus lock and starts the emulator fresh) | postgresql, asb-emulator |
 | PostgresqlTests (with PersistenceTests) | `./build.sh CIPostgresql --framework net10.0`, `./build.sh CIPostgresqlFeatures --framework net10.0` and `./build.sh CIPersistence --framework net10.0` (three shards of PostgresqlTests; all three make the whole suite) | postgresql, sqlserver, rabbitmq |
 | MartenTests | `./build.sh CIMartenDistribution --framework net10.0`, `./build.sh CIMartenNaturalKeys --framework net10.0`, `./build.sh CIMartenTenancy --framework net10.0` and `./build.sh CIMarten --framework net10.0` (four shards of one project; all four make the whole suite) | postgresql |
 | EfCoreTests (with EfCoreTests.MultiTenancy) | `./build.sh CIEfCore --framework net10.0` and `./build.sh CIEfCoreMultiTenancy --framework net10.0` | postgresql, sqlserver, rabbitmq |
@@ -257,6 +258,8 @@ own projects.
 | `CIFisher` | FisherTests, InMemoryTests, ExtendingWolverine.Tests | none | |
 | `CIEfCore` / `CIEfCoreMultiTenancy` | EfCoreTests; EfCoreTests.MultiTenancy (net10.0, own job) | postgresql, sqlserver, rabbitmq | |
 | `CIMartenDistribution` / `CIMartenNaturalKeys` / `CIMartenTenancy` / `CIMarten` | MartenTests shards (+ MartenSubscriptionTests in `CIMarten`) | postgresql | |
+| `CIActors` / `CIActorFeatures` | ActorTests shards | postgresql, sqlserver (+ rabbitmq in `CIActorFeatures`) | 2 workers, databases per lane |
+| `CIActorsRabbitMQ`, `CIActorsKafka`, ... `CIActorsAzureServiceBus` | ActorTransportTests, one slot transport each (GH-7095) | postgresql and that transport's | 2 workers, a database per lane; one worker on Azure Service Bus |
 | `CIPolecat` / `CIPolecatWorkflow` / `CIPolecatSagas` | PolecatTests shards (+ PolecatIncidentService.Tests in `CIPolecat`) | sqlserver | net10.0 in CI; the local gate follows `--framework` |
 | `CICosmosDb` | CosmosDbTests, CosmosDbTests.LeaderElection | rabbitmq (GH-6951: the actor specifications' slots) | starts its own emulator through Testcontainers (Docker required, dynamic ports) |
 | `CIRavenDb` | RavenDbTests, RavenDbTests.LeaderElection | rabbitmq (GH-6952: the actor specifications' slots) | embedded RavenDB server; net10.0 |
@@ -415,7 +418,7 @@ For Stoat's resource declarations (JasperFx/stoat#101):
   for the first, saying so on stderr.
 - **The database suites wait for themselves** (GH-6375). The same guard, `TestRunGuard` in `src/TestRunGuards/`
   (linked into each suite like `Servers.cs`), is an assembly fixture in PolecatTests, PostgresqlTests, MartenTests,
-  MartenSubscriptionTests, PersistenceTests, EfCoreTests, EfCoreTests.MultiTenancy, ActorTests, SqlServerTests,
+  MartenSubscriptionTests, PersistenceTests, EfCoreTests, EfCoreTests.MultiTenancy, ActorTests, ActorTransportTests, SqlServerTests,
   MySqlTests and OracleTests. Each run holds a lock named `wolverine-tests:<suite>` on every server it works, on a
   session of its own (Postgres advisory lock in `postgres`, `sp_getapplock` in `master`, MySQL `GET_LOCK`, Oracle
   `DBMS_LOCK`), so a second run of the **same suite** against the same server waits for the first (up to an hour,
