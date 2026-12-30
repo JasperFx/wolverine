@@ -810,6 +810,11 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
         return setAsideForRetryAsync(new OutgoingMessageBatch(destination, new[] { envelope }));
     }
 
+    /// <summary>
+    ///     The message whose failed send paused this agent waits with the others and is sent when sending resumes
+    /// </summary>
+    internal Task HoldUntilResumedAsync(Envelope envelope) => holdWhileLatchedAsync(envelope);
+
     // Sending may have resumed between the caller seeing the agent latched and the batch being set aside, in which case
     // the replay has already run and nothing else would send this batch until the next outage. Resuming unlatches first
     // and then takes what is set aside, so either that replay took this batch or the agent reads as unlatched here

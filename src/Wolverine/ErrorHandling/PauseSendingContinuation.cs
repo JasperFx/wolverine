@@ -11,12 +11,18 @@ namespace Wolverine.ErrorHandling;
 /// </summary>
 internal class PauseSendingContinuation : IContinuation, IContinuationSource
 {
-    public PauseSendingContinuation(TimeSpan pauseTime)
+    /// <param name="holdsMessage">True for a rule whose action is the pause itself: nothing else decides what happens to
+    /// the message that could not be sent, so it waits for the end of the pause. False where the pause comes on top of
+    /// another action, such as a move to the error queue, that has already dealt with the message</param>
+    public PauseSendingContinuation(TimeSpan pauseTime, bool holdsMessage = false)
     {
         PauseTime = pauseTime;
+        HoldsMessage = holdsMessage;
     }
 
     public TimeSpan PauseTime { get; }
+
+    public bool HoldsMessage { get; }
 
     public async ValueTask ExecuteAsync(IEnvelopeLifecycle lifecycle, IWolverineRuntime runtime, DateTimeOffset now,
         Activity? activity)
@@ -33,6 +39,8 @@ internal class PauseSendingContinuation : IContinuation, IContinuationSource
             activity?.AddEvent(new ActivityEvent(WolverineTracing.SendingPaused));
 
             await sendingAgent.PauseAsync(PauseTime);
+
+            if (HoldsMessage) await sendingAgent.HoldUntilResumedAsync(envelope);
         }
         else
         {

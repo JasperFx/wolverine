@@ -334,7 +334,10 @@ public class InlineSendingAgent : ISendingAgent, IAsyncDisposable, ISendingQueue
         {
             var lifecycle = new SendingEnvelopeLifecycle(envelope, _runtime, this, null);
             await continuation.ExecuteAsync(lifecycle, _runtime, _runtime.DurabilitySettings.Clock.GetUtcNow(), null);
-            return true;
+
+            // An inline agent cannot be paused, so it has nothing to hold the message for: it is sent again as if no
+            // rule had matched
+            return continuation is not PauseSendingContinuation { HoldsMessage: true };
         }
         catch (Exception ex)
         {
