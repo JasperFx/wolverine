@@ -3954,8 +3954,8 @@ any saga.
 
 ### Reminders While Two Nodes Own a Slot <Badge type="tip" text="7.5" /> {#reminders-while-two-nodes-own-a-slot}
 
-A slot reads its actors' reminders from the message store once, when it starts on a node, and delivers them from memory
-after that. When a [node that hung](#a-node-that-hangs) wakes up while another node has its slot, both of them hold the
+A slot reads its actors' reminders from the message store when it starts on a node, and delivers them from memory after
+that. When a [node that hung](#a-node-that-hangs) wakes up while another node has its slot, both of them hold the
 same reminders for as long as that lasts, and both deliver the ones that come due.
 
 Since 7.5, each occurrence of a reminder is still only handled once. The transaction that saves what the reminder's
@@ -3965,8 +3965,9 @@ retried or dead-lettered, and it doesn't count against the actor's failure budge
 delivery of reminder". An actor that completes on a reminder is completed only once for the same reason. Before 7.5 the
 second node retried its delivery against the state the first one had saved, and handled the same occurrence again.
 
-After a version conflict, and after a reminder that didn't move on, the slot reads that actor's reminders again. That's
-how it finds out about a reminder the other node scheduled, moved or cancelled.
+After a version conflict, and after a reminder that didn't move on, the slot reads that actor's reminders again. And
+about once a minute it [reads all of its reminders again](#reading-a-slots-reminders-again). That's how it finds out
+about a reminder the other node scheduled, moved or cancelled.
 
 What's left to know about:
 
@@ -3975,10 +3976,8 @@ What's left to know about:
 * Where the actor's own transaction can't reach the reminder table, the reminder is moved on right after the commit
   instead, and that's too late to drop the second delivery. That's the case for an actor in a tenant's own database, and
   for a CosmosDB message store. The stored reminder still isn't set back by the second node
-* A reminder the other node scheduled is only found once a message of that actor runs into a version conflict, or one of
-  its reminders doesn't move on. If neither happens, the reminder stays in the message store and fires when the slot next
-  starts. The same goes for a reminder scheduled by an actor message run with `InvokeAsync()` on a node that doesn't own
-  the actor
+* Until the slot has read its reminders again, about a minute at most by default, a reminder the other node scheduled
+  isn't known here, so one that's due sooner than that fires late
 
 <!-- spec: Reminders of an actor two nodes own -->
 **Rule: One occurrence of a reminder is handled once, by the node that is first to commit**
@@ -4034,6 +4033,39 @@ What's left to know about:
 - **And** the `Auction` `#theAuction` has no `last-call` reminder
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/reminders_of_an_actor_two_nodes_own.cs' title='Specification source'>reminders_of_an_actor_two_nodes_own.cs</a></sup>
+<!-- endSpec -->
+
+### Reading a Slot's Reminders Again <Badge type="tip" text="7.5" /> {#reading-a-slots-reminders-again}
+
+The node that owns a slot reads all of the slot's reminders from the message store again about once a minute. It takes
+over what someone else added, moved or deleted there since:
+
+* another node that [owned the slot at the same time](#reminders-while-two-nodes-own-a-slot)
+* an actor message run with `InvokeAsync()` on a node that doesn't own the actor. The message runs on that node, and the
+  reminder it scheduled fires on the node that does own the actor
+
+A change one of the actor's own messages made wins over what was read, a delivery that's on its way isn't disturbed, and
+a failed reminder keeps waiting for its `ReminderRetryDelay`. A reminder that this node changed in the 30 seconds before
+a read is left for the next one, because the message store may not have that change yet. If the message store can't be
+reached, the slot goes on with the reminders it has and logs one warning.
+
+`ReminderReloadTime` changes the interval, and `TimeSpan.Zero` turns it off:
+
+```cs
+opts.UseActors(actors =>
+{
+    // The default is one minute
+    actors.ReminderReloadTime = TimeSpan.FromMinutes(5);
+});
+```
+
+Before 7.5 a slot read its reminders only when it started, so a reminder like that didn't fire until the slot started
+again.
+
+<!-- spec: A slot reads its reminders again -->
+<!-- endSpec -->
+
+<!-- spec: A reminder scheduled with InvokeAsync() on another node -->
 <!-- endSpec -->
 
 ### When a Slot Can't Read Its Reminders <Badge type="tip" text="7.5" /> {#when-a-slot-cant-read-its-reminders}
@@ -5522,6 +5554,7 @@ Everything else on `UseActors()` has a default you rarely need to change:
 | `RefuseLayoutMismatch` <Badge type="tip" text="7.5" /> | `false` | Whether a node that disagrees with the recorded topology layout, while another node is alive, refuses to start. See [the layout check](#nodes-agree-on-a-topologys-layout) |
 | `ReloadOnEveryMessage` <Badge type="tip" text="7.5" /> | `false` | A testing switch: keep no actor in memory between messages, so every message loads its actor from storage. Logs a warning outside `Development`. See [testing actors](#testing-actors) |
 | `ReminderPollingTime`        | 1 second   | How often a slot looks for reminders that have come due, which is also a reminder's resolution  |
+| `ReminderReloadTime` <Badge type="tip" text="7.5" /> | 1 minute | How often the node that owns a slot reads the slot's reminders from the message store again, to find the ones another writer changed. `TimeSpan.Zero` turns it off. See [reading a slot's reminders again](#reading-a-slots-reminders-again) |
 | `ReminderRetryDelay`         | 30 seconds | How long after a failed reminder message the reminder is delivered again                         |
 | `MaxRemindersPerPoll` <Badge type="tip" text="7.5" /> | none | How many due reminders one slot delivers at each poll, the earliest first. See [reminder policies](#reminder-policies) |
 | `ExpectProgressWithin`       | none       | The default for how long a [long-running step](#long-running-work) may go without reporting progress |

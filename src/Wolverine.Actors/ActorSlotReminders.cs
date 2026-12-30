@@ -14,15 +14,26 @@ internal sealed class ActorSlotReminders
 {
     private readonly object _locker = new();
     private readonly Dictionary<(string Uri, string Name), Entry> _entries = new();
+    private readonly Func<DateTimeOffset> _now;
+
+    /// <param name="now">The application's clock, the system's when there is none</param>
+    public ActorSlotReminders(Func<DateTimeOffset>? now = null)
+    {
+        _now = now ?? (static () => DateTimeOffset.UtcNow);
+    }
 
     private sealed class Entry
     {
-        public Entry(ActorReminder reminder)
+        public Entry(ActorReminder reminder, DateTimeOffset? changedAt = null)
         {
             Reminder = reminder;
+            ChangedAt = changedAt;
         }
 
         public ActorReminder Reminder { get; }
+
+        // GH-7109. When this node put the reminder here, or null for one read from the message store
+        public DateTimeOffset? ChangedAt { get; }
         public bool InFlight { get; set; }
         public DateTimeOffset? RetryAt { get; set; }
 
@@ -38,11 +49,34 @@ internal sealed class ActorSlotReminders
         }
     }
 
-    // What changed since the slot started, while its reminders are still being read from the message store. Null once
-    // they are loaded. Under _locker
+    // What changed while the slot's reminders are being read from the message store. Null while they are not. Under
+    // _locker
     private ChangedWhileLoading? _changed;
 
-    private sealed class ChangedWhileLoading
+    /// <summary>
+    ///     GH-7109. How long a change this node made to a reminder is trusted over what the message store says. The slot's
+    ///     memory can be ahead of the store for a moment: a skipped occurrence is saved in the background, the rows of a
+    ///     completed actor or a purged tenant are deleted right after, and a store can be slow to show what was written
+    /// </summary>
+    internal static readonly TimeSpan TrustedFor = TimeSpan.FromSeconds(30);
+
+    // GH-7109. The removals of the last TrustedFor, oldest first. A reminder that was changed carries its time itself.
+    // Under _locker
+    private readonly Queue<(DateTimeOffset At, string? Uri, string? Name, string? Tenant)> _removed = new();
+
+    private void removed(string? uri, string? name, string? tenant)
+    {
+        var now = _now();
+        forgetOldRemovals(now);
+        _removed.Enqueue((now, uri, name, tenant));
+    }
+
+    private void forgetOldRemovals(DateTimeOffset now)
+    {
+        while (_removed.TryPeek(out var oldest) && oldest.At < now - TrustedFor) _removed.Dequeue();
+    }
+
+    internal sealed class ChangedWhileLoading
     {
         public readonly HashSet<(string Uri, string Name)> Reminders = [];
         public readonly HashSet<string> Actors = [];
@@ -92,6 +126,81 @@ internal sealed class ActorSlotReminders
     }
 
     /// <summary>
+    ///     GH-7109. The owner of the slot is about to read all of its reminders again, while it goes on working with the
+    ///     ones it holds. Pass what this returns to <see cref="Reload" />, or to <see cref="EndReload" /> when they could not
+    ///     be read. What this node changes until then, or changed so shortly before that the store may not have it yet, wins
+    ///     over what is read
+    /// </summary>
+    public ChangedWhileLoading BeginReload()
+    {
+        lock (_locker)
+        {
+            var now = _now();
+            var changed = new ChangedWhileLoading();
+
+            forgetOldRemovals(now);
+            foreach (var (_, uri, name, tenant) in _removed)
+            {
+                if (tenant != null) changed.Tenants.Add(tenant);
+                else if (name != null) changed.Reminders.Add((uri!, name));
+                else changed.Actors.Add(uri!);
+            }
+
+            foreach (var (key, entry) in _entries)
+            {
+                if (entry.ChangedAt >= now - TrustedFor) changed.Reminders.Add(key);
+            }
+
+            return _changed = changed;
+        }
+    }
+
+    /// <summary>
+    ///     GH-7109. Make the reminders read from the message store the ones this slot holds: another writer may have added,
+    ///     moved or deleted some. A reminder that is still at the same occurrence is left alone, with its retry time and a
+    ///     delivery that is on its way, as <see cref="Refresh" /> does. How many reminders were different, or null, and
+    ///     nothing changes, when the slot was given up, cleared or started again since <paramref name="reading" /> began
+    /// </summary>
+    public int? Reload(ChangedWhileLoading reading, IReadOnlyList<ActorReminder> stored, TimeSpan? dueTolerance = null)
+    {
+        var names = stored.Select(x => (x.ActorUri, x.Name)).ToHashSet();
+        lock (_locker)
+        {
+            if (!ReferenceEquals(_changed, reading)) return null;
+            _changed = null;
+
+            var gone = _entries.Where(x => !names.Contains(x.Key) && !reading.Covers(x.Value.Reminder))
+                .Select(x => x.Key).ToArray();
+            foreach (var key in gone) _entries.Remove(key);
+
+            var different = gone.Length;
+            foreach (var reminder in stored)
+            {
+                if (reading.Covers(reminder)) continue;
+
+                var key = (reminder.ActorUri, reminder.Name);
+                if (_entries.TryGetValue(key, out var entry) && isSame(entry.Reminder, reminder, dueTolerance)) continue;
+
+                _entries[key] = new Entry(reminder);
+                different++;
+            }
+
+            return different;
+        }
+    }
+
+    /// <summary>
+    ///     GH-7109. The reminders could not be read again. The slot keeps the ones it holds
+    /// </summary>
+    public void EndReload(ChangedWhileLoading reading)
+    {
+        lock (_locker)
+        {
+            if (ReferenceEquals(_changed, reading)) _changed = null;
+        }
+    }
+
+    /// <summary>
     ///     The slot will not read its reminders, so there is nothing to guard against. Not for a read that failed and is
     ///     tried again (GH-7111): what changes until it succeeds has to win over it too
     /// </summary>
@@ -135,13 +244,25 @@ internal sealed class ActorSlotReminders
 
     private static bool isSame(ActorReminder held, ActorReminder stored, TimeSpan? dueTolerance) =>
         ActorReminderChange.IsSameOccurrence(held.NextDue, stored.NextDue, dueTolerance) && held.MessageType == stored.MessageType &&
-        held.Body == stored.Body && held.Cron == stored.Cron && held.Interval.HasValue == stored.Interval.HasValue;
+        held.Body == stored.Body && held.Cron == stored.Cron && milliseconds(held.Interval) == milliseconds(stored.Interval) &&
+        hasSamePolicy(held, stored);
+
+    // As the message stores keep it
+    private static long? milliseconds(TimeSpan? interval) => (long?)interval?.TotalMilliseconds;
+
+    private static bool hasSamePolicy(ActorReminder held, ActorReminder stored)
+    {
+        if (held.Policy == null && stored.Policy == null) return held.Fired == stored.Fired;
+
+        return ActorReminderPolicy.Write(held.Policy, held.Fired) == ActorReminderPolicy.Write(stored.Policy, stored.Fired);
+    }
 
     public void Clear()
     {
         lock (_locker)
         {
             _entries.Clear();
+            _removed.Clear();
 
             // What changed before counts for nothing now, but a read still to come has to be guarded from here on
             if (_changed != null) _changed = new ChangedWhileLoading();
@@ -181,11 +302,12 @@ internal sealed class ActorSlotReminders
                 _changed?.Reminders.Add((change.ActorUri, change.Name));
                 if (change.Upsert is { } reminder)
                 {
-                    _entries[(change.ActorUri, change.Name)] = new Entry(reminder);
+                    _entries[(change.ActorUri, change.Name)] = new Entry(reminder, _now());
                 }
                 else
                 {
                     _entries.Remove((change.ActorUri, change.Name));
+                    removed(change.ActorUri, change.Name, null);
                 }
             }
 
@@ -198,6 +320,7 @@ internal sealed class ActorSlotReminders
         lock (_locker)
         {
             _changed?.Actors.Add(actorUri);
+            removed(actorUri, null, null);
             foreach (var key in _entries.Keys.Where(x => x.Uri == actorUri).ToArray())
             {
                 _entries.Remove(key);
@@ -242,6 +365,7 @@ internal sealed class ActorSlotReminders
         lock (_locker)
         {
             _changed?.Tenants.Add(tenantId);
+            removed(null, null, tenantId);
             var keys = _entries.Where(x => x.Value.Reminder.TenantId == tenantId).Select(x => x.Key).ToArray();
             foreach (var key in keys) _entries.Remove(key);
             return keys.Length;
@@ -283,10 +407,11 @@ internal sealed class ActorSlotReminders
             if (next == null)
             {
                 _entries.Remove((taken.ActorUri, taken.Name));
+                removed(taken.ActorUri, taken.Name, null);
             }
             else
             {
-                _entries[(taken.ActorUri, taken.Name)] = new Entry(next);
+                _entries[(taken.ActorUri, taken.Name)] = new Entry(next, _now());
             }
 
             if (saving) _saving++;

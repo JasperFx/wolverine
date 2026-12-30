@@ -35,6 +35,9 @@ internal sealed class ActorSlotOwnership
         _cancellation = CancellationTokenSource.CreateLinkedTokenSource(runtime.Cancellation);
         var token = _cancellation.Token;
 
+        // GH-7109. Slots that start together, on one node or on many, each read at a moment of their own from here on
+        _nextReload = slot.Clock.GetUtcNow() + reloadTime * (1 - Random.Shared.NextDouble());
+
         // GH-6945. Only with the fence on: with it off, nothing here changes how a slot behaves. GH-7056: on for a slot
         // on PostgreSQL, SQL Server, MySQL or Oracle queues in Balanced mode, unless the application turned it off
         if (runtime.Options.Durability.FencesListenerOn(slot.External))
@@ -388,8 +391,74 @@ internal sealed class ActorSlotOwnership
         }
     }
 
+    // GH-7109. When the slot reads its reminders again, on the application's clock
+    private DateTimeOffset _nextReload;
+
+    internal DateTimeOffset NextReload => _nextReload;
+
+    // Whether the last attempt to read the reminders again failed: a message store that is away is logged once
+    private bool _reloadFailed;
+
+    private TimeSpan reloadTime => actors.Options.ReminderReloadTime switch
+    {
+        var time when time <= TimeSpan.Zero => TimeSpan.Zero,
+        var time when time > 365.Days() => 365.Days(),
+        var time => time
+    };
+
+    /// <summary>
+    ///     GH-7109. Read the slot's reminders from the message store again when it is time to, and take over what another
+    ///     writer changed. Asked at every poll, one call at a time. False when it was not time yet. Never throws: a slot
+    ///     that cannot read them goes on with the ones it holds
+    /// </summary>
+    internal async Task<bool> ReloadRemindersIfDueAsync(CancellationToken token)
+    {
+        var interval = reloadTime;
+        if (interval == TimeSpan.Zero || !actors.Store.Enabled || !RemindersLoaded.IsCompleted) return false;
+
+        // A clock that was set back does not put it off for longer than the interval
+        var now = _slot.Clock.GetUtcNow();
+        if (_nextReload > now + interval) _nextReload = now + interval;
+        if (now < _nextReload) return false;
+
+        _nextReload = now + interval;
+        var reading = _slot.Reminders.BeginReload();
+        try
+        {
+            var aliases = actors.Types.Where(x => x.Topology == _slot.Topology).Select(x => x.Alias).ToArray();
+            var stored = await actors.Store.LoadRemindersAsync(aliases, _slot.Index, _slot.Topology.Slots.Length, token);
+            token.ThrowIfCancellationRequested();
+
+            var different = _slot.Reminders.Reload(reading, stored, actors.Store.ReminderDueTolerance);
+            _reloadFailed = false;
+
+            if (different > 0)
+            {
+                _runtime.Logger.LogDebug(
+                    "Found {Count} actor reminder(s) of slot {Slot} that another writer added, moved or deleted", different,
+                    _slot.External.Uri);
+            }
+        }
+        catch (Exception e)
+        {
+            _slot.Reminders.EndReload(reading);
+            if (!token.IsCancellationRequested && !_reloadFailed)
+            {
+                _reloadFailed = true;
+                _runtime.Logger.LogWarning(e,
+                    "Could not read the actor reminders of slot {Slot} again. It goes on with the ones it has, and tries again every {Interval}",
+                    _slot.External.Uri, interval);
+            }
+        }
+
+        return true;
+    }
+
     private async Task fireRemindersAsync(CancellationToken token)
     {
+        // GH-7109. Beside the polls, so reading a slot with many reminders does not hold up the ones that are due
+        var reloading = Task.CompletedTask;
+
         var polling = actors.Options.ReminderPollingTime;
         if (polling <= TimeSpan.Zero) return;
 
@@ -400,6 +469,8 @@ internal sealed class ActorSlotOwnership
         {
             while (await timer.WaitForNextTickAsync(token))
             {
+                if (reloading.IsCompleted) reloading = ReloadRemindersIfDueAsync(token);
+
                 FireDueReminders(_slot.Clock.GetUtcNow());
             }
         }
@@ -407,6 +478,8 @@ internal sealed class ActorSlotOwnership
         {
             // The slot moved on
         }
+
+        await reloading;
     }
 
     /// <summary>
