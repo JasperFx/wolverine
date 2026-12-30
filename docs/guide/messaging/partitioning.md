@@ -886,6 +886,46 @@ queues, there is no catch-up: the new owner takes the shortcut as soon as it lis
 group's messages is **best effort** around the moment its slot moves. Use the PostgreSQL, SQL Server, MySQL or Oracle
 queues for the slots if a group must keep its order through a move.
 
+### When the Inbox Is Unavailable <Badge type="tip" text="7.5" />
+
+<!-- Jeremy to review -->
+A slot's messages are written to the inbox of the main message store before they run. If that store can't take them, the
+slot's listener [pauses](/guide/durability/#a-main-store-failure-pauses-the-listener), and the messages wait in the slot's
+queue. Wolverine probes the database, and the listener starts again by itself once the database answers. This holds for
+every slot listener, the listen-only slots included, and for every outage.
+
+During the pause:
+
+* The node still owns the slot. No other node starts listening to it because of the pause.
+* Messages that were already in the inbox keep running from the companion local queue.
+* What this node sends to the slot's groups goes through the slot's queue, because the listener isn't receiving.
+* If the slot moves to another node, the paused listener stops for good on the old node and the companion queue is
+  drained, as in any other move.
+
+What happens to the messages the listener had received but couldn't store depends on the transport:
+
+| Slots on | What happens |
+|----------|--------------|
+| RabbitMQ | They stay unacknowledged until the listener closes, and RabbitMQ puts them back in their old place in the queue. Each group keeps its order through the pause. |
+| Kafka | Their offsets aren't committed, so the listener reads them again, in order. |
+| Azure Service Bus, Amazon SQS, NATS, Pulsar, Redis, Google Cloud Pub/Sub | They are handed back to the broker the way that transport requeues any message, so the order within a group is best effort. |
+| Database queues | Nothing goes back and forth. Taking a message off the queue and writing it to the inbox is one transaction, so while the database is down the listener simply can't take anything. It doesn't pause, and tries again after a short delay. |
+
+After the pause, a message this node sends can take the shortcut to the companion local queue and run ahead of messages of
+the same group that waited in the broker's queue. The PostgreSQL, SQL Server, MySQL and Oracle queues don't have that
+problem, for the reason described in [When a Slot Moves](#when-a-slot-moves).
+
+::: tip
+A slot in `BufferedInMemory` mode has no inbox, so an unavailable database doesn't pause it.
+:::
+
+::: warning
+RabbitMQ counts each return to a quorum queue, and by default drops a message on its 21st. A pause costs each message that
+was in flight one return, however long the outage lasts. If the database answers the probe but keeps refusing the writes, Wolverine
+switches after three pauses in a row to sending copies to the end of the queue. No message reaches the limit that way,
+but the order within a group is then best effort.
+:::
+
 ### Configuration
 
 Global partitioning is configured through `MessagePartitioningRules.GlobalPartitioned()`. You need to:
