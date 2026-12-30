@@ -574,7 +574,7 @@ every transport: with 1,000 messages in batches, the next one waits, unacknowled
 
 `BufferingLimits` count messages, not bytes. Lower them if your messages are large. They are checked every two seconds,
 so a fast listener can go over `Maximum` by what it receives in that time. Messages that wait in a
-[batch](/guide/handlers/batching) count too.
+[batch](/guide/handlers/batching#how-many-messages-wait-in-batches) count too, except on queues with a database per tenant.
 
 To set them for a `NativeAck` listener <Badge type="tip" text="7.5" />:
 
