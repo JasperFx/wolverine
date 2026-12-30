@@ -397,6 +397,10 @@ internal class ReleaseRecordingStore : ProbedInboxOutageStore, IMessageStore, IM
 
         return Task.CompletedTask;
     }
+
+    // GH-7105. How a receiver hands back what it never ran
+    public new Task ReleaseClaimedIncomingAsync(int ownerId, IReadOnlyList<Envelope> incoming) =>
+        ReassignIncomingAsync(TransportConstants.AnyNode, incoming);
 }
 
 public record CompanionPauseMessage(int Number, bool Fails);
