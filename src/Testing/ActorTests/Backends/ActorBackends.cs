@@ -46,6 +46,12 @@ public interface IActorBackend
     {
     }
 
+    /// <summary>
+    ///     GH-7095. Why this backend cannot run a test that needs the application to write to the database while an actor's
+    ///     handler is still running, or null when it can. See <see cref="ActorDatabase.SkipWhenARunningHandlerBlocksOtherWrites" />
+    /// </summary>
+    string? RunningHandlerBlocksOtherWrites => null;
+
     /// <summary>A parameter's value as this backend's database keeps it. Most ADO.NET providers take it as it is</summary>
     object ParameterValue(object value) => value;
 }
@@ -161,6 +167,10 @@ public class SqlServerActors : IActorBackend
 /// </summary>
 public static class ActorDatabase
 {
+    /// <summary>The first line of a test that sends to, or controls, the application while an actor's handler is still running</summary>
+    public static void SkipWhenARunningHandlerBlocksOtherWrites(this IActorBackend backend) =>
+        Assert.SkipWhen(backend.RunningHandlerBlocksOtherWrites != null, backend.RunningHandlerBlocksOtherWrites ?? "");
+
     public static async Task<int> ExecuteAsync(this IActorBackend backend, string sql, params (string Name, object Value)[] parameters)
     {
         await using var conn = await backend.OpenConnectionAsync();

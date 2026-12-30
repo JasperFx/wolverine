@@ -96,6 +96,8 @@ public abstract class long_running_actors_6259<TBackend> : IAsyncLifetime where 
     [Fact]
     public async Task a_stepped_import_pauses_and_resumes_between_steps_and_applies_every_chunk_once()
     {
+        Backend.SkipWhenARunningHandlerBlocksOtherWrites();
+
         var id = Guid.NewGuid();
         await _host.MessageBus().SendAsync(new StartImport(id, 20, ChunkWorkMilliseconds: 50));
 
@@ -119,6 +121,8 @@ public abstract class long_running_actors_6259<TBackend> : IAsyncLifetime where 
     [Fact]
     public async Task a_stepped_import_survives_its_slot_moving_and_applies_every_chunk_once()
     {
+        Backend.SkipWhenARunningHandlerBlocksOtherWrites();
+
         var id = Guid.NewGuid();
         await _host.MessageBus().SendAsync(new StartImport(id, 30, ChunkWorkMilliseconds: 50));
 

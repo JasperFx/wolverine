@@ -211,6 +211,8 @@ public abstract class actor_registry_and_lifecycle_6256<TBackend> : IAsyncLifeti
     [Fact]
     public async Task stop_runs_after_the_messages_already_in_the_mailbox()
     {
+        Backend.SkipWhenARunningHandlerBlocksOtherWrites();
+
         var id = Guid.NewGuid();
         var identity = new Uri($"actor://counter/{id}");
         await sendAsync(new StartCounter(id));

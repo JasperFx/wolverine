@@ -124,6 +124,8 @@ public abstract class actor_slots_and_mailboxes_6255<TBackend> : IAsyncLifetime 
     [Fact]
     public async Task a_slow_actor_does_not_hold_up_another_actor_in_the_same_slot()
     {
+        Backend.SkipWhenARunningHandlerBlocksOtherWrites();
+
         var slow = Guid.NewGuid();
         var fast = Guid.NewGuid();
         await sendAsync(new StartCounter(slow));

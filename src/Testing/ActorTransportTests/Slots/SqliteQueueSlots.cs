@@ -4,6 +4,7 @@ namespace ActorTransportTests;
 // the message store in the same file. CIActorsSqlite runs these classes
 // A SQLite file has one writer and is not shared between machines, so actors on SQLite run on one node, in Solo mode. The
 // classes that start a cluster are left out, each with its reason in every_slot_transport_runs_every_actor_test_7095
+// The tests that need a write while an actor's handler is running skip themselves (RunningHandlerBlocksOtherWrites)
 
 [Trait(ActorBackends.Trait, ActorBackends.Sqlite)]
 public class actor_fault_replies_6345_on_sqlite_queues : actor_fault_replies_6345<SqliteQueueActors>;

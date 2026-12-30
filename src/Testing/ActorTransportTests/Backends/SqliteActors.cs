@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Data.Common;
+using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 using Wolverine;
 using Wolverine.Runtime.Partitioning;
@@ -97,8 +98,16 @@ public class SqliteQueueActors : IActorBackend
         return Task.CompletedTask;
     }
 
-    // Ids are kept as text
+    // Ids are kept as text, in lower case in the saga and queue tables and in upper case in the inbox
     public object ParameterValue(object value) => value is Guid guid ? guid.ToString() : value;
+
+    public void Translate(DbCommand command) =>
+        command.CommandText = Regex.Replace(command.CommandText, @"= @(\w+)", "= @$1 collate nocase");
+
+    // The saga storage takes SQLite's one write lock before the handler runs (Microsoft.Data.Sqlite begins a transaction
+    // with BEGIN IMMEDIATE) and keeps it until the actor is saved
+    public string RunningHandlerBlocksOtherWrites =>
+        "On SQLite a running actor holds the database's one write lock, so nothing is sent, received or saved until its handler ends";
 
     public override string ToString() => "SQLite queues";
 }

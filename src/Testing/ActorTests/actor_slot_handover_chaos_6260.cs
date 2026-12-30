@@ -58,6 +58,8 @@ public abstract class actor_slot_handover_chaos_6260<TBackend> : IAsyncLifetime 
     [Fact]
     public async Task a_late_writer_from_the_old_owner_fails_the_version_check_and_nothing_is_lost()
     {
+        Backend.SkipWhenARunningHandlerBlocksOtherWrites();
+
         var runtime = _host.GetRuntime();
         var id = Guid.NewGuid();
         await _host.TrackActivity().IncludeExternalTransports().Timeout(30.Seconds())

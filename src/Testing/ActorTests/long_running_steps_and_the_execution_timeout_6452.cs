@@ -136,6 +136,8 @@ public abstract class long_running_steps_and_the_execution_timeout_6452<TBackend
     [Fact]
     public async Task cancel_step_still_cancels_a_step_past_the_execution_timeout()
     {
+        Backend.SkipWhenARunningHandlerBlocksOtherWrites();
+
         var actor = await startAsync(300, 100);
         await pastTheExecutionTimeoutAsync(actor);
 
