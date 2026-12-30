@@ -195,37 +195,6 @@ public abstract class placing_actors_by_a_key(PlacementSpecHost app)
         }
     }
 
-    [BobcatRule("A message between actors that share a slot never leaves the node")]
-    public class messages_within_a_slot(PlacementSpecHost app) : placing_actors_by_a_key(app)
-    {
-        [BobcatSpec(Pending = true)]
-        public void an_order_line_reaches_its_order_without_leaving_the_node()
-        {
-            // Given two nodes that share the slots between them
-            // And order "order-123" and its line "order-123/line-4" are placed by the same key
-
-            // When the line, while handling a message, sends a message to its order
-
-            // Then the order handles the message on the same node as the line
-            // And the message was never sent through the slot's queue on the transport
-        }
-    }
-
-    [BobcatRule("The slot of an actor is still worked out from its identity alone, on every node")]
-    public class no_lookup(PlacementSpecHost app) : placing_actors_by_a_key(app)
-    {
-        [BobcatSpec(Pending = true)]
-        public void every_sender_works_out_the_same_slot_without_a_lookup()
-        {
-            // Given two nodes that share the slots between them
-            // And an order line is placed with its order
-
-            // When a message for line "order-123/line-4" is sent from each of the two nodes
-
-            // Then both messages arrive in the same slot, in the line's one mailbox
-        }
-    }
-
     // ---- steps -----------------------------------------------------------------------------
 
     [Given("a shipment is planned for each of the orders order-1 to order-12")]

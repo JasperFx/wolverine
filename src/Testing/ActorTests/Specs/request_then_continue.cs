@@ -15,6 +15,7 @@ namespace ActorTests.Specs;
 // - "asker and answerer on different nodes" and "the reply/deadline follows the asker when its slot moves" are written
 //   on one node: the order's slot stops and starts again, which is what a handover does to the slot on the node that
 //   takes it. Nothing about a request is held in memory, so the node it lands on does not matter
+//   Two real nodes are in TwoNodes/several_actors_on_two_nodes.cs
 // - "a late reply is dropped" was decided against (3.3) and is not here
 [BobcatFeature("Request, then continue")]
 [Collection<HostOf<request_then_continue, CreditSpecHost>>]
@@ -257,20 +258,6 @@ public abstract class request_then_continue(CreditSpecHost app)
 
             await ThenTheOrderIsWaitingOn(theOrder, 0);
             await ThenTheOrderLogEndsWith(theOrder, "every check answered");
-        }
-    }
-
-    [BobcatRule(TheReplyReachesTheAsker)]
-    public class the_reply_reaches_the_asker_planned(CreditSpecHost app) : request_then_continue(app)
-    {
-        // Not built: two real nodes. On one node the slot stopping and starting stands for the handover (see above)
-        [BobcatSpec(Pending = true)]
-        public void asker_and_answerer_on_different_nodes()
-        {
-            // Given two nodes that share the slots between them
-            // And an order on the first node asks a credit account on the second node for a credit check
-            // When the credit account answers with an approval
-            // Then the approval is handled by the order, in its own mailbox on the first node
         }
     }
 }
