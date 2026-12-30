@@ -189,12 +189,20 @@ public abstract class a_failure_budget(FailureBudgetSpecHost app) : ActorSpec(ap
     [BobcatRule("The retry after a stale copy does not count as a failure")]
     public class a_retry_after_a_stale_copy(FailureBudgetSpecHost app) : a_failure_budget(app)
     {
-        [BobcatSpec(Pending = true)]
-        public void a_reading_that_succeeds_on_its_retry_after_a_stale_copy_does_not_count()
+        [BobcatSpec]
+        public async Task a_reading_that_succeeds_on_its_retry_after_a_stale_copy_does_not_count()
         {
-            // Given pumps are parked after 5 failures within 1 minute, and 4 readings of a pump were dead-lettered
-            // When a reading fails its version check and succeeds on its one retry against a fresh load
-            // Then the pump is not parked
+            GivenTheClockReads("09:00");
+            await GivenPump(thePump);
+            await GivenPumpFailures(4, thePump);
+            await GivenReceived(new PumpReading(thePump, 20.0));
+            await GivenPumpReadingOutsideTheMailbox(thePump, 20.5);
+
+            await WhenReceived(new PumpReading(thePump, 21.0));
+
+            ThenRetried();
+            await ThenPumpReadings(thePump, "20, 20.5, 21");
+            await ThenPumpNotParked(thePump);
         }
     }
 }

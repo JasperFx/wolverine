@@ -47,6 +47,23 @@ public abstract class actors_of_a_tenant(MeterSpecHost app) : MeterSpec(app)
         }
     }
 
+    [BobcatRule("The registry reads a tenant's actor from where that tenant's state is kept")]
+    public class reading_a_tenants_actor(MeterSpecHost app) : actors_of_a_tenant(app)
+    {
+        [BobcatSpec]
+        public async Task the_same_id_in_two_tenants_reads_two_different_actors()
+        {
+            await GivenReceivedForTenant(new InstallMeter(theMeter), acme);
+            await GivenReceivedForTenant(new InstallMeter(theMeter), globex);
+            await GivenReceivedForTenant(new RecordUsage(theMeter, 5), acme);
+            await GivenReceivedForTenant(new RecordUsage(theMeter, 7), globex);
+
+            await WhenMeterStateRead(theMeter, globex);
+
+            ThenTheAnswerSays(7);
+        }
+    }
+
     [BobcatRule("Stopping a tenant's actor completes its state where that tenant's state is kept, and leaves the same id in another tenant alone")]
     public class stopping_a_tenants_actor(MeterSpecHost app) : actors_of_a_tenant(app)
     {

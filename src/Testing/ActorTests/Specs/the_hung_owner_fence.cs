@@ -105,6 +105,32 @@ public abstract class the_hung_owner_fence : ActorSpec, IAsyncDisposable
         }
     }
 
+    [BobcatRule("A slot that loses its database lock while it takes waiting messages from its inbox hands them back, and does not run them")]
+    public class losing_the_lock_during_a_recovery(FencedSpecHost app) : the_hung_owner_fence(app)
+    {
+        // GH-7124. A pass over the slot's inbox reads the waiting messages, claims them in the database and then hands them to
+        // their actors. The lock can go in between. The new owner of the slot is the one to run them then, so this node
+        // must neither run them nor keep them claimed
+        [BobcatSpec]
+        public async Task a_message_claimed_as_the_lock_was_lost_goes_back_for_the_new_owner()
+        {
+            await GivenReceived(new InstallGauge(theGauge));
+            await GivenClaimsAreHeldUp();
+            await GivenWaitingInTheSlotsInbox(new RecordPressure(theGauge, 9.0));
+            await GivenTheSlotIsClaimingIt();
+
+            await WhenTheSlotsLockIsTakenAway(theGauge);
+            await WhenTheClaimGoesThrough();
+
+            await ThenAnyNodeCanTakeTheMessage();
+            await ThenNoPressures(theGauge);
+
+            await WhenTheLockIsLetGo();
+
+            await ThenStoresPressuresAfterTheNextPass(theGauge, "9.0");
+        }
+    }
+
     [BobcatRule("A slot that comes back to a node loads no actor before its listener holds the database lock")]
     public class coming_back_to_a_node(FencedSpecHost app) : the_hung_owner_fence(app)
     {

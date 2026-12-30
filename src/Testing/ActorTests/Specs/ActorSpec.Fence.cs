@@ -6,8 +6,10 @@ using Wolverine;
 using Wolverine.Actors;
 using Wolverine.Postgresql;
 using Wolverine.Postgresql.Transport;
+using Wolverine.RDBMS;
 using Wolverine.RDBMS.Transport;
 using Wolverine.Transports;
+using Wolverine.Util;
 
 namespace ActorTests.Specs;
 
@@ -95,6 +97,87 @@ public abstract partial class ActorSpec
             timeout: Timeout);
     }
 
+    // GH-7124. The claim of a waiting message is held up in the database, by a trigger that waits for a lock this session
+    // holds, for as long as the specification needs
+    private const long ClaimGate = 71130002;
+    private NpgsqlConnection? _claimGate;
+    private Guid _waitingMessage;
+
+    private string messageSchema => ((IMessageDatabase)theRuntime.Storage).SchemaName;
+
+    private async Task<object?> onTheClaimGateAsync(string sql)
+    {
+        await using var cmd = _claimGate!.CreateCommand();
+        cmd.CommandText = sql;
+        return await cmd.ExecuteScalarAsync();
+    }
+
+    [Given("the database is slow to let a node claim a waiting message")]
+    public async Task GivenClaimsAreHeldUp()
+    {
+        var unpooled = new NpgsqlConnectionStringBuilder(Servers.PostgresConnectionString) { Pooling = false };
+        _claimGate = new NpgsqlConnection(unpooled.ConnectionString);
+        await _claimGate.OpenAsync();
+        _longRunningCleanUp.Add(async () =>
+        {
+            await onTheClaimGateAsync($"select pg_advisory_unlock_all(); drop function if exists {messageSchema}.claim_gate cascade;");
+            await _claimGate.DisposeAsync();
+        });
+
+        await onTheClaimGateAsync($"""
+            create or replace function {messageSchema}.claim_gate() returns trigger language plpgsql as $gate$
+            begin
+                if old.owner_id = 0 and new.owner_id <> 0 then perform pg_advisory_xact_lock({ClaimGate}); end if;
+                return new;
+            end $gate$;
+            create or replace trigger claim_gate before update on {messageSchema}.wolverine_incoming_envelopes
+                for each row execute function {messageSchema}.claim_gate();
+            select pg_advisory_lock({ClaimGate});
+            """);
+    }
+
+    [Given("{message} is waiting in the inbox of its slot, for any node to take")]
+    public async Task GivenWaitingInTheSlotsInbox(RecordPressure message)
+    {
+        var identity = UriOf(typeof(Gauge), message.GaugeId).ToString();
+        var serializer = theRuntime.Options.DefaultSerializer!;
+        var envelope = new Envelope(message)
+        {
+            Id = _waitingMessage = Guid.NewGuid(),
+            GroupId = identity,
+            Destination = mailboxSlotOf(typeof(Gauge), message.GaugeId).External.Uri,
+            Status = EnvelopeStatus.Incoming,
+            OwnerId = TransportConstants.AnyNode,
+            ContentType = serializer.ContentType,
+            MessageType = typeof(RecordPressure).ToMessageTypeName(),
+            SentAt = DateTimeOffset.UtcNow
+        };
+        envelope.Headers[EnvelopeConstants.ActorIdKey] = identity;
+        envelope.Data = serializer.Write(envelope);
+        await theRuntime.Storage.Inbox.StoreIncomingAsync(envelope);
+    }
+
+    [Given("the slot has read the message and is claiming it")]
+    public Task GivenTheSlotIsClaimingIt() =>
+        SpecAssert.EventuallyAsync("claims waiting", async () => (long)(await onTheClaimGateAsync(
+            $"select count(*) from pg_locks where locktype = 'advisory' and not granted and objid = {ClaimGate}"))! > 0,
+            true, timeout: 30.Seconds());
+
+    // The claim is only seen once it is committed, so this waits until no session holds or waits for the gate's lock
+    [When("the claim goes through after all")]
+    public async Task WhenTheClaimGoesThrough()
+    {
+        await onTheClaimGateAsync($"select pg_advisory_unlock({ClaimGate})");
+        await SpecAssert.EventuallyAsync("claims waiting", async () => (long)(await onTheClaimGateAsync(
+            $"select count(*) from pg_locks where locktype = 'advisory' and objid = {ClaimGate}"))!, 0L, timeout: 30.Seconds());
+    }
+
+    [Then("the message is in the slot's inbox, for any node to take")]
+    public Task ThenAnyNodeCanTakeTheMessage() =>
+        SpecAssert.EventuallyAsync("message", async () => (string?)await onTheClaimGateAsync(
+                $"select status || ', owned by ' || owner_id from {messageSchema}.wolverine_incoming_envelopes where id = '{_waitingMessage}'")
+            ?? "(gone)", "Incoming, owned by 0", timeout: Timeout);
+
     [When("the gauge {id}'s RecordPressureSlowly is let through, and {time} passes")]
     public async Task WhenTheValveOpensAndTimePasses(Guid id, string time)
     {
@@ -154,6 +237,12 @@ public abstract partial class ActorSpec
     [Then("the gauge {id} is soon not held in memory")]
     public async Task ThenSoonNotInMemory(Guid id) =>
         await SpecAssert.EventuallyAsync("held in memory", () => isInMemory(typeof(Gauge), id), false, timeout: 5.Seconds());
+
+    // The listener tries for its lock, and then looks through the inbox, each once per ScheduledJobPollingTime (5 seconds)
+    [Then("the gauge {id} stores the pressures {pressures} once the slot has its lock back and has read its inbox")]
+    public async Task ThenStoresPressuresAfterTheNextPass(Guid id, string pressures) =>
+        await SpecAssert.EventuallyAsync("pressures", () => pressuresOfAsync(id), pressures,
+            timeout: 2 * theRuntime.DurabilitySettings.ScheduledJobPollingTime + Timeout);
 
     [Then("the gauge {id} goes on to store the pressures {pressures}")]
     public async Task ThenGoesOnToStorePressures(Guid id, string pressures) =>

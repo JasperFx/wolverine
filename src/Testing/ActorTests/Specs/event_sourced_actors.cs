@@ -252,3 +252,43 @@ public abstract class event_sourced_actors(FlightSpecHost app) : FlightSpec(app)
         SpecAssert.Fact(refusal?.Message.Contains("event store") ?? false, "the refusal points to the event store");
     }
 }
+
+/// <summary>GH-6944. The application of <see cref="FlightSpecHost" />, whose slots keep at most three flights in memory</summary>
+public class FlightLimitSpecHost : FlightSpecHost
+{
+    protected override string Schema => "actor_specs_flights_limit";
+
+    protected override void ConfigureActors(ActorOptions actors) => actors.MaxLoadedActorsPerSlot = 3;
+}
+
+[BobcatFeature("A limit on the event-sourced actors a slot keeps in memory")]
+[BobcatRule("Event-sourced actors count toward the limit, and the one that has been idle the longest is dropped")]
+public class a_limit_on_loaded_flights : FlightSpec, IClassFixture<FlightLimitSpecHost>
+{
+    private readonly Guid flightA = Guid.NewGuid();
+    private readonly Guid flightB;
+    private readonly Guid flightC;
+    private readonly Guid flightD;
+
+    public a_limit_on_loaded_flights(FlightLimitSpecHost app) : base(app)
+    {
+        flightB = flightInTheSameSlotAs(flightA);
+        flightC = flightInTheSameSlotAs(flightA);
+        flightD = flightInTheSameSlotAs(flightA);
+    }
+
+    [BobcatSpec]
+    public async Task event_sourced_actors_count_toward_the_limit()
+    {
+        await GivenFlightsBoardedAMinuteApart(flightA, flightB, flightC);
+        ThenInMemory(typeof(Flight), flightA);
+        await GivenReceived(new ScheduleFlight(flightD, "Oslo"));
+
+        await WhenReceived(new BoardPassenger(flightD, "Bo"));
+
+        await ThenFlightNoLongerInMemory(flightA);
+        ThenInMemory(typeof(Flight), flightB);
+        ThenInMemory(typeof(Flight), flightC);
+        ThenInMemory(typeof(Flight), flightD);
+    }
+}
