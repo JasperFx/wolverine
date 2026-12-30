@@ -294,8 +294,9 @@ public partial class NodeAgentController
     // GH-4407: agents whose start is currently in flight on this node. StartAgentAsync only registers an agent
     // once its (possibly retried) start completes, and the wedged-restart path deregisters it first, so for
     // the whole start the agent reads as "assigned here but not running" to the reconciliation sweep.
-    // Membership here keeps the sweep from starting it a second time.
-    private readonly ConcurrentDictionary<Uri, byte> _startingAgents = new();
+    // Membership here keeps the sweep from starting it a second time. GH-7103: the value is the command sequence as of
+    // which it began, so a start that a later stop has revoked can be told from one that will stay.
+    private readonly ConcurrentDictionary<Uri, long> _startingAgents = new();
 
     internal long CurrentCommandSequence => Volatile.Read(ref _commandSequence);
 
@@ -514,7 +515,7 @@ public partial class NodeAgentController
         assertIsStaying(agentUri);
         assertListensToExternalTransportsFor(agentUri);
 
-        _startingAgents[agentUri] = default;
+        _startingAgents[agentUri] = startedAt;
         try
         {
             var agent = await startWithRetriesAsync(agentUri);
@@ -661,7 +662,7 @@ public partial class NodeAgentController
     private async Task evictForRestartAsync(Uri agentUri, IAgent existing)
     {
         // GH-4407: marked before the registration disappears, so the sweep never sees a gap
-        _startingAgents[agentUri] = default;
+        _startingAgents[agentUri] = CurrentCommandSequence;
         Agents.TryRemove(agentUri, out _);
         try
         {
