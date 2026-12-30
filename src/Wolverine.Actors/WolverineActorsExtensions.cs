@@ -52,6 +52,10 @@ public static class WolverineActorsExtensions
             options.RegisterMessageType(typeof(QueryActorProgress));
             options.RegisterMessageType(typeof(ActorProgressReport));
 
+            // GH-6942. Asking the other nodes for their deepest mailboxes
+            options.RegisterMessageType(typeof(QueryDeepestActorMailboxes));
+            options.RegisterMessageType(typeof(DeepestActorMailboxes));
+
             // GH-6405. Pausing or resuming an actor on the node that owns its slot, acknowledged
             options.RegisterMessageType(typeof(ApplyActorPause));
             options.RegisterMessageType(typeof(ActorPauseApplied));
