@@ -15,10 +15,13 @@ public class a_slot_that_cannot_read_its_paused_actors(TwoOwnersSpecHost app)
     private readonly Guid theAuction = Guid.NewGuid();
     private InterceptedActorStore? _store;
 
-    public ValueTask DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         _store?.Dispose();
-        return ValueTask.CompletedTask;
+
+        // The next specification of this class shares the application, and a specification may have stopped the slot
+        var slot = reminderSlotOf(typeof(Auction), theAuction);
+        if (!slot.IsOwned) await theRuntime.Endpoints.StartListenerAsync(slot.External, CancellationToken.None);
     }
 
     [BobcatSpec]

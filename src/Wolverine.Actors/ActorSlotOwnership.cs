@@ -121,7 +121,7 @@ internal sealed class ActorSlotOwnership
             }
             catch (Exception) when (token.IsCancellationRequested)
             {
-                // The slot moved on
+                givenUpWithoutPauses();
                 return;
             }
             catch (Exception e)
@@ -146,9 +146,21 @@ internal sealed class ActorSlotOwnership
             }
             catch (OperationCanceledException)
             {
+                givenUpWithoutPauses();
                 return;
             }
         }
+    }
+
+    // GH-7127. The slot stops before it ever knew which of its actors are paused. Its mailboxes go on once the pauses count
+    // as loaded, and the stop's drain would let them run what they hold, a paused actor's messages too. So every mailbox is
+    // held, as without the database fence (GH-6945), and the drain hands what they hold back to the inbox
+    private void givenUpWithoutPauses()
+    {
+        _slot.FenceLost();
+        _runtime.Logger.LogInformation(
+            "Actor slot {Slot} stops without having read its paused actors, so its mailboxes hand back what they hold",
+            _slot.External.Uri);
     }
 
     private async Task markPausedActorsAsync(IActorStore store, CancellationToken token)
