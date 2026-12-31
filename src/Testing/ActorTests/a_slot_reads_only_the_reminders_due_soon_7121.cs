@@ -116,15 +116,6 @@ public class a_slot_reads_only_the_reminders_due_soon_7121 : IAsyncLifetime
     }
 
     [Fact]
-    public void the_window_is_two_intervals_or_one_and_a_poll_when_a_poll_is_longer()
-    {
-        ActorSlotOwnership.ReminderReloadDueBy(Nine, 1.Minutes(), 1.Seconds()).ShouldBe(Nine.AddMinutes(2));
-        ActorSlotOwnership.ReminderReloadDueBy(Nine, 1.Minutes(), 1.Hours()).ShouldBe(Nine.AddMinutes(61));
-        ActorSlotOwnership.ReminderReloadDueBy(DateTimeOffset.MaxValue.AddDays(-1), 365.Days(), 1.Seconds())
-            .ShouldBe(DateTimeOffset.MaxValue);
-    }
-
-    [Fact]
     public async Task a_reminder_this_node_scheduled_for_tomorrow_stays_in_memory()
     {
         await startAsync();

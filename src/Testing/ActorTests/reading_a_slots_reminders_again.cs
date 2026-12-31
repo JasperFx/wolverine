@@ -202,6 +202,17 @@ public class reading_a_slots_reminders_again
         theReminders.Reload(theReminders.BeginReload(), stored, ActorReminderChange.DueTolerance, dueBy);
 
     [Fact]
+    public void the_window_is_two_intervals_or_one_and_a_poll_when_a_poll_is_longer()
+    {
+        ActorSlotOwnership.ReminderReloadDueBy(Nine, TimeSpan.FromMinutes(1), TimeSpan.FromSeconds(1))
+            .ShouldBe(Nine.AddMinutes(2));
+        ActorSlotOwnership.ReminderReloadDueBy(Nine, TimeSpan.FromMinutes(1), TimeSpan.FromHours(1))
+            .ShouldBe(Nine.AddMinutes(61));
+        ActorSlotOwnership.ReminderReloadDueBy(DateTimeOffset.MaxValue.AddDays(-1), TimeSpan.FromDays(365),
+            TimeSpan.FromSeconds(1)).ShouldBe(DateTimeOffset.MaxValue);
+    }
+
+    [Fact]
     public void a_reminder_due_later_that_was_not_asked_for_is_kept()
     {
         theReminders.Load([reminder("soon", 5), reminder("tomorrow", 24 * 60)]);
