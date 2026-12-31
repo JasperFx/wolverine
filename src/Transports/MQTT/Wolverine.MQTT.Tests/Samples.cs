@@ -222,6 +222,23 @@ public class Samples
 
         #endregion
     }
+
+    public static async Task receive_replies_at_most_once()
+    {
+        #region sample_mqtt_receive_replies_at_most_once
+        using var host = await Host.CreateDefaultBuilder()
+            .UseWolverine(opts =>
+            {
+                opts.UseMqtt(mqtt => mqtt.WithClientOptions(client => client.WithTcpServer("broker")))
+
+                    // Subscribe to this node's reply topic at quality of service 0,
+                    // so a paused listener can't hold up the replies. A reply that
+                    // gets lost is not sent again, and its request times out
+                    .ReceiveRepliesAtMostOnce();
+            }).StartAsync();
+
+        #endregion
+    }
 }
 
 #region sample_mqtt_itenantmessage
