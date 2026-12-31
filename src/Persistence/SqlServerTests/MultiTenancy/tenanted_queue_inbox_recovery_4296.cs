@@ -78,6 +78,29 @@ public class tenanted_queue_inbox_recovery_4296 : MultiTenancyContext
     }
 
     [Fact]
+    public async Task batched_members_of_a_database_listener_count_for_the_queue_listener_7123()
+    {
+        // GH-7123: back pressure reads the count under the queue's address, the per-database listener stamps its own
+        var runtime = theHost.GetRuntime();
+        var bare = SqlServerQueue.ToUri(QueueName, null);
+        var counts = runtime.As<WolverineRuntime>().BatchingPendingCounts;
+
+        foreach (var store in await tenantStoresAsync(runtime))
+        {
+            counts.Increment(SqlServerQueue.ToUri(QueueName, store.Name));
+        }
+
+        counts.PendingFor(bare).ShouldBe(theTenants.Length);
+
+        foreach (var store in await tenantStoresAsync(runtime))
+        {
+            counts.Decrement(SqlServerQueue.ToUri(QueueName, store.Name));
+        }
+
+        counts.PendingFor(bare).ShouldBe(0);
+    }
+
+    [Fact]
     public async Task orphaned_envelopes_in_a_tenant_database_are_recovered()
     {
         using var tracking = OrphanedSqlServerQueueMessages.Track();

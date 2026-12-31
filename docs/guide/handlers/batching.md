@@ -251,9 +251,13 @@ batch until that batch is finished. The limit is the listener's `BufferingLimits
 | **Buffered** on SignalR | The next message waits in front of its batch, see [Batching Messages from Clients](/guide/messaging/transports/signalr#batching-messages-from-clients) |
 | Local queues | There is no limit |
 
+<Badge type="tip" text="7.6" /> On a database queue with a database per tenant (PostgreSQL, SQL Server, MySQL, Oracle and
+SQLite), the messages that wait in batches count towards the queue's `BufferingLimits` together, whichever tenant's
+database they came from. Before 7.6 they didn't count at all.
+
 ::: warning
-On a buffered or durable database queue with a database per tenant, messages that wait in batches don't count towards
-`BufferingLimits` yet, so nothing limits them. The same is true for a named Amazon SQS broker with an account per tenant.
+On a named Amazon SQS broker with an account per tenant, messages that wait in batches don't count towards
+`BufferingLimits` yet, so nothing limits them.
 :::
 
 A few things to know for an inline or native-ack listener:

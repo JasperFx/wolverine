@@ -55,10 +55,27 @@ public class BatchingPendingCounts
     private ImHashMap<string, BatchPipelineCounter> _pipelinesByBatchType = ImHashMap<string, BatchPipelineCounter>.Empty;
     private ImHashMap<Type, BatchPipelineCounter> _pipelinesByElementType = ImHashMap<Type, BatchPipelineCounter>.Empty;
 
+    // GH-7123. A listener of a database queue with a database per tenant stamps its own address
+    // ("postgresql://queue/database") onto what it receives, while the listening agent, and so QueueCount, sits at
+    // the queue's address. Members are counted under the address the transport resolves the listener's to, so
+    // back pressure sees them. Resolved once per address; the transport's answer is fixed once listeners run.
+    private Func<Uri, Uri?>? _resolveListenerAddress;
+    private ImHashMap<Uri, Uri> _countedAddresses = ImHashMap<Uri, Uri>.Empty;
+
+    /// <summary>
+    /// GH-7123. How to find the address of the listening agent a listener's address belongs to, null if it is its own.
+    /// Set by the runtime to <c>ITransport.TryResolveListenerAddress</c>.
+    /// </summary>
+    internal void UseListenerAddressResolver(Func<Uri, Uri?> resolver)
+    {
+        _resolveListenerAddress = resolver;
+        _countedAddresses = ImHashMap<Uri, Uri>.Empty;
+    }
+
     public void Increment(Uri? listenerAddress)
     {
         if (listenerAddress == null) return;
-        _pending.AddOrUpdate(listenerAddress, 1, static (_, current) => current + 1);
+        _pending.AddOrUpdate(countedAddress(listenerAddress), 1, static (_, current) => current + 1);
     }
 
     public void Decrement(Uri? listenerAddress)
@@ -66,7 +83,31 @@ public class BatchingPendingCounts
         if (listenerAddress == null) return;
         // Clamp at zero: a decrement for an address we never counted (or after a reset) must not
         // wedge the listener's QueueCount below reality.
-        _pending.AddOrUpdate(listenerAddress, 0, static (_, current) => current > 0 ? current - 1 : 0);
+        _pending.AddOrUpdate(countedAddress(listenerAddress), 0, static (_, current) => current > 0 ? current - 1 : 0);
+    }
+
+    private Uri countedAddress(Uri listenerAddress)
+    {
+        var resolver = _resolveListenerAddress;
+        if (resolver == null) return listenerAddress;
+
+        if (_countedAddresses.TryFind(listenerAddress, out var counted)) return counted;
+
+        Uri? resolved;
+        try
+        {
+            resolved = resolver(listenerAddress);
+        }
+        catch (Exception)
+        {
+            resolved = null;
+        }
+
+        counted = resolved ?? listenerAddress;
+
+        // A lost race only means the same answer is worked out again
+        _countedAddresses = _countedAddresses.AddOrUpdate(listenerAddress, counted);
+        return counted;
     }
 
     /// <summary>
@@ -114,7 +155,8 @@ public class BatchingPendingCounts
 
     /// <summary>
     /// How many member envelopes received at this <b>listener</b> address are still pending inside a
-    /// batching pipeline. Members published in-process (local sends and cascades) have no listener and are
+    /// batching pipeline. With a database per tenant, the members of every database's listener count under the
+    /// queue's own address, the one its listening agent has (GH-7123). Members published in-process (local sends and cascades) have no listener and are
     /// never counted here — this is the back-pressure view. To ask whether a batch is still in flight
     /// regardless of where its members came from, use <see cref="PendingForBatchedMessage{T}"/>.
     /// </summary>
