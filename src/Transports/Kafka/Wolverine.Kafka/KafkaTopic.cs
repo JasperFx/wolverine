@@ -440,7 +440,7 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
     private KafkaListener buildDefaultClusterListener(IWolverineRuntime runtime, IReceiver receiver,
         KafkaConsumerOptions config, string[] topicNames)
     {
-        var rebalance = new KafkaRebalanceRelay();
+        var rebalance = new KafkaRebalanceRelay(CommitMode == CommitMode.Database);
         return new KafkaListener(this, config,
             Parent.CreateConsumer(config, rebalance), topicNames, receiver,
             runtime.LoggerFactory.CreateLogger<KafkaListener>(),
@@ -454,7 +454,7 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
         ApplyHotTailConfig(tenantConfig, runtime);
         KafkaOffsetCommitter.ApplyTo(tenantConfig, CommitMode);
 
-        var tenantRebalance = new KafkaRebalanceRelay();
+        var tenantRebalance = new KafkaRebalanceRelay(CommitMode == CommitMode.Database);
         return new KafkaListener(this, tenantConfig,
             tenant.Transport.CreateConsumer(tenantConfig, tenantRebalance), topicNames, tenantReceiver,
             runtime.LoggerFactory.CreateLogger<KafkaListener>(), runtime.DurabilitySettings.DrainTimeout,

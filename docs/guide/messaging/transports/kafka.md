@@ -382,6 +382,26 @@ loop commits or stores them before it next polls (at least once a second), so a 
 shortly after the message finishes rather than before its handler returns.
 :::
 
+#### Database-held offsets
+
+`CommitOffsetsToDatabase()` persists the same contiguous watermark to your own database through an
+`IKafkaOffsetStore` instead of committing it to the broker, and seeks to the stored position when partitions
+are assigned. Broker auto-commit is disabled and Wolverine issues no broker offset commits in this mode.
+Register an `IKafkaOffsetStore` in the service collection, or pass one to `CommitOffsetsToDatabase(store)`.
+Stored positions are keyed by broker, tenant id (broker-per-tenant), consumer group, topic and partition, so
+tenant clusters never overwrite each other's progress. If loading the stored position fails on assignment,
+the partitions stay paused and the load is retried rather than falling back to the broker position, which
+this mode never commits to. Database mode registers Wolverine's rebalance relay as Dekaf's primary
+consumer-aware listener so it can pause, seek and resume inside the assignment callback; additional
+rebalance listeners registered through `ConfigureConsumerBuilders` still run.
+
+This is **at-least-once**, not exactly-once: the offset is written from the commit loop after the handlers
+finish, on its own path, so a crash between a handler's side effects and the offset write redelivers the
+record. Exactly-once needs the offset stored in the same transaction as the handler's side effects. With
+parallel (buffered) handling, "offset + 1" per message is not a contiguous watermark either, so that
+exactly-once shape needs sequential handling per partition or a per-message record of processed offsets;
+the durable inbox already deduplicates for durable endpoints.
+
 ### Recommended Configuration by Use Case
 
 **At-least-once delivery with de-duplication** (recommended for most use cases):

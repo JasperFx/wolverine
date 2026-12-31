@@ -592,9 +592,16 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable, IDe
         if (LoggerFactory != null) consumerBuilder.WithLoggerFactory(LoggerFactory);
         ConfigureConsumerBuilders(consumerBuilder);
 
-        // Added rather than set, so a listener from ConfigureConsumerBuilders keeps working
-        if (rebalanceListener != null)
+        if (rebalanceListener is KafkaRebalanceRelay { ConsumerAware: true } relay)
         {
+            // GH-3478: a database-mode listener needs the callback-scoped consumer to pause, seek and
+            // resume on assignment, which Dekaf only hands its primary listener. Additional listeners
+            // from ConfigureConsumerBuilders still run after it.
+            consumerBuilder.WithRebalanceListener((IConsumerAwareRebalanceListener)relay);
+        }
+        else if (rebalanceListener != null)
+        {
+            // Added rather than set, so a listener from ConfigureConsumerBuilders keeps working
             consumerBuilder.AddRebalanceListener(rebalanceListener);
         }
 

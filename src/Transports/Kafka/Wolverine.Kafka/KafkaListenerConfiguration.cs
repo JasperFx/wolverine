@@ -95,7 +95,8 @@ public class KafkaListenerConfiguration : InteroperableListenerConfiguration<Kaf
     /// Persist consumer offsets to the application's own database instead of committing them to the
     /// broker (GH-3478): Wolverine stores the contiguous offset watermark through the
     /// <see cref="IKafkaOffsetStore"/> resolved from the service collection and seeks to the stored
-    /// position on partition assignment. Broker auto-commit is disabled in this mode.
+    /// position on partition assignment. Broker auto-commit is disabled in this mode. Database-held
+    /// offsets, at-least-once: the offset is written after the handlers finish, so a crash can redeliver.
     /// </summary>
     public KafkaListenerConfiguration CommitOffsetsToDatabase()
     {
