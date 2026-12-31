@@ -185,6 +185,33 @@ public partial class CosmosDbMessageStore : IMessageStoreWithAgentSupport
         return results;
     }
 
+    // GH-7132. Partitioned as in LoadPageOfGloballyOwnedIncomingAsync. The rows in flight at an address are few, so the
+    // owners are picked out here rather than with a DISTINCT across partitions
+    public async Task<IReadOnlyList<int>> FindOwnersOfIncomingAsync(Uri receivedAt, CancellationToken token)
+    {
+        var partitionKey = receivedAt.ToString();
+        var query = new QueryDefinition(
+                "SELECT VALUE c.ownerId FROM c WHERE c.docType = @docType AND c.ownerId != @anyNode AND c.receivedAt = @receivedAt AND c.status = @status")
+            .WithParameter("@docType", DocumentTypes.Incoming)
+            .WithParameter("@anyNode", TransportConstants.AnyNode)
+            .WithParameter("@receivedAt", partitionKey)
+            .WithParameter("@status", EnvelopeStatus.Incoming);
+
+        var owners = new HashSet<int>();
+        using var iterator = _container.GetItemQueryIterator<int>(query,
+            requestOptions: _options.Durability.MessageIdentity == MessageIdentity.IdOnly
+                ? null
+                : new QueryRequestOptions { PartitionKey = new PartitionKey(partitionKey) });
+
+        while (iterator.HasMoreResults)
+        {
+            var response = await iterator.ReadNextAsync(token);
+            owners.UnionWith(response);
+        }
+
+        return owners.ToArray();
+    }
+
     public async Task ReassignIncomingAsync(int ownerId, IReadOnlyList<Envelope> incoming)
     {
         foreach (var envelope in incoming)

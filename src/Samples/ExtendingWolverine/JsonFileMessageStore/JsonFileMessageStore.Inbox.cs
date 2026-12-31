@@ -136,6 +136,18 @@ public partial class JsonFileMessageStore : IMessageInbox
             .ToArray());
     }
 
+    // A node that takes a global partition slot waits while another live node still owns rows at the slot's addresses.
+    // There is a default implementation that finds no owner, so the node never waits for the old owner's hand-back
+    public Task<IReadOnlyList<int>> FindOwnersOfIncomingAsync(Uri receivedAt, CancellationToken token)
+    {
+        return _database.ReadAsync<IReadOnlyList<int>>(data => data.Incoming
+            .Where(x => x.Status == EnvelopeStatus.Incoming && x.OwnerId != TransportConstants.AnyNode &&
+                        x.ReceivedAt == receivedAt)
+            .Select(x => x.OwnerId)
+            .Distinct()
+            .ToArray(), token);
+    }
+
     private static bool isRecoverable(IncomingRow row)
     {
         return row.Status == EnvelopeStatus.Incoming && row.OwnerId == TransportConstants.AnyNode;

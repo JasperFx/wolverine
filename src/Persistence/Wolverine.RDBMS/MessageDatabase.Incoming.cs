@@ -16,6 +16,30 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage, IHan
 
     public abstract Task<IReadOnlyList<Envelope>> LoadPageOfGloballyOwnedIncomingAsync(Uri listenerAddress, int limit);
 
+    /// <summary>
+    /// GH-7132. The owners of the Incoming rows received at an address. Only owned rows are asked for, which the owner
+    /// index holds (partial on <c>owner_id &lt;&gt; 0</c> where the database has partial indexes), and a Handled row gives
+    /// its owner up (GH-4739), so this reads the rows in flight and no more
+    /// </summary>
+    public async Task<IReadOnlyList<int>> FindOwnersOfIncomingAsync(Uri receivedAt, CancellationToken token)
+    {
+        if (HasDisposed) return [];
+
+        await using var cmd = _dataSource.CreateCommand(
+                $"select distinct {DatabaseConstants.OwnerId} from {QuotedTableNameFor(DatabaseConstants.IncomingTable)} " +
+                $"where {DatabaseConstants.OwnerId} <> 0 and {DatabaseConstants.Status} = '{EnvelopeStatus.Incoming}' and {DatabaseConstants.ReceivedAt} = @uri")
+            .With("uri", receivedAt.ToString(), AddressParameterType);
+
+        var owners = new List<int>();
+        await using var reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false);
+        while (await reader.ReadAsync(token).ConfigureAwait(false))
+        {
+            owners.Add(Convert.ToInt32(reader.GetValue(0)));
+        }
+
+        return owners;
+    }
+
     // At most four parameters per envelope: 2,000 a command, under SQL Server's 2,100-parameter ceiling, the tightest of
     // the supported databases
     private const int ReassignChunkSize = 500;

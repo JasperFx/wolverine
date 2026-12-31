@@ -1312,32 +1312,42 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
             await durable.ActivateAsync();
         }
 
-        if (Endpoint.ListenerCount > 1)
+        // GH-7132. A slot's listener starts receiving as it is built, before the catch-up below has begun, and the old owner
+        // may still have messages of the slot to hand back. A listener that reports its reads reads nothing until then
+        Endpoint.GlobalPartitionCatchUpPending = Endpoint.IsGlobalPartitionSlotThatCatchesUp;
+        try
         {
-            var listeners = new List<IListener>(Endpoint.ListenerCount);
-            try
+            if (Endpoint.ListenerCount > 1)
             {
-                for (var i = 0; i < Endpoint.ListenerCount; i++)
+                var listeners = new List<IListener>(Endpoint.ListenerCount);
+                try
                 {
-                    var listener = await Endpoint.BuildListenerAsync(_runtime, _receiver);
-                    listeners.Add(listener);
+                    for (var i = 0; i < Endpoint.ListenerCount; i++)
+                    {
+                        var listener = await Endpoint.BuildListenerAsync(_runtime, _receiver);
+                        listeners.Add(listener);
+                    }
+                }
+                finally
+                {
+                    // GH-7129. Those that were built before one failed are receiving, and have to be stopped
+                    Listener = new ParallelListener(Uri, listeners);
                 }
             }
-            finally
+            else
             {
-                // GH-7129. Those that were built before one failed are receiving, and have to be stopped
-                Listener = new ParallelListener(Uri, listeners);
+                Listener = await Endpoint.BuildListenerAsync(_runtime, _receiver);
             }
+
+            assertLeaseRenewalContract(Listener);
+
+            // GH-7020. Before the status says Accepting, which is what lets GlobalPartitionedRoute take the local shortcut
+            await beginGlobalPartitionCatchUpAsync();
         }
-        else
+        finally
         {
-            Listener = await Endpoint.BuildListenerAsync(_runtime, _receiver);
+            Endpoint.GlobalPartitionCatchUpPending = false;
         }
-
-        assertLeaseRenewalContract(Listener);
-
-        // GH-7020. Before the status says Accepting, which is what lets GlobalPartitionedRoute take the local shortcut
-        await beginGlobalPartitionCatchUpAsync();
 
         Status = ListeningStatus.Accepting;
         _runtime.Tracker.Publish(new ListenerState(Uri, Endpoint.EndpointName, Status));
@@ -1416,7 +1426,9 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         {
             _inboxRecovery?.SafeDispose();
             _inboxRecovery = new ListenerInboxRecoveryLoop(_runtime, this, _logger, holdsFence,
-                () => Endpoint.GlobalPartitionCatchUp?.RecoveryFoundNothing(false), isCatchingUp);
+                catchingUp: isCatchingUp, heldBack: waitsForTheOldOwner, startPass: startRecoveryPass,
+                foundNothingSince: pass => Endpoint.GlobalPartitionCatchUp?.RecoveryFoundNothing(false, pass),
+                passFinished: pass => Endpoint.GlobalPartitionCatchUp?.RecoveryPassFinished(false, pass));
         }
 
         startCompanionQueueInboxRecoveryIfNecessary();
@@ -1457,34 +1469,52 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
     /// </summary>
     private async Task beginGlobalPartitionCatchUpAsync()
     {
-        if (Endpoint.GlobalPartitionLocalQueueUri == null || Endpoint.IsListenOnlyGlobalPartitionSlot) return;
+        // GH-7132. The same test the slot's listener reads nothing before this has begun by
+        if (!Endpoint.IsGlobalPartitionSlotThatCatchesUp) return;
         if (Listener is not IReportGlobalPartitionReads reader) return;
 
         var catchUp = Endpoint.GlobalPartitionCatchUp ??= new GlobalPartitionCatchUp(Endpoint, _runtime);
         var companion = companionQueueToRecover();
         var recoversSlot = recoversOwnInbox();
-        catchUp.Begin(recoversSlot, companion != null);
+
+        // GH-7132. The addresses the old owner hands this slot's messages back at, and this node recovers them from
+        var handBackAddresses = new List<Uri>(2);
+        if (recoversSlot) handBackAddresses.Add(Endpoint.Uri);
+        if (companion != null) handBackAddresses.Add(companion.Endpoint.Uri);
+
+        catchUp.Begin(recoversSlot, companion != null, handBackAddresses.Count > 0);
         reader.CatchUp = catchUp;
 
-        // GH-7126. The listener's first read may have finished before the catch-up began, and did not count. Without
-        // this its next read, the one that counts, was a whole polling interval away
-        reader.ReadAgain();
-
         // The usual case, a slot with nothing waiting for it: caught up at once, so the node takes the shortcut from its
-        // first message. One read of the queue and one of the inbox per address, the reads the catch-up waits for
+        // first message. One read of the inbox per address for the old owner's messages, then one of the queue and one
+        // of the inbox per address, the reads the catch-up waits for
         try
         {
+            // GH-7132. First, whether the old owner still holds messages of the slot. If it does, the slot waits for it in
+            // the background, reading and recovering nothing meanwhile, and the listener reads again as the wait ends
+            var handedBack = await catchUp.WaitForTheOldOwnerAsync(handBackAddresses, reader.ReadAgain,
+                _runtime.Cancellation);
+
+            // GH-7126. The listener's first read may have finished before the catch-up began, and did not count. Without
+            // this its next read, the one that counts, was a whole polling interval away
+            reader.ReadAgain();
+
             var started = catchUp.StartRead(1);
             if (await reader.QueueIsEmptyAsync(_runtime.Cancellation)) catchUp.FinishRead(started, 0);
 
-            if (recoversSlot && await ListenerInboxRecovery.NothingToRecoverAsync(_runtime, Endpoint.Uri))
+            if (handedBack)
             {
-                catchUp.RecoveryFoundNothing(false);
-            }
+                var pass = catchUp.StartRecoveryPass();
+                if (recoversSlot && await ListenerInboxRecovery.NothingToRecoverAsync(_runtime, Endpoint.Uri))
+                {
+                    catchUp.RecoveryFoundNothing(false, pass);
+                }
 
-            if (companion != null && await ListenerInboxRecovery.NothingToRecoverAsync(_runtime, companion.Endpoint.Uri))
-            {
-                catchUp.RecoveryFoundNothing(true);
+                pass = catchUp.StartRecoveryPass();
+                if (companion != null && await ListenerInboxRecovery.NothingToRecoverAsync(_runtime, companion.Endpoint.Uri))
+                {
+                    catchUp.RecoveryFoundNothing(true, pass);
+                }
             }
         }
         catch (Exception e)
@@ -1514,11 +1544,18 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
 
         _companionInboxRecovery?.SafeDispose();
         _companionInboxRecovery = new ListenerInboxRecoveryLoop(_runtime, companion, _logger, holdsFence,
-            () => Endpoint.GlobalPartitionCatchUp?.RecoveryFoundNothing(true), isCatchingUp);
+            catchingUp: isCatchingUp, heldBack: waitsForTheOldOwner, startPass: startRecoveryPass,
+            foundNothingSince: pass => Endpoint.GlobalPartitionCatchUp?.RecoveryFoundNothing(true, pass),
+            passFinished: pass => Endpoint.GlobalPartitionCatchUp?.RecoveryPassFinished(true, pass));
     }
 
     // GH-7126
     private bool isCatchingUp() => Endpoint.GlobalPartitionCatchUp is { IsCaughtUp: false };
+
+    // GH-7132
+    private bool waitsForTheOldOwner() => Endpoint.GlobalPartitionCatchUp is { IsCaughtUp: false, WaitsForTheOldOwner: true };
+
+    private long startRecoveryPass() => Endpoint.GlobalPartitionCatchUp?.StartRecoveryPass() ?? 0;
 
     /// <summary>
     /// GH-6331. A fenced listener that is waiting for its lock, or has lost it, is not the owner as far as the
@@ -1529,6 +1566,9 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
 
     private void stopInboxRecovery()
     {
+        // GH-7132. A wait for the old owner of a slot this node no longer listens to
+        Endpoint.GlobalPartitionCatchUp?.Stop();
+
         _inboxRecovery?.SafeDispose();
         _inboxRecovery = null;
 

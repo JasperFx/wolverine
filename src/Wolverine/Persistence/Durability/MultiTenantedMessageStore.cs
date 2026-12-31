@@ -989,6 +989,18 @@ public partial class MultiTenantedMessageStore : IMessageStore, IMessageInbox, I
         return list;
     }
 
+    // GH-7132. The owners in any of the databases
+    public async Task<IReadOnlyList<int>> FindOwnersOfIncomingAsync(Uri receivedAt, CancellationToken token)
+    {
+        var owners = new HashSet<int>();
+        foreach (var database in databases())
+        {
+            owners.UnionWith(await database.FindOwnersOfIncomingAsync(receivedAt, token));
+        }
+
+        return owners.ToArray();
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (HasDisposed)

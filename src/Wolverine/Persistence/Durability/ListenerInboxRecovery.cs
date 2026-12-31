@@ -364,6 +364,10 @@ internal class ListenerInboxRecoveryLoop : IDisposable
     private readonly Action? _foundNothing;
     private readonly Func<bool>? _catchingUp;
     private readonly TimeSpan _catchUpRepeat;
+    private readonly Func<bool>? _heldBack;
+    private readonly Func<long>? _startPass;
+    private readonly Action<long>? _foundNothingSince;
+    private readonly Action<long>? _passFinished;
 
     /// <param name="foundNothing">
     ///     GH-7020. Called after every pass that ran against every message store, found nothing to recover and left
@@ -373,13 +377,33 @@ internal class ListenerInboxRecoveryLoop : IDisposable
     ///     GH-7126. True while the slot this loop recovers for catches up. A pass that recovered messages is then followed
     ///     by the next one soon, not a polling interval later, because only a pass that finds nothing lets it catch up
     /// </param>
+    /// <param name="heldBack">
+    ///     GH-7132. True while the slot this loop recovers for waits for its old owner to hand its messages back. No pass
+    ///     runs meanwhile, and the loop looks again soon
+    /// </param>
+    /// <param name="startPass">
+    ///     GH-7132. Stamps the start of a pass, handed to <paramref name="foundNothingSince" />
+    /// </param>
+    /// <param name="foundNothingSince">
+    ///     GH-7132. As <paramref name="foundNothing" />, with the stamp <paramref name="startPass" /> gave the pass as it
+    ///     started
+    /// </param>
+    /// <param name="passFinished">
+    ///     GH-7132. Called after every pass, whatever it found, with the stamp <paramref name="startPass" /> gave it
+    /// </param>
     public ListenerInboxRecoveryLoop(IWolverineRuntime runtime, IListenerCircuit circuit, ILogger logger,
-        Func<bool>? mayRecover = null, Action? foundNothing = null, Func<bool>? catchingUp = null)
+        Func<bool>? mayRecover = null, Action? foundNothing = null, Func<bool>? catchingUp = null,
+        Func<bool>? heldBack = null, Func<long>? startPass = null, Action<long>? foundNothingSince = null,
+        Action<long>? passFinished = null)
     {
         _circuit = circuit;
         _mayRecover = mayRecover ?? (() => true);
         _foundNothing = foundNothing;
         _catchingUp = catchingUp;
+        _heldBack = heldBack;
+        _startPass = startPass;
+        _foundNothingSince = foundNothingSince;
+        _passFinished = passFinished;
         _logger = logger;
         _recovery = new ListenerInboxRecovery(runtime, circuit, logger) { MayRecover = _mayRecover };
         _pollingTime = runtime.DurabilitySettings.ScheduledJobPollingTime;
@@ -402,7 +426,15 @@ internal class ListenerInboxRecoveryLoop : IDisposable
                 continue;
             }
 
+            // GH-7132. The slot waits for its old owner to hand its messages back: nothing is recovered before it has
+            if (_heldBack != null && _heldBack())
+            {
+                if (!await delayAsync(token, _catchUpRepeat < _pollingTime ? _catchUpRepeat : _pollingTime)) return;
+                continue;
+            }
+
             var repeatSoon = false;
+            var passStarted = _startPass?.Invoke() ?? 0;
             try
             {
                 var recovered = await _recovery.RecoverAsync(token);
@@ -416,6 +448,7 @@ internal class ListenerInboxRecoveryLoop : IDisposable
                     !token.IsCancellationRequested)
                 {
                     _foundNothing?.Invoke();
+                    _foundNothingSince?.Invoke(passStarted);
                 }
             }
             catch (Exception e)
@@ -423,6 +456,10 @@ internal class ListenerInboxRecoveryLoop : IDisposable
                 _logger.LogError(e, "Error while recovering inbox messages for single node listener {Uri}",
                     _circuit.Endpoint.Uri);
             }
+
+            // GH-7132. Whatever it found, even after an error, so a store that can't be read never holds the slot's
+            // listener for good
+            if (!token.IsCancellationRequested) _passFinished?.Invoke(passStarted);
 
             // GH-6779. A sweep that ran out of time, or waited that long for room, likely left messages behind: go on
             // with the next one now. It already spent about a polling interval

@@ -499,6 +499,16 @@ SELECT count(*) FROM moved");
     {
         var count = _queue.MaximumMessagesToReceive;
         var catchUp = CatchUp;
+
+        // GH-7132. Nothing is read while the old owner of the slot may still hand messages back, nor until they have been
+        // recovered: they run first. A slot's listener also reads nothing before its agent has begun the catch-up, which is
+        // just after the listener starts. A fenced listener still asks its lock's session, so it notices a lost lock
+        if (catchUp is { HoldsReads: true } || (catchUp == null && _queue.GlobalPartitionCatchUpPending))
+        {
+            if (fencedConnection != null) await _fence!.PingAsync(fencedConnection, token);
+            return PoppedBatch.Empty;
+        }
+
         var started = catchUp?.StartRead(count) ?? 0;
 
         var popped = _queue.Mode == EndpointMode.Durable

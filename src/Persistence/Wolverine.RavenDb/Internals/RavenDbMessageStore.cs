@@ -175,6 +175,20 @@ public partial class RavenDbMessageStore : IMessageStoreWithAgentSupport
         return incoming.Select(x => x.Read()).ToList();
     }
 
+    // GH-7132. The rows in flight at an address, so few: the owners are picked out here
+    public async Task<IReadOnlyList<int>> FindOwnersOfIncomingAsync(Uri receivedAt, CancellationToken token)
+    {
+        using var session = _store.OpenAsyncSession();
+        var owners = await session
+            .Query<IncomingMessage>()
+            .Customize(x => x.WaitForNonStaleResults())
+            .Where(x => x.OwnerId != TransportConstants.AnyNode && x.ReceivedAt == receivedAt && x.Status == EnvelopeStatus.Incoming)
+            .Select(x => x.OwnerId)
+            .ToListAsync(token);
+
+        return owners.Distinct().ToList();
+    }
+
     public async Task ReassignIncomingAsync(int ownerId, IReadOnlyList<Envelope> incoming)
     {
         using var session = _store.OpenAsyncSession();

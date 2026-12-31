@@ -1253,6 +1253,26 @@ public abstract partial class Endpoint : ICircuitParameters, IDescribesPropertie
     internal bool IsListenOnlyGlobalPartitionSlot => PublishTargetSlot != null;
 
     /// <summary>
+    /// GH-7132. A slot whose listening agent begins a <see cref="GlobalPartitionCatchUp"/> on every start, if its listener
+    /// reports its reads: the publish target's slots of a global partitioned topology
+    /// </summary>
+    internal bool IsGlobalPartitionSlotThatCatchesUp =>
+        GlobalPartitionLocalQueueUri != null && !IsListenOnlyGlobalPartitionSlot;
+
+    private bool _globalPartitionCatchUpPending;
+
+    /// <summary>
+    /// GH-7132. True on a slot from just before its listening agent builds the listener until the agent has begun the
+    /// catch-up (or found the listener has none). A listener that reports its reads reads nothing meanwhile: the old
+    /// owner may still have messages to hand back
+    /// </summary>
+    internal bool GlobalPartitionCatchUpPending
+    {
+        get => Volatile.Read(ref _globalPartitionCatchUpPending);
+        set => Volatile.Write(ref _globalPartitionCatchUpPending, value);
+    }
+
+    /// <summary>
     /// GH-3867. Set when a <c>BatchMessagesOf</c> definition executes its assembled batches on this
     /// endpoint. Such a queue is its own cascade target: the messages it executes are absorbed into
     /// a batching channel and the resulting batch is enqueued right back onto it. With a bounded
