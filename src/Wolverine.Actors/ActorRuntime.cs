@@ -581,6 +581,8 @@ internal sealed class ActorRuntime : IActorsRuntime
                     slot.External.Uri);
             }
 
+            // GH-7138. Their rows are gone, and a drain would wait for them for its whole timeout
+            slot.Mailbox?.AbandonHeld();
             slot.DropAll();
         }
     }

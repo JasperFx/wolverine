@@ -4758,7 +4758,9 @@ completed actors, and the registry's own timestamps. Only the polls themselves (
 A node reads its slots' actors and reminders into memory as it starts. When a test clears the storage after that
 with `IHost.ResetResourceState()`, Wolverine also drops what the node holds in memory, so an actor or a reminder
 left behind by an earlier test run can't show up in this one. Before Wolverine 7.4 the copies in memory survived
-the reset.
+the reset. The messages a paused or parked actor was holding go too <Badge type="tip" text="7.6" />, because their
+inbox rows were cleared with the rest. Before 7.6 the host still counted them, and its shutdown waited the whole
+`DrainTimeout` for them.
 
 The rules for reminders as specifications:
 

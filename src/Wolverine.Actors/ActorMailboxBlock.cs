@@ -431,15 +431,27 @@ internal sealed class ActorMailboxBlock : BlockBase<Envelope>
 
         // GH-6339. A paused actor's held messages would never finish, so the drain would wait out its timeout. They were
         // never acknowledged, and the slot's next owner receives them again from the inbox
-        foreach (var activation in _slot.Activations)
-        {
-            var abandoned = activation.AbandonHeld();
-            if (abandoned > 0) Interlocked.Add(ref _inFlight, -abandoned);
-        }
+        AbandonHeld();
 
         if (Volatile.Read(ref _inFlight) == 0)
         {
             _completion.TrySetResult();
+        }
+    }
+
+    /// <summary>
+    ///     GH-6339. Forget the messages that paused or parked actors hold, and stop counting them. GH-7138: also when the
+    ///     message storage was cleared, which took their inbox rows with it, before the slot forgets the actors themselves
+    /// </summary>
+    internal void AbandonHeld()
+    {
+        foreach (var activation in _slot.Activations)
+        {
+            var abandoned = activation.AbandonHeld();
+            if (abandoned > 0 && Interlocked.Add(ref _inFlight, -abandoned) == 0 && _completed)
+            {
+                _completion.TrySetResult();
+            }
         }
     }
 
