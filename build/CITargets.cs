@@ -767,6 +767,20 @@ partial class Build
     //
     // CIPersistence still excludes BOTH lists, so a newly added PostgresqlTests class or namespace
     // still runs somewhere.
+    //
+    // CIPostgresql itself reached the cap with the 7.5 work: on 2026-12-31 (job 164143526922, f809030a1) it was cancelled
+    // at 20m with 842 of 861 tests done, 17m19s of them after a ~2.5m build. Seconds of test time from the starts in that
+    // job's log, with the tests in flight sharing them:
+    //
+    //   PostgresqlMessageStoreTests 348, Transport 204, compliance_using_table_partitioning 184,
+    //   PostgresqlMessageStore_with_DeadLetter_Expiration 184, PostgresqlMessageStore_with_IdAndDestination_Identity 134
+    //
+    // So it is split in two, by the best of those assignments:
+    //
+    //   CIPostgresql            PostgresqlMessageStoreTests + DeadLetter_Expiration             ~532s
+    //   CIPostgresqlTransport   Transport + table partitioning + IdAndDestination_Identity       ~522s
+    //
+    // The names track the dominant part. CIPersistence excludes all three lists.
 
     AbsolutePath PostgresqlTests => RootDirectory / "src" / "Persistence" / "PostgresqlTests" / "PostgresqlTests.csproj";
     AbsolutePath ActorTests => RootDirectory / "src" / "Testing" / "ActorTests" / "ActorTests.csproj";
@@ -786,16 +800,20 @@ partial class Build
 
     static readonly string[] PostgresqlShard =
     [
-        "PostgresqlTests.compliance_using_table_partitioning",                // 133.5s / 79 tests
-        "PostgresqlTests.PostgresqlMessageStore_with_IdAndDestination_Identity", // 65.8s / 79 tests
-        "PostgresqlTests.PostgresqlMessageStoreTests",                        //  58.8s / 79 tests
-        "PostgresqlTests.PostgresqlMessageStore_with_DeadLetter_Expiration",  //  32.3s / 75 tests
-        "PostgresqlTests.Transport"                                           // 132.1s / 141 tests
+        "PostgresqlTests.PostgresqlMessageStoreTests",                        // 348s / 140 tests (2026-12-31)
+        "PostgresqlTests.PostgresqlMessageStore_with_DeadLetter_Expiration"   // 184s / 143 tests
+    ];
+
+    static readonly string[] PostgresqlTransportShard =
+    [
+        "PostgresqlTests.Transport",                                          // 204s / 215 tests (2026-12-31)
+        "PostgresqlTests.compliance_using_table_partitioning",                // 184s / 147 tests
+        "PostgresqlTests.PostgresqlMessageStore_with_IdAndDestination_Identity" // 134s / 149 tests
     ];
 
     /// <summary>
-    /// PersistenceTests, plus every PostgresqlTests test not claimed by <see cref="CIPostgresql"/> or
-    /// <see cref="CIPostgresqlFeatures"/>.
+    /// PersistenceTests, plus every PostgresqlTests test not claimed by <see cref="CIPostgresql"/>,
+    /// <see cref="CIPostgresqlTransport"/> or <see cref="CIPostgresqlFeatures"/>.
     /// </summary>
     Target CIPersistence => _ => _
         .ProceedAfterFailure()
@@ -810,7 +828,7 @@ partial class Build
 
             RunTestProject(persistenceTests, frameworkOverride: "net10.0");
             RunTestProject(PostgresqlTests,
-                testFilter: excludeNamespaces([.. PostgresqlShard, .. PostgresqlFeaturesShard]));
+                testFilter: excludeNamespaces([.. PostgresqlShard, .. PostgresqlTransportShard, .. PostgresqlFeaturesShard]));
         });
 
     /// <summary>
@@ -961,18 +979,29 @@ partial class Build
         });
 
     /// <summary>
-    /// PostgresqlTests shard: the message store compliance batteries and the PostgreSQL transport.
+    /// PostgresqlTests shard: two of the message store compliance batteries, the plain one and the one with dead letter
+    /// expiration.
     /// </summary>
     Target CIPostgresql => _ => _
         .ProceedAfterFailure()
-        .Executes(() =>
-        {
-            LaunchDockerServices("postgresql");
-            BuildTestProjects(PostgresqlTests);
-            AwaitDockerServices("postgresql");
+        .Executes(() => runPostgresqlShard(PostgresqlShard));
 
-            RunTestProject(PostgresqlTests, testFilter: includeNamespaces(PostgresqlShard));
-        });
+    /// <summary>
+    /// PostgresqlTests shard: the PostgreSQL transport, and the compliance batteries with table partitioning and with the
+    /// IdAndDestination message identity.
+    /// </summary>
+    Target CIPostgresqlTransport => _ => _
+        .ProceedAfterFailure()
+        .Executes(() => runPostgresqlShard(PostgresqlTransportShard));
+
+    void runPostgresqlShard(string[] shard)
+    {
+        LaunchDockerServices("postgresql");
+        BuildTestProjects(PostgresqlTests);
+        AwaitDockerServices("postgresql");
+
+        RunTestProject(PostgresqlTests, testFilter: includeNamespaces(shard));
+    }
 
     /// <summary>
     /// GH-3566 / GH-4007: the claim-check backend suites had no CI target at all -- every backend shipped

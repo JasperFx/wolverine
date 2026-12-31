@@ -48,7 +48,7 @@
     {
       "name": "PostgresqlTests",
       "path": "src/Persistence/PostgresqlTests/PostgresqlTests.csproj",
-      "ciTargets": "CIPersistence, CIPostgresql, CIPostgresqlFeatures",
+      "ciTargets": "CIPersistence, CIPostgresql, CIPostgresqlTransport, CIPostgresqlFeatures",
       "workers": 3,
       "postgres": "LaneServers",
       "services": [

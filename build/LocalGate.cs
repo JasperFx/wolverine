@@ -246,7 +246,7 @@ partial class Build
             Postgres = ServerUse.LaneServers, SqlServer = ServerUse.OwnDatabase, Services = ["rabbitmq"], Frameworks = ["net10.0"],
             SharesServices = ["rabbitmq"]
         },
-        new("src/Persistence/PostgresqlTests/PostgresqlTests.csproj", "CIPersistence, CIPostgresql, CIPostgresqlFeatures")
+        new("src/Persistence/PostgresqlTests/PostgresqlTests.csproj", "CIPersistence, CIPostgresql, CIPostgresqlTransport, CIPostgresqlFeatures")
         {
             Postgres = ServerUse.LaneServers, Services = ["rabbitmq"], SharesServices = ["rabbitmq"], Workers = 3
         },
