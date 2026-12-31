@@ -60,6 +60,10 @@ public static class WolverineActorsExtensions
             options.RegisterMessageType(typeof(ApplyActorPause));
             options.RegisterMessageType(typeof(ActorPauseApplied));
 
+            // GH-7125. Asking the other nodes to finish writing a parking before a resume is refused
+            options.RegisterMessageType(typeof(AwaitActorParking));
+            options.RegisterMessageType(typeof(ActorParkingAwaited));
+
             // GH-6412. Cancelling a step and purging a tenant on the other nodes, acknowledged
             options.RegisterMessageType(typeof(ApplyActorStepCancel));
             options.RegisterMessageType(typeof(ActorStepCancelApplied));

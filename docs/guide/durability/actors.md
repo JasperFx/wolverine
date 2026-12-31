@@ -3744,7 +3744,10 @@ opts.UseActors(actors =>
   which also clears its parked flag. There's no automatic resume yet
 * An actor is normally registered by its first successful message. One that is parked before that, because its first
   messages all failed, is registered when it is parked, so it can be resumed like any other. If the parking can't be
-  written to the registry right away, Wolverine keeps trying, and a resume waits for it
+  written to the registry right away, Wolverine keeps trying, and a resume waits for it. Since 7.6
+  <Badge type="tip" text="7.6" /> that's true whichever node you call `ResumeAsync()` on: before it answers that the
+  actor isn't paused, it asks the other nodes to finish writing a parking first. Before 7.6, a resume on another node
+  right after the actor parked could be refused, and a second try a moment later worked
 * An ask to a parked actor is refused at once with `ActorAskRefusal.Parked`, and isn't kept
 * A parked actor still counts its held messages toward its slot's buffering limits, so give the actor type a
   [mailbox limit](#mailbox-limits) too. Off by default. An actor type declared with `[Actor(Pausable = false)]` can't

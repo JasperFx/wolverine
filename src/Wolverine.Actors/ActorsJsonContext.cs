@@ -22,6 +22,8 @@ namespace Wolverine.Actors;
 [JsonSerializable(typeof(DeepestActorMailboxes))]
 [JsonSerializable(typeof(ApplyActorPause))]
 [JsonSerializable(typeof(ActorPauseApplied))]
+[JsonSerializable(typeof(AwaitActorParking))]
+[JsonSerializable(typeof(ActorParkingAwaited))]
 [JsonSerializable(typeof(ApplyActorStepCancel))]
 [JsonSerializable(typeof(ActorStepCancelApplied))]
 [JsonSerializable(typeof(ApplyActorTenantPurge))]
