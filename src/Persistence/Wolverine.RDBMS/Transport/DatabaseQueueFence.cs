@@ -153,6 +153,18 @@ public abstract class DatabaseQueueFence<TConnection> : IAsyncDisposable where T
         }
     }
 
+    /// <summary>
+    /// GH-7132. A poll that reads nothing still asks the lock's session, between <see cref="EnterAsync"/> and
+    /// <see cref="ExitAsync"/>, so a lost lock is noticed as a pop would notice it. Throws when the session doesn't
+    /// answer; hand the exception to <see cref="ExitAsync"/>
+    /// </summary>
+    internal async Task PingAsync(TConnection connection, CancellationToken token)
+    {
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = PingSql;
+        await cmd.ExecuteScalarAsync(token);
+    }
+
     private async Task<bool> stillAnswersAsync(TConnection connection)
     {
         if (connection.State != ConnectionState.Open) return false;

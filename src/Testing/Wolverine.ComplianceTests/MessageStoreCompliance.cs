@@ -927,6 +927,53 @@ public abstract partial class MessageStoreCompliance : IAsyncLifetime
         (await readRowAsync(claimedElsewhere)).OwnerId.ShouldBe(theirs);
     }
 
+    /// <summary>
+    /// GH-7132. A node that takes a global partition slot asks who still owns messages at the slot's addresses, and waits
+    /// while the old owner has not handed them back: only Incoming rows at that address count, each owner once, and a
+    /// message no node owns is not anybody's
+    /// </summary>
+    [Fact]
+    public virtual async Task find_the_owners_of_incoming_rows_at_an_address()
+    {
+        var destination = UnlistenedInboxDestination();
+
+        // Owned by this host's own node, which the durability agent's orphan sweep leaves alone (GH-5711)
+        var owner = LiveNodeNumber();
+        Envelope at(Uri uri, int ownerId, EnvelopeStatus status)
+        {
+            var envelope = ObjectMother.Envelope();
+            envelope.Destination = uri;
+            envelope.Status = status;
+            envelope.OwnerId = ownerId;
+            if (status == EnvelopeStatus.Scheduled) envelope.ScheduledTime = DateTimeOffset.UtcNow.AddHours(1);
+            return envelope;
+        }
+
+        (await thePersistence.FindOwnersOfIncomingAsync(destination, CancellationToken.None)).ShouldBeEmpty();
+
+        await thePersistence.Inbox.StoreIncomingAsync([
+            at(destination, owner, EnvelopeStatus.Incoming),
+            at(destination, owner, EnvelopeStatus.Incoming),
+            at(destination, TransportConstants.AnyNode, EnvelopeStatus.Incoming),
+            at(new Uri("stub://owners-elsewhere"), owner, EnvelopeStatus.Incoming)
+        ]);
+
+        (await thePersistence.FindOwnersOfIncomingAsync(destination, CancellationToken.None)).ShouldBe([owner]);
+
+        // Handed back
+        await thePersistence.Inbox.ReleaseIncomingAsync(owner, destination);
+        (await thePersistence.FindOwnersOfIncomingAsync(destination, CancellationToken.None)).ShouldBeEmpty();
+
+        // A Handled or Scheduled row is not a message the old owner has still to hand back
+        var other = UnlistenedInboxDestination();
+        await thePersistence.Inbox.StoreIncomingAsync([
+            at(other, owner, EnvelopeStatus.Handled),
+            at(other, owner, EnvelopeStatus.Scheduled)
+        ]);
+
+        (await thePersistence.FindOwnersOfIncomingAsync(other, CancellationToken.None)).ShouldBeEmpty();
+    }
+
     private async Task<Envelope> readRowAsync(Envelope envelope)
     {
         return (await thePersistence.Admin.AllIncomingAsync())

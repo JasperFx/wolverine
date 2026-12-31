@@ -872,6 +872,19 @@ While it catches up, the node doesn't wait a polling interval for either of them
 recovery pass that picked messages up, the next pass follows at once, and the listener reads the queue again as soon as
 the catch-up begins. The conditions for catching up are the ones above.
 
+<Badge type="tip" text="7.5" /> The old owner can also hand its messages back **late**: a hand-back that failed is tried
+again in the background, and one that waits for a handler still running on the old node waits for it to finish. Until
+then the messages still belong to the old node, so there is nothing for the new owner to recover yet. So before anything
+else, the new owner asks the inbox whether another **live** node still owns messages of the slot. While one does, the
+new owner runs none of the slot's messages: its listener reads nothing from the slot's queue, nothing is recovered, and
+what it sends to the slot's groups goes through the queue. Once the old owner has handed everything back, the new owner
+recovers those messages first, then reads the queue, and catches up as above. Other slots are never held up by this.
+
+The wait is bounded by `DurabilitySettings.StaleNodeTimeout`, the time after which the old node would count as gone
+anyway. If the old node still holds messages of the slot by then, the new owner goes on without them and logs a warning
+naming the slot and the node; those messages run once they are handed back, and can run after newer messages of their
+group. A node that already counts as gone, whose heartbeat is older than `StaleNodeTimeout`, is not waited for.
+
 So a group's messages from **one sender** keep the order they were sent in when their slot moves, on a clean stop and
 on a rebalance alike. The node logs `Caught up with global partition slot ...` when it switches over. A node resuming a
 slot after back pressure catches up the same way, since what was sent meanwhile went through the queue too.
@@ -882,6 +895,8 @@ A few things this does not cover:
 * After a node **dies** rather than stops, its in-flight messages come back only once the cluster has found it stale
   and released them, which can be after the new owner caught up. Those messages are recovered and run, but can run
   after newer messages of their group.
+* An old owner that is still alive but holds messages of the slot for longer than `StaleNodeTimeout` (a handler that
+  never finishes, a database it can't reach) holds the new owner back only that long, as described above.
 * A message this node routed through the queue but never wrote there, because its transaction rolled back, stops
   holding the catch-up back after two minutes.
 

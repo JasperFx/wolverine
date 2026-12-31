@@ -530,6 +530,30 @@ internal partial class OracleMessageStore
         return list;
     }
 
+    // GH-7132. See MessageDatabase.FindOwnersOfIncomingAsync
+    public async Task<IReadOnlyList<int>> FindOwnersOfIncomingAsync(Uri receivedAt, CancellationToken token)
+    {
+        if (HasDisposed) return [];
+
+        await using var conn = await _dataSource.OpenConnectionAsync(token);
+        await using var cmd = conn.CreateCommand(
+            $"SELECT DISTINCT {DatabaseConstants.OwnerId} FROM {SchemaName}.{DatabaseConstants.IncomingTable} " +
+            $"WHERE {DatabaseConstants.OwnerId} <> 0 AND status = '{EnvelopeStatus.Incoming}' AND {DatabaseConstants.ReceivedAt} = :address");
+        cmd.With("address", receivedAt.ToString());
+
+        var owners = new List<int>();
+        await using (var reader = await cmd.ExecuteReaderAsync(token))
+        {
+            while (await reader.ReadAsync(token))
+            {
+                owners.Add(Convert.ToInt32(reader.GetValue(0)));
+            }
+        }
+
+        await conn.CloseAsync();
+        return owners;
+    }
+
     public Task ReassignIncomingAsync(int ownerId, IReadOnlyList<Envelope> incoming)
     {
         return reassignIncomingAsync(ownerId, incoming, null);

@@ -535,6 +535,18 @@ public partial class JsonFileMessageStore : IMessageInbox
             .ToArray());
     }
 
+    // A node that takes a global partition slot waits while another live node still owns rows at the slot's addresses.
+    // There is a default implementation that finds no owner, so the node never waits for the old owner's hand-back
+    public Task<IReadOnlyList<int>> FindOwnersOfIncomingAsync(Uri receivedAt, CancellationToken token)
+    {
+        return _database.ReadAsync<IReadOnlyList<int>>(data => data.Incoming
+            .Where(x => x.Status == EnvelopeStatus.Incoming && x.OwnerId != TransportConstants.AnyNode &&
+                        x.ReceivedAt == receivedAt)
+            .Select(x => x.OwnerId)
+            .Distinct()
+            .ToArray(), token);
+    }
+
     private static bool isRecoverable(IncomingRow row)
     {
         return row.Status == EnvelopeStatus.Incoming && row.OwnerId == TransportConstants.AnyNode;
@@ -609,6 +621,9 @@ What Wolverine relies on:
 * `TryClaimIncomingAsync()` returns only the messages it really claimed. If two nodes both think they own a message, it is handled twice.
 * `ReleaseClaimedIncomingAsync()` <Badge type="tip" text="7.5" /> releases only the messages the given node still owns. Its default implementation keeps an existing store compiling, but releases them whoever owns them.
 * `ReassignClaimedIncomingAsync()` <Badge type="tip" text="7.5" /> gives messages to another owner, but only those the first owner still owns. A node that stops while handlers are still running uses it to keep their rows out of its own release. Its default implementation moves them whoever owns them, like `ReassignIncomingAsync()`.
+* `FindOwnersOfIncomingAsync()` <Badge type="tip" text="7.5" /> names each node that owns an `Incoming` row at an address. A node that takes a
+  [global partition slot](/guide/messaging/partitioning#when-a-slot-moves) uses it to wait for the old owner's hand-back. Its default implementation
+  finds no owner, so the node doesn't wait.
 
 ## The Outbox
 

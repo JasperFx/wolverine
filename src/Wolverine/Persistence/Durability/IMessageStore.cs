@@ -258,6 +258,22 @@ public interface IMessageStore : IAsyncDisposable
     }
 
     Task<IReadOnlyList<Envelope>> LoadPageOfGloballyOwnedIncomingAsync(Uri listenerAddress, int limit);
+
+    /// <summary>
+    ///     GH-7132. The nodes that own an <see cref="EnvelopeStatus.Incoming" /> row received at
+    ///     <paramref name="receivedAt" />, each once, leaving out <see cref="Transports.TransportConstants.AnyNode" />.
+    ///     A node that takes a global partition slot asks this for the slot's addresses, and does not run the slot's
+    ///     messages while another live node still owns some of them there: the old owner has not handed them back yet.
+    /// </summary>
+    /// <remarks>
+    ///     The default finds no owner, so a store that does not implement it keeps the behaviour from before: the node
+    ///     that takes a slot does not wait for the old owner's hand-back
+    /// </remarks>
+    Task<IReadOnlyList<int>> FindOwnersOfIncomingAsync(Uri receivedAt, CancellationToken token)
+    {
+        return Task.FromResult<IReadOnlyList<int>>([]);
+    }
+
     Task ReassignIncomingAsync(int ownerId, IReadOnlyList<Envelope> incoming);
 
     /// <summary>

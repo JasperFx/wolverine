@@ -238,7 +238,12 @@ public class a_slot_moves_during_its_inbox_recovery : IAsyncLifetime
         await waitForAsync(async () => (int)(await scalarAsync(
                 $"select count(*) from sys.dm_tran_locks where resource_type = 'APPLICATION' and request_status = 'WAIT' and request_session_id = {session}"))! > 0,
             () => Task.FromResult($"The new owner is not waiting for the slot's lock: {taken.Status}"));
-        await executeAsync(_queries, $"KILL {fence.Connection!.ServerProcessId}");
+        // GH-7132. The session the new owner waits for, asked of the server too: the client's ServerProcessId of the lock's
+        // connection stays 0 until a pop has run through it, and a slot still catching up runs none
+        var holder = await scalarAsync($"select blocking_session_id from sys.dm_exec_requests where session_id = {session}");
+        Convert.ToInt32(holder).ShouldBeGreaterThan(0, "The new owner waits for nobody");
+        fence.Connection.ShouldNotBeNull();
+        await executeAsync(_queries, $"KILL {holder}");
 
         ((int)(await taken)!).ShouldBeGreaterThanOrEqualTo(0);
     }
