@@ -9,6 +9,7 @@ using Npgsql;
 using Shouldly;
 using Wolverine;
 using Wolverine.Actors;
+using Wolverine.RDBMS;
 using Wolverine.Runtime;
 using Wolverine.Tracking;
 

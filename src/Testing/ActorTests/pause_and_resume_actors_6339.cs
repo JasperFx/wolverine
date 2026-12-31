@@ -137,7 +137,7 @@ public abstract class pause_and_resume_actors_6339<TBackend> : IAsyncLifetime wh
         await sendIncrementsAsync(id, 1, 2);
         await Poll.UntilAsync(() => slotOf(identity).TryFind(identity, out var held) && held.QueueCount == 2);
 
-        await _host.ResetResourceState();
+        await _host.ResetResourceState(TestContext.Current.CancellationToken);
 
         // Well under the drain timeout of 30 seconds
         theRuntime.Options.Durability.DrainTimeout.ShouldBe(30.Seconds());
