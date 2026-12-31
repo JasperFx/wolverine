@@ -4,10 +4,10 @@ Wolverine's gRPC adapter has two layers of error conversion:
 
 1. A **default mapping table** (always on) that translates common .NET exceptions to the matching
    gRPC `StatusCode`, following [Google AIP-193](https://google.aip.dev/193). This is the gRPC
-   counterpart to Wolverine's default HTTP error behaviour.
-2. An **opt-in `google.rpc.Status` pipeline** for structured, field-level detail payloads -- the
+   counterpart to Wolverine's default HTTP error behaviour
+2. An **opt-in `google.rpc.Status` pipeline** for structured, field-level detail payloads, the
    gRPC counterpart to HTTP's [`ProblemDetails`](../http/problemdetails) /
-   `ValidationProblemDetails`.
+   `ValidationProblemDetails`
 
 Both layers coexist: the rich-details pipeline runs first, and anything it doesn't handle falls
 through to the default table.
@@ -15,9 +15,9 @@ through to the default table.
 ## Default mapping (AIP-193)
 
 `WolverineGrpcExceptionInterceptor` is registered automatically by `AddWolverineGrpc` and applies to
-both code-first and proto-first services. It intercepts **unary**, **server-streaming**,
-**client-streaming**, and **bidirectional streaming** <Badge type="tip" text="7.5" /> RPCs. It translates
-ordinary .NET exceptions thrown by handlers into `RpcException` with the canonical status code from the
+both code-first and proto-first services. It intercepts unary, server-streaming,
+client-streaming and bidirectional streaming <Badge type="tip" text="7.5" /> RPCs. It translates
+ordinary .NET exceptions thrown by handlers into `RpcException` with the status code from the
 table below. In a stream, the client can have received items before the status, which always comes last.
 Before 7.5, a bidirectional stream answered `Unknown` for every exception but an `RpcException`. See
 [Overriding the default table](#overriding-the-default-table) if the defaults don't match your domain model.
@@ -45,7 +45,7 @@ Before 7.5, a bidirectional stream answered `Unknown` for every exception but an
 | *anything else*               | `Internal`              |
 
 A handler can just throw `KeyNotFoundException` and the gRPC client receives an `RpcException` with
-`StatusCode.NotFound` -- no explicit translation layer in every service method:
+`StatusCode.NotFound`, with no translation code in every service method:
 
 ```csharp
 public static OrderReply Handle(GetOrder request, IOrderStore store)
@@ -109,7 +109,7 @@ builder.Services.AddWolverineGrpc(opts =>
 });
 ```
 
-Inheritance is respected -- a mapping for a base class also matches derived types unless a more
+Inheritance is respected: a mapping for a base class also matches derived types unless a more
 specific mapping is registered. When multiple registrations target the same exception type, the
 last one wins.
 
@@ -118,20 +118,20 @@ the [Rich error details](#rich-error-details-opt-in) section below.
 
 ## Rich error details (opt-in)
 
-The default mapping table produces a single `StatusCode` and a message string -- enough for
-"something went wrong," but not for a client that needs to render per-field validation errors or
-inspect a machine-readable reason code. For that, Wolverine ships an opt-in
+The default mapping table produces a single `StatusCode` and a message string. That's enough for
+"something went wrong," but not for a client that needs to show per-field validation errors or
+read a machine-readable reason code. For that, Wolverine has an opt-in
 [AIP-193 `google.rpc.Status`](https://google.aip.dev/193) pipeline that packs structured detail
 payloads into the `grpc-status-details-bin` trailer.
 
-This is the **gRPC counterpart to** [`ProblemDetails`](../http/problemdetails) on the HTTP side.
-The same handler can surface a `ValidationProblemDetails` response over HTTP and a
-`google.rpc.BadRequest` payload over gRPC -- both driven by the same Wolverine middleware and the
+This is the gRPC counterpart to [`ProblemDetails`](../http/problemdetails) on the HTTP side.
+The same handler can produce a `ValidationProblemDetails` response over HTTP and a
+`google.rpc.BadRequest` payload over gRPC, both driven by the same Wolverine middleware and the
 same handler code.
 
 ### Turning it on
 
-Two extension methods wire the pipeline:
+Two extension methods turn the pipeline on:
 
 ```csharp
 builder.Host.UseWolverine(opts =>
@@ -148,10 +148,10 @@ builder.Host.UseWolverine(opts =>
 });
 ```
 
-`UseGrpcRichErrorDetails()` is safe to call on its own -- with no adapters registered the validation
-provider is a no-op and the interceptor falls through to the canonical table.
+`UseGrpcRichErrorDetails()` is safe to call on its own: with no adapters registered, the validation
+provider does nothing and the interceptor falls through to the default table.
 `UseFluentValidationGrpcErrorDetails()` ships in a separate package
-(`WolverineFx.FluentValidation.Grpc`) so hosts that don't use FluentValidation never pull the
+(`WolverineFx.FluentValidation.Grpc`), so hosts that don't use FluentValidation never pull in the
 dependency.
 
 ### Validation failures → `BadRequest`
@@ -163,8 +163,9 @@ With the pipeline on, a handler that throws `FluentValidation.ValidationExceptio
 - `grpc-status-details-bin` trailer containing
   `google.rpc.Status { Code = 3, Details = [ BadRequest { FieldViolations = [...] } ] }`
 
-One `FieldViolation` per failure, with `Field` from the validator's property name and `Description`
-from the failure message. The mapping is identical in spirit to HTTP's `ValidationProblemDetails`.
+There's one `FieldViolation` per failure, with `Field` from the validator's property name and
+`Description` from the failure message. The mapping follows the same idea as HTTP's
+`ValidationProblemDetails`.
 
 ### Domain exceptions → custom details
 
@@ -194,8 +195,8 @@ opts.UseGrpcRichErrorDetails(cfg =>
 ```
 
 The factory runs per-request and gets the live `ServerCallContext`, so it can read headers, peer
-info, or anything else it needs. First match wins -- add multiple `MapException` entries in the
-order most specific → least specific.
+info, or anything else it needs. The first match wins, so add multiple `MapException` entries from
+the most specific to the least specific.
 
 ### Custom providers
 
@@ -225,12 +226,12 @@ opts.UseGrpcRichErrorDetails(cfg => cfg.AddProvider<CompliancePolicyProvider>())
 ```
 
 The provider is resolved from the request-scoped service provider, so constructor-injected
-dependencies follow normal ASP.NET Core lifetimes. Return `null` from `BuildStatus` to skip -- the
-next provider in the chain gets a shot.
+dependencies follow normal ASP.NET Core lifetimes. Return `null` from `BuildStatus` to skip, and the
+next provider in the chain gets its turn.
 
 ### Opt-in catch-all `ErrorInfo`
 
-For "everything that isn't explicitly mapped should still carry a machine-readable reason," enable
+If everything that isn't explicitly mapped should still carry a machine-readable reason, enable
 `DefaultErrorInfoProvider` as the last provider in the chain:
 
 ```csharp
@@ -238,14 +239,14 @@ opts.UseGrpcRichErrorDetails(cfg => cfg.EnableDefaultErrorInfo());
 ```
 
 Unmapped exceptions become `Code.Internal` with a single
-`ErrorInfo { Reason = exception.GetType().Name, Domain = "wolverine.grpc" }`. No stack traces, no
-exception messages -- the payload is deliberately opaque so you can turn it on in production without
-leaking internals.
+`ErrorInfo { Reason = exception.GetType().Name, Domain = "wolverine.grpc" }`. There are no stack
+traces and no exception messages. The payload is opaque on purpose, so you can turn it on in
+production without leaking internals.
 
 ### Reading rich details on the client
 
 Rich details live inside `RpcException`'s trailers. The `Grpc.StatusProto` package's
-`GetRpcStatus()` extension pulls the `google.rpc.Status`, then `Any.Unpack<T>()` surfaces each
+`GetRpcStatus()` extension pulls out the `google.rpc.Status`, and `Any.Unpack<T>()` gives you each
 detail message:
 
 ```csharp
@@ -272,12 +273,12 @@ catch (RpcException ex)
 ```
 
 The [GreeterWithGrpcErrors](https://github.com/JasperFx/CritterStackSamples/tree/main/GreeterWithGrpcErrors)
-sample demonstrates both paths end-to-end.
+sample shows both paths end to end.
 
 ::: warning
 The `grpc-status-details-bin` trailer shares gRPC's **~8 KB header budget** with the rest of the
 response metadata. Packing dozens of detail payloads (or a single payload with a large free-text
-message) can exceed the limit and truncate the trailer mid-frame -- the client then sees the status
+message) can exceed the limit and truncate the trailer mid-frame, and the client then sees the status
 code but no details. Keep payloads small: one detail message per status, short reason codes, and
 refer the client to a separate RPC for deep diagnostics when it needs more.
 :::

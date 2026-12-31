@@ -1,7 +1,7 @@
 # Multi-Tenancy and gRPC
 
 ::: tip
-For a holistic overview of multi-tenancy across all of Wolverine, see the [Multi-Tenancy Tutorial](/tutorials/multi-tenancy).
+For an overview of multi-tenancy across all of Wolverine, see the [Multi-Tenancy Tutorial](/tutorials/multi-tenancy).
 The equivalent feature for HTTP endpoints is described in [Multi-Tenancy and ASP.Net Core](/guide/http/multi-tenancy).
 :::
 
@@ -19,11 +19,11 @@ Wolverine-managed gRPC service (proto-first, code-first, and hand-written delega
 alike), and the detected tenant id:
 
 1. Is assigned to the scoped `IMessageBus.TenantId` **before** the RPC forwards to
-   `InvokeAsync`/`StreamAsync`, so the envelope -- and any Marten/Polecat tenant-scoped session the
-   handler uses -- carries the right tenant.
+   `InvokeAsync`/`StreamAsync`, so the envelope carries the right tenant, and so does any
+   Marten/Polecat tenant-scoped session the handler uses.
 2. Declares the same `tenantId` code-generation variable that Marten's and Polecat's
    session-opening frames look for, so persistence middleware woven into the gRPC chain itself
-   gets the tenant structurally, without relying on the ambient `IMessageContext`.
+   gets the tenant from the generated code, without relying on the ambient `IMessageContext`.
 
 ## Tenant Id Detection
 
@@ -55,10 +55,10 @@ The built-in strategies are:
 |-----------------------------------|-----------------------------------------------------------------------------------------------|
 | `IsRequestHeaderValue(headerKey)` | Inbound request metadata (`ServerCallContext.RequestHeaders`), case-insensitive               |
 | `IsClaimTypeNamed(claimType)`     | The authenticated `ClaimsPrincipal` (`context.GetHttpContext().User`, where grpc-aspnetcore surfaces authentication results) |
-| `DefaultIs(tenantId)`             | Nothing -- always returns the fallback value. Register it last.                                |
+| `DefaultIs(tenantId)`             | Nothing. It always returns the fallback value, so register it last.                           |
 
-There are no gRPC equivalents of HTTP's route-argument, query-string, or sub-domain strategies -- 
-those concepts don't exist on a gRPC call. Metadata headers and claims are the idiomatic carriers,
+There are no gRPC equivalents of HTTP's route-argument, query-string, or sub-domain strategies,
+because those concepts don't exist on a gRPC call. Metadata headers and claims are the usual carriers,
 and anything else can be plugged in with a custom strategy.
 
 ## Trusting the `tenant-id` Header <Badge type="warning" text="7.0" />
@@ -104,9 +104,9 @@ builder.Services.AddWolverineGrpc(grpc =>
 
 When the header is trusted (`TrustTenantIdHeader`, above), you never configure `TenantId`, and
 `WolverineGrpcOptions.PropagateEnvelopeHeaders` is `true` (its default), Wolverine automatically detects the tenant
-from the `tenant-id` request metadata header -- the exact header that
+from the `tenant-id` request metadata header. That's the same header that
 [`AddWolverineGrpcClient<T>()`](./client)'s propagation interceptor stamps on outgoing calls from
-`IMessageContext.TenantId`. In other words, a Wolverine-to-Wolverine gRPC hop round-trips the tenant id with no other
+`IMessageContext.TenantId`. So a gRPC call from one Wolverine service to another carries the tenant id with no other
 server configuration:
 
 ```
@@ -116,15 +116,15 @@ caller handler (TenantId = "tenant1")
       → server handler + tenant-scoped sessions run as "tenant1"
 ```
 
-Explicitly configuring any `TenantId` strategy replaces the zero-config default (register
+Configuring any `TenantId` strategy yourself replaces the zero-config default (register
 `grpc.TenantId.IsRequestHeaderValue("tenant-id")` yourself if you want it *in addition to* your
-own strategies), and setting `PropagateEnvelopeHeaders = false` suppresses it entirely.
+own strategies), and setting `PropagateEnvelopeHeaders = false` turns it off entirely.
 
 Note that the zero-config default overlaps with the runtime
 [`WolverineGrpcServicePropagationInterceptor`](./client#envelope-header-propagation), which, when the header is
-trusted, also copies the `tenant-id` header onto the scoped `IMessageContext`. The two are complementary: the
-interceptor covers *every* mapped gRPC service (including services Wolverine did not generate)
-at runtime, while the detection frame makes the tenant a structural part of the generated code -- 
+trusted, also copies the `tenant-id` header onto the scoped `IMessageContext`. The two work together: the
+interceptor covers *every* mapped gRPC service (including services Wolverine didn't generate)
+at runtime, while the detection frame makes the tenant part of the generated code. There it's
 visible in `codegen preview`, available to persistence frames as the `tenantId` variable, and
 independent of the ambient message context.
 
@@ -177,10 +177,10 @@ When no strategy detects a tenant id, the generated service throws an `RpcExcept
 `InvalidArgument` and the detail message
 `"No mandatory tenant id could be detected for this gRPC call"` before the call ever reaches a
 Wolverine handler. `InvalidArgument` is the [canonical gRPC mapping](https://google.aip.dev/193)
-of the **400 Bad Request** that Wolverine.HTTP's `AssertExists()` returns for the same condition -- 
+of the **400 Bad Request** that Wolverine.HTTP's `AssertExists()` returns for the same condition:
 the caller sent a structurally incomplete request. If your security model treats a missing tenant
 as an authentication failure instead, skip `AssertExists()` and enforce the claim through ASP.NET
-Core authorization, which will surface as `Unauthenticated`/`PermissionDenied`.
+Core authorization, which shows up as `Unauthenticated`/`PermissionDenied`.
 
 ## Scope and Limitations
 
@@ -188,13 +188,13 @@ Core authorization, which will surface as `Unauthenticated`/`PermissionDenied`.
   code-first `[WolverineGrpcService]` contracts, and hand-written service classes that receive a
   generated delegation wrapper. Services you map directly with `MapGrpcService<T>()` (without a
   Wolverine wrapper) are still covered by the runtime propagation interceptor for the `tenant-id`
-  header, but do not run custom detection strategies -- read the header yourself there.
+  header, but don't run custom detection strategies, so read the header yourself there
 - For **code-first and hand-written** services, detection requires the RPC method to declare a
-  `CallContext` parameter -- that's the only route to the underlying `ServerCallContext` and its
-  request metadata. Methods without one fall back to the runtime interceptor.
+  `CallContext` parameter, because that's the only route to the underlying `ServerCallContext` and its
+  request metadata. Methods without one fall back to the runtime interceptor
 - Code-first **server-streaming** methods (returning `IAsyncEnumerable<T>` directly) can't host
   the async detection step. Code-first **unary and client-streaming** methods return
   `Task<TResponse>`, so detection is woven whenever they declare a `CallContext` parameter.
-  Proto-first server-streaming, client-streaming, and bidirectional methods are fully covered -- 
-  every proto-first RPC shape ends with a `ServerCallContext` parameter, which is all detection
-  needs.
+  Proto-first server-streaming, client-streaming, and bidirectional methods are fully covered,
+  because every proto-first RPC shape ends with a `ServerCallContext` parameter, which is all detection
+  needs

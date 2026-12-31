@@ -17,8 +17,8 @@ Wolverine reads the logical id from the call's **request metadata**, under the c
 
 ## Deduplicating an RPC
 
-`[Deduplicated]` goes on the individual RPC method, on any of the three service flavours -- proto-first
-stubs, code-first contracts, and hand-written service classes:
+`[Deduplicated]` goes on the individual RPC method, on any of the three service flavours (proto-first
+stubs, code-first contracts, and hand-written service classes):
 
 ```csharp
 [ServiceContract]
@@ -33,7 +33,7 @@ public interface IOrderService
 }
 ```
 
-Putting it on the service type instead applies it to every RPC on that service; a method-level
+Putting it on the service type instead applies it to every RPC on that service. A method-level
 attribute always wins over the type-level one.
 
 With `Durability.MessageDeduplicationMode` turned on (the default since 7.0, unless you set it to `None` or call
@@ -45,13 +45,13 @@ With `Durability.MessageDeduplicationMode` turned on (the default since 7.0, unl
   `A call with this 'idempotency-key' has already been claimed`
 - throws `RpcException` with **`StatusCode.InvalidArgument`** for a call carrying no key at all
 
-Both codes come from [AIP-193](https://google.aip.dev/193) -- the same table
+Both codes come from [AIP-193](https://google.aip.dev/193), the same table that
 [`WolverineGrpcExceptionInterceptor`](/guide/grpc/errors) already maps ordinary .NET exceptions
 through, so a client sees deduplication refusals in the shape it already handles every other refusal
 in.
 
-Throwing rather than returning is not a stylistic choice. A unary RPC has to produce a response
-message, and there is no honest response body for "this was already done" -- the status is the answer.
+Throwing rather than returning isn't a matter of style. A unary RPC has to produce a response
+message, and there's no honest response body for "this was already done", so the status is the answer.
 
 ::: info The refusal says "claimed" <Badge type="tip" text="7.3" />
 Before 7.3 the detail read `A call with this 'idempotency-key' has already been handled`. The key is claimed before
@@ -77,7 +77,7 @@ the configured header name on the server side for exactly this reason, so `[Dedu
 
 ## Which RPC shapes are supported
 
-The logical id lives in request metadata, which every call shape carries -- but the generated method
+The logical id lives in request metadata, which every call shape carries. But the generated method
 has to be able to *await* the claim before doing any work, and it needs a route to the
 `ServerCallContext`.
 
@@ -104,14 +104,14 @@ read one from.
 
 ## Failed calls do not poison the key
 
-A gRPC service method is never enrolled in a Wolverine transaction of its own -- it forwards to the
+A gRPC service method is never enrolled in a Wolverine transaction of its own: it forwards to the
 bus, and any transaction belongs to the handler on the other side. So the claim is always already
 committed by the time the forward runs, and Wolverine always issues a compensating release when the
 call throws. A retry with the same key gets through.
 
 ::: warning A hard kill strands the key
 That compensating release only runs in a live process. If the service is killed outright while the call is running
--- a pod eviction, an out of memory kill, a crash -- the release never runs, and the claim stays in the
+(a pod eviction, an out of memory kill, a crash), the release never runs, and the claim stays in the
 deduplication table until the deduplication window ends (24 hours by default). Every retry with that key in the
 meantime is refused with `AlreadyExists` and `A call with this 'idempotency-key' has already been claimed`, even though
 the work was never done. A graceful shutdown cancels the call, which fails, and the release runs as usual.

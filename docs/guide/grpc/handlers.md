@@ -2,10 +2,10 @@
 
 Wolverine's gRPC adapter is deliberately thin: the gRPC service class is a small **shim** that
 forwards to `IMessageBus.InvokeAsync` or `IMessageBus.StreamAsync`, and the handler on the other side
-is an ordinary Wolverine handler. Everything Wolverine already does for messages -- handler discovery,
-middleware, codegen, tracing, error mapping -- applies unchanged.
+is an ordinary Wolverine handler. Everything Wolverine already does for messages (handler discovery,
+middleware, codegen, tracing, error mapping) applies unchanged.
 
-This page explains the shape of that flow, and how a gRPC handler compares to the HTTP and messaging
+This page follows a call through that flow, and compares a gRPC handler to the HTTP and messaging
 handlers you already know.
 
 ## The service → bus → handler flow
@@ -25,15 +25,15 @@ A gRPC RPC takes the following path through Wolverine:
                            (+ optional rich-details providers)
 ```
 
-Three things are worth calling out:
+Three things to notice:
 
-1. The **service shim** is trivial. In code-first it's a one-line method; in proto-first Wolverine
-   generates the wrapper for you at startup. You don't write business logic there.
+1. The **service shim** is trivial. In code-first it's a one-line method, and in proto-first Wolverine
+   generates the wrapper for you at startup. You don't write business logic there
 2. The **handler** never references gRPC. It takes a request DTO and returns a response (or an
-   `IAsyncEnumerable<T>`). The same handler can back an HTTP endpoint or an async message.
+   `IAsyncEnumerable<T>`). The same handler can back an HTTP endpoint or an async message
 3. **Exceptions travel through an interceptor**, not inside the handler. Throw ordinary .NET
-   exceptions and the interceptor turns them into `RpcException` with the right status code -- see
-   [Error Handling](./errors).
+   exceptions and the interceptor turns them into `RpcException` with the right status code. See
+   [Error Handling](./errors)
 
 ## gRPC and actors <Badge type="tip" text="7.3" />
 
@@ -104,37 +104,37 @@ storage.
 ## How gRPC handlers differ from HTTP and messaging handlers
 
 All three handler styles share the same core: Wolverine discovers `Handle` / `Consume` methods and
-generates an optimised dispatch chain. The differences are in the **edge layer** and the **shape of
-the response**:
+generates an optimised dispatch chain. The differences are at the edge and in the shape of the
+response:
 
 | Aspect | Messaging handler | HTTP endpoint | gRPC handler |
 |--------|-------------------|---------------|--------------|
 | **Invoked by** | Transport listener (Rabbit, SQS, etc.) or `IMessageBus.InvokeAsync` | ASP.NET Core routing | gRPC service method forwarding to `IMessageBus` |
-| **Primary entry point** | `Handle(T message, …)` on a handler class | Route method on an endpoint class (`[WolverineGet]` etc.) | `Handle(T request, …)` -- same shape as messaging |
-| **Discovered as** | Any `Handle`/`Consume` method that takes a non-framework type | Annotated endpoint method | Same as messaging -- the gRPC adapter doesn't introduce a separate handler category |
+| **Primary entry point** | `Handle(T message, …)` on a handler class | Route method on an endpoint class (`[WolverineGet]` etc.) | `Handle(T request, …)`, the same shape as messaging |
+| **Discovered as** | Any `Handle`/`Consume` method that takes a non-framework type | Annotated endpoint method | Same as messaging. The gRPC adapter doesn't add a handler category of its own |
 | **Transport concerns** | Retries, durable outbox, DLQ | HTTP verbs, content negotiation, `ProblemDetails` | `RpcException`, `grpc-status-details-bin`, HTTP/2 framing |
-| **Streaming** | Not directly -- use sagas or outbound messages | Not native -- server-sent events or chunked responses | First-class: handler returns `IAsyncEnumerable<T>` |
+| **Streaming** | Not directly. Use sagas or outbound messages | Not native. Server-sent events or chunked responses | Built in: the handler returns `IAsyncEnumerable<T>` |
 | **Cancellation** | Token from the listener's shutdown signal | `HttpContext.RequestAborted` | Client's `CallContext.CancellationToken` flows in |
-| **Error conversion** | Retry/DLQ policies | `ProblemDetails` / `ValidationProblemDetails` | AIP-193 `StatusCode` table + optional `google.rpc.Status` details |
+| **Error conversion** | Retry/DLQ policies | `ProblemDetails` / `ValidationProblemDetails` | AIP-193 `StatusCode` table and optional `google.rpc.Status` details |
 
-The mental model: **a gRPC handler is a messaging handler with a richer edge contract.** The handler
-itself doesn't know which of the three invoked it.
+One way to think of it: **a gRPC handler is a messaging handler with a richer contract at its edge.**
+The handler itself doesn't know which of the three invoked it.
 
 ### Why that matters in practice
 
 - **You don't need a separate "gRPC handler" type.** If a plain `public static class FooHandler`
   already handles `FooRequest` over the bus, the gRPC service shim can forward to it without you
-  writing anything new.
-- **Middleware applies identically.** `UseFluentValidation()`, open/generic middleware, saga
-  middleware, etc., all run on the gRPC path because Wolverine is invoking the handler through the
-  same pipeline it always does.
-- **The transport concerns stay at the edge.** You won't see `RpcException` inside a handler.
+  writing anything new
+- **Middleware applies the same way.** `UseFluentValidation()`, open/generic middleware, saga
+  middleware and the rest all run on the gRPC path, because Wolverine invokes the handler through the
+  same pipeline it always does
+- **The transport concerns stay at the edge.** You won't see `RpcException` inside a handler
 
 ::: tip Throw domain exceptions, not RpcException
-Throw ordinary .NET exceptions from handlers -- `ArgumentException`, `KeyNotFoundException`, your
-own domain types. The interceptor translates them to the right `StatusCode` automatically.
+Throw ordinary .NET exceptions from handlers, such as `ArgumentException`, `KeyNotFoundException` or
+your own domain types. The interceptor translates them to the right `StatusCode` for you.
 Throwing `RpcException` directly from a handler does work (it passes through unchanged), but it
-couples the handler to the gRPC transport and prevents it from being reused over messaging or HTTP.
+ties the handler to gRPC, so it can't be reused over messaging or HTTP.
 :::
 
 ## Discovery and codegen
@@ -144,9 +144,9 @@ couples the handler to the gRPC transport and prevents it from being reused over
 1. **Code-first (hand-written with wrapper)**: any concrete class whose name ends in `GrpcService` (or
    that carries `[WolverineGrpcService]`) and implements a `[ServiceContract]` interface gets a
    generated **delegation wrapper**. Wolverine emits a wrapper named by stripping any `GrpcService`
-   suffix and appending `GrpcHandler` (`PingGrpcService` → `PingGrpcHandler`) that implements the same
+   suffix and appending `GrpcHandler` (`PingGrpcService` becomes `PingGrpcHandler`) that implements the same
    contract interface, weaves any `Validate` / `[WolverineBefore]` middleware, then delegates each call
-   to the inner class via `ActivatorUtilities`. The inner class does not need an explicit DI registration.
+   to the inner class via `ActivatorUtilities`. The inner class doesn't need an explicit DI registration.
 2. **Code-first (generated implementation)**: any **interface** carrying both `[WolverineGrpcService]`
    and `[ServiceContract]`, or any `[ServiceContract]` interface registered with
    `AddWolverineGrpc(grpc => grpc.IncludeCodeFirstContract<T>())`, triggers code generation. Wolverine
@@ -172,7 +172,7 @@ dotnet run -- describe
 dotnet run -- wolverine-diagnostics codegen-preview --grpc Greeter
 ```
 
-If you're debugging discovery, `describe` proves Wolverine found the stub; `codegen-preview --grpc`
+If you're debugging discovery, `describe` proves Wolverine found the stub, and `codegen-preview --grpc`
 shows the exact generated override and the handler method each RPC forwards to. See
 [`codegen-preview`](/guide/command-line#codegen-preview) for the full set of accepted identifiers
 (bare proto service name, stub class name, or generated wrapper name, plus the short `-g` flag alias).
@@ -189,10 +189,10 @@ application stop with a `MissingPreBuiltTypesException`. See
 ## Validate convention
 
 Proto-first stubs and hand-written code-first service classes support a lightweight
-**pre-handler validation** hook. Add a static `Validate` (or `ValidateAsync`) method to your
-class that accepts the request message and returns `Status?`. Wolverine weaves this into the
+validation hook that runs before the handler. Add a static `Validate` (or `ValidateAsync`) method to
+your class that accepts the request message and returns `Status?`. Wolverine weaves this into the
 generated wrapper: if `Validate` returns a non-null `Status`, the call is rejected with an
-`RpcException` **before** the handler (or inner service) runs.
+`RpcException` before the handler (or inner service) runs.
 
 ```csharp
 // Works on both proto-first stubs and hand-written code-first classes.
@@ -230,35 +230,35 @@ public Task<OrderReply> PlaceOrder(PlaceOrderRequest request, CallContext contex
 
 ### Rules
 
-- The method must be **static** and live directly on the service class (or proto-first stub).
-- The return type must be `Grpc.Core.Status?` (nullable). A non-nullable `Status` return type is not
-  recognised as the validate hook.
-- `ValidateAsync` returning `Task<Status?>` is also supported when the check is asynchronous.
-- Validate is matched **per request type**: a `Validate(PlaceOrderRequest)` does not fire for
-  RPC methods whose first parameter is a different request type on the same service class.
-- Validate is not woven for **bidirectional or client streaming** methods -- there is no single
-  request instance in scope before the stream is consumed.
-- Validation runs **before** any `[WolverineBefore]` middleware that is not itself a validate hook.
+- The method must be **static** and live directly on the service class (or proto-first stub)
+- The return type must be `Grpc.Core.Status?` (nullable). A non-nullable `Status` return type isn't
+  recognised as the validate hook
+- `ValidateAsync` returning `Task<Status?>` is also supported when the check is asynchronous
+- Validate is matched **per request type**: a `Validate(PlaceOrderRequest)` doesn't fire for
+  RPC methods whose first parameter is a different request type on the same service class
+- Validate isn't woven for **bidirectional or client streaming** methods, because there is no single
+  request instance in scope before the stream is consumed
+- Validation runs **before** any `[WolverineBefore]` middleware that is not itself a validate hook
 - Validate never runs on a **concrete class over a proto-generated base class**, such as
   `public class GreeterGrpcService : Greeter.GreeterBase`. Wolverine maps that class as it is, without a generated
-  wrapper, and logs a warning if it finds a hook there. Check the request in the RPC method instead.
+  wrapper, and logs a warning if it finds a hook there. Check the request in the RPC method instead
 
 ::: tip
 For `InvalidArgument` rejections that carry field-level detail, consider returning a
 `google.rpc.BadRequest` via a rich-status provider instead of (or in addition to) the `Validate`
-hook -- that way the client can surface per-field errors. See [Error Handling](./errors).
+hook, so the client can show per-field errors. See [Error Handling](./errors).
 :::
 
 ## Middleware and Policies
 
-There are three ways to attach cross-cutting behaviour to Wolverine gRPC chains -- choose based on
+There are three ways to attach cross-cutting behaviour to Wolverine gRPC chains. Choose based on
 how targeted or structural the concern is.
 
 ### Inline methods on the service class (per-service)
 
 The lightest-weight option. Add a static `Validate`, `Before`, or `After` method directly to your
 proto-first stub or hand-written service class. Wolverine weaves it into the generated wrapper for
-that one service automatically -- no registration required. A concrete class over a proto-generated base class gets no
+that one service, with no registration required. A concrete class over a proto-generated base class gets no
 wrapper, so none of these hooks run on it. See [Validate convention](#validate-convention) for the full rules and an
 example.
 
@@ -287,19 +287,19 @@ builder.Services.AddWolverineGrpc(grpc =>
 
 The middleware class follows the same `Before` / `After` / `Finally` method-name conventions
 as Wolverine's HTTP and messaging middleware. Wolverine weaves the calls into the generated service
-wrapper at startup -- no runtime overhead after boot.
+wrapper at startup, so there's no runtime overhead after boot.
 
 ::: tip
 `opts.Policies.AddMiddleware<T>()` (the global Wolverine path) intentionally does **not** reach
-gRPC chains -- its filter is `HandlerChain`-only. Use `grpc.AddMiddleware<T>()` inside
+gRPC chains, because its filter is `HandlerChain`-only. Use `grpc.AddMiddleware<T>()` inside
 `AddWolverineGrpc(...)` for gRPC-targeted middleware.
 :::
 
 ### `opts.AddPolicy<T>()` / `IGrpcChainPolicy` (structural customization)
 
-For changes that go beyond middleware weaving -- inspecting service names, overriding idempotency
-styles, or conditionally modifying chain configuration -- implement `IGrpcChainPolicy` and register
-it via `AddPolicy`:
+For changes that go beyond middleware weaving, such as inspecting service names, overriding
+idempotency styles or conditionally modifying chain configuration, implement `IGrpcChainPolicy` and
+register it via `AddPolicy`:
 
 ```csharp
 public class IdempotentOrdersPolicy : IGrpcChainPolicy
@@ -330,7 +330,7 @@ pass as handler and HTTP chain policies.
 
 ## Endpoint metadata and `[Authorize]`
 
-Everything above runs *inside* the generated method -- which is the wrong side of the router for
+Everything above runs *inside* the generated method, which is the wrong side of the router for
 authorization. `AuthorizationMiddleware` decides from the endpoint's own metadata, before the
 method is entered, so a gRPC `Interceptor` or a Wolverine middleware can only re-implement the
 decision, not participate in it: the endpoint carries no policy, a fallback policy cannot back it
@@ -338,7 +338,7 @@ up, and default-deny stops being a router guarantee.
 
 Wolverine generates the type that gets mapped, so an `[Authorize]` on your hand-written service
 class is never seen by the router either. `ConfigureEndpoints` is the seam that reaches the real
-ASP.NET endpoint -- the gRPC counterpart to
+ASP.NET endpoint. It's the gRPC counterpart to
 [`WolverineHttpOptions.ConfigureEndpoints`](../http/policies):
 
 ```csharp
@@ -360,8 +360,8 @@ builder.Services.AddWolverineGrpc(grpc =>
 
 The lambda takes `IGrpcChain`, which is what the three chain kinds have in common for this purpose:
 an `IChain` for the middleware pipeline, an `IEndpointConventionBuilder` for endpoint metadata, and
-`ServiceType` -- the stub, the `[ServiceContract]` interface, or the service class the chain was
-built from. Per-RPC targeting needs nothing new, because every gRPC endpoint already carries
+`ServiceType`, which is the stub, the `[ServiceContract]` interface, or the service class the chain
+was built from. Per-RPC targeting needs nothing new, because every gRPC endpoint already carries
 `GrpcMethodMetadata`:
 
 ```csharp
@@ -381,17 +381,17 @@ the enforcer.
 
 ::: warning
 This reaches the chains Wolverine *generates* a type for. A hand-written service class that
-Wolverine maps directly -- one with no `HandWrittenGrpcServiceChain` -- has no chain to configure;
+Wolverine maps directly (one with no `HandWrittenGrpcServiceChain`) has no chain to configure, so
 put conventions on it where you map it.
 :::
 
 ## Observability
 
 The service shim invokes `IMessageBus` on the same `ExecutionContext` as the inbound gRPC request,
-so `Activity.Current` propagates naturally -- every Wolverine handler span becomes a child of the
-ASP.NET Core hosting span. A single trace covers the full call with no extra wiring. If you already
-export an OpenTelemetry pipeline for Wolverine messaging handlers, it picks up gRPC traffic
-automatically.
+so `Activity.Current` carries over and every Wolverine handler span becomes a child of the
+ASP.NET Core hosting span. A single trace covers the full call with nothing extra to set up. If you
+already export an OpenTelemetry pipeline for Wolverine messaging handlers, it picks up gRPC traffic
+too.
 
 ### Registering OpenTelemetry
 
@@ -410,9 +410,9 @@ See [Instrumentation and Metrics](/guide/logging) for the full set of Wolverine 
 and semantic conventions.
 
 ::: warning
-Cross-process traceparent propagation depends on real HTTP/2 -- it goes through `HttpClient`'s
+Cross-process traceparent propagation depends on real HTTP/2, because it goes through `HttpClient`'s
 diagnostic handler on the client and ASP.NET Core hosting diagnostics on the server. Integration
 tests based on `Microsoft.AspNetCore.TestHost.TestServer` bypass that layer, so the client's
-TraceId will not reach the server in tests even though it does in production. Use real hosts or
+TraceId won't reach the server in tests even though it does in production. Use real hosts or
 `WebApplicationFactory` with a loopback port if you need to assert end-to-end propagation.
 :::
