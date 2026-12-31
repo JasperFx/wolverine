@@ -16,7 +16,9 @@ builder.Host.UseWolverine(opts =>
     // TestMessage[]". Same pin, for the same reason, as WolverineWebApi's Program. See GH-3521.
     opts.ApplicationAssembly = typeof(Program).Assembly;
 
-    opts.UseKafka("localhost:9092")
+    // The docker-compose broker unless configuration names another. Wolverine.Kafka.Tests hands this app the broker of
+    // its LocalGate lane (GH-7065) through "Kafka:BootstrapServers"
+    opts.UseKafka(builder.Configuration["Kafka:BootstrapServers"] ?? "localhost:9092")
         .AutoProvision()
         .AutoPurgeOnStartup()
         .ConfigureConsumers(consumer =>

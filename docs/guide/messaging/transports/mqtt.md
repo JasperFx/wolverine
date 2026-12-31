@@ -623,6 +623,33 @@ of service 1 and 2 on that connection. That holds up the other topics, and the t
 [a named broker](#connecting-to-multiple-mqtt-brokers), even if it is the same broker.
 :::
 
+### Replies at Quality of Service 0 <Badge type="tip" text="7.6" />
+
+Messages at quality of service 0 don't count towards that limit. To keep replies coming while a listener is paused,
+subscribe to this node's reply topic at quality of service 0:
+
+<!-- snippet: sample_mqtt_receive_replies_at_most_once -->
+<a id='snippet-sample_mqtt_receive_replies_at_most_once'></a>
+```cs
+using var host = await Host.CreateDefaultBuilder()
+    .UseWolverine(opts =>
+    {
+        opts.UseMqtt(mqtt => mqtt.WithClientOptions(client => client.WithTcpServer("broker")))
+
+            // Subscribe to this node's reply topic at quality of service 0,
+            // so a paused listener can't hold up the replies. A reply that
+            // gets lost is not sent again, and its request times out
+            .ReceiveRepliesAtMostOnce();
+    }).StartAsync();
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/MQTT/Wolverine.MQTT.Tests/Samples.cs#L228-L240' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_mqtt_receive_replies_at_most_once' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+It is off by default, because it has a price: the broker doesn't send a message at quality of service 0 again, so a reply
+that gets lost on the way, for example while the connection drops, is gone, and the request that waits for it times out.
+It needs no second connection. It only changes the reply topic Wolverine subscribes to for each node, not a listener you
+marked with `UseForReplies()`.
+
 A broker doesn't keep an unlimited number of messages for a client either. Mosquitto, for example, queues 1,000
 messages plus the Receive Maximum, so 11,000 with Wolverine's default. The 1,000 is Mosquitto's own default
 (`max_queued_messages`). After that it drops new messages, at quality of service 1 and 2 as well, and writes "Outgoing

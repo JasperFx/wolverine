@@ -629,6 +629,27 @@ public class DurabilitySettings : IDescribeMyself
     /// already struggling, at the cost of taking longer to notice it has recovered.
     /// </remarks>
     public TimeSpan TenantWriteBrakeCycle { get; set; } = 2.Seconds();
+
+    /// <summary>
+    /// GH-7135 / GH-7136. How long a received message waits before it goes back to the broker when its own message store
+    /// refused it: one tenant's database, or an ancillary store, while the listener keeps running for the others. Without
+    /// the wait it went round between the broker and the listener as fast as the store refused it. Defaults to 1 second.
+    /// <see cref="TimeSpan.Zero"/> sends it back at once, as before 7.6.
+    /// </summary>
+    /// <remarks>
+    /// A waiting message is still unacknowledged, so it holds a place of the broker's prefetch. At most
+    /// <see cref="StoreOutageWaitingLimit"/> wait at once on each listener; the others go back at once.
+    /// </remarks>
+    public TimeSpan StoreOutageRedeliveryDelay { get; set; } = 1.Seconds();
+
+    /// <summary>
+    /// GH-7135 / GH-7136. How many messages one listener holds at most while they wait out
+    /// <see cref="StoreOutageRedeliveryDelay"/>. They hold places of the broker's prefetch, so keep this well below the
+    /// prefetch, or the messages of the stores that work can't get through. By default half the listener's
+    /// <c>MaxDegreeOfParallelism</c>, at least 1: a quarter of the prefetch RabbitMQ gets by default for a durable or
+    /// buffered listener.
+    /// </summary>
+    public int? StoreOutageWaitingLimit { get; set; }
     
     /// <summary>
     /// For persistence mechanisms that support this (PostgreSQL), this directs Wolverine to use partitioning
@@ -1174,6 +1195,13 @@ public class DurabilitySettings : IDescribeMyself
     ///     lets one pass run longer as well as making the polls less frequent.</para>
     /// </summary>
     public TimeSpan ScheduledJobPollingTime { get; set; } = 5.Seconds();
+
+    /// <summary>
+    ///     GH-7126. While a global partition slot catches up after a move, how soon its inbox recovery looks again after a
+    ///     pass that recovered messages, instead of a whole <see cref="ScheduledJobPollingTime" />: the slot counts as
+    ///     caught up only after a pass that finds nothing. Internal: a test seam, so a test can hold a slot behind
+    /// </summary>
+    internal TimeSpan CatchUpRecoveryRepeat { get; set; } = TimeSpan.FromMilliseconds(50);
 
     /// <summary>
     ///     GH-6002. The most batches of <see cref="RecoveryBatchSize" /> due scheduled messages one scheduled job poll

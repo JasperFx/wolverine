@@ -868,6 +868,10 @@ both of these are true:
 When nothing is waiting, as on most starts, the node finds that out as it starts listening to the slot, and takes the
 shortcut from its first message.
 
+<Badge type="tip" text="7.6" /> While it catches up, the node doesn't wait a polling interval for either of them: after a
+recovery pass that picked messages up, the next pass follows at once, and the listener reads the queue again as soon as
+the catch-up begins. The conditions are the same as before; only the wait between the checks is shorter.
+
 So a group's messages from **one sender** keep the order they were sent in when their slot moves, on a clean stop and
 on a rebalance alike. The node logs `Caught up with global partition slot ...` when it switches over. A node resuming a
 slot after back pressure catches up the same way, since what was sent meanwhile went through the queue too.
@@ -945,6 +949,15 @@ What arrives through the listener during that pause is held in memory, and runs 
   companion queue when the pause began, and the end of the pause doesn't start the queue again on the old node
   <Badge type="tip" text="7.6" />. Before 7.6 such a message could still run beside the new owner, and a pause that
   ended just as the move came could start the queue again.
+
+::: warning A circuit breaker belongs on the companion queue <Badge type="tip" text="7.6" />
+The slot's messages run in its companion local queue, so a `CircuitBreaker()` configured on the slot's own listener never
+counts a failure and never pauses anything. Wolverine logs a warning at startup when it finds one, naming the companion
+queue. Configure the circuit breaker on the companion queues instead, for example
+`opts.LocalQueue("global-orders1").CircuitBreaker(...)` for the first slot of a topology named "orders". A topology with
+`ProcessInParallelWithNativeAcks()` has no companion queues: there the slot handles its own messages, and a circuit
+breaker on it works.
+:::
 
 ### Configuration
 

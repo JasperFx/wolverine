@@ -589,11 +589,35 @@ struggling database poked so often, and accept that Wolverine will take a little
 recovered.
 :::
 
+### A short wait before the message goes back <Badge type="tip" text="7.6" />
+
+A message whose own store refused it -- one tenant's database, or an [ancillary store](/guide/durability/marten/ancillary-stores) --
+now waits a little before it goes back to the broker, so it no longer goes around as fast as the store refuses it.
+The listener keeps running the whole time, so the messages for every store that works keep coming. That goes for an
+ancillary store too: before 7.6 its failure paused the whole listener, which a check of the main store started again
+about every two seconds.
+
+A waiting message hasn't been acknowledged, so it holds one place of the broker's prefetch. Only a few wait at once on
+each listener -- by default half the listener's `MaxDegreeOfParallelism`, which is a quarter of RabbitMQ's default prefetch
+for a durable listener. The others go back to the broker at once, as before.
+
+```csharp
+// How long a message waits before it goes back. TimeSpan.Zero turns the wait off
+opts.Durability.StoreOutageRedeliveryDelay = 1.Seconds();
+
+// How many messages one listener holds while they wait. Keep it well below the prefetch
+opts.Durability.StoreOutageWaitingLimit = 5;
+```
+
+Wolverine never probes the store that is down for this. Each message tries its own write, and the first one after the
+store is back is stored and handled.
+
 ### What you should expect to see
 
 | What happened | What you'll see |
 | --- | --- |
 | One tenant's database is down | A `Warning` per deferral, the listener still running, and that tenant's messages retrying until it's back |
+| An ancillary store is down <Badge type="tip" text="7.6" /> | The same: a `Warning` per deferral and the listener still running |
 | The main store is down | A `Warning` that the listener paused, then nothing until the probe succeeds |
 | A tenant is down and you're using the brake | The same warnings, but one connection attempt per store per cycle instead of hundreds per second |
 

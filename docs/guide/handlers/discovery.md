@@ -52,6 +52,11 @@ stack to find where the call to that method came from, and uses that to determin
 approach to bootstrap your application through `Program.Main(args)`, the application assembly is going to be the application's main assembly that holds the
 `Program.Main()` entrypoint.
 
+<Badge type="tip" text="7.6" /> On the way up the stack, Wolverine passes over assemblies that can't be the application:
+the framework, test runners, generated code, and any library that references no Wolverine assembly at all, such as a
+database driver whose continuation happened to run the registration. If nothing is left, the entry assembly is the
+application assembly.
+
 ::: tip
 We highly recommend you use [WebApplicationFactory](https://learn.microsoft.com/en-us/aspnet/core/test/integration-tests) or [Alba](https://jasperfx.github.io/alba) (which uses `WebApplicationFactory` behind the covers)
 to bootstrap your application in integration tests to avoid any problems around Wolverine's application assembly determination.

@@ -766,6 +766,9 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
         _draining = true;
         _batchRetries.Dispose();
 
+        // GH-7135 / GH-7136. Envelopes still waiting go back to the broker now
+        await handBackStoreOutageWaitsAsync().ConfigureAwait(false);
+
         await _receiver.WaitForCompletionAsync().ConfigureAwait(false);
 
         // F18. Batch members that arrived here stay in custody, with their heartbeat, until their batch settles them
@@ -1426,6 +1429,9 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
 
         await _completeBlock.DrainAsync().ConfigureAwait(false);
         await _deferBlock.DrainAsync().ConfigureAwait(false);
+
+        // GH-7135 / GH-7136
+        await handBackStoreOutageWaitsAsync().ConfigureAwait(false);
 
         if (stillRunning == null)
         {
@@ -2160,7 +2166,12 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
     /// envelopes are deferred back to the broker on the per-envelope path while everyone else keeps
     /// flowing.
     /// </summary>
-    private void signalInboxUnavailableUnlessTenantScoped(Exception e, IListener? listener)
+    /// <returns>
+    ///     GH-7135 / GH-7136. True when the failure belongs to one tenant's database or to an ancillary store, so the listener
+    ///     keeps running and the envelopes wait a little before they go back to the broker
+    /// </returns>
+    private bool signalInboxUnavailableUnlessScopedToOneStore(Exception e, IListener? listener,
+        IReadOnlyList<Envelope> envelopes)
     {
         if (e is TenantedInboxWriteException { IncludesMainStore: false } tenanted)
         {
@@ -2169,10 +2180,112 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
             _logger.LogWarning(e,
                 "Inbox write failed for {Count} envelope(s) against the message store(s) for tenant(s) {TenantIds} at {Uri}. The listener keeps running; those envelopes are deferred back to the broker",
                 tenanted.Unpersisted.Count, string.Join(", ", tenanted.TenantIds), Uri);
-            return;
+            return true;
+        }
+
+        // GH-7136. An ancillary store that is down used to pause the listener, and the probe that ends the pause only
+        // asks the main store, so the listener went Paused, Accepting, Paused every two seconds and the messages of the
+        // stores that work were slow. In a batch with messages for the main store too, the batch's envelopes are tried
+        // one at a time next, and a failure of the main store pauses the listener there
+        var ancillary = envelopes.Where(isForAncillaryStore).ToArray();
+        if (ancillary.Length > 0)
+        {
+            _logger.LogWarning(e,
+                "Inbox write failed for {Count} envelope(s) against the ancillary message store(s) {Stores} at {Uri}. The listener keeps running; those envelopes are deferred back to the broker",
+                ancillary.Length, string.Join(", ", ancillary.Select(x => x.Store!.Name).Distinct()), Uri);
+            return true;
         }
 
         SignalInboxUnavailable(e, listener);
+        return false;
+    }
+
+    // GH-7136. Stamped by assignAncillaryStoreIfNeeded() before the write
+    private bool isForAncillaryStore(Envelope envelope)
+    {
+        return envelope.Store != null &&
+               ReferenceEquals(envelope.Store, _runtime.Stores?.TryFindAncillaryStoreForMessageType(Uri, envelope.MessageType));
+    }
+
+    // GH-7135 / GH-7136. Envelopes waiting before they go back to the broker after their own store refused them
+    private int _waitingForStoreOutage;
+    private CancellationTokenSource _storeOutageWaits = new();
+
+    /// <summary>
+    ///     How many envelopes wait right now after their tenant's database or their ancillary store refused them
+    /// </summary>
+    internal int WaitingForStoreOutage => Volatile.Read(ref _waitingForStoreOutage);
+
+    /// <summary>
+    ///     GH-7135 / GH-7136. A delivery whose own store refused it -- one tenant's database, or an ancillary store -- waits
+    ///     <see cref="DurabilitySettings.StoreOutageRedeliveryDelay" /> before it goes back to the broker, instead of going
+    ///     round between the broker and this listener as fast as the store refuses it. It waits unacknowledged, so it holds
+    ///     a place of the broker's prefetch meanwhile: at most <see cref="DurabilitySettings.StoreOutageWaitingLimit" />
+    ///     wait at once, and the rest go back at once, as before, so the messages of the stores that work keep coming.
+    ///     Not inline: waiting on this block would hold up every other tenant on the endpoint (GH-4659)
+    /// </summary>
+    private Task handBackAfterStoreOutageAsync(Envelope envelope)
+    {
+        var delay = _settings.StoreOutageRedeliveryDelay;
+        var waits = _storeOutageWaits;
+        if (delay <= TimeSpan.Zero || _latched || waits.IsCancellationRequested) return handBackAsync(envelope);
+
+        if (Interlocked.Increment(ref _waitingForStoreOutage) > storeOutageWaitingLimit)
+        {
+            Interlocked.Decrement(ref _waitingForStoreOutage);
+            return handBackAsync(envelope);
+        }
+
+        _ = waitThenHandBackAsync(envelope, delay, waits.Token);
+        return Task.CompletedTask;
+    }
+
+    // By default half the listener's parallelism: RabbitMQ's prefetch for a durable or buffered listener is twice that, so
+    // at most a quarter of it waits, and the rest is left for the messages of the stores that work
+    private int storeOutageWaitingLimit =>
+        _settings.StoreOutageWaitingLimit ?? Math.Max(1, _endpoint.MaxDegreeOfParallelism / 2);
+
+    private async Task waitThenHandBackAsync(Envelope envelope, TimeSpan delay, CancellationToken token)
+    {
+        try
+        {
+            try
+            {
+                await Task.Delay(delay, _settings.Clock, token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // A drain: back to the broker now
+            }
+
+            await handBackAsync(envelope).ConfigureAwait(false);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _waitingForStoreOutage);
+        }
+    }
+
+    // GH-7135 / GH-7136. A drain sends the waiting envelopes back at once, and waits for that to finish
+    private async Task handBackStoreOutageWaitsAsync()
+    {
+        var previous = Interlocked.Exchange(ref _storeOutageWaits, new CancellationTokenSource());
+        try
+        {
+            await previous.CancelAsync().ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            // Already done with
+        }
+
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        while (Volatile.Read(ref _waitingForStoreOutage) > 0 && waited.Elapsed < _settings.DrainTimeout)
+        {
+            await Task.Delay(10).ConfigureAwait(false);
+        }
+
+        previous.Dispose();
     }
 
     // GH-7102. Fed by a listener that is not its own: this is a global partition's companion local queue
@@ -2441,8 +2554,8 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
             catch (Exception outer)
             {
                 // GH-4435. A tenant-scoped failure defers this envelope back to the broker below without
-                // pausing the listener for every other tenant.
-                signalInboxUnavailableUnlessTenantScoped(outer, envelope.Listener);
+                // pausing the listener for every other tenant. GH-7136: an ancillary store's failure too
+                var scopedToOneStore = signalInboxUnavailableUnlessScopedToOneStore(outer, envelope.Listener, [envelope]);
 
                 if (envelope.Listener == null)
                 {
@@ -2454,6 +2567,13 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
                 if (findOutage(envelope.Listener) is { } begun)
                 {
                     await waitOutAsync(envelope, begun).ConfigureAwait(false);
+                    return;
+                }
+
+                // GH-7135 / GH-7136. Waits a little first, so it doesn't go round as fast as its store refuses it
+                if (scopedToOneStore)
+                {
+                    await handBackAfterStoreOutageAsync(envelope).ConfigureAwait(false);
                     return;
                 }
 
@@ -2779,7 +2899,9 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
                 // same Uri and the envelope count -- and while a tenant's database is down its envelopes
                 // are redelivered continuously, so logging both lines per turn buried the log in Errors
                 // over a condition the listener is deliberately riding out.
-                if (e is not TenantedInboxWriteException { IncludesMainStore: false })
+                // GH-7136. Nor is one for a batch with messages for an ancillary store, which the per-envelope path
+                // below sorts out: only a failure of the main store pauses the listener
+                if (e is not TenantedInboxWriteException { IncludesMainStore: false } && !toPersist.Any(isForAncillaryStore))
                 {
                     _logger.LogError(e, "Error trying to persist incoming envelopes at {Uri}", Uri);
                 }
@@ -2787,7 +2909,7 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
                 // GH-4435. Envelopes whose own store committed are already stamped WasPersistedInInbox by
                 // MultiTenantedMessageStore, so the per-envelope path below acks and enqueues those and
                 // only re-attempts the ones that never landed.
-                signalInboxUnavailableUnlessTenantScoped(e, listener);
+                signalInboxUnavailableUnlessScopedToOneStore(e, listener, toPersist);
 
                 // Use finer grained retries on one envelope at a time, and this will also deal with
                 // duplicate detection

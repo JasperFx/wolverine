@@ -152,6 +152,27 @@ public class SqliteTransport : BrokerTransport<SqliteQueue>, ITransportConfigure
         return identifier.Replace('-', '_').ToLowerInvariant();
     }
 
+    /// <summary>
+    ///     GH-7123. With multi-tenancy by database, the listener registered for a queue is a single
+    ///     <c>MultiTenantedQueueListener</c> at the bare "sqlite://queue" address, while the per-database listeners
+    ///     underneath it stamp "sqlite://queue/database" onto every envelope they receive. Map the second shape back to
+    ///     the first, so that back pressure counts batched messages against the queue's listener and inbox recovery
+    ///     finds the listener an orphaned row belongs to (as GH-4296 did for PostgreSQL and SQL Server).
+    /// </summary>
+    public override Uri? TryResolveListenerAddress(Uri receivedAt)
+    {
+        if (Databases == null) return null;
+        if (receivedAt.Scheme != Protocol) return null;
+
+        var queueName = SanitizeIdentifier(receivedAt.Host);
+        if (!Queues.Contains(queueName)) return null;
+
+        var queue = Queues[queueName];
+
+        // Already the address the queue endpoint itself is registered under, so there is nothing to translate
+        return queue.Uri == receivedAt ? null : queue.Uri;
+    }
+
     protected override SqliteQueue findEndpointByUri(Uri uri)
     {
         // Same correction as the SQL Server / Postgresql / Oracle (GH-3820) transports: a queue

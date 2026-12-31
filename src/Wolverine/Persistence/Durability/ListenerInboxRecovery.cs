@@ -362,20 +362,28 @@ internal class ListenerInboxRecoveryLoop : IDisposable
     private readonly Task _task;
     private readonly Func<bool> _mayRecover;
     private readonly Action? _foundNothing;
+    private readonly Func<bool>? _catchingUp;
+    private readonly TimeSpan _catchUpRepeat;
 
     /// <param name="foundNothing">
     ///     GH-7020. Called after every pass that ran against every message store, found nothing to recover and left
     ///     nothing behind
     /// </param>
+    /// <param name="catchingUp">
+    ///     GH-7126. True while the slot this loop recovers for catches up. A pass that recovered messages is then followed
+    ///     by the next one soon, not a polling interval later, because only a pass that finds nothing lets it catch up
+    /// </param>
     public ListenerInboxRecoveryLoop(IWolverineRuntime runtime, IListenerCircuit circuit, ILogger logger,
-        Func<bool>? mayRecover = null, Action? foundNothing = null)
+        Func<bool>? mayRecover = null, Action? foundNothing = null, Func<bool>? catchingUp = null)
     {
         _circuit = circuit;
         _mayRecover = mayRecover ?? (() => true);
         _foundNothing = foundNothing;
+        _catchingUp = catchingUp;
         _logger = logger;
         _recovery = new ListenerInboxRecovery(runtime, circuit, logger) { MayRecover = _mayRecover };
         _pollingTime = runtime.DurabilitySettings.ScheduledJobPollingTime;
+        _catchUpRepeat = runtime.DurabilitySettings.CatchUpRecoveryRepeat;
         _cancellation = CancellationTokenSource.CreateLinkedTokenSource(runtime.DurabilitySettings.Cancellation);
 
         _task = Task.Run(() => pollAsync(_cancellation.Token), _cancellation.Token);
@@ -394,9 +402,13 @@ internal class ListenerInboxRecoveryLoop : IDisposable
                 continue;
             }
 
+            var repeatSoon = false;
             try
             {
                 var recovered = await _recovery.RecoverAsync(token);
+
+                // GH-7126. The same pass as always, only sooner: a slot that is catching up waits for one that finds nothing
+                repeatSoon = recovered > 0 && _catchingUp != null && _catchingUp() && _catchUpRepeat < _pollingTime;
 
                 // GH-7108. Not once this loop was stopped: the slot may have started again since, with messages handed back
                 // to it after this pass looked, and what the pass found says nothing about those
@@ -416,15 +428,17 @@ internal class ListenerInboxRecoveryLoop : IDisposable
             // with the next one now. It already spent about a polling interval
             if (_recovery.MayHaveMore) continue;
 
-            if (!await delayAsync(token)) return;
+            if (!await delayAsync(token, repeatSoon ? _catchUpRepeat : _pollingTime)) return;
         }
     }
 
-    private async Task<bool> delayAsync(CancellationToken token)
+    private Task<bool> delayAsync(CancellationToken token) => delayAsync(token, _pollingTime);
+
+    private static async Task<bool> delayAsync(CancellationToken token, TimeSpan delay)
     {
         try
         {
-            await Task.Delay(_pollingTime, token);
+            await Task.Delay(delay, token);
             return true;
         }
         catch (OperationCanceledException)

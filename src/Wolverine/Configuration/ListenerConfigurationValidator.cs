@@ -203,6 +203,20 @@ internal static class ListenerConfigurationValidator
                 "all of them, or remove CircuitBreaker().");
         }
 
+        // GH-7134. A slot of a global partitioned topology hands its messages to its companion local queue, and they run
+        // in that queue's pipeline, so a circuit breaker counts their failures only there. One on the slot never trips.
+        // A warning, not a refusal, and the breaker is not passed on: that would start pausing slots on an upgrade
+        if (endpoint.GlobalPartitionLocalQueueUri is { } companion && endpoint.CircuitBreakerOptions != null)
+        {
+            var queueName = companion.Host;
+            yield return new ListenerConfigurationProblem(endpoint, ListenerConfigurationSeverity.Warning,
+                $"Ignored listener configuration for {describe(endpoint)}: CircuitBreaker() was configured on a slot of a " +
+                "global partitioned topology. The slot hands its messages to its companion local queue " +
+                $"'{queueName}', and they run there, so this circuit breaker never counts a failure and never pauses " +
+                "anything. Configure the circuit breaker on the companion local queue instead: " +
+                $"opts.LocalQueue(\"{queueName}\").CircuitBreaker(...), and the same for the other slots' queues.");
+        }
+
         // GH-4059. Mode is ONE property governing both directions, so on any transport where publishing and
         // listening resolve to the same Endpoint object -- a RabbitMQ queue, a Redis stream, a Pulsar topic --
         // whichever side's delayed configuration is applied last wins and the other side's request vanishes

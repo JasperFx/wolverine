@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 using MQTTnet;
 using MQTTnet.Extensions.ManagedClient;
 using MQTTnet.Formatter;
+using MQTTnet.Protocol;
 using System.Net;
 using Wolverine.Configuration;
 using Wolverine.Runtime;
@@ -177,6 +178,12 @@ public partial class MqttTransport : TransportBase<MqttTopic>, IAsyncDisposable,
     /// </summary>
     internal bool IncludeServiceNameInReplyTopic { get; set; }
 
+    /// <summary>
+    /// GH-7120. Subscribe to the per-node system reply topic at quality of service 0, so that replies don't count
+    /// towards the broker's limit on unacknowledged messages of the connection. Opt in: a reply can get lost then
+    /// </summary>
+    internal bool ReplyTopicAtMostOnce { get; set; }
+
     public override async ValueTask InitializeAsync(IWolverineRuntime runtime)
     {
         // GH-5196. Read when the transport starts, never at registration
@@ -196,6 +203,10 @@ public partial class MqttTransport : TransportBase<MqttTopic>, IAsyncDisposable,
                 IsUsedForReplies = true,
                 EndpointName = ResponseEndpointName
             };
+
+            // GH-7120. Only the subscription: what the broker delivers is the lower of the two levels, so the replies
+            // arrive at quality of service 0 whatever the replying node publishes them with
+            if (ReplyTopicAtMostOnce) _replyTopic.QualityOfServiceLevel = MqttQualityOfServiceLevel.AtMostOnce;
 
             Topics[topicName] = _replyTopic;
         }

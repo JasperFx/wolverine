@@ -129,6 +129,23 @@ public class MqttTransportExpression
     }
 
     /// <summary>
+    /// GH-7120. Subscribe to the per-node system reply topic at quality of service 0 (<c>AtMostOnce</c>). A broker counts
+    /// the unacknowledged messages of quality of service 1 and 2 for the whole connection, so while a paused listener
+    /// holds the connection's limit, replies wait too and a request with <c>InvokeAsync&lt;T&gt;()</c> can time out.
+    /// Messages at quality of service 0 don't count towards that limit, so replies keep arriving. The price: the broker
+    /// doesn't resend a reply at quality of service 0, so a reply that is lost on the way, for example while the
+    /// connection drops, is gone, and the request then times out. Off by default. Only for the system reply topic, not
+    /// for a listener marked <c>UseForReplies()</c>
+    /// </summary>
+    /// <returns></returns>
+    public MqttTransportExpression ReceiveRepliesAtMostOnce()
+    {
+        _transport.ReplyTopicAtMostOnce = true;
+
+        return this;
+    }
+
+    /// <summary>
     /// Override the routing behavior for unknown or missing tenant ids when using broker-per-tenant MQTT
     /// multi-tenancy (GH-3307). See <see cref="TenantedIdBehavior"/>. Default is
     /// <see cref="Wolverine.Transports.Sending.TenantedIdBehavior.DeadLetterUnknownTenants"/> since Wolverine 7.0 (GH-5196):

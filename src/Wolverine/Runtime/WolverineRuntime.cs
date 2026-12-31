@@ -71,6 +71,10 @@ public sealed partial class WolverineRuntime : IWolverineRuntime, IWolverineRunt
         Options = options;
         Handlers = options.HandlerGraph;
 
+        // GH-7123: batched members of a per-database listener count under the queue's listening agent
+        BatchingPendingCounts.UseListenerAddressResolver(address =>
+            options.Transports.ForScheme(address.Scheme)?.TryResolveListenerAddress(address));
+
         // GH-6174: scheduling decisions read the application's clock, so a registered TimeProvider (a test's
         // FakeTimeProvider, Bobcat's shared clock) is the "now" a scheduled time is compared with
         options.Durability.Clock = container.Services.GetService<TimeProvider>() ?? TimeProvider.System;

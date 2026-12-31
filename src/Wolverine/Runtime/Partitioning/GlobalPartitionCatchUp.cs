@@ -20,6 +20,12 @@ internal interface IReportGlobalPartitionReads
     ///     node that finds nothing waiting is caught up before it accepts anything
     /// </summary>
     Task<bool> QueueIsEmptyAsync(CancellationToken token);
+
+    /// <summary>
+    ///     GH-7126. Read the slot's queue again now rather than after the polling interval. Asked as the catch-up begins,
+    ///     because a read that finished before it doesn't count
+    /// </summary>
+    void ReadAgain();
 }
 
 /// <summary>

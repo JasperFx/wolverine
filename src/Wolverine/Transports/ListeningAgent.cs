@@ -1421,7 +1421,7 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         {
             _inboxRecovery?.SafeDispose();
             _inboxRecovery = new ListenerInboxRecoveryLoop(_runtime, this, _logger, mayRecoverInbox,
-                () => Endpoint.GlobalPartitionCatchUp?.RecoveryFoundNothing(false));
+                () => Endpoint.GlobalPartitionCatchUp?.RecoveryFoundNothing(false), isCatchingUp);
         }
 
         startCompanionQueueInboxRecoveryIfNecessary();
@@ -1471,6 +1471,10 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         catchUp.Begin(recoversSlot, companion != null);
         reader.CatchUp = catchUp;
 
+        // GH-7126. The listener's first read may have finished before the catch-up began, and did not count. Without
+        // this its next read, the one that counts, was a whole polling interval away
+        reader.ReadAgain();
+
         // The usual case, a slot with nothing waiting for it: caught up at once, so the node takes the shortcut from its
         // first message. One read of the queue and one of the inbox per address, the reads the catch-up waits for
         try
@@ -1515,8 +1519,11 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
 
         _companionInboxRecovery?.SafeDispose();
         _companionInboxRecovery = new ListenerInboxRecoveryLoop(_runtime, companion, _logger, mayRecoverInbox,
-            () => Endpoint.GlobalPartitionCatchUp?.RecoveryFoundNothing(true));
+            () => Endpoint.GlobalPartitionCatchUp?.RecoveryFoundNothing(true), isCatchingUp);
     }
+
+    // GH-7126
+    private bool isCatchingUp() => Endpoint.GlobalPartitionCatchUp is { IsCaughtUp: false };
 
     /// <summary>
     /// GH-6331. A fenced listener that is waiting for its lock, or has lost it, is not the owner as far as the

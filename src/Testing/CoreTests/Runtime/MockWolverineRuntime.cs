@@ -123,7 +123,12 @@ public class MockWolverineRuntime : IWolverineRuntime, IObserver<IWolverineEvent
     public ILogger Logger { get; } = Substitute.For<ILogger>();
 
 
-    public MessageStoreCollection Stores => new MessageStoreCollection(this, [], []);
+    public MessageStoreCollection Stores => StoresOverride ?? new MessageStoreCollection(this, [], []);
+
+    /// <summary>
+    /// A fixed store collection, for a test that needs ancillary stores (GH-7136)
+    /// </summary>
+    public MessageStoreCollection? StoresOverride { get; set; }
 
     public ISagaStoreDiagnostics SagaStorage { get; set; } = Substitute.For<ISagaStoreDiagnostics>();
 

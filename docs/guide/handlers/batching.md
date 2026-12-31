@@ -251,9 +251,13 @@ batch until that batch is finished. The limit is the listener's `BufferingLimits
 | **Buffered** on SignalR | The next message waits in front of its batch, see [Batching Messages from Clients](/guide/messaging/transports/signalr#batching-messages-from-clients) |
 | Local queues | There is no limit |
 
+<Badge type="tip" text="7.6" /> On a database queue with a database per tenant (PostgreSQL, SQL Server, MySQL, Oracle and
+SQLite), the messages that wait in batches count towards the queue's `BufferingLimits` together, whichever tenant's
+database they came from. Before 7.6 they didn't count at all.
+
 ::: warning
-On a buffered or durable database queue with a database per tenant, messages that wait in batches don't count towards
-`BufferingLimits` yet, so nothing limits them. The same is true for a named Amazon SQS broker with an account per tenant.
+On a named Amazon SQS broker with an account per tenant, messages that wait in batches don't count towards
+`BufferingLimits` yet, so nothing limits them.
 :::
 
 A few things to know for an inline or native-ack listener:
@@ -263,8 +267,10 @@ A few things to know for an inline or native-ack listener:
 - **The limit is never smaller than your batches.** If the batch sizes of the message types that a listener batches add
   up to more than `BufferingLimits.Maximum`, that sum is the limit. A batch can always fill up. For good throughput
   allow several batches: with a large `BatchSize`, raise `BufferingLimits`.
-- **The limit is fixed once the first batched message has arrived.** If you change the endpoint's `BufferingLimits` while
-  the application runs, this limit stays as it is.
+- **The limit follows a change of `BufferingLimits`** <Badge type="tip" text="7.6" />. If you change the endpoint's
+  `BufferingLimits` while the application runs, a higher limit makes room at once. A lower one takes nothing away from the
+  batches that are running: new messages wait until enough of them are finished. Before 7.6 the limit stayed as it was
+  when the first batched message arrived.
 - **Locks are renewed while a native-ack message waits.** An inline message that waits is protected as it is during a
   slow handler, such as by `ExtendVisibilityWhileHandling()` on Amazon SQS.
 - **A stop ends the wait at once.** The message goes back to the broker unacknowledged, and no attempt is counted.
