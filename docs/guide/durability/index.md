@@ -476,7 +476,7 @@ So for single node listeners, Wolverine inverts the ownership:
   any [ancillary stores](/guide/durability/marten/ancillary-stores). For a SQL Server, MySQL, Oracle or SQLite
   queue with a database per tenant, the listener for each database stamps that database's own address on the
   messages it receives, so in each database the sweep looks at that address as well as the queue's. (Before 7.5,
-  those messages were never recovered.) <!-- Jeremy to review -->
+  those messages were never recovered.) <!-- Jeremy to review --> On PostgreSQL, such a queue listens through one agent per database, and that agent's listener recovers the messages at its database's address on whichever node runs it; the durability agent leaves them to it. (Before 7.5, the listener for each database ignored the queue's settings, such as the durable inbox and `ListenWithStrictOrdering()`, and a node that did not run it could recover its messages into a local queue.) <!-- Jeremy to review -->
 * A listener that is latched, paused, or already at its `BufferingLimits` recovers nothing, exactly as with the
   durability agent -- circuit breaking behaves the way it always has.
 

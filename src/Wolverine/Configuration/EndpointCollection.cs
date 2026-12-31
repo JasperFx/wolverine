@@ -626,10 +626,33 @@ public class EndpointCollection : IEndpointCollection
             endpoint = EndpointFor(logicalAddress);
         }
 
+        // GH-7163. The address of a single node listener that only exists on the node running it, such as the sticky
+        // per-database listener of an exclusive PostgreSQL queue
+        if (endpoint == null && resolveSingleNodeListenerAddress(address) is { } singleNodeAddress)
+        {
+            endpoint = EndpointFor(singleNodeAddress);
+        }
+
         isSingleNode = endpoint is { IsSingleNodeListener: true };
         _singleNodeListeners = _singleNodeListeners.AddOrUpdate(address, isSingleNode);
 
         return isSingleNode;
+    }
+
+    // GH-7163. Only asked by IsSingleNodeListener, which caches the answer
+    private Uri? resolveSingleNodeListenerAddress(Uri address)
+    {
+        try
+        {
+            return _options.Transports.ForScheme(address.Scheme) is IResolveSingleNodeListenerAddress resolver
+                ? resolver.TryResolveSingleNodeListenerAddress(address)
+                : null;
+        }
+        catch (Exception e)
+        {
+            _runtime.Logger.LogDebug(e, "Unable to resolve a single node listener for inbox address {Address}", address);
+            return null;
+        }
     }
 
     private ImHashMap<Uri, Uri?> _globalPartitionSlots = ImHashMap<Uri, Uri?>.Empty;

@@ -20,6 +20,30 @@ internal class TenantedPostgresqlQueue : Endpoint, IDatabaseBackedEndpoint
         _dataSource = dataSource;
         _databaseName = databaseName;
         BrokerRole = "queue";
+
+        mirrorListenerSettings(parent);
+    }
+
+    /// <summary>
+    /// GH-7163. This endpoint listens to one database for its queue, so it listens the way the queue was configured to.
+    /// It used to keep an endpoint's defaults: buffered rather than durable, competing consumers rather than exclusive,
+    /// and the default parallelism under ListenWithStrictOrdering(). As a durable single node listener it recovers the
+    /// inbox rows at its own address on the node that runs it, which the durability agent leaves to it
+    /// </summary>
+    private void mirrorListenerSettings(PostgresqlQueue parent)
+    {
+        Mode = parent.Mode;
+        ListenerScope = parent.ListenerScope;
+        MaxDegreeOfParallelism = parent.MaxDegreeOfParallelism;
+        BufferingLimits = parent.BufferingLimits;
+        MessageType = parent.MessageType;
+        TelemetryEnabled = parent.TelemetryEnabled;
+        if (parent.DefaultSerializer != null) DefaultSerializer = parent.DefaultSerializer;
+    }
+
+    protected override bool supportsMode(EndpointMode mode)
+    {
+        return mode == EndpointMode.Durable || mode == EndpointMode.BufferedInMemory;
     }
 
     public override async ValueTask<IListener> BuildListenerAsync(IWolverineRuntime runtime, IReceiver receiver)
