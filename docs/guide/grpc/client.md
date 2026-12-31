@@ -92,7 +92,7 @@ was resolved from, and stamps these envelope identifiers onto the outgoing call'
 | `parent-id`        | `IMessageContext.Envelope.ParentId`        |
 | `conversation-id`  | `IMessageContext.Envelope.ConversationId`  |
 
-What a call sends depends on where its client came from:
+What a call sends depends on where its client came from <Badge type="tip" text="7.5" />:
 
 | The client comes from                                    | Headers stamped                                      |
 |----------------------------------------------------------|------------------------------------------------------|
@@ -102,6 +102,9 @@ What a call sends depends on where its client came from:
 
 Outside a handler, `correlation-id` starts as the current trace's root id, or a new GUID. Nothing is
 stamped when Wolverine is not registered.
+
+Before 7.5 a proto-first client didn't follow the current message. It kept the `correlation-id` of its first call and
+sent that with every later one. A code-first client has always followed it.
 
 A singleton's client doesn't know about the current message, even when a handler calls that singleton. Take
 the client as a parameter of the handler instead. To send a tenant from a singleton, set the `tenant-id`
@@ -194,6 +197,9 @@ Streaming responses are translated per `MoveNextAsync`: an `RpcException` raised
 yielded item surfaces as the typed exception from inside the `await foreach` loop, not from the
 outer `client.StreamCall(...)` invocation.
 
+A call has no deadline unless you set one, see [Deadlines](./hosting-and-testing#deadlines). `DeadlineExceeded` can also mean
+that the handler on the server threw a `TimeoutException`.
+
 ### Per-client override
 
 Some integrations need a mapping of their own, such as translating a specific `StatusCode` to a
@@ -269,6 +275,12 @@ The interceptor stack is built so that:
 If you add your own interceptor via `builder.HttpClientBuilder!.AddInterceptor(...)` (proto-first)
 it lands inside both Wolverine interceptors, which is what you almost always want.
 
+## When the server hangs
+
+A typed client stays on one HTTP/2 connection while calls keep coming, so it keeps calling a server that hangs, even when a
+TCP load balancer has a healthy server behind the same address. [When a server hangs](./hosting-and-testing#when-a-server-hangs) shows how to give a typed
+client HTTP/2 pings, and what they don't catch.
+
 ## API Reference
 
 | Type / Member                                         | Purpose                                                                                |
@@ -287,3 +299,4 @@ it lands inside both Wolverine interceptors, which is what you almost always wan
 
 - [Error Handling](./errors): the server-side mapping that the client-side `MapToException` table mirrors
 - [Multi-Tenancy and gRPC](./multi-tenancy): how the server uses the `tenant-id` header, and when to trust it
+- [Hosting and Testing](./hosting-and-testing): deadlines, servers that hang, and pointing a typed client at a test server

@@ -127,9 +127,11 @@ public Task<LocationIngestAck> ReportLocations(
 
 The bidi-shaped interface method (both an `IAsyncEnumerable<TResponse>` return and an
 `IAsyncEnumerable<TRequest>` parameter) is still not generated. See
-[bidirectional streaming](#code-first-manual-bridge) for the manual bridge, which is also still
-available as an alternative for client streaming if you want your own per-item logic in the
-service layer.
+[bidirectional streaming](#code-first-manual-bridge) for the manual bridge.
+
+That bridge isn't an alternative for client streaming. A hand-written service class with a method like `ReportLocations` above
+fails at `MapWolverineGrpcServices()`, see [Supported method signatures](./contracts#supported-method-signatures). Put
+per-item logic in the handler instead.
 
 ### Handler (both styles)
 
@@ -183,7 +185,8 @@ var ack = await client.ReportLocations(pings, context);
 Wolverine supports bidirectional streaming for both **proto-first** (generated wrapper) and
 **code-first** (manual bridge) contracts. In both cases the handler shape is the same as server
 streaming: `Handle(TRequest) → IAsyncEnumerable<TResponse>`. The bidi loop (read one request,
-stream its responses, repeat) is handled for you.
+stream its responses, repeat) is generated for a proto-first stub, and you write it yourself in a
+code-first service.
 
 ### Proto-first (generated wrapper)
 
@@ -240,8 +243,11 @@ public async IAsyncEnumerable<RacePosition> Handle(
 ::: info Before-middleware and Validate hooks
 Before-frames (including the `Validate → Status?` short-circuit) are **not** woven into bidi
 methods in the generated wrapper. They require a single `TRequest` instance to be in scope when
-the method begins, which doesn't exist for a bidi RPC before the first item arrives. Use
-code-first with a manual shim if you need per-stream authentication or validation before the loop.
+the method begins, which doesn't exist for a bidi RPC before the first item arrives. For
+authorization of the whole stream, use `RequireAuthorizeOnAll()` or `ConfigureEndpoints()`, which
+work on the endpoint and so on every shape. See
+[Endpoint metadata and `[Authorize]`](./handlers#endpoint-metadata-and-authorize). To validate, check each
+item in the handler.
 :::
 
 ### Code-first (manual bridge)
@@ -372,8 +378,8 @@ the handler start after it.
 ## Current limitations
 
 - **Before-middleware and Validate hooks are not woven into bidi or client-streaming methods** in
-  either generated wrapper (proto-first or code-first). Use a hand-written service class for
-  per-stream authentication or request-level validation before the loop begins
+  either generated wrapper (proto-first or code-first). Authorize the stream
+  [on its endpoint](./handlers#endpoint-metadata-and-authorize), and validate each item in the handler
 - **Back-pressure is cooperative, not flow-controlled by default.** HTTP/2 provides windowing, but
   if your handler produces faster than your client consumes and your DTOs are large, memory usage
   can spike before backpressure propagates. For large payloads, consider chunking at the contract

@@ -99,13 +99,13 @@ register application-specific overrides. User-registered mappings are checked af
 over the defaults:
 
 ```csharp
-builder.Services.AddWolverineGrpc(opts =>
+builder.Services.AddWolverineGrpc(grpc =>
 {
     // Map a custom domain exception that the default table doesn't know about
-    opts.MapException<OrderNotFoundException>(StatusCode.NotFound);
+    grpc.MapException<OrderNotFoundException>(StatusCode.NotFound);
 
     // Override a default: treat TimeoutException as ResourceExhausted instead of DeadlineExceeded
-    opts.MapException<TimeoutException>(StatusCode.ResourceExhausted);
+    grpc.MapException<TimeoutException>(StatusCode.ResourceExhausted);
 });
 ```
 
@@ -200,19 +200,19 @@ the most specific to the least specific.
 
 ### Custom providers
 
-For providers with scoped dependencies (repositories, tenant resolvers, etc.), implement
-`IGrpcStatusDetailsProvider` and register via `AddProvider<T>()`:
+When a mapping needs more than the exception, such as a service or a decision of its own, implement
+`IGrpcStatusDetailsProvider` and register it via `AddProvider<T>()`:
 
 ```csharp
 public sealed class CompliancePolicyProvider : IGrpcStatusDetailsProvider
 {
-    private readonly ITenantPolicyLookup _policies;
-    public CompliancePolicyProvider(ITenantPolicyLookup policies) => _policies = policies;
-
     public Status? BuildStatus(Exception exception, ServerCallContext context)
     {
         if (exception is not CompliancePolicyViolation violation) return null;
-        var policy = _policies.For(context);
+
+        // The provider is a singleton, so a scoped service comes from the current call
+        var policies = context.GetHttpContext().RequestServices.GetRequiredService<ITenantPolicyLookup>();
+        var policy = policies.For(context);
         return new Status
         {
             Code = (int)StatusCode.PermissionDenied,
@@ -225,23 +225,30 @@ public sealed class CompliancePolicyProvider : IGrpcStatusDetailsProvider
 opts.UseGrpcRichErrorDetails(cfg => cfg.AddProvider<CompliancePolicyProvider>());
 ```
 
-The provider is resolved from the request-scoped service provider, so constructor-injected
-dependencies follow normal ASP.NET Core lifetimes. Return `null` from `BuildStatus` to skip, and the
-next provider in the chain gets its turn.
+**The provider is registered as a singleton**, so its constructor can only take singletons. With a scoped service in the
+constructor, the application fails at startup in Development, and in Production every call shares one instance of that
+service. Return `null` from `BuildStatus` to skip, and the next provider in the chain gets its turn.
 
 ### Opt-in catch-all `ErrorInfo`
 
-If everything that isn't explicitly mapped should still carry a machine-readable reason, enable
-`DefaultErrorInfoProvider` as the last provider in the chain:
+If every failure should carry a machine-readable reason, and you can do without the status codes of the default
+table, enable `DefaultErrorInfoProvider` as the last provider in the chain:
 
 ```csharp
 opts.UseGrpcRichErrorDetails(cfg => cfg.EnableDefaultErrorInfo());
 ```
 
-Unmapped exceptions become `Code.Internal` with a single
+Every exception that no other provider handles becomes `Code.Internal` with a single
 `ErrorInfo { Reason = exception.GetType().Name, Domain = "wolverine.grpc" }`. There are no stack
 traces and no exception messages. The payload is opaque on purpose, so you can turn it on in
 production without leaking internals.
+
+::: warning
+**This turns off the default table and `grpc.MapException()`**, because the providers run before both. A
+`KeyNotFoundException` then arrives as `Internal` instead of `NotFound`, and so does an exception type you mapped with
+`grpc.MapException()`. Exceptions you mapped inside `UseGrpcRichErrorDetails(cfg => ...)` keep their status, and so does an
+`RpcException` you throw yourself.
+:::
 
 ### Reading rich details on the client
 
@@ -276,9 +283,8 @@ The [GreeterWithGrpcErrors](https://github.com/JasperFx/CritterStackSamples/tree
 sample shows both paths end to end.
 
 ::: warning
-The `grpc-status-details-bin` trailer shares gRPC's **~8 KB header budget** with the rest of the
-response metadata. Packing dozens of detail payloads (or a single payload with a large free-text
-message) can exceed the limit and truncate the trailer mid-frame, and the client then sees the status
-code but no details. Keep payloads small: one detail message per status, short reason codes, and
-refer the client to a separate RPC for deep diagnostics when it needs more.
+The `grpc-status-details-bin` trailer counts towards the limit that a client sets for the size of response headers. A .NET
+client allows 64 KB by default, and other clients and proxies may allow less. **Over the limit the client loses the status
+code too**, not only the details: a .NET client then reports `Unavailable`. Keep payloads small: one detail message per
+status, short reason codes, and refer the client to a separate RPC for deep diagnostics when it needs more.
 :::

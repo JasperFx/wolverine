@@ -7,7 +7,7 @@ Wolverine supports both of the usual ways to define a gRPC service on .NET:
   format at runtime
 - **Proto-first** is a `.proto` file compiled by `Grpc.Tools` into a `{Service}Base` stub
 
-They can live in the same host, because `AddCodeFirstGrpc()` and `AddGrpc()` don't affect each other.
+They can live in the same host, and you can call both `AddCodeFirstGrpc()` and `AddGrpc()`.
 The table below helps you pick one, and the rest of the page shows the two styles next to each other
 so you can compare them.
 
@@ -151,25 +151,41 @@ The [GreeterCodeFirstGrpc](https://github.com/JasperFx/CritterStackSamples/tree/
 sample shows this end to end: its `Messages` project references only `protobuf-net.Grpc`.
 See [Samples](./samples#greetercodefirstgrpc) for a walkthrough.
 
-::: warning Bidirectional streaming is not generated on the generated-implementation path
-The generated implementation recognises **unary** (`Task<TResponse> Name(TRequest[, CallContext])`),
-**server streaming** (`IAsyncEnumerable<TResponse> Name(TRequest[, CallContext])`), and
-**client streaming** (`Task<TResponse> Name(IAsyncEnumerable<TRequest>[, CallContext])`) method
-shapes. The bidirectional shape (an `IAsyncEnumerable<TRequest>` *parameter* combined with an
-`IAsyncEnumerable<TResponse>` *return*) is skipped by method discovery. Because the generated class
-must implement the whole interface, a contract that declares a bidi method fails to compile at
-`MapWolverineGrpcServices()` with `CS0535` naming the missing member. This applies whether the
-contract is attributed or registered with `IncludeCodeFirstContract<T>()`. Use a hand-written
-service class for bidi RPCs on code-first contracts. Proto-first stubs code-generate all four
-shapes, including [bidirectional streaming](./streaming#bidirectional-streaming).
-:::
+### Supported method signatures
+
+Wolverine recognises four signatures on a code-first contract. The generated implementation and a
+[hand-written service class](#code-first-hand-written-service-class) each support three of them:
+
+| Shape | Signature | Generated | Hand-written |
+|---|---|---|---|
+| Unary | `Task<TResponse> Name(TRequest, CallContext)` | Yes | Yes |
+| Server streaming | `IAsyncEnumerable<TResponse> Name(TRequest, CallContext)` | Yes | Yes |
+| Client streaming | `Task<TResponse> Name(IAsyncEnumerable<TRequest>, CallContext)` | Yes | Only with a plain `Task` return |
+| Bidirectional streaming | `IAsyncEnumerable<TResponse> Name(IAsyncEnumerable<TRequest>, CallContext)` | No | Yes |
+
+protobuf-net.Grpc itself accepts more than these, such as a `ValueTask<TResponse>` or plain `Task` return, or a
+`CancellationToken` in place of the `CallContext`. Wolverine skips a method like that. The class it generates then
+doesn't implement the whole contract, so **`MapWolverineGrpcServices()` fails with `CS0535`**, naming the missing member.
+
+**A generated implementation needs the `CallContext` parameter**, because that's where it gets the caller's cancellation
+from. Without it, `MapWolverineGrpcServices()` throws an `UnResolvableVariableException`. On a hand-written class you can
+leave it out, but the method then gets no [tenant id detection](./multi-tenancy#scope-and-limitations), and it can't tell
+that the caller has cancelled.
+
+For any other signature, write the class yourself, give it a name that doesn't end in `GrpcService`, and map it with
+`app.MapGrpcService<T>()`. Leave `[WolverineGrpcService]` off the class and the contract, and don't register the contract
+with `IncludeCodeFirstContract<T>()`, because Wolverine then still tries to generate the service. Wolverine's exception
+mapping applies to a class you map yourself, but `Validate` and the other hooks don't.
+
+Proto-first stubs code-generate all four shapes, including
+[bidirectional streaming](./streaming#bidirectional-streaming).
 
 ::: warning No conflict allowed
 Once the generated-implementation path owns a contract, whether through `[WolverineGrpcService]` on
 the interface or `IncludeCodeFirstContract<T>()`, a concrete implementing class marked
 `[WolverineGrpcService]` is a conflict. Wolverine throws `InvalidOperationException` at startup with
 a diagnostic naming the conflicting class. This mirrors the
-proto-first rule that the stub must be abstract.
+proto-first rule that a stub with the attribute must be abstract.
 :::
 
 ## Unary RPC
@@ -238,9 +254,12 @@ to `IMessageBus`. The generated type participates in the same code-generation pi
 and HTTP chains, so it shows up in `dotnet run -- describe` and `describe-routing` CLI diagnostics.
 
 ::: warning
-The stub **must be abstract**. Making it concrete short-circuits the code-generation pipeline, and
-Wolverine throws `InvalidOperationException` with a diagnostic message pointing at the offending
-type. Proto-first handlers must live on separate classes, not on the stub itself. If the stub overrides an
+The stub **must be abstract and must have `[WolverineGrpcService]`**. With the attribute on a concrete class,
+`MapWolverineGrpcServices()` throws an `InvalidOperationException` that names the class. Without the attribute, an abstract
+stub isn't mapped and its callers get `Unimplemented`, while a concrete class whose name ends in `GrpcService` is mapped as
+it is: its own RPC methods run, and Wolverine generates nothing for it.
+
+Proto-first handlers must live on separate classes, not on the stub itself. If the stub overrides an
 RPC, that code never runs, and Wolverine logs a warning when it maps the services. To put an attribute such as
 `[Authorize]` on one RPC, declare the override as `public abstract override`, without a body.
 :::
@@ -372,8 +391,7 @@ builder.Services.AddWolverineGrpc();
 app.MapWolverineGrpcServices();        // discovers code-first + proto-first in one pass
 ```
 
-This is what the `GreeterProtoFirstGrpc` sample does implicitly. Wolverine sits in front and
-routes correctly, whichever contract style produced the service.
+Each call reaches the right service, whichever contract style produced it.
 
 ## Writing a code-first service in F# <Badge type="tip" text="7.4" />
 

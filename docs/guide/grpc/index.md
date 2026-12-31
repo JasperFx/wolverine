@@ -30,6 +30,8 @@ Start with [Getting Started](#getting-started) below, then go to the page for wh
   can pick one or mix them
 - [Error Handling](./errors): the default AIP-193 table from exception to `StatusCode`, and the
   opt-in `google.rpc.Status` pipeline for structured error details
+- [Idempotency Keys](./deduplication): `[Deduplicated]`, which refuses a repeat of a call that a client
+  sent twice
 - [Streaming](./streaming): server, client and bidirectional streaming, and what happens when a call
   is cancelled
 - [Typed gRPC Clients](./client): `AddWolverineGrpcClient<T>()`, which wraps `Grpc.Net.ClientFactory`
@@ -39,6 +41,8 @@ Start with [Getting Started](#getting-started) below, then go to the page for wh
   `tenant-id` header between two Wolverine services
 - [Integration with Sagas](./sagas): starting and continuing a Wolverine saga from a gRPC call when
   the message carries the saga's identity, and the one identity model that a gRPC call doesn't carry
+- [Hosting and Testing](./hosting-and-testing): HTTP/2 without TLS, deadlines, servers that hang, and
+  testing in memory or on a real port
 - [Samples](./samples): runnable end-to-end samples, with pointers to the equivalent official
   [grpc-dotnet examples](https://github.com/grpc/grpc-dotnet/tree/master/examples) for comparison
 
@@ -78,6 +82,11 @@ app.Run();
 [How gRPC Handlers Work](./handlers) explains what `MapWolverineGrpcServices` sets up, and why a gRPC
 handler is just an ordinary Wolverine handler with a thin service shim in front of it.
 
+::: warning
+If you serve gRPC without TLS, its port has to be set to HTTP/2, or every call fails. See
+[HTTP/2 without TLS](./hosting-and-testing#http-2-without-tls).
+:::
+
 ::: tip Runnable Samples
 Eight end-to-end samples live in the [CritterStackSamples](https://github.com/JasperFx/CritterStackSamples)
 repository. Most have three parts (server, client and shared messages). `OrderChainWithGrpc` has
@@ -98,25 +107,32 @@ four, because it shows a chain between two Wolverine servers. `dotnet run` them 
 
 ## API Reference
 
+In this table, `grpc` is the `WolverineGrpcOptions` you configure in `AddWolverineGrpc(grpc => ...)`, and `opts` is the
+`WolverineOptions` you configure in `UseWolverine(opts => ...)`.
+
 | Type / Member                              | Purpose                                                           |
 |--------------------------------------------|-------------------------------------------------------------------|
 | `AddWolverineGrpc()`                       | Registers the interceptor, proto-first discovery graph, and codegen pipeline. |
 | `MapWolverineGrpcServices()`               | Discovers and maps all gRPC services (code-first and proto-first). |
 | `WolverineGrpcServiceBase`                 | Optional base class exposing an `IMessageBus` property `Bus`.     |
-| `[WolverineGrpcService]`                   | On an **interface**: Wolverine generates the concrete service class, reducing hand-written boilerplate. On a **class**: opt-in marker for concrete code-first services and abstract proto-first stubs that don't match the `GrpcService` suffix. |
-| `opts.IncludeCodeFirstContract<T>()` / `IncludeCodeFirstContract(Type)` | Register a `[ServiceContract]` interface for the generated-implementation path without `[WolverineGrpcService]` on it, so a shared contracts assembly needs only `protobuf-net.Grpc`. See [Registering a contract without the attribute](./contracts#registering-a-contract-without-the-attribute). |
-| `opts.AddMiddleware<T>(filter?)`           | Register a middleware type applied to all Wolverine-managed gRPC chains (proto-first, code-first generated, and hand-written) at codegen time. An optional `Func<IChain, bool>` narrows which chains get it: pattern-match on `GrpcServiceChain`, `CodeFirstGrpcServiceChain` or `HandWrittenGrpcServiceChain` to target one kind. See [Middleware and Policies](./handlers#middleware-and-policies). |
-| `opts.AddPolicy<T>()` / `AddPolicy(policy)` | Register an `IGrpcChainPolicy` to change the chains themselves. It receives all three chain kinds as typed lists. See [Middleware and Policies](./handlers#middleware-and-policies). |
+| `[WolverineGrpcService]`                   | On a `[ServiceContract]` **interface**: Wolverine generates the service class. On an **abstract proto-first stub**: always required, whatever the stub's name. Without it the service isn't mapped, and its callers get `Unimplemented`. On a **hand-written code-first class**: only needed when the name doesn't end in `GrpcService`. |
+| `grpc.IncludeCodeFirstContract<T>()` / `IncludeCodeFirstContract(Type)` | Register a `[ServiceContract]` interface for the generated-implementation path without `[WolverineGrpcService]` on it, so a shared contracts assembly needs only `protobuf-net.Grpc`. See [Registering a contract without the attribute](./contracts#registering-a-contract-without-the-attribute). |
+| `grpc.AddMiddleware<T>(filter?)`           | Register a middleware type applied to all Wolverine-managed gRPC chains (proto-first, code-first generated, and hand-written) at codegen time. An optional `Func<IChain, bool>` narrows which chains get it: pattern-match on `GrpcServiceChain`, `CodeFirstGrpcServiceChain` or `HandWrittenGrpcServiceChain` to target one kind. See [Middleware and Policies](./handlers#middleware-and-policies). |
+| `grpc.AddPolicy<T>()` / `AddPolicy(policy)` | Register an `IGrpcChainPolicy` to change the chains themselves. It receives all three chain kinds as typed lists. See [Middleware and Policies](./handlers#middleware-and-policies). |
 | `IGrpcChainPolicy`                         | Interface for gRPC chain policies. `Apply(protoFirst, codeFirst, handWritten, rules, container)` gets all three chain kinds as typed lists, so there's nothing to cast. |
-| `opts.ConfigureEndpoints(chain => ...)`    | Apply an ASP.NET endpoint convention to every Wolverine-managed gRPC chain. See [Endpoint metadata and `[Authorize]`](./handlers#endpoint-metadata-and-authorize). |
-| `opts.RequireAuthorizeOnAll(policies?)`    | `RequireAuthorization()` on every Wolverine-managed gRPC endpoint, so `AuthorizationMiddleware` is the enforcer. |
+| `grpc.ConfigureEndpoints(chain => ...)`    | Apply an ASP.NET endpoint convention to every Wolverine-managed gRPC chain. See [Endpoint metadata and `[Authorize]`](./handlers#endpoint-metadata-and-authorize). |
+| `grpc.RequireAuthorizeOnAll(policies?)`    | `RequireAuthorization()` on every Wolverine-managed gRPC endpoint, so `AuthorizationMiddleware` is the enforcer. |
+| `grpc.TenantId`                            | How the tenant id of a call is detected: `IsRequestHeaderValue()`, `IsClaimTypeNamed()`, `DetectWith()`, `DefaultIs()` and `AssertExists()`. See [Multi-Tenancy](./multi-tenancy). |
+| `grpc.TrustTenantIdHeader`                 | Whether to take the tenant id from the caller's `tenant-id` header. Not by default since 7.0. See [Trusting the `tenant-id` header](./multi-tenancy#trusting-the-tenant-id-header). |
+| `[Deduplicated]`                           | Refuses a repeat of a call by its `idempotency-key`. See [Idempotency Keys](./deduplication). |
+| `[AskActor]`                               | On a method of a code-first contract: asks the actor the request is for. See [gRPC and actors](./handlers#grpc-and-actors). |
 | `IGrpcChain`                               | What the three chain kinds share for conventions: an `IChain`, an `IEndpointConventionBuilder`, and `ServiceType` / `GeneratedType`. |
 | `ModifyGrpcServiceChainAttribute`          | Abstract attribute for per-chain customization of proto-first chains. Apply to the stub class. |
 | `ModifyHandWrittenGrpcServiceChainAttribute` | Abstract attribute for per-chain customization of hand-written code-first service chains. Apply to the service class. |
 | `ModifyCodeFirstGrpcServiceChainAttribute` | Abstract attribute for per-chain customization of generated code-first service chains. Apply to the `[ServiceContract]` interface. |
 | `WolverineGrpcExceptionMapper.Map(ex)`     | The public mapping table, for use in custom interceptors.         |
 | `WolverineGrpcExceptionInterceptor`        | The registered gRPC interceptor, exposed for diagnostics.         |
-| `opts.MapException<T>(StatusCode)`         | Override the server-side mapping from one exception type to a `StatusCode`. See [Error Handling](./errors#overriding-the-default-table). |
+| `grpc.MapException<T>(StatusCode)`         | Override the server-side mapping from one exception type to a `StatusCode`. See [Error Handling](./errors#overriding-the-default-table). |
 | `opts.UseGrpcRichErrorDetails(...)`        | Opts in to the `google.rpc.Status` pipeline. See [Error Handling](./errors). |
 | `opts.UseFluentValidationGrpcErrorDetails()` | Turns a `ValidationException` into a `BadRequest` (from `WolverineFx.FluentValidation.Grpc`). |
 | `IGrpcStatusDetailsProvider`               | Implement this to build `google.rpc.Status` from an exception yourself. |
@@ -132,7 +148,8 @@ four, because it shows a chain between two Wolverine servers. `dotnet run` them 
   code-first (protobuf-net.Grpc) contracts, but a code-first method with both an
   `IAsyncEnumerable<TRequest>` parameter and an `IAsyncEnumerable<TResponse>` return is skipped.
   Implement a bidi method on a hand-written service class against `IMessageBus.StreamAsync` instead.
-  See [Streaming](./streaming)
+  See [Streaming](./streaming), and [Supported method signatures](./contracts#supported-method-signatures) for the
+  rest of what a code-first contract can declare
 - **One type can't be an HTTP endpoint, a gRPC service and a message handler all at once.** The
   [hybrid HTTP/message handler](/guide/http/endpoints#http-endpoint-message-handler-combo) shape works for HTTP and
   messaging today, but not with gRPC as a third protocol on the same type

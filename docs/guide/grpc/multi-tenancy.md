@@ -182,19 +182,35 @@ the caller sent a structurally incomplete request. If your security model treats
 as an authentication failure instead, skip `AssertExists()` and enforce the claim through ASP.NET
 Core authorization, which shows up as `Unauthenticated`/`PermissionDenied`.
 
+::: warning `AssertExists()` doesn't cover every method
+The check is part of the detection, so `AssertExists()` does nothing unless you also configure a strategy, and a method
+without detection doesn't have the check either. **Such a call isn't refused, and runs without a tenant**, unless it carries
+a [trusted `tenant-id` header](#trusting-the-tenant-id-header). That goes for:
+
+- a server-streaming method of a code-first contract
+- any streaming method of a hand-written service class
+- a method of a hand-written service class without a `CallContext` parameter
+- a service that Wolverine maps without a generated wrapper, such as a concrete class over a proto-generated base class
+
+Where the tenant matters on one of these, enforce the claim through authorization, or check the tenant id in the
+handler. With a strategy configured, every method of a proto-first stub is covered.
+:::
+
 ## Scope and Limitations
 
 - Detection is woven into Wolverine-*generated* service wrappers only: proto-first stubs,
   code-first `[WolverineGrpcService]` contracts, and hand-written service classes that receive a
   generated delegation wrapper. Services you map directly with `MapGrpcService<T>()` (without a
   Wolverine wrapper) are still covered by the runtime propagation interceptor for the `tenant-id`
-  header, but don't run custom detection strategies, so read the header yourself there
-- For **code-first and hand-written** services, detection requires the RPC method to declare a
+  header when [that header is trusted](#trusting-the-tenant-id-header), but don't run any of your detection
+  strategies, so read the tenant yourself there
+- For **hand-written** services, detection requires the RPC method to declare a
   `CallContext` parameter, because that's the only route to the underlying `ServerCallContext` and its
-  request metadata. Methods without one fall back to the runtime interceptor
-- Code-first **server-streaming** methods (returning `IAsyncEnumerable<T>` directly) can't host
-  the async detection step. Code-first **unary and client-streaming** methods return
-  `Task<TResponse>`, so detection is woven whenever they declare a `CallContext` parameter.
+  request metadata. Methods without one fall back to the runtime interceptor, which only reads a trusted
+  `tenant-id` header
+- Code-first **server-streaming** methods, and the streaming methods of a hand-written class, return
+  `IAsyncEnumerable<T>` directly and can't host the async detection step, so they fall back to the
+  interceptor as well. The other code-first methods return `Task<TResponse>`, so detection is woven into them.
   Proto-first server-streaming, client-streaming, and bidirectional methods are fully covered,
   because every proto-first RPC shape ends with a `ServerCallContext` parameter, which is all detection
   needs

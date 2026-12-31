@@ -113,7 +113,7 @@ response:
 | **Primary entry point** | `Handle(T message, …)` on a handler class | Route method on an endpoint class (`[WolverineGet]` etc.) | `Handle(T request, …)`, the same shape as messaging |
 | **Discovered as** | Any `Handle`/`Consume` method that takes a non-framework type | Annotated endpoint method | Same as messaging. The gRPC adapter doesn't add a handler category of its own |
 | **Transport concerns** | Retries, durable outbox, DLQ | HTTP verbs, content negotiation, `ProblemDetails` | `RpcException`, `grpc-status-details-bin`, HTTP/2 framing |
-| **Streaming** | Not directly. Use sagas or outbound messages | Not native. Server-sent events or chunked responses | Built in: the handler returns `IAsyncEnumerable<T>` |
+| **Streaming** | Not directly. Use sagas or outbound messages | `[StreamResponse]` on an endpoint that returns `IAsyncEnumerable<T>`. See [Streaming](/guide/http/streaming) | Built in: the handler returns `IAsyncEnumerable<T>` |
 | **Cancellation** | Token from the listener's shutdown signal | `HttpContext.RequestAborted` | Client's `CallContext.CancellationToken` flows in |
 | **Error conversion** | Retry/DLQ policies | `ProblemDetails` / `ValidationProblemDetails` | AIP-193 `StatusCode` table and optional `google.rpc.Status` details |
 
@@ -139,7 +139,8 @@ ties the handler to gRPC, so it can't be reused over messaging or HTTP.
 
 ## Discovery and codegen
 
-`MapWolverineGrpcServices()` does four passes when the host starts:
+`MapWolverineGrpcServices()` makes four passes when `Program.cs` calls it. A service that Wolverine can't generate code for
+stops the application there, before the host starts:
 
 1. **Code-first (hand-written with wrapper)**: any concrete class whose name ends in `GrpcService` (or
    that carries `[WolverineGrpcService]`) and implements a `[ServiceContract]` interface gets a
@@ -157,12 +158,13 @@ ties the handler to gRPC, so it can't be reused over messaging or HTTP.
    [Registering a contract without the attribute](./contracts#registering-a-contract-without-the-attribute).
 3. **Proto-first**: any abstract class carrying `[WolverineGrpcService]` and subclassing a
    generated `{Service}Base` triggers codegen. Wolverine emits a concrete
-   `{ProtoServiceName}GrpcHandler` that overrides each RPC and forwards to `IMessageBus`.
-4. **Direct mapping**: any remaining concrete `GrpcService`-named class that wasn't claimed by a
-   delegation wrapper in pass 1 is mapped directly via protobuf-net.Grpc's routing.
+   `{ProtoServiceName}GrpcHandler` that overrides each RPC and forwards to `IMessageBus`. The attribute is
+   required: an abstract stub without it isn't mapped, whatever its name.
+4. **Direct mapping**: any other public, concrete class whose name ends in `GrpcService` is mapped as it is,
+   without a generated wrapper. That's usually a class over a proto-generated base class.
 
-Both paths feed into the same generated-code pipeline used by Wolverine's messaging and HTTP
-adapters, so your gRPC services show up in the standard diagnostics:
+The first three passes feed into the same generated-code pipeline used by Wolverine's messaging and HTTP
+adapters, so those services show up in the standard diagnostics:
 
 ```bash
 # List every handler / HTTP endpoint / gRPC service Wolverine knows about
@@ -196,8 +198,10 @@ generated wrapper: if `Validate` returns a non-null `Status`, the call is reject
 
 ```csharp
 // Works on both proto-first stubs and hand-written code-first classes.
-public class OrderGrpcService : IOrderService
+public class OrderGrpcService : WolverineGrpcServiceBase, IOrderService
 {
+    public OrderGrpcService(IMessageBus bus) : base(bus) { }
+
     // Return null → delegation continues normally.
     // Return a Status → RpcException is thrown; inner service is never invoked.
     public static Status? Validate(PlaceOrderRequest request)
@@ -238,7 +242,9 @@ public Task<OrderReply> PlaceOrder(PlaceOrderRequest request, CallContext contex
   RPC methods whose first parameter is a different request type on the same service class
 - Validate isn't woven for **bidirectional or client streaming** methods, because there is no single
   request instance in scope before the stream is consumed
-- Validation runs **before** any `[WolverineBefore]` middleware that is not itself a validate hook
+- `Validate` doesn't run first. The hooks from `grpc.AddMiddleware<T>()` run before the ones on the class, and those run
+  in alphabetical order by method name. A `Before` or `Load` method on the same class runs ahead of `Validate`,
+  also for a request that `Validate` then rejects
 - Validate never runs on a **concrete class over a proto-generated base class**, such as
   `public class GreeterGrpcService : Greeter.GreeterBase`. Wolverine maps that class as it is, without a generated
   wrapper, and logs a warning if it finds a hook there. Check the request in the RPC method instead
@@ -262,13 +268,41 @@ that one service, with no registration required. A concrete class over a proto-g
 wrapper, so none of these hooks run on it. See [Validate convention](#validate-convention) for the full rules and an
 example.
 
+::: warning A hook that needs a service
+On a hand-written service class, and in a code-first service that Wolverine generates, **a `Before` or `Validate` that takes
+a service as a parameter is skipped, without a warning**. It can only take the request, the `CallContext`, and parameters
+with an attribute such as `[Entity]`. Put a check that needs a service in the message handler. Hooks on a proto-first stub
+can take services.
+:::
+
+A code-first service that Wolverine generates has no class of its own to put a hook on, so Wolverine takes the hooks of
+the request's handler class. The handler's own pipeline has them too, so a hook that only takes the request runs twice for a
+call. To run it once, say where it belongs:
+
+```csharp
+public static class PlaceOrderHandler
+{
+    // Runs in the generated gRPC service, and not again in the handler's own pipeline
+    [WolverineBefore(MiddlewareScoping.Grpc)]
+    public static Status? Validate(PlaceOrderRequest request)
+        => string.IsNullOrWhiteSpace(request.CustomerId)
+            ? new Status(StatusCode.InvalidArgument, "CustomerId is required")
+            : null;
+
+    public static OrderReply Handle(PlaceOrderRequest request) => new() { /* ... */ };
+}
+```
+
+`MiddlewareScoping.MessageHandlers` does the opposite: the hook only runs in the handler's pipeline, for a gRPC call and for
+any other message. Use that, or no scope at all, for a hook that takes a service. Scoped to `Grpc` it would never run.
+
 An RPC method is never one of these hooks, whatever its name <Badge type="tip" text="7.3" />. A service whose contract
 has an RPC called `Authorize`, `Validate` or `Load` serves that RPC and nothing else: Wolverine doesn't run it in front
 of the service's other RPCs, or a second time in front of itself. That holds for proto-first stubs and hand-written
 services alike, and on a code-first service's handler classes a `[WolverineHandler]` method named like a hook is a
 handler, not a hook.
 
-### `opts.AddMiddleware<T>()` (gRPC-scoped, all chains)
+### `grpc.AddMiddleware<T>()` (gRPC-scoped, all chains)
 
 For middleware that should apply across multiple gRPC services but not leak into Wolverine's
 messaging handler pipeline, register it via `AddWolverineGrpc`:
@@ -295,14 +329,18 @@ gRPC chains, because its filter is `HandlerChain`-only. Use `grpc.AddMiddleware<
 `AddWolverineGrpc(...)` for gRPC-targeted middleware.
 :::
 
-### `opts.AddPolicy<T>()` / `IGrpcChainPolicy` (structural customization)
+### `grpc.AddPolicy<T>()` / `IGrpcChainPolicy` (structural customization)
 
-For changes that go beyond middleware weaving, such as inspecting service names, overriding
-idempotency styles or conditionally modifying chain configuration, implement `IGrpcChainPolicy` and
-register it via `AddPolicy`:
+For changes that go beyond middleware weaving, such as inspecting service names or conditionally
+modifying chain configuration, implement `IGrpcChainPolicy` and register it via `AddPolicy`:
 
 ```csharp
-public class IdempotentOrdersPolicy : IGrpcChainPolicy
+public static class OrderAudit
+{
+    public static void Before(ServerCallContext context) { /* ... */ }
+}
+
+public class AuditedOrdersPolicy : IGrpcChainPolicy
 {
     public void Apply(
         IReadOnlyList<GrpcServiceChain> protoFirstChains,
@@ -312,21 +350,22 @@ public class IdempotentOrdersPolicy : IGrpcChainPolicy
         IServiceContainer container)
     {
         foreach (var chain in protoFirstChains.Where(c => c.ProtoServiceName == "Orders"))
-            chain.Idempotency = IdempotencyStyle.Eager;
+            chain.Middleware.Add(new MethodCall(typeof(OrderAudit), nameof(OrderAudit.Before)));
     }
 }
 
 builder.Services.AddWolverineGrpc(grpc =>
 {
-    grpc.AddPolicy<IdempotentOrdersPolicy>();
-    // or directly: grpc.AddPolicy(new IdempotentOrdersPolicy());
+    grpc.AddPolicy<AuditedOrdersPolicy>();
+    // or directly: grpc.AddPolicy(new AuditedOrdersPolicy());
 });
 ```
 
 `IGrpcChainPolicy.Apply` receives all three chain kinds as typed lists, so policy implementations
 get full access to gRPC-specific properties (`ProtoServiceName`, `ServiceContractType`, etc.)
-without casting. It is called after `AddMiddleware<T>()` weaving, during the same bootstrapping
-pass as handler and HTTP chain policies.
+without casting. It is called when `MapWolverineGrpcServices()` runs, after `AddMiddleware<T>()` weaving.
+Setting `Idempotency` on a gRPC chain has no effect. To refuse repeated calls, use
+[`[Deduplicated]`](./deduplication).
 
 ## Endpoint metadata and `[Authorize]`
 
@@ -415,4 +454,5 @@ diagnostic handler on the client and ASP.NET Core hosting diagnostics on the ser
 tests based on `Microsoft.AspNetCore.TestHost.TestServer` bypass that layer, so the client's
 TraceId won't reach the server in tests even though it does in production. Use real hosts or
 `WebApplicationFactory` with a loopback port if you need to assert end-to-end propagation.
+[Testing on a real port](./hosting-and-testing#testing-on-a-real-port) shows how, and what else a test in memory hides.
 :::

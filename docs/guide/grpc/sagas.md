@@ -201,6 +201,14 @@ gRPC clients too, so a Go or Java caller can start or continue the saga without 
 about Wolverine envelope headers.
 :::
 
+## A saga that doesn't exist <Badge type="tip" text="7.3" />
+
+When a call is for a saga that isn't in storage, the caller gets `StatusCode.NotFound`. Before 7.3 it was `Internal`. A saga
+that has completed is gone too, so a late call to it gets the same answer. If the saga has a
+[`NotFound` method](/guide/durability/sagas) for the message, that method runs instead. It has to return the response of the
+RPC, because the caller gets `Internal` when there's no response. The same happens when the message is discarded for a
+missing saga, as with `[DiscardIfSagaMissing]`.
+
 ## What about cascading messages?
 
 Because the saga runs in the ordinary handler pipeline, the usual saga behaviors work unchanged

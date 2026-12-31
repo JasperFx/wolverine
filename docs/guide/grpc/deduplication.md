@@ -17,8 +17,8 @@ Wolverine reads the logical id from the call's **request metadata**, under the c
 
 ## Deduplicating an RPC
 
-`[Deduplicated]` goes on the individual RPC method, on any of the three service flavours (proto-first
-stubs, code-first contracts, and hand-written service classes):
+`[Deduplicated]` goes on an RPC method of a code-first contract, whether Wolverine generates the service or you write
+the class yourself:
 
 ```csharp
 [ServiceContract]
@@ -33,8 +33,37 @@ public interface IOrderService
 }
 ```
 
-Putting it on the service type instead applies it to every RPC on that service. A method-level
-attribute always wins over the type-level one.
+On a proto-first stub or a hand-written service class, it goes on the class and applies to every RPC of that service.
+Every call to the service then needs a key, unless you set `Required = false`:
+
+| Service | On one RPC | On every RPC |
+|---|---|---|
+| Code-first contract, generated service | on the contract's method | on each method of the contract |
+| Hand-written service class | on the contract's method | on the class |
+| Proto-first stub | not possible | on the stub |
+| Concrete class over a proto-generated base class | not possible | not possible |
+
+An attribute on the contract's method wins over the one on the class.
+
+::: warning Anywhere else it does nothing
+On a method of a hand-written class or a proto-first stub, or on a concrete class over a proto-generated base class,
+`[Deduplicated]` **is ignored without an error, and a repeated call runs again**.
+:::
+
+To deduplicate one RPC of a proto-first service, put the attribute on the
+[message handler](/guide/durability/idempotency#logical-message-deduplication) behind it, and take the key from a member of
+the request:
+
+```csharp
+public static class CreateOrderHandler
+{
+    [Deduplicated(ValueSource.InputMember, nameof(CreateOrder.OrderKey))]
+    public static OrderReply Handle(CreateOrder request) => new() { /* ... */ };
+}
+```
+
+The caller of a repeated call gets `AlreadyExists` here too. The handler doesn't see the `idempotency-key` metadata, so a
+plain `[Deduplicated]` on it fails every call that comes in over gRPC.
 
 With `Durability.MessageDeduplicationMode` turned on (the default since 7.0, unless you set it to `None` or call
 `RestoreV6Defaults()`), `CreateOrder` now:
@@ -69,10 +98,9 @@ var reply = await client.CreateOrder(request, new CallContext(new CallOptions(he
 ```
 
 ::: warning
-gRPC metadata keys are lower-case. `Grpc.Core.Metadata` rejects a key containing upper-case
-characters outright, so `Idempotency-Key` will not compile into a working call. Wolverine lower-cases
-the configured header name on the server side for exactly this reason, so `[Deduplicated]` and
-`[Deduplicated("Idempotency-Key")]` both match a client sending `idempotency-key`.
+gRPC metadata keys are lower-case. `Grpc.Core.Metadata` turns `Idempotency-Key` into `idempotency-key` for you, but not
+every client in another language does. Wolverine lower-cases the configured header name on the server side, so
+`[Deduplicated]` and `[Deduplicated("Idempotency-Key")]` both match a client sending `idempotency-key`.
 :::
 
 ## Which RPC shapes are supported
@@ -92,8 +120,9 @@ detection](/guide/grpc/multi-tenancy) already has: a server-streaming method ret
 `IAsyncEnumerable<T>` directly, so its body cannot await, and without a `CallContext` parameter there
 is no route to the request metadata at all.
 
-Asking for deduplication on a shape that cannot support it is a **bootstrap failure** naming the
-method, not a silently unprotected RPC. Add a `CallContext` parameter, or drop the attribute.
+Where Wolverine reads the attribute (see the [table above](#deduplicating-an-rpc)), asking for deduplication on a shape that
+cannot support it is a **bootstrap failure** naming the method, not a silently unprotected RPC. Add a `CallContext`
+parameter, or drop the attribute.
 
 ## Other key sources
 

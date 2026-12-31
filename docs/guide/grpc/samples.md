@@ -257,8 +257,9 @@ public async IAsyncEnumerable<RacePosition> RaceAsync(
 }
 ```
 
-**What to copy**: the "one Wolverine stream per incoming command" shape. It's still the path to
-bidi. `IMessageBus.StreamAsync<TRequest, TResponse>` exists, but it's the *client-streaming*
+**What to copy**: the "one Wolverine stream per incoming command" shape. This is how you serve bidi
+from a code-first contract. For a proto-first stub, Wolverine
+[generates the same loop](./streaming#proto-first-generated-wrapper-1). `IMessageBus.StreamAsync<TRequest, TResponse>` exists, but it's the *client-streaming*
 primitive (a stream of requests folded into a single response), not a bidi loop.
 
 ### Compared to grpc-dotnet's Racer
@@ -374,7 +375,7 @@ typed exceptions back are exactly what the `AddWolverineGrpcClient<T>()` extensi
 - [Index](./): overview and getting started
 - [How gRPC Handlers Work](./handlers): why the samples can keep their service classes tiny
 - [Code-First and Proto-First Contracts](./contracts): pick the style each sample uses
-- [Streaming](./streaming): the streaming shapes two of these samples implement
+- [Streaming](./streaming): the streaming shapes that five of these samples use
 - [Error Handling](./errors): the pipeline `GreeterWithGrpcErrors` uses end to end
 - [Typed gRPC Clients](./client): the full reference for the `AddWolverineGrpcClient<T>()` extension
   that `OrderChainWithGrpc` uses
