@@ -580,9 +580,23 @@ public partial class JsonFileMessageStore : IMessageInbox
             }
         });
     }
+
+    // Gives the messages to another owner, but only those the first owner still owns. Wolverine uses it for the messages
+    // still running when a node stops. There is a default implementation of this method too, and it does not check the owner
+    public Task ReassignClaimedIncomingAsync(int fromOwnerId, int toOwnerId, IReadOnlyList<Envelope> incoming)
+    {
+        return _database.TransactAsync(data =>
+        {
+            var keys = incoming.Select(keyFor).ToHashSet();
+            foreach (var row in data.Incoming.Where(x => keys.Contains(x.Key) && x.OwnerId == fromOwnerId))
+            {
+                row.OwnerId = toOwnerId;
+            }
+        });
+    }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/ExtendingWolverine/JsonFileMessageStore/JsonFileMessageStore.Inbox.cs#L8-L186' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_json_file_inbox' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/ExtendingWolverine/JsonFileMessageStore/JsonFileMessageStore.Inbox.cs#L8-L200' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_json_file_inbox' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 What Wolverine relies on:

@@ -181,6 +181,20 @@ public partial class JsonFileMessageStore : IMessageInbox
             }
         });
     }
+
+    // Gives the messages to another owner, but only those the first owner still owns. Wolverine uses it for the messages
+    // still running when a node stops. There is a default implementation of this method too, and it does not check the owner
+    public Task ReassignClaimedIncomingAsync(int fromOwnerId, int toOwnerId, IReadOnlyList<Envelope> incoming)
+    {
+        return _database.TransactAsync(data =>
+        {
+            var keys = incoming.Select(keyFor).ToHashSet();
+            foreach (var row in data.Incoming.Where(x => keys.Contains(x.Key) && x.OwnerId == fromOwnerId))
+            {
+                row.OwnerId = toOwnerId;
+            }
+        });
+    }
 }
 
 #endregion
