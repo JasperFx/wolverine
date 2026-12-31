@@ -17,23 +17,21 @@ namespace Wolverine.Runtime.Batching;
 /// </remarks>
 internal sealed class BatchMemberLimit
 {
-    private readonly SemaphoreSlim _room;
+    private readonly Endpoint _endpoint;
     private readonly object _lock = new();
+
+    // GH-7130: a queue of its own instead of a SemaphoreSlim, which cannot take places away. Nobody waits here while
+    // there is room
+    private readonly LinkedList<TaskCompletionSource<bool>> _queue = new();
     private ImHashMap<Type, int> _batchSizes = ImHashMap<Type, int>.Empty;
     private int _totalBatchSize;
-    private int _configured;
     private int _maximum;
-    private int _waiting;
+    private int _held;
 
-    // GH-7130. Places a lower limit took back that were held at the time: the next releases keep them instead of
-    // giving them back, so a lower limit waits for the running batches rather than taking places from them
-    private int _owed;
-
-    public BatchMemberLimit(BufferingLimits limits)
+    public BatchMemberLimit(Endpoint endpoint)
     {
-        _configured = Math.Max(1, limits.Maximum);
-        _maximum = _configured;
-        _room = new SemaphoreSlim(_maximum);
+        _endpoint = endpoint;
+        _maximum = Math.Max(1, endpoint.BufferingLimits.Maximum);
     }
 
     /// <summary>
@@ -43,24 +41,19 @@ internal sealed class BatchMemberLimit
     public int Maximum => Volatile.Read(ref _maximum);
 
     /// <summary>Messages in front of a batch right now, waiting for room</summary>
-    public int Waiting => Volatile.Read(ref _waiting);
-
-    /// <summary>Messages inside a batch, from entering it until the batch is finished</summary>
-    public int Held => Maximum + Volatile.Read(ref _owed) - _room.CurrentCount;
-
-    /// <summary>
-    /// GH-7130. The endpoint's <see cref="BufferingLimits"/> changed at runtime. A higher limit makes room at once. A lower
-    /// one takes back the free places at once, and the others as the running batches finish. Never below the batch sizes
-    /// together, as at the start
-    /// </summary>
-    public void ChangeLimit(BufferingLimits limits)
+    public int Waiting
     {
-        lock (_lock)
+        get
         {
-            _configured = Math.Max(1, limits.Maximum);
-            setMaximumLocked(Math.Max(_configured, _totalBatchSize));
+            lock (_lock) return _queue.Count;
         }
     }
+
+    /// <summary>
+    /// Messages inside a batch, from entering it until the batch is finished. More than <see cref="Maximum"/> for a while
+    /// after the limit was lowered
+    /// </summary>
+    public int Held => Volatile.Read(ref _held);
 
     /// <summary>
     /// Take a place for this message, waiting for one if need be. False if <paramref name="stopping"/> or
@@ -74,84 +67,80 @@ internal sealed class BatchMemberLimit
 
         if (!_batchSizes.TryFind(batch.ElementType, out _)) countBatchSize(batch);
 
-#pragma warning disable VSTHRD103 // with a timeout of 0 it never blocks, and WaitAsync() would allocate for each message
-        if (_room.Wait(0))
-#pragma warning restore VSTHRD103
+        LinkedListNode<TaskCompletionSource<bool>> waiting;
+        lock (_lock)
         {
-            envelope.BatchPlace = this;
-            return ValueTask.FromResult(true);
+            if (_held < _maximum)
+            {
+                _held++;
+                envelope.BatchPlace = this;
+                return ValueTask.FromResult(true);
+            }
+
+            waiting = _queue.AddLast(
+                new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously));
         }
 
-        return waitForRoomAsync(envelope, stopping, shutdown);
+        return waitForRoomAsync(envelope, waiting, stopping, shutdown);
     }
 
-    private async ValueTask<bool> waitForRoomAsync(Envelope envelope, CancellationToken stopping,
-        CancellationToken shutdown)
+    private async ValueTask<bool> waitForRoomAsync(Envelope envelope,
+        LinkedListNode<TaskCompletionSource<bool>> waiting, CancellationToken stopping, CancellationToken shutdown)
     {
-        using var ending = CancellationTokenSource.CreateLinkedTokenSource(stopping, shutdown);
+        await using var stopped = stopping.Register(() => giveUp(waiting)).ConfigureAwait(false);
+        await using var shutDown = shutdown.Register(() => giveUp(waiting)).ConfigureAwait(false);
 
-        Interlocked.Increment(ref _waiting);
-        try
-        {
-            await _room.WaitAsync(ending.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            return false;
-        }
-        finally
-        {
-            Interlocked.Decrement(ref _waiting);
-        }
+        if (!await waiting.Value.Task.ConfigureAwait(false)) return false;
 
         envelope.BatchPlace = this;
         return true;
     }
 
-    internal void Release()
+    private void giveUp(LinkedListNode<TaskCompletionSource<bool>> waiting)
     {
-        // GH-7130. A place a lower limit took back is kept rather than given back
-        var owed = Volatile.Read(ref _owed);
-        while (owed > 0)
+        lock (_lock)
         {
-            var observed = Interlocked.CompareExchange(ref _owed, owed - 1, owed);
-            if (observed == owed) return;
-            owed = observed;
-        }
+            // It has just been given a place, or gave up already
+            if (waiting.List == null) return;
 
-        _room.Release();
+            _queue.Remove(waiting);
+            waiting.Value.SetResult(false);
+        }
     }
 
-    // Called with _lock held
-    private void setMaximumLocked(int maximum)
+    internal void Release()
     {
-        var change = maximum - _maximum;
-        if (change == 0) return;
-
-        Volatile.Write(ref _maximum, maximum);
-
-        if (change > 0)
+        lock (_lock)
         {
-            // Places still owed are simply not taken back any more
-            while (change > 0)
-            {
-                var owed = Volatile.Read(ref _owed);
-                if (owed == 0) break;
-
-                var forgiven = Math.Min(owed, change);
-                if (Interlocked.CompareExchange(ref _owed, owed - forgiven, owed) == owed) change -= forgiven;
-            }
-
-            if (change > 0) _room.Release(change);
-            return;
+            _held--;
+            letIn();
         }
+    }
 
-        // Lower: the free places now, the rest as they are released
-        var taken = -change;
-#pragma warning disable VSTHRD103 // with a timeout of 0 it never blocks
-        while (taken > 0 && _room.Wait(0)) taken--;
-#pragma warning restore VSTHRD103
-        if (taken > 0) Interlocked.Add(ref _owed, taken);
+    /// <summary>
+    /// GH-7130. Follow the endpoint's current <see cref="BufferingLimits"/>. A higher limit lets waiting messages in at
+    /// once. With a lower one the messages in batches keep their places, and the next ones wait until enough are finished
+    /// </summary>
+    internal void Refresh()
+    {
+        lock (_lock) resize();
+    }
+
+    // Reads the limits under the lock, so that of two changes at once the last one counts
+    private void resize()
+    {
+        Volatile.Write(ref _maximum, Math.Max(Math.Max(1, _endpoint.BufferingLimits.Maximum), _totalBatchSize));
+        letIn();
+    }
+
+    private void letIn()
+    {
+        while (_held < _maximum && _queue.First is { } next)
+        {
+            _queue.RemoveFirst();
+            _held++;
+            next.Value.SetResult(true);
+        }
     }
 
     private void countBatchSize(BatchingOptions batch)
@@ -162,8 +151,7 @@ internal sealed class BatchMemberLimit
 
             _batchSizes = _batchSizes.AddOrUpdate(batch.ElementType, batch.BatchSize);
             _totalBatchSize += batch.BatchSize;
-
-            if (_totalBatchSize > _maximum) setMaximumLocked(_totalBatchSize);
+            resize();
         }
     }
 }

@@ -523,18 +523,17 @@ public abstract partial class Endpoint : ICircuitParameters, IDescribesPropertie
     [ChildDescription]
     public BufferingLimits BufferingLimits
     {
-        get => _bufferingLimits;
+        get => Volatile.Read(ref _bufferingLimits);
         set
         {
-            _bufferingLimits = value;
+            // A full fence, see buildBatchMemberLimit()
+            Interlocked.Exchange(ref _bufferingLimits, value);
 
             // GH-3712, same rationale as MaxDegreeOfParallelismIsExplicit
             BufferingLimitsAreExplicit = true;
 
-            // GH-7130. The limit on messages in batches follows a change at runtime. Paired with the read of the limits
-            // after the limit is built, so a change while it is being built is not lost
-            Interlocked.MemoryBarrier();
-            Volatile.Read(ref _batchMemberLimit)?.ChangeLimit(value);
+            // GH-7130: back pressure reads the limits at each check, but this one has to be told
+            Volatile.Read(ref _batchMemberLimit)?.Refresh();
         }
     }
 
@@ -1398,17 +1397,17 @@ public abstract partial class Endpoint : ICircuitParameters, IDescribesPropertie
 
     /// <summary>
     /// GH-7118. The limit on the messages of this listener that wait in batches. Built from
-    /// <see cref="BufferingLimits"/> when the first batched message arrives, and follows a later change of it (GH-7130)
+    /// <see cref="BufferingLimits"/> when the first batched message arrives, and follows it from then on (GH-7130)
     /// </summary>
     internal BatchMemberLimit BatchMemberLimit => _batchMemberLimit ?? buildBatchMemberLimit();
 
     private BatchMemberLimit buildBatchMemberLimit()
     {
         // Several lanes can get here at once, and they have to share one limit
-        if (Interlocked.CompareExchange(ref _batchMemberLimit, new BatchMemberLimit(BufferingLimits), null) == null)
+        if (Interlocked.CompareExchange(ref _batchMemberLimit, new BatchMemberLimit(this), null) == null)
         {
-            // GH-7130. BufferingLimits may have changed after it was read above, before the limit was there to be told
-            _batchMemberLimit!.ChangeLimit(BufferingLimits);
+            // GH-7130: BufferingLimits may have changed before the setter could see this limit
+            _batchMemberLimit.Refresh();
         }
 
         return _batchMemberLimit;
