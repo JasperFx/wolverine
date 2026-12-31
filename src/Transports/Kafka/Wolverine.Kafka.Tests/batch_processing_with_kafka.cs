@@ -1,4 +1,5 @@
 using Alba;
+using Microsoft.AspNetCore.Hosting;
 using JasperFx.Core;
 using Shouldly;
 using Wolverine.Tracking;
@@ -10,7 +11,9 @@ public class batch_processing_with_kafka
     [Fact]
     public async Task end_to_end()
     {
-        await using var host = await AlbaHost.For<Program>(_ => {});
+        // The lane's broker (GH-7065), not the sample's default of the compose broker, which a LocalGate lane doesn't have
+        await using var host = await AlbaHost.For<Program>(x =>
+            x.UseSetting("Kafka:BootstrapServers", KafkaContainerFixture.ConnectionString));
 
         IScenarioResult result = null!;
 
