@@ -617,7 +617,16 @@ public class EndpointCollection : IEndpointCollection
             return isSingleNode;
         }
 
-        isSingleNode = EndpointFor(address) is { IsSingleNodeListener: true };
+        // GH-7159. An inbox row of a database queue with a database per tenant carries the address of the listener of its
+        // database, which no endpoint is registered under. The queue's own endpoint decides, and an exclusive queue's
+        // listener recovers those rows itself (Endpoint.InboxAddressesIn)
+        var endpoint = EndpointFor(address);
+        if (endpoint == null && resolveListenerAddress(address) is { } logicalAddress)
+        {
+            endpoint = EndpointFor(logicalAddress);
+        }
+
+        isSingleNode = endpoint is { IsSingleNodeListener: true };
         _singleNodeListeners = _singleNodeListeners.AddOrUpdate(address, isSingleNode);
 
         return isSingleNode;

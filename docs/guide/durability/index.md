@@ -473,7 +473,10 @@ So for single node listeners, Wolverine inverts the ownership:
   already restarted somewhere else.
 * That sweep covers **every** database that can hold inbox rows for the listener: the main store, every tenant
   database when you use a separate database per tenant (including tenant databases provisioned at runtime), and
-  any [ancillary stores](/guide/durability/marten/ancillary-stores).
+  any [ancillary stores](/guide/durability/marten/ancillary-stores). For a SQL Server, MySQL, Oracle or SQLite
+  queue with a database per tenant, the listener for each database stamps that database's own address on the
+  messages it receives, so in each database the sweep looks at that address as well as the queue's. (Before 7.5,
+  those messages were never recovered.) <!-- Jeremy to review -->
 * A listener that is latched, paused, or already at its `BufferingLimits` recovers nothing, exactly as with the
   durability agent -- circuit breaking behaves the way it always has.
 
@@ -544,6 +547,9 @@ until it finishes, so no other node can pick up a message that is still executin
 waiting in the listener's queue never started, so its row is handed back as soon as the drain gives up, and it
 runs once the listener is back rather than after the slowest running handler. A release that hits a database
 that is still down is retried, backing off up to 30 seconds, until it lands or the host stops.
+For a SQL Server, MySQL, Oracle or SQLite queue with a database per tenant, the rows the listener for each
+database received are handed back in that database too. (Before 7.5 they stayed owned by the node until it
+stopped.) <!-- Jeremy to review -->
 
 <!-- Jeremy to review -->
 The same holds when the node shuts down. <Badge type="tip" text="7.0" /> A message still running when the shutdown's

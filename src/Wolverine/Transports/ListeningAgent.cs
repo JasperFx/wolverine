@@ -1510,13 +1510,13 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
             if (handedBack)
             {
                 var pass = catchUp.StartRecoveryPass();
-                if (recoversSlot && await ListenerInboxRecovery.NothingToRecoverAsync(_runtime, Endpoint.Uri))
+                if (recoversSlot && await ListenerInboxRecovery.NothingToRecoverAsync(_runtime, Endpoint))
                 {
                     catchUp.RecoveryFoundNothing(false, pass);
                 }
 
                 pass = catchUp.StartRecoveryPass();
-                if (companion != null && await ListenerInboxRecovery.NothingToRecoverAsync(_runtime, companion.Endpoint.Uri))
+                if (companion != null && await ListenerInboxRecovery.NothingToRecoverAsync(_runtime, companion.Endpoint))
                 {
                     catchUp.RecoveryFoundNothing(true, pass);
                 }

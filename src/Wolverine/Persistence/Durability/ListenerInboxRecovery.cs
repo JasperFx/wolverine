@@ -121,12 +121,32 @@ public class ListenerInboxRecovery
     {
         var total = 0;
 
+        // GH-7159. Every address this listener's rows can carry in this store, not just its own: with a database per
+        // tenant, the listener of each database stamps that database's address on its rows
+        foreach (var destination in _circuit.Endpoint.InboxAddressesIn(store))
+        {
+            if (token.IsCancellationRequested || _circuit.Status != ListeningStatus.Accepting || !MayRecover())
+            {
+                _readToTheEnd = false;
+                break;
+            }
+
+            total += await recoverFromAddressAsync(store, destination, token);
+        }
+
+        return total;
+    }
+
+    private async Task<int> recoverFromAddressAsync(IMessageStore store, Uri destination, CancellationToken token)
+    {
+        var total = 0;
+
         // GH-6779. A drain: once the listener is full, wait (within the polling time) for it to come down to its
         // restart limit and go on, rather than stopping until the next poll
         var room = new ListenerRecoveryRoom(_circuit, () => DetermineSweepCapacity(_circuit) > 0);
         var result = await RecoveryDrain.RunAsync(async t =>
             {
-                var (recovered, page) = await sweepOnceAsync(store, t);
+                var (recovered, page) = await sweepOnceAsync(store, destination, t);
                 total += recovered;
                 return page;
             }, _runtime.DurabilitySettings.InboxRecoveryMaxPagesPerPass,
@@ -144,10 +164,9 @@ public class ListenerInboxRecovery
 
     // One sweep: as many envelopes as the listener has room for, loaded and claimed a page at a time, then handed to
     // the listener together in sent order
-    private async Task<(int Recovered, RecoveryPage Page)> sweepOnceAsync(IMessageStore store, CancellationToken token)
+    private async Task<(int Recovered, RecoveryPage Page)> sweepOnceAsync(IMessageStore store, Uri destination,
+        CancellationToken token)
     {
-        var destination = _circuit.Endpoint.Uri;
-
         // How much this sweep may hand the listener right now, within its buffering limits. NOT
         // DeterminePageSize, which is also bounded by RecoveryBatchSize: that is the size of one page, and
         // using it as the batch cap would hand each page over separately again.
@@ -190,8 +209,9 @@ public class ListenerInboxRecovery
             // GH-6805. Read BEFORE the claim. The claim only takes rows still Incoming, and an execution here marks its
             // row handled before it stops counting as in flight, so a message that finishes between this read and the
             // claim is not claimed at all. Read after the claim instead, it could be claimed, then finish, then be
-            // missed here and queued a second time.
-            var inFlight = InFlightEnvelopes.Find(_runtime, destination, page);
+            // missed here and queued a second time. GH-7159: by the listener's own address, the one its receiver
+            // answers to, whichever of its addresses the rows carry
+            var inFlight = InFlightEnvelopes.Find(_runtime, _circuit.Endpoint.Uri, page);
 
             // Claim each page before enqueueing it, so the next page query (owner 0 only) never returns
             // the same row and no other sweep can take it in the meantime.
@@ -276,16 +296,20 @@ public class ListenerInboxRecovery
     }
 
     /// <summary>
-    /// GH-7020. Whether no message store holds a message at <paramref name="destination"/> that is waiting for any node
+    /// GH-7020. Whether no message store holds a message for <paramref name="endpoint"/> that is waiting for any node
     /// to recover it, as a recovery pass would find. False when a store cannot be read
     /// </summary>
-    internal static async Task<bool> NothingToRecoverAsync(IWolverineRuntime runtime, Uri destination)
+    internal static async Task<bool> NothingToRecoverAsync(IWolverineRuntime runtime, Endpoint endpoint)
     {
         try
         {
             foreach (var store in await runtime.Stores.FindAllAsync())
             {
-                if ((await store.LoadPageOfGloballyOwnedIncomingAsync(destination, 1)).Count > 0) return false;
+                // GH-7159. At every address a recovery pass looks for
+                foreach (var destination in endpoint.InboxAddressesIn(store))
+                {
+                    if ((await store.LoadPageOfGloballyOwnedIncomingAsync(destination, 1)).Count > 0) return false;
+                }
             }
 
             return true;

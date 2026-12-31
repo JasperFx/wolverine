@@ -101,6 +101,37 @@ public class SqliteQueue : Endpoint, IBrokerQueue, IDatabaseBackedEndpoint, ISto
         return listener;
     }
 
+    private Wolverine.Persistence.Durability.PerDatabaseInboxAddresses? _inboxAddresses;
+
+    // GH-7162
+    internal override bool InboxAddressesVaryByDatabase => Parent.Databases != null;
+
+    /// <summary>
+    /// GH-7159. With a database per tenant, the MultiTenantedQueueListener above listens to each database through a
+    /// listener of its own that stamps that database's address on its rows. An exclusive queue recovers its own inbox, so
+    /// it has to look there as well as at the queue's address
+    /// </summary>
+    internal override IReadOnlyList<Uri> InboxAddressesIn(Wolverine.Persistence.Durability.IMessageStore store)
+    {
+        // The MultiTenantedQueueListener only ever listens through SQLite message stores
+        if (Parent.Databases == null || store is not SqliteMessageStore) return base.InboxAddressesIn(store);
+
+        _inboxAddresses ??=
+            new Wolverine.Persistence.Durability.PerDatabaseInboxAddresses(Uri, database => ToUri(Name, database));
+        return _inboxAddresses.For(store, listenedStores);
+    }
+
+    // The message stores the MultiTenantedQueueListener listens through
+    private IEnumerable<Wolverine.Persistence.Durability.IMessageStore> listenedStores()
+    {
+        if (Parent.Store != null) yield return Parent.Store;
+
+        foreach (var database in Parent.Databases!.Source.AllActive().OfType<SqliteMessageStore>())
+        {
+            yield return database;
+        }
+    }
+
     private void buildSenderIfMissing()
     {
         if (_sender != null) return;

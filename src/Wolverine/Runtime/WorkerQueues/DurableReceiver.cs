@@ -1816,6 +1816,46 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
             }
         }
 
+        released &= await releasePerDatabaseAddressesAsync(attempts).ConfigureAwait(false);
+
+        return released;
+    }
+
+    /// <summary>
+    /// GH-7162. A database queue with a database per tenant listens to each database through a listener of its own, and
+    /// that listener stamps its database's own address on the rows it receives. Those rows are handed back in their own
+    /// database, at each address the endpoint says its rows can carry there (<see cref="Endpoint.InboxAddressesIn" />),
+    /// besides <see cref="Uri" />, which the release above covered in every database. Nothing to do for any other endpoint
+    /// </summary>
+    private async Task<bool> releasePerDatabaseAddressesAsync(int attempts)
+    {
+        // Null only where a test mocks the runtime
+        if (!_endpoint.InboxAddressesVaryByDatabase || _runtime.Stores == null) return true;
+
+        IReadOnlyList<IMessageStore> stores;
+        try
+        {
+            stores = await _runtime.Stores.FindAllAsync().ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e, "Error trying to determine the message stores to hand back the inbox rows at {Uri}", Uri);
+            return false;
+        }
+
+        var released = true;
+        foreach (var store in stores)
+        {
+            foreach (var address in _endpoint.InboxAddressesIn(store))
+            {
+                if (address == Uri) continue;
+
+                var inbox = store.Inbox;
+                released &= await executeWithRetriesAsync(
+                    () => inbox.ReleaseIncomingAsync(_settings.AssignedNodeNumber, address), attempts).ConfigureAwait(false);
+            }
+        }
+
         return released;
     }
 
