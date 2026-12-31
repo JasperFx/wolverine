@@ -467,12 +467,15 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
             // this node still owned the slot. It does not any more, so the queue has to be drained like in any other
             // stop, or this node runs its backlog beside the slot's next owner (GH-4777). Stopped is a pause this stop
             // overtook while it was still taking the listener out of service
-            if (Status == ListeningStatus.Paused || (Status == ListeningStatus.Stopped && _companionLeftRunning))
+            // GH-7156. GloballyLatched is the end of such a pause that found a restriction on the listener
+            if (Status == ListeningStatus.Paused ||
+                (Status is ListeningStatus.Stopped or ListeningStatus.GloballyLatched && _companionLeftRunning))
             {
                 _companionLeftRunning = false;
                 await drainCompanionQueueAsync();
 
-                Status = ListeningStatus.Stopped;
+                // A listener the restriction holds stays held
+                if (Status != ListeningStatus.GloballyLatched) Status = ListeningStatus.Stopped;
                 _runtime.Tracker.Publish(new ListenerState(Uri, Endpoint.EndpointName, Status));
                 _logger.LogInformation("Stopped the paused message listener at {Uri}", Uri);
                 return;
@@ -1189,17 +1192,19 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         // GH-5257. A restarted listener's retries must not see the last stop's signal
         _pipeline.ResetStopping();
 
-        _companionLeftRunning = false;
-
         if (_runtime.DurabilitySettings.Mode == DurabilityMode.Balanced
             && _runtime.Restrictions.IsPaused(Uri))
         {
+            // GH-7156. Not a start: a pause that left the slot's companion queue working still has, and the stop that gives
+            // the slot up has to drain it
             Status = ListeningStatus.GloballyLatched;
             _runtime.Tracker.Publish(new ListenerState(Uri, Endpoint.EndpointName, Status));
             _logger.LogInformation(
                 "Listener at {Uri} is not being started because of an existing agent restriction", Uri);
             return;
         }
+
+        _companionLeftRunning = false;
 
         // CritterWatch#942 — never re-attach a listener to a terminally faulted receiver. A faulted
         // block (jasperfx#506) rejects every post and its QueueCount freezes, so reusing it turns a
