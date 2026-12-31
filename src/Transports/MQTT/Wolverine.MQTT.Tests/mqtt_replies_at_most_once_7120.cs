@@ -158,15 +158,29 @@ public class mosquitto_replies_at_most_once_7120
             // Works before the pause
             (await asksAsync(receiver)).ShouldBeTrue();
 
+            // A buffered listener acknowledges what it takes in until back pressure stops it, so stop it first
             var bus = sender.MessageBus();
-            for (var i = 0; i < 100; i++) await bus.PublishAsync(new Slow7119(i));
+            for (var i = 0; i < 30; i++) await bus.PublishAsync(new Slow7119(i));
 
             var watch = Stopwatch.StartNew();
-            while (!(agent.Status == ListeningStatus.TooBusy && Volatile.Read(ref arrived) >= 20))
+            while (agent.Status != ListeningStatus.TooBusy)
             {
                 watch.Elapsed.ShouldBeLessThan(20.Seconds(), "The listener never paused");
                 await Task.Delay(50, TestContext.Current.CancellationToken);
             }
+
+            for (var i = 30; i < 130; i++) await bus.PublishAsync(new Slow7119(i));
+
+            // Until the broker stops sending: the paused topic's unacknowledged messages fill the connection's limit
+            var seen = -1;
+            while (Volatile.Read(ref arrived) != seen)
+            {
+                watch.Elapsed.ShouldBeLessThan(40.Seconds(), "The broker never stopped sending the paused topic");
+                seen = Volatile.Read(ref arrived);
+                await Task.Delay(1.Seconds(), TestContext.Current.CancellationToken);
+            }
+
+            seen.ShouldBeLessThan(130, "the broker sent everything, so nothing held up the connection");
 
             // At quality of service 1 the reply waits behind the paused topic's unacknowledged messages
             (await asksAsync(receiver)).ShouldBe(atMostOnce);
