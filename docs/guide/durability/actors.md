@@ -3563,6 +3563,30 @@ inbox if the slot stops before then. Before 7.6 the slot went on without them, a
 until the slot started again.
 
 <!-- spec: A slot that cannot read its paused actors -->
+**Rule: A slot that cannot read its paused actors when it starts runs nothing until it can, or until it stops**
+
+*a paused actor stays paused once the message store is back*
+
+- **Given** `OpenAuction(AuctionId: #theAuction, ClosesInSeconds: 3600)` has already been received
+- **And** an operator has paused the `Auction` `#theAuction` because `under review`
+- **And** the slot of the auction `#theAuction` has started again, and could not read which of its actors are paused
+- **When** `PlaceBid(AuctionId: #theAuction, Amount: 100)` is sent, and nobody waits for it to be handled
+- **Then** after `2 seconds`, the highest bid for the auction `#theAuction` is still `0`
+- **When** the message store answers the slot of the auction `#theAuction` again
+- **Then** after `1 second`, the highest bid for the auction `#theAuction` is still `0`
+- **When** an operator resumes the `Auction` `#theAuction`
+- **Then** the highest bid for the auction `#theAuction` is `100`
+
+*the slot stops although it has not read them*
+
+- **Given** `OpenAuction(AuctionId: #theAuction, ClosesInSeconds: 3600)` has already been received
+- **And** an operator has paused the `Auction` `#theAuction` because `under review`
+- **And** the slot of the auction `#theAuction` has started again, and could not read which of its actors are paused
+- **When** `PlaceBid(AuctionId: #theAuction, Amount: 100)` is sent, and nobody waits for it to be handled
+- **And** the slot of the auction `#theAuction` stops, within `10 seconds`
+- **Then** after `1 second`, the highest bid for the auction `#theAuction` is still `0`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_slot_that_cannot_read_its_paused_actors.cs' title='Specification source'>a_slot_that_cannot_read_its_paused_actors.cs</a></sup>
 <!-- endSpec -->
 
 A few choices worth knowing about:
