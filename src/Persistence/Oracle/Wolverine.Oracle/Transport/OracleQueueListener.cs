@@ -47,6 +47,9 @@ internal class OracleQueueListener : IListener, IFencedListener, IReportGlobalPa
     /// </summary>
     public void ReadAgain()
     {
+        // Nothing to read while another node holds the database lock
+        if (!FenceStatus.AllowsExclusiveWork()) return;
+
         try
         {
             if (_readAgain.CurrentCount == 0) _readAgain.Release();

@@ -66,9 +66,14 @@ internal class PostgresqlQueueListener : IListener, IReportReceiveLoopHealth, IF
     public GlobalPartitionCatchUp? CatchUp { get; set; }
 
     /// <summary>
-    ///     GH-7126. Ends the wait for the next read at once
+    ///     GH-7126. Ends the wait for the next read at once. Not while the listener waits for its database lock: the same
+    ///     wake-up would end that wait too, and another node may hold the lock
     /// </summary>
-    public void ReadAgain() => _loop?.Wake();
+    public void ReadAgain()
+    {
+        if (!FenceStatus.AllowsExclusiveWork()) return;
+        _loop?.Wake();
+    }
 
     public async Task<bool> QueueIsEmptyAsync(CancellationToken token)
     {
