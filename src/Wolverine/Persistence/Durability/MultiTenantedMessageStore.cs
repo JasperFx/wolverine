@@ -954,6 +954,16 @@ public partial class MultiTenantedMessageStore : IMessageStore, IMessageInbox, I
         }
     }
 
+    // GH-7151
+    public async Task ReassignClaimedIncomingAsync(int fromOwnerId, int toOwnerId, IReadOnlyList<Envelope> incoming)
+    {
+        foreach (var tenant in incoming.GroupBy(x => x.TenantId))
+        {
+            var database = await GetDatabaseAsync(tenant.Key!);
+            await database.ReassignClaimedIncomingAsync(fromOwnerId, toOwnerId, tenant.ToArray());
+        }
+    }
+
     public async Task<IReadOnlyList<Envelope>> TryClaimIncomingAsync(int ownerId, IReadOnlyList<Envelope> incoming)
     {
         if (incoming.Count == 0) return Array.Empty<Envelope>();

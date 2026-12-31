@@ -594,6 +594,7 @@ What Wolverine relies on:
 * `Handled` is final. Handled rows are kept for `KeepAfterMessageHandling`.
 * `TryClaimIncomingAsync()` returns only the messages it really claimed. If two nodes both think they own a message, it is handled twice.
 * `ReleaseClaimedIncomingAsync()` <Badge type="tip" text="7.5" /> releases only the messages the given node still owns. Its default implementation keeps an existing store compiling, but releases them whoever owns them.
+* `ReassignClaimedIncomingAsync()` <Badge type="tip" text="7.6" /> gives messages to another owner, but only those the first owner still owns. A node that stops while handlers are still running uses it to keep their rows out of its own release. Its default implementation moves them whoever owns them, like `ReassignIncomingAsync()`.
 
 ## The Outbox
 

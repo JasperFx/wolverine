@@ -203,7 +203,8 @@ public sealed partial class WolverineRuntime
                     .Select(x => new Envelope { Id = x.Id, Destination = parkedAt, Store = x.Store })
                     .ToArray();
 
-                await byStore.Key.ReassignIncomingAsync(TransportConstants.AnyNode, released);
+                // GH-7151. Only what this node still owns
+                await byStore.Key.ReleaseClaimedIncomingAsync(Options.Durability.AssignedNodeNumber, released);
             }
             catch (Exception e)
             {

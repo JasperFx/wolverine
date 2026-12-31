@@ -1934,7 +1934,9 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
                 }
 
                 // One batch, so the store's own chunking applies
-                await store.ReassignIncomingAsync(TransportConstants.AnyNode, items.Select(x => x.Envelope).ToArray());
+                // GH-7151. Only what this node still owns: after a long outage its peers may have handed the rows on already
+                await store.ReleaseClaimedIncomingAsync(_runtime.DurabilitySettings.AssignedNodeNumber,
+                    items.Select(x => x.Envelope).ToArray());
 
                 _logger.LogInformation(
                     "Released the inbox rows of {Count} recovered envelope(s) handed back at {Uri} while the message store was unavailable",
@@ -2260,7 +2262,8 @@ internal class RetryOnInlineChannelCallback : IRecoveredEnvelopeListener
             // The recovered copy resumes from the persisted attempts, so a requeue policy still runs out
             await store.Inbox.IncrementIncomingEnvelopeAttemptsAsync(envelope);
             incremented = true;
-            await store.ReassignIncomingAsync(TransportConstants.AnyNode, [envelope]);
+            // GH-7151. Only if this node still owns it
+            await store.ReleaseClaimedIncomingAsync(_runtime.DurabilitySettings.AssignedNodeNumber, [envelope]);
         }
         catch (Exception e)
         {

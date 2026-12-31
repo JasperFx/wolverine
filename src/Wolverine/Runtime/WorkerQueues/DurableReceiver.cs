@@ -1218,7 +1218,7 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
         {
             var envelopes = group.ToArray();
             held &= await executeWithRetriesAsync(
-                () => group.Key.Store.ReassignIncomingAsync(-owner, envelopes)).ConfigureAwait(false);
+                () => group.Key.Store.ReassignClaimedIncomingAsync(owner, -owner, envelopes)).ConfigureAwait(false);
         }
 
         if (held)
