@@ -29,6 +29,9 @@ public class InterceptedActorStore : DispatchProxy, IDisposable
     /// <summary>Before the reminders of one actor are read</summary>
     public Func<Task> BeforeReadingAnActorsReminders { get; set; } = () => Task.CompletedTask;
 
+    /// <summary>GH-7127. Before a slot reads which of its actors are paused or parked. Throw from it, or wait in it</summary>
+    public Func<Task> BeforeLoadingPausedActors { get; set; } = () => Task.CompletedTask;
+
     /// <summary>How many times a slot has begun to read its reminders</summary>
     public int Loads => Volatile.Read(ref _loads);
 
@@ -61,6 +64,10 @@ public class InterceptedActorStore : DispatchProxy, IDisposable
                 return loadRemindersAsync((IReadOnlyList<string>)args![0]!, (int)args[1]!, (int)args[2]!,
                     (CancellationToken)args[3]!);
 
+            case nameof(IActorStore.LoadSlotAsync) when args![3] is ActorStatus.Paused:
+                return loadPausedAsync((IReadOnlyList<string>)args[0]!, (int)args[1]!, (int)args[2]!,
+                    (CancellationToken)args[4]!);
+
             case nameof(IActorStore.RemindersForAsync):
                 return remindersForAsync((string)args![0]!, (CancellationToken)args[1]!);
 
@@ -86,6 +93,13 @@ public class InterceptedActorStore : DispatchProxy, IDisposable
         var reminders = await _inner.LoadRemindersAsync(aliases, slot, slotCount, token);
         await AfterLoadingReminders();
         return reminders;
+    }
+
+    private async Task<IReadOnlyList<ActorRecord>> loadPausedAsync(IReadOnlyList<string> aliases, int slot, int slotCount,
+        CancellationToken token)
+    {
+        await BeforeLoadingPausedActors();
+        return await _inner.LoadSlotAsync(aliases, slot, slotCount, ActorStatus.Paused, token);
     }
 
     private async Task<IReadOnlyList<ActorReminder>> remindersForAsync(string actorUri, CancellationToken token)

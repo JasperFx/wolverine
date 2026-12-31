@@ -97,23 +97,57 @@ internal sealed class ActorSlotOwnership
     /// </summary>
     public Task PausesLoaded { get; }
 
-    // GH-6339. The pause is recorded on the registry row, so this node holds an actor the last owner held
+    // GH-6339. The pause is recorded on the registry row, so this node holds an actor the last owner held. GH-7127: until the
+    // rows are read the slot's mailboxes wait, so a failed read is tried again, as the reminders are (GH-7111), for as long
+    // as the slot is this node's. Before, the slot went on without them, and a paused or parked actor handled its messages
     private async Task loadPausedActorsAsync(CancellationToken token)
     {
         var store = actors.Store;
         if (!store.Enabled) return;
 
-        try
+        for (var failures = 0; ; failures++)
         {
-            await markPausedActorsAsync(store, token);
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
-        {
-            // The slot moved on
-        }
-        catch (Exception e)
-        {
-            _runtime.Logger.LogError(e, "Could not load the paused actors of slot {Slot}", _slot.External.Uri);
+            try
+            {
+                await markPausedActorsAsync(store, token);
+                if (failures > 0)
+                {
+                    _runtime.Logger.LogInformation(
+                        "Read the paused actors of slot {Slot} after {Failures} failed attempt(s). Its mailboxes go on",
+                        _slot.External.Uri, failures);
+                }
+
+                return;
+            }
+            catch (Exception) when (token.IsCancellationRequested)
+            {
+                // The slot moved on
+                return;
+            }
+            catch (Exception e)
+            {
+                // Once, however long the message store stays away
+                if (failures == 0)
+                {
+                    _runtime.Logger.LogError(e,
+                        "Could not read the paused actors of slot {Slot}. Its mailboxes wait until they are read; trying again until they are",
+                        _slot.External.Uri);
+                }
+                else
+                {
+                    _runtime.Logger.LogDebug(e, "Could not read the paused actors of slot {Slot} after {Failures} failed attempts",
+                        _slot.External.Uri, failures + 1);
+                }
+            }
+
+            try
+            {
+                await Task.Delay(ReminderLoadDelay(failures + 1), token);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
         }
     }
 

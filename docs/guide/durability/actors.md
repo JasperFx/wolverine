@@ -3555,6 +3555,16 @@ The pause is recorded on the actor's registry row, not just in memory, so it sur
 the slot moves, the messages the paused actor was holding go back to the inbox unacknowledged, and the slot's next owner
 reads the pause from the registry before it dispatches anything, so it holds the actor too.
 
+If the message store can't be reached when the slot starts <Badge type="tip" text="7.6" />, the slot dispatches nothing
+until it has read which of its actors are paused or parked. It tries again as it does for
+[its reminders](#when-a-slot-cant-read-its-reminders): half a second after the first failure, twice as long after each
+one that follows, and never more than 30 seconds apart. The messages wait in the mailboxes, in order, and go back to the
+inbox if the slot stops before then. Before 7.6 the slot went on without them, and a paused actor handled its messages
+until the slot started again.
+
+<!-- spec: A slot that cannot read its paused actors -->
+<!-- endSpec -->
+
 A few choices worth knowing about:
 
 * A paused actor's messages count toward its slot's buffering limits like any other messages, so a flood of messages to
