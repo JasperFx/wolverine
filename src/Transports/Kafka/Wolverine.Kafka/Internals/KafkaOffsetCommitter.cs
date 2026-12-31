@@ -38,7 +38,10 @@ internal sealed class KafkaOffsetCommitter
         PerMessage,
 
         /// Commit the contiguous watermark after N messages / T elapsed.
-        Batch
+        Batch,
+
+        /// Persist the contiguous watermark to an IKafkaOffsetStore; no broker offset calls (GH-3478).
+        Database
     }
 
     private readonly IKafkaConsumer<string, byte[]> _consumer;
@@ -47,6 +50,8 @@ internal sealed class KafkaOffsetCommitter
     private readonly int _batchCount;
     private readonly TimeSpan _batchInterval;
     private readonly Strategy _strategy;
+    private readonly IKafkaOffsetStore? _offsetStore;
+    private readonly string? _groupId;
 
     // Completed offsets, queued by handler threads until the loop or a revocation applies them
     private readonly ConcurrentQueue<TopicPartitionOffset> _completed = new();
@@ -84,7 +89,8 @@ internal sealed class KafkaOffsetCommitter
     private volatile bool _closing;
 
     public KafkaOffsetCommitter(IKafkaConsumer<string, byte[]> consumer, KafkaConsumerOptions config, CommitMode mode,
-        int batchCount, TimeSpan batchInterval, ILogger logger, TimeSpan revocationWait = default)
+        int batchCount, TimeSpan batchInterval, ILogger logger, TimeSpan revocationWait = default,
+        IKafkaOffsetStore? offsetStore = null)
     {
         _consumer = consumer;
         _logger = logger;
@@ -92,6 +98,26 @@ internal sealed class KafkaOffsetCommitter
         _batchCount = batchCount < 1 ? 1 : batchCount;
         _batchInterval = batchInterval;
         _strategy = ResolveStrategy(config, mode);
+        _offsetStore = offsetStore;
+        _groupId = config.GroupId;
+
+        if (_strategy == Strategy.Database)
+        {
+            // GH-3478: database-held offsets are keyed by consumer group and need somewhere to live.
+            // Fail at listener build rather than consuming with progress silently going nowhere.
+            if (_offsetStore == null)
+            {
+                throw new InvalidOperationException(
+                    "CommitMode.Database requires an IKafkaOffsetStore. Register one in the service collection " +
+                    "or pass it to CommitOffsetsToDatabase(store) on the listener configuration.");
+            }
+
+            if (string.IsNullOrEmpty(_groupId))
+            {
+                throw new InvalidOperationException(
+                    "CommitMode.Database requires a consumer GroupId: stored offsets are keyed by consumer group.");
+            }
+        }
         _lastCommitTimestamp = Stopwatch.GetTimestamp();
         _revocationWait = revocationWait < MaximumRevocationWait ? revocationWait : MaximumRevocationWait;
     }
@@ -122,6 +148,14 @@ internal sealed class KafkaOffsetCommitter
     /// </summary>
     internal static Strategy ResolveStrategy(KafkaConsumerOptions config, CommitMode mode)
     {
+        // GH-3478: database mode owns the position outright. A broker auto-commit running beside it
+        // would move the group position independently of the stored watermark, so it wins over an
+        // explicit OffsetCommitMode.Auto (ApplyTo wires the client Manual for this mode).
+        if (mode == CommitMode.Database)
+        {
+            return Strategy.Database;
+        }
+
         if (config.OffsetCommitMode == OffsetCommitMode.Auto)
         {
             // The user (or StoreThenAutoFlush wiring) turned on Kafka's background committer. If offset
@@ -147,6 +181,14 @@ internal sealed class KafkaOffsetCommitter
     /// </summary>
     internal static void ApplyTo(KafkaConsumerOptions config, CommitMode mode)
     {
+        if (mode == CommitMode.Database)
+        {
+            // GH-3478: no broker commits at all in database mode, explicit auto-commit included
+            config.OffsetCommitMode = OffsetCommitMode.Manual;
+            config.EnableAutoOffsetStore = false;
+            return;
+        }
+
         if (config.OffsetCommitMode == OffsetCommitMode.Auto)
         {
             return; // respect the user's explicit auto-commit choice
@@ -270,12 +312,54 @@ internal sealed class KafkaOffsetCommitter
 
             if (toCommit != null)
             {
-                await commitOffsetsAsync(toCommit);
+                await commitOrPersistAsync(toCommit);
             }
         }
         finally
         {
             _commitGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// GH-3478. Partitions were assigned to this consumer. In database mode, seek each partition that has
+    /// a stored position to that next offset, so consumption resumes from the database-held watermark
+    /// rather than the broker-committed position. Partitions without a stored position keep the
+    /// consumer's normal starting position. Other strategies do nothing: the broker position stands.
+    /// </summary>
+    public async ValueTask PartitionsAssignedAsync(IEnumerable<TopicPartition> partitions,
+        CancellationToken cancellationToken)
+    {
+        var assigned = partitions as IReadOnlyCollection<TopicPartition> ?? partitions.ToArray();
+
+        lock (_lock)
+        {
+            foreach (var tp in assigned)
+            {
+                _revoked.Remove(tp);
+            }
+        }
+
+        if (_strategy != Strategy.Database || assigned.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var stored = await _offsetStore!.LoadAsync(_groupId!,
+                assigned.Select(tp => (tp.Topic, tp.Partition)).ToArray(), cancellationToken);
+
+            foreach (var offset in stored)
+            {
+                _consumer.Positions.Seek(new TopicPartitionOffset(offset.Topic, offset.Partition, offset.NextOffset));
+            }
+        }
+        catch (Exception e)
+        {
+            // A failed seek must not fail the rebalance: the consumer falls back to the broker position
+            // and at-least-once redelivery covers the gap
+            _logger.LogWarning(e, "Error loading stored Kafka offsets for group {GroupId}", _groupId);
         }
     }
 
@@ -405,7 +489,7 @@ internal sealed class KafkaOffsetCommitter
             }
             else
             {
-                await commitOffsetsAsync(taken);
+                await commitOrPersistAsync(taken);
             }
         }
         finally
@@ -473,8 +557,27 @@ internal sealed class KafkaOffsetCommitter
         return list;
     }
 
-    private async ValueTask commitOffsetsAsync(List<TopicPartitionOffset> offsets)
+    // GH-3478: one exit point for a taken watermark — broker commit for the broker strategies,
+    // offset-store persistence for database mode, which never touches the broker position
+    private async ValueTask commitOrPersistAsync(List<TopicPartitionOffset> offsets)
     {
+        if (_strategy == Strategy.Database)
+        {
+            try
+            {
+                await _offsetStore!.StoreAsync(_groupId!,
+                    offsets.Select(o => new KafkaStoredOffset(o.Topic, o.Partition, o.Offset)).ToArray(),
+                    CancellationToken.None);
+            }
+            catch (Exception e)
+            {
+                _logger.LogWarning(e, "Error persisting Kafka offsets {Offsets} for group {GroupId}", offsets,
+                    _groupId);
+            }
+
+            return;
+        }
+
         try
         {
             await _consumer.CommitAsync(offsets, CancellationToken.None);

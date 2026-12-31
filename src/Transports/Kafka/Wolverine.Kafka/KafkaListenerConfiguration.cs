@@ -92,6 +92,37 @@ public class KafkaListenerConfiguration : InteroperableListenerConfiguration<Kaf
     }
 
     /// <summary>
+    /// Persist consumer offsets to the application's own database instead of committing them to the
+    /// broker (GH-3478): Wolverine stores the contiguous offset watermark through the
+    /// <see cref="IKafkaOffsetStore"/> resolved from the service collection and seeks to the stored
+    /// position on partition assignment. Broker auto-commit is disabled in this mode.
+    /// </summary>
+    public KafkaListenerConfiguration CommitOffsetsToDatabase()
+    {
+        add(topic => topic.CommitMode = CommitMode.Database);
+        return this;
+    }
+
+    /// <summary>
+    /// Persist consumer offsets through the supplied <paramref name="store"/> instead of committing
+    /// them to the broker (GH-3478). See <see cref="CommitOffsetsToDatabase()"/>.
+    /// </summary>
+    public KafkaListenerConfiguration CommitOffsetsToDatabase(IKafkaOffsetStore store)
+    {
+        if (store == null)
+        {
+            throw new ArgumentNullException(nameof(store));
+        }
+
+        add(topic =>
+        {
+            topic.CommitMode = CommitMode.Database;
+            topic.OffsetStore = store;
+        });
+        return this;
+    }
+
+    /// <summary>
     /// Enable Kafka static group membership (<c>group.instance.id</c>) for this listener so rolling
     /// restarts of the same node don't churn partitions. The id is resolved from
     /// <paramref name="instanceId"/> if supplied, otherwise from <c>POD_NAME</c>, then <c>HOSTNAME</c>,

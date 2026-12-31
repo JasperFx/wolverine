@@ -31,5 +31,16 @@ public enum CommitMode
     /// Wolverine commits the contiguous offset watermark once at least the configured interval has
     /// elapsed since the previous commit. Never commits ahead of the lowest in-flight offset.
     /// </summary>
-    BatchInterval
+    BatchInterval,
+
+    /// <summary>
+    /// Persist the contiguous offset watermark to the application's own database through an
+    /// <see cref="IKafkaOffsetStore"/> instead of committing it to the broker, and seek to the stored
+    /// position when partitions are assigned. Broker auto-commit is disabled and Wolverine issues no
+    /// broker offset commits in this mode. Paired with a store that writes offsets in the same
+    /// transaction as the handler's side effects this is the exactly-once leg of GH-3478; durable
+    /// (inbox-backed) endpoints already deduplicate, so this mode is mainly for Buffered/Inline
+    /// endpoints that want database-held progress without Kafka transactions.
+    /// </summary>
+    Database
 }

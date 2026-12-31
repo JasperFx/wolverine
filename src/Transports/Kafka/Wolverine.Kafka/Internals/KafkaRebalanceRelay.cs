@@ -14,8 +14,12 @@ internal sealed class KafkaRebalanceRelay : IRebalanceListener
     public ValueTask OnPartitionsAssignedAsync(IEnumerable<TopicPartition> partitions,
         CancellationToken cancellationToken)
     {
-        // The committer counts a partition as owned again once one of its records is delivered
-        return ValueTask.CompletedTask;
+        // GH-3478: in database commit mode the committer seeks assigned partitions to their stored
+        // positions. Other strategies keep the broker position and do nothing here.
+        var committer = Committer;
+        return committer == null
+            ? ValueTask.CompletedTask
+            : committer.PartitionsAssignedAsync(partitions, cancellationToken);
     }
 
     public ValueTask OnPartitionsRevokedAsync(IEnumerable<TopicPartition> partitions,

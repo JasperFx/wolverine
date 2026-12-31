@@ -192,7 +192,7 @@ public class KafkaListener : IListener, ISupportDeadLetterQueue, IReportReceiveL
         // GH-6228. A revocation waits for the records still running on the partitions it takes away, bounded by the
         // drain timeout and by KafkaOffsetCommitter.MaximumRevocationWait
         _committer = new KafkaOffsetCommitter(consumer, config, topic.CommitMode, topic.CommitBatchCount,
-            topic.CommitBatchInterval, logger, drainTimeout);
+            topic.CommitBatchInterval, logger, drainTimeout, topic.OffsetStore);
         if (rebalance != null)
         {
             rebalance.Committer = _committer;
