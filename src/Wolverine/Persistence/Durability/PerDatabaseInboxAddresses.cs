@@ -23,16 +23,34 @@ internal sealed class PerDatabaseInboxAddresses
         _databaseAddress = databaseAddress;
     }
 
-    public IReadOnlyList<Uri> For(IMessageStore store)
+    /// <param name="store">One of the message stores a recovery pass sweeps</param>
+    /// <param name="listenedStores">
+    ///     Every message store the queue listens through. A tenant's store can share the main database under another name
+    ///     than the main store's: the queue then has a listener for each of the two names on the same table, and the rows
+    ///     there carry either address, while a recovery pass sweeps that database only once
+    /// </param>
+    public IReadOnlyList<Uri> For(IMessageStore store, Func<IEnumerable<IMessageStore>> listenedStores)
     {
         if (_addresses.TryFind(store.Name, out var addresses)) return addresses;
 
-        var databaseAddress = _databaseAddress(store.Name);
-        addresses = databaseAddress == _queueAddress ? [_queueAddress] : [_queueAddress, databaseAddress];
+        var all = new List<Uri> { _queueAddress };
+        add(all, store.Name);
+        foreach (var other in listenedStores())
+        {
+            if (other.Name != store.Name && other.Uri == store.Uri) add(all, other.Name);
+        }
+
+        addresses = all.ToArray();
 
         // Unlocked: an entry lost to a concurrent write is only built again on a later pass
         _addresses = _addresses.AddOrUpdate(store.Name, addresses);
 
         return addresses;
+    }
+
+    private void add(List<Uri> addresses, string databaseName)
+    {
+        var address = _databaseAddress(databaseName);
+        if (!addresses.Contains(address)) addresses.Add(address);
     }
 }

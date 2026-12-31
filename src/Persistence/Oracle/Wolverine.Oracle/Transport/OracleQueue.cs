@@ -115,7 +115,18 @@ public class OracleQueue : Endpoint, IBrokerQueue, IDatabaseBackedEndpoint, ISto
 
         _inboxAddresses ??=
             new Wolverine.Persistence.Durability.PerDatabaseInboxAddresses(Uri, database => ToUri(Name, database));
-        return _inboxAddresses.For(store);
+        return _inboxAddresses.For(store, listenedStores);
+    }
+
+    // The message stores the MultiTenantedQueueListener listens through
+    private IEnumerable<Wolverine.Persistence.Durability.IMessageStore> listenedStores()
+    {
+        if (Parent.Store != null) yield return Parent.Store;
+
+        foreach (var database in Parent.Databases!.Source.AllActive().OfType<OracleMessageStore>())
+        {
+            yield return database;
+        }
     }
 
     private void buildSenderIfMissing()

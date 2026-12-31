@@ -216,7 +216,18 @@ public class SqlServerQueue : Endpoint, IBrokerQueue, IDatabaseBackedEndpoint, I
 
         _inboxAddresses ??=
             new Wolverine.Persistence.Durability.PerDatabaseInboxAddresses(Uri, database => ToUri(Name, database));
-        return _inboxAddresses.For(store);
+        return _inboxAddresses.For(store, listenedStores);
+    }
+
+    // The message stores the MultiTenantedQueueListener listens through
+    private IEnumerable<Wolverine.Persistence.Durability.IMessageStore> listenedStores()
+    {
+        if (Parent.Storage != null) yield return Parent.Storage;
+
+        foreach (var database in Parent.Databases!.Source.AllActive().OfType<SqlServerMessageStore>())
+        {
+            yield return database;
+        }
     }
 
     private void buildSenderIfMissing()
