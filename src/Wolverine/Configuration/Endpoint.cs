@@ -9,6 +9,7 @@ using JasperFx.Descriptors;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Wolverine.ErrorHandling;
+using Wolverine.Persistence.Durability;
 using Wolverine.Runtime;
 using Wolverine.Runtime.Batching;
 using Wolverine.Runtime.Handlers;
@@ -447,6 +448,14 @@ public abstract partial class Endpoint : ICircuitParameters, IDescribesPropertie
     /// can never disagree and strand messages in between.
     /// </summary>
     internal virtual bool IsSingleNodeListener => ListenerScope != ListenerScope.CompetingConsumers;
+
+    /// <summary>
+    /// GH-7159. Every address this endpoint's inbox rows can carry in <paramref name="store"/>, which is what a single
+    /// node listener's own inbox recovery (<see cref="ListenerInboxRecovery"/>) looks for there. Just this endpoint's
+    /// address, except on a database queue with a database per tenant: the listener of each database underneath the
+    /// queue's stamps that database's own address on the rows it receives
+    /// </summary>
+    internal virtual IReadOnlyList<Uri> InboxAddressesIn(IMessageStore store) => [Uri];
 
     /// <summary>
     ///     GH-6682. Whether this endpoint keys what it sends by the envelope's group id, so messages with the same group id

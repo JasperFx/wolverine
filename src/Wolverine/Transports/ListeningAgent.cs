@@ -1477,12 +1477,12 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
             var started = catchUp.StartRead(1);
             if (await reader.QueueIsEmptyAsync(_runtime.Cancellation)) catchUp.FinishRead(started, 0);
 
-            if (recoversSlot && await ListenerInboxRecovery.NothingToRecoverAsync(_runtime, Endpoint.Uri))
+            if (recoversSlot && await ListenerInboxRecovery.NothingToRecoverAsync(_runtime, Endpoint))
             {
                 catchUp.RecoveryFoundNothing(false);
             }
 
-            if (companion != null && await ListenerInboxRecovery.NothingToRecoverAsync(_runtime, companion.Endpoint.Uri))
+            if (companion != null && await ListenerInboxRecovery.NothingToRecoverAsync(_runtime, companion.Endpoint))
             {
                 catchUp.RecoveryFoundNothing(true);
             }

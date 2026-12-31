@@ -154,7 +154,9 @@ listener, otherwise recovered messages would be handed to a node that is not lis
   somewhere else.
 * The sweep covers **every database that can hold inbox rows for the listener** -- the main store, every tenant
   database when you use a separate database per tenant (including tenant databases added at runtime), and any
-  ancillary stores.
+  ancillary stores. For a SQL Server, MySQL, Oracle or SQLite queue with a database per tenant, the listener for
+  each database stamps that database's own address on the messages it receives, so in each database the sweep
+  looks at that address as well as the queue's. (Before 7.5, those messages were never recovered.) <!-- Jeremy to review -->
 * A listener that is latched, paused, or already at its `BufferingLimits` recovers nothing, exactly like the
   durability agent's own recovery. Circuit breaking still behaves the way it always has.
 

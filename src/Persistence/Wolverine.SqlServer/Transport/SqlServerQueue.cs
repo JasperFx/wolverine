@@ -202,6 +202,23 @@ public class SqlServerQueue : Endpoint, IBrokerQueue, IDatabaseBackedEndpoint, I
         return listener;
     }
 
+    private Wolverine.Persistence.Durability.PerDatabaseInboxAddresses? _inboxAddresses;
+
+    /// <summary>
+    /// GH-7159. With a database per tenant, the MultiTenantedQueueListener above listens to each database through a
+    /// listener of its own that stamps that database's address on its rows. An exclusive queue recovers its own inbox, so
+    /// it has to look there as well as at the queue's address
+    /// </summary>
+    internal override IReadOnlyList<Uri> InboxAddressesIn(Wolverine.Persistence.Durability.IMessageStore store)
+    {
+        // The MultiTenantedQueueListener only ever listens through SQL Server message stores
+        if (Parent.Databases == null || store is not SqlServerMessageStore) return base.InboxAddressesIn(store);
+
+        _inboxAddresses ??=
+            new Wolverine.Persistence.Durability.PerDatabaseInboxAddresses(Uri, database => ToUri(Name, database));
+        return _inboxAddresses.For(store);
+    }
+
     private void buildSenderIfMissing()
     {
         if (_sender != null) return;
