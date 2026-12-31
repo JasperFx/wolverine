@@ -82,9 +82,10 @@ public class batched_members_of_a_tenant_listener_count_7123 : IAsyncLifetime
                 TestContext.Current.CancellationToken);
         }
 
-        // Before the fix: 0, the members were all counted under the tenant listener's address
-        await waitUntil(() => _agent.QueueCount == 30);
-        theRuntime.BatchingPendingCounts.PendingFor(endpoint.Uri).ShouldBe(30);
+        // Before the fix: 0, the members were all counted under the tenant listener's address. Waited for, because the 30 are
+        // in the receiver's queue first: QueueCount, which counts both, reaches 30 before any of them is in a batch
+        await waitUntil(() => theRuntime.BatchingPendingCounts.PendingFor(endpoint.Uri) == 30);
+        _agent.QueueCount.ShouldBe(30);
 
         theBatches.Gate.SetResult();
         await waitUntil(() => theBatches.Handled.Count == 30);
