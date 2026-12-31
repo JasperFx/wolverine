@@ -3,13 +3,14 @@ using Microsoft.Extensions.Logging;
 using Weasel.Core;
 using Wolverine.Persistence.Durability;
 using Wolverine.RDBMS.Outbox;
+using Wolverine.RDBMS.Sagas;
 using Wolverine.Runtime.Interop;
 using Wolverine.Transports;
 using DbCommandBuilder = Weasel.Core.DbCommandBuilder;
 
 namespace Wolverine.RDBMS;
 
-public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage, IHandledElsewhereCheck
+public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage, IHandledElsewhereCheck, IBatchesInboxMarks
 {
     protected string? _markEnvelopeAsHandledById;
     protected string _incrementIncomingEnvelopeAttempts;
@@ -572,20 +573,57 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage, IHan
     public async Task MarkIncomingEnvelopeAsHandledInTransactionAsync(DbConnection conn, DbTransaction? tx,
         Envelope envelope, DateTimeOffset keepUntil, CancellationToken cancellation)
     {
-        // One statement at a time, so the UPDATE's own row count is known (under inbox partitioning a DELETE comes
-        // first). Named placeholders: the arguments the command carries are for the positional callers
-        _markInTransaction ??= buildMarkAsHandled("@id", "@uri", "@keepUntil", null, default);
-        var updated = 0;
-        foreach (var statement in _markInTransaction.Statements)
+        // One statement at a time, so the UPDATE's own row count is known (under inbox partitioning a DELETE comes first)
+        foreach (var write in buildMarkAsHandledInTransaction(conn, tx, envelope, keepUntil))
         {
-            await using var cmd = conn.CreateCommand(statement.Sql)
+            await using var cmd = write.Command;
+            cmd.Transaction = tx;
+            var count = await cmd.ExecuteNonQueryAsync(cancellation);
+            if (write.AfterExecuted is { } check) await check(count, cancellation);
+        }
+    }
+
+    /// <summary>
+    /// GH-7115. The statements of <see cref="MarkIncomingEnvelopeAsHandledInTransactionAsync" />, built but not sent, so
+    /// the lightweight saga storage sends them in one batch with the saga's state
+    /// </summary>
+    IReadOnlyList<BatchedWrite> IBatchesInboxMarks.BuildMarkAsHandledInTransaction(DbConnection conn, DbTransaction tx,
+        Envelope envelope, DateTimeOffset keepUntil) => buildMarkAsHandledInTransaction(conn, tx, envelope, keepUntil);
+
+    bool IBatchesInboxMarks.BatchesCommands => BatchesCommands;
+
+    /// <summary>
+    /// GH-7115. Whether the provider's command batches report each command's own row count
+    /// </summary>
+    internal virtual bool BatchesCommands => true;
+
+    private IReadOnlyList<BatchedWrite> buildMarkAsHandledInTransaction(DbConnection conn, DbTransaction? tx,
+        Envelope envelope, DateTimeOffset keepUntil)
+    {
+        // Named placeholders: the arguments the command carries are for the positional callers
+        _markInTransaction ??= buildMarkAsHandled("@id", "@uri", "@keepUntil", null, default);
+        var statements = _markInTransaction.Statements;
+        var writes = new BatchedWrite[statements.Count];
+        for (var i = 0; i < statements.Count; i++)
+        {
+            var cmd = conn.CreateCommand(statements[i].Sql)
                 .With("id", envelope.Id)
                 .With("keepUntil", MarkAsHandledCommand.KeepUntilForMark(keepUntil))
                 .With("uri", envelope.Destination!.ToString(), AddressParameterType);
             cmd.Transaction = tx;
-            updated = await cmd.ExecuteNonQueryAsync(cancellation);
+
+            // The last statement is the UPDATE
+            writes[i] = new BatchedWrite(cmd, i == statements.Count - 1
+                ? (updated, token) => assertMarkedAsync(conn, tx, envelope, updated, token)
+                : null);
         }
 
+        return writes;
+    }
+
+    private async Task assertMarkedAsync(DbConnection conn, DbTransaction? tx, Envelope envelope, int updated,
+        CancellationToken cancellation)
+    {
         // GH-5423: the UPDATE leaves a Handled row alone, so when it changed nothing and a Handled row is there,
         // another execution finished this message first: a node ejected as stale that resumed after its rows were
         // recovered and handled elsewhere. Fail the transaction rather than commit the work twice. A missing row

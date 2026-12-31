@@ -162,6 +162,33 @@ public sealed class SqlTransactionScope : IAsyncDisposable, IDisposable
     internal static async Task<IReadOnlyList<Envelope>> MarkHandledInTransactionAsync(MessageContext context,
         IMessageDatabase database, DbConnection connection, DbTransaction transaction, CancellationToken cancellation)
     {
+        var marked = EnvelopesToMarkInTransaction(context, database);
+        if (marked.Count == 0) return marked;
+
+        var keepUntil = KeepHandledUntil(context);
+        foreach (var envelope in marked)
+        {
+            // Through the store, which binds for its own provider and refuses work handled elsewhere
+            await database.MarkIncomingEnvelopeAsHandledInTransactionAsync(connection, transaction, envelope, keepUntil,
+                cancellation).ConfigureAwait(false);
+        }
+
+        return marked;
+    }
+
+    internal static DateTimeOffset KeepHandledUntil(MessageContext context)
+    {
+        var durability = context.Runtime.Options.Durability;
+        return durability.Clock.GetUtcNow().Add(durability.KeepAfterMessageHandling);
+    }
+
+    /// <summary>
+    /// The envelopes whose inbox rows in <paramref name="database" /> this execution marks handled in its own
+    /// transaction: its own envelope, and since GH-6886 every member of a batch that has its own row there
+    /// </summary>
+    internal static IReadOnlyList<Envelope> EnvelopesToMarkInTransaction(MessageContext context,
+        IMessageDatabase database)
+    {
         var envelope = context.Envelope;
 
         // F13: a handler that rescheduled its envelope handed the row back as Scheduled, so it is not this
@@ -171,9 +198,7 @@ public sealed class SqlTransactionScope : IAsyncDisposable, IDisposable
         var marked = new List<Envelope>();
 
         // GH-5423: eager idempotency already wrote this execution's Handled row into the transaction
-        if (!context.EagerIdempotencyRowWritten &&
-            await tryMarkAsync(context, database, connection, transaction, envelope, cancellation)
-                .ConfigureAwait(false))
+        if (!context.EagerIdempotencyRowWritten && isMarkable(context, database, envelope))
         {
             marked.Add(envelope);
         }
@@ -184,36 +209,19 @@ public sealed class SqlTransactionScope : IAsyncDisposable, IDisposable
         {
             foreach (var member in envelope.Batch)
             {
-                if (await tryMarkAsync(context, database, connection, transaction, member, cancellation)
-                        .ConfigureAwait(false))
-                {
-                    marked.Add(member);
-                }
+                if (isMarkable(context, database, member)) marked.Add(member);
             }
         }
 
         return marked;
     }
 
-    private static async Task<bool> tryMarkAsync(MessageContext context, IMessageDatabase database,
-        DbConnection connection, DbTransaction transaction, Envelope envelope, CancellationToken cancellation)
+    private static bool isMarkable(MessageContext context, IMessageDatabase database, Envelope envelope)
     {
         // No destination: nothing a listener received. Otherwise only a row in THIS database (GH-5045), and not one an
         // earlier commit of this execution marked (GH-6051)
-        if (envelope.Destination == null || !envelope.WasPersistedInInbox ||
-            envelope.Status == EnvelopeStatus.Handled || !envelope.InboxRowIsIn(database, context.Runtime.Storage))
-        {
-            return false;
-        }
-
-        var durability = context.Runtime.Options.Durability;
-        var keepUntil = durability.Clock.GetUtcNow().Add(durability.KeepAfterMessageHandling);
-
-        // Through the store, which binds for its own provider and refuses work handled elsewhere
-        await database.MarkIncomingEnvelopeAsHandledInTransactionAsync(connection, transaction, envelope, keepUntil,
-            cancellation).ConfigureAwait(false);
-
-        return true;
+        return envelope.Destination != null && envelope.WasPersistedInInbox &&
+               envelope.Status != EnvelopeStatus.Handled && envelope.InboxRowIsIn(database, context.Runtime.Storage);
     }
 
     /// <summary>

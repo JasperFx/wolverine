@@ -55,6 +55,9 @@ public static class SagaSqlTransaction
         var marked = await SqlTransactionScope.MarkHandledInTransactionAsync(context, storage.Database,
             storage.Connection, storage.Transaction, cancellation).ConfigureAwait(false);
 
+        // GH-7115. The storage marks it itself when it commits, unless this did
+        storage.InboxMarked();
+
         if (marked.Count > 0)
         {
             storage.AfterCommit(() =>

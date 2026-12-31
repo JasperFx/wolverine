@@ -822,7 +822,7 @@ public abstract partial class MessageDatabase<T> : DatabaseBase<T>,
 
             var transaction = new DatabaseEnvelopeTransaction(this, tx);
             await context.EnlistInOutboxAsync(transaction);
-            return new DatabaseSagaStorage<TId, TSaga>(conn, tx, schema) { Database = this };
+            return new DatabaseSagaStorage<TId, TSaga>(conn, tx, schema) { Database = this, Context = context };
         }
         catch (Exception)
         {
@@ -849,7 +849,8 @@ public abstract partial class MessageDatabase<T> : DatabaseBase<T>,
     private async ValueTask<ISagaStorage<TId, TSaga>> enrollLateAsync<TId, TSaga>(MessageContext context,
         IDatabaseSagaSchema<TId, TSaga> schema) where TSaga : Saga
     {
-        var storage = new LateWriteSagaStorage<TId, TSaga>(this, CreateConnection(), schema, BeginLoadingActorAsync);
+        var storage = new LateWriteSagaStorage<TId, TSaga>(this, CreateConnection(), schema, BeginLoadingActorAsync)
+            { Context = context };
         await context.EnlistInOutboxAsync(storage);
         return storage;
     }
@@ -909,7 +910,7 @@ public abstract partial class MessageDatabase<T> : DatabaseBase<T>,
 
             var transaction = new DatabaseEnvelopeTransaction(this, tx);
             await context.EnlistInOutboxAsync(transaction);
-            return new DatabaseSagaStorage<TId, TSaga>(conn, tx, schema) { Database = this };
+            return new DatabaseSagaStorage<TId, TSaga>(conn, tx, schema) { Database = this, Context = context };
         }
         catch (Exception)
         {

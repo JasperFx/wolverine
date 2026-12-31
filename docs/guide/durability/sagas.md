@@ -2013,6 +2013,11 @@ a handful of things to know about this:
   type (`Guid.Empty`, `0`, an empty string) fails with a
   [LightweightSagaStorageException](/errors/lightweight-saga-storage-exception) <Badge type="tip" text="7.0" /> on
   PostgreSQL, SQL Server, MySQL, Oracle and SQLite. It's still an `ArgumentOutOfRangeException`, as that error always was
+* <Badge type="tip" text="7.5" /> When a saga or an actor handles a message from a durable inbox in the same database, <!-- Jeremy to review -->
+  the saga's state and the "handled" mark on the message's inbox row are saved in the same transaction, so the message is
+  marked as handled exactly when the state is saved. Before 7.5 the mark was a separate write after the commit. On
+  PostgreSQL and SQL Server the state and the mark go to the database in one batch. A stale saga is still refused with a
+  `SagaConcurrencyException`, and then neither the state nor the mark is saved
 
 To either control the saga table names or to ensure that the lightweight tables are part of Wolverine's offline database migration
 capabilities, you can manually register saga types at configuration time:
