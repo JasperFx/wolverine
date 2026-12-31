@@ -172,7 +172,8 @@ public sealed partial class WolverineOptions
             }
 
             if (assemblyName.StartsWith("System") || assemblyName.StartsWith("Microsoft") ||
-                IsTestRunnerAssembly(assemblyName) || IsNeverAnApplicationAssembly(assembly))
+                IsTestRunnerAssembly(assemblyName) || IsNeverAnApplicationAssembly(assembly) ||
+                ReferencesNoWolverineAssembly(assembly))
             {
                 continue;
             }
@@ -238,6 +239,43 @@ public sealed partial class WolverineOptions
         var name = assembly.GetName().Name;
         return name is not null &&
                (name == "JasperFx" || name.StartsWith("JasperFx.", StringComparison.OrdinalIgnoreCase));
+    }
+
+    // GH-7128: a frame on the registration stack whose assembly references no Wolverine assembly at all can't be the
+    // application that registered Wolverine. The walk reached Npgsql when the first host of a test process was
+    // registered from an assembly Wolverine ignores, inside a continuation Npgsql ran: code generation then couldn't
+    // find Wolverine.Postgresql and every later host in the process failed too. The same goes for any other driver or
+    // client library (MySqlConnector, a broker client, Polly), so this checks the references instead of naming them.
+    //
+    // Only for the stack walk: an assembly the host names (IHostEnvironment.ApplicationName) or the user sets
+    // explicitly is still honoured. When the walk skips everything, Assembly.GetEntryAssembly() is the answer, as before.
+    [UnconditionalSuppressMessage("Trimming", "IL2026",
+        Justification = "Only reached from determineCallingAssembly's stack walk, which a native image never takes (no frame carries method metadata there, GH-4287). Trimming keeps the reference to Wolverine of any assembly that calls into it, so a trimmed reference can only make a library look like what it is.")]
+    internal static bool ReferencesNoWolverineAssembly(Assembly assembly)
+    {
+        AssemblyName[] references;
+        try
+        {
+            references = assembly.GetReferencedAssemblies();
+        }
+        catch (Exception)
+        {
+            // Can't tell, so don't skip it
+            return false;
+        }
+
+        foreach (var reference in references)
+        {
+            var name = reference.Name;
+            if (name == null) continue;
+
+            if (name == "Wolverine" || name.StartsWith("Wolverine.", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private void establishApplicationAssembly(string? assemblyName)

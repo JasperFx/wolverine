@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Reflection.Emit;
+using FluentResults;
 using JasperFx;
 using Shouldly;
 using Wolverine;
@@ -40,5 +41,32 @@ public class never_an_application_assembly
         // back to the entry assembly.
         WolverineOptions.IsNeverAnApplicationAssembly(GetType().Assembly).ShouldBeFalse();
         WolverineOptions.IsNeverAnApplicationAssembly(typeof(Module1.IModuleService).Assembly).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void a_library_that_references_no_wolverine_assembly_is_never_the_application()
+    {
+        // GH-7128: Npgsql was taken for the application. FluentResults stands in for any driver or client
+        // library that knows nothing of Wolverine.
+        WolverineOptions.ReferencesNoWolverineAssembly(typeof(Result).Assembly).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void an_assembly_that_references_wolverine_still_qualifies()
+    {
+        WolverineOptions.ReferencesNoWolverineAssembly(GetType().Assembly).ShouldBeFalse();
+        WolverineOptions.ReferencesNoWolverineAssembly(typeof(Module1.IModuleService).Assembly).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void the_stack_walk_passes_over_a_library_that_runs_the_registration()
+    {
+        // GH-7128: the registration ran inside a continuation of a library, so the first frame outside Wolverine
+        // belonged to the library. Result.Try invokes the Wolverine method directly, the way Npgsql's
+        // continuation did, so the frame right after Wolverine's is FluentResults'.
+        var result = Result.Try(WolverineOptions.CaptureCallingAssemblyForRegistration);
+
+        result.IsSuccess.ShouldBeTrue();
+        result.Value.ShouldNotBe(typeof(Result).Assembly);
     }
 }
