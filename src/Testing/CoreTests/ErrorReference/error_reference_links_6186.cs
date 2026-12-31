@@ -32,6 +32,8 @@ public class error_reference_links_6186
         { "invalid-listener-configuration-exception", new InvalidListenerConfigurationException("bad listener") },
         { "invalid-handler-exception", new InvalidHandlerException("bad handler") },
         { "tenant-database-braked-exception", new TenantDatabaseBrakedException("tenant1") },
+        // GH-7158
+        { "ancillary-store-braked-exception", new AncillaryStoreBrakedException("orders") },
         { "invalid-entity-load-usage-exception", new InvalidEntityLoadUsageException(new EntityAttribute("id"),
             typeof(error_reference_links_6186).GetMethod(nameof(loads), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetParameters()[0]) },
         { "missing-deduplication-id-exception", new MissingDeduplicationIdException("PlaceOrder") },

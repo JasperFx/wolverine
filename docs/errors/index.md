@@ -64,6 +64,7 @@ of these refusals threw a plain `InvalidOperationException`, and every type belo
 
 ## Persistence and multi-tenancy
 
+- [AncillaryStoreBrakedException](./ancillary-store-braked-exception)
 - [CrossTenantWriteException](./cross-tenant-write-exception)
 - [DatabaseBatchCommandException](./database-batch-command-exception)
 - [TenantDatabaseBrakedException](./tenant-database-braked-exception)

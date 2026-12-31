@@ -46,7 +46,37 @@ public class MessageStoreCollection : IAgentFamily, IAsyncDisposable
     /// write to it. Shared by every multi-tenanted store and the delegating inbox of this runtime.
     /// </summary>
     internal DeferredInboxReleases DeferredReleases { get; } = new();
-    
+
+    // GH-7158. One write brake per ancillary store, shared by every listener of this runtime, as the tenant databases'
+    // brakes are shared in MultiTenantedMessageStore (GH-4659). Written under _brakeLock, read without it
+    private ImHashMap<IMessageStore, TenantWriteBrake> _ancillaryBrakes = ImHashMap<IMessageStore, TenantWriteBrake>.Empty;
+    private readonly object _brakeLock = new();
+
+    /// <summary>
+    /// GH-7158. The write brake of a single-database ancillary store, or null for a store that has none: the main store,
+    /// which pauses the listener for inbox recovery instead, and a multi-tenanted store, whose tenant databases have
+    /// brakes of their own inside it
+    /// </summary>
+    internal TenantWriteBrake? AncillaryWriteBrakeFor(IMessageStore store)
+    {
+        if (store is MultiTenantedMessageStore || ReferenceEquals(store, Main) ||
+            (Main is MultiTenantedMessageStore tenanted && ReferenceEquals(store, tenanted.Main)))
+        {
+            return null;
+        }
+
+        if (_ancillaryBrakes.TryFind(store, out var brake)) return brake;
+
+        lock (_brakeLock)
+        {
+            if (_ancillaryBrakes.TryFind(store, out brake)) return brake;
+
+            brake = new TenantWriteBrake(_runtime.DurabilitySettings.TenantWriteBrakeCycle);
+            _ancillaryBrakes = _ancillaryBrakes.AddOrUpdate(store, brake);
+            return brake;
+        }
+    }
+
     public MessageStoreCollection(IWolverineRuntime runtime, IEnumerable<IMessageStore> stores, IEnumerable<AncillaryMessageStore> ancillaryMessageStores) 
     {
         _runtime = runtime;

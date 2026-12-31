@@ -161,6 +161,7 @@ const config: UserConfig<DefaultTheme.Config> = {
                             collapsed: true,
                             items: [
                                 {text: 'AmbiguousHandlerChainException', link: '/errors/ambiguous-handler-chain-exception'},
+                                {text: 'AncillaryStoreBrakedException', link: '/errors/ancillary-store-braked-exception'},
                                 {text: 'ApplyItemException', link: '/errors/apply-item-exception'},
                                 {text: 'CrossTenantWriteException', link: '/errors/cross-tenant-write-exception'},
                                 {text: 'DatabaseBatchCommandException', link: '/errors/database-batch-command-exception'},
