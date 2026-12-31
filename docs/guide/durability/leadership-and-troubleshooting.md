@@ -170,6 +170,12 @@ The pause is an ordinary `Paused` agent restriction whose URI is a pattern rathe
 yourself with `PauseAgent()`, next to other pins and pauses, and apply it with `ApplyRestrictionsAsync()`. Nothing in
 any node-persistence table changes.
 
+`ApplyRestrictionsAsync()` places the agents among the nodes that are alive when it does so <Badge type="tip" text="7.6" />:
+it reads the nodes again after its health check, and leaves out a node that has written no health check for
+`StaleNodeTimeout`. Before 7.6 it used the nodes it had read before the health check, so a node that had just gone
+silent could still be given an agent. A pin then moved a healthy agent to that node, and the call waited for a start
+that never came.
+
 A few things to know about how it behaves:
 
 * It covers exactly one version of one shard. Version 1 of the same projection, the shard of another projection and
@@ -277,6 +283,10 @@ database goes away again before a full round has passed, the round starts over. 
 * A node that was [leaving the cluster](#shutting-down-a-node) is still judged by `LeavingNodeStaleTimeout` alone.
 * The leadership lock is checked on every health check. A leader that was frozen, and was replaced in the meantime, steps
   down on its first health check after it wakes up.
+
+Actors whose slots are on a broker other than Kafka or Pulsar are
+[held](/guide/durability/actors#a-node-that-was-out-of-touch) on every node after an outage that long, until the node has
+read that its slots are still its own. That takes about one `HealthCheckPollingTime` once the database is back.
 
 ### Hosts that pause
 

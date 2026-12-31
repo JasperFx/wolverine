@@ -295,6 +295,19 @@ public interface IMessageStore : IAsyncDisposable
             : ReassignIncomingAsync(Transports.TransportConstants.AnyNode, incoming);
     }
 
+    /// <summary>
+    ///     GH-7151. Give incoming envelopes to <paramref name="toOwnerId" />, but only those that <paramref name="fromOwnerId" />
+    ///     still owns. Implementations should check the owner and move the envelope atomically, so an envelope another node
+    ///     has claimed meanwhile stays that node's.
+    /// </summary>
+    /// <remarks>
+    ///     The default preserves compatibility with external message stores, but moves every envelope whoever owns it.
+    /// </remarks>
+    Task ReassignClaimedIncomingAsync(int fromOwnerId, int toOwnerId, IReadOnlyList<Envelope> incoming)
+    {
+        return incoming.Count == 0 ? Task.CompletedTask : ReassignIncomingAsync(toOwnerId, incoming);
+    }
+
     void PromoteToMain(IWolverineRuntime runtime);
     void DemoteToAncillary();
 }

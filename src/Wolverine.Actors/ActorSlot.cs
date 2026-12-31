@@ -2,7 +2,9 @@ using System.Collections.Concurrent;
 using JasperFx.Blocks;
 using Microsoft.Extensions.Logging;
 using Wolverine.Configuration;
+using Wolverine.Persistence.Durability;
 using Wolverine.Runtime;
+using Wolverine.Runtime.Agents;
 
 namespace Wolverine.Actors;
 
@@ -11,7 +13,7 @@ namespace Wolverine.Actors;
 ///     slot, each with its own mailbox. Ownership is global partitioning's: the node whose exclusive listener holds the
 ///     slot's sharded endpoint owns the slot, and the slot's companion local queue runs the mailboxes.
 /// </summary>
-internal sealed class ActorSlot : IActorSlot
+internal sealed class ActorSlot : IActorSlot, IFencedByHeartbeat
 {
     private readonly ConcurrentDictionary<string, ActorActivation> _activations = new(StringComparer.Ordinal);
     private readonly object _ownership = new();
@@ -78,6 +80,12 @@ internal sealed class ActorSlot : IActorSlot
 
             if (runtime is WolverineRuntime { Actors: ActorRuntime } wolverineRuntime)
             {
+                // GH-7105. Before anything of the slot runs. Null for a slot that is fenced some other way
+                _ownershipFence?.Dispose();
+                _ownershipFence = IsHeldWhenOutOfTouch(wolverineRuntime)
+                    ? wolverineRuntime.NodeController?.FenceOwnership(ExclusiveListenerAgent.AgentUriFor(External), this)
+                    : null;
+
                 _owner = ActorSlotOwnership.Start(this, wolverineRuntime);
                 _limitSignal = _owner;
             }
@@ -167,7 +175,45 @@ internal sealed class ActorSlot : IActorSlot
 
         DropAll();
         _fencedOut = false;
+        _ownershipFence = null;
     }
+
+    // GH-7105. Set while this node owns a slot that nothing but the leader's assignment keeps a second node off
+    private volatile OwnershipFence? _ownershipFence;
+
+    /// <summary>
+    ///     GH-7105. Whether this slot is held by its node's own heartbeat: only in a cluster, and only where the slot's
+    ///     transport has nothing of its own to keep the last owner from going on
+    /// </summary>
+    internal bool IsHeldWhenOutOfTouch(WolverineRuntime runtime) =>
+        Topology.HoldsSlotsWhenOutOfTouch && runtime.Options.Durability.Mode == DurabilityMode.Balanced &&
+        !ActorTopology.SchemesWithAFenceOfTheirOwn.Contains(External.Uri.Scheme);
+
+    /// <summary>
+    ///     GH-7105. This node was out of touch, frozen or cut off from the message store, for so long that the slot may belong
+    ///     to another node by now, and it has not found out yet. Always false for a slot that is fenced some other way
+    /// </summary>
+    internal bool IsOutOfTouch => _ownershipFence is { } fence && fence.IsInDoubt;
+
+    bool IActorSlot.IsOutOfTouch => IsOutOfTouch;
+
+    void IFencedByHeartbeat.OwnershipInDoubt()
+    {
+        foreach (var activation in _activations.Values)
+        {
+            activation.Evict();
+
+            // Another owner may have written the actor's registry row since
+            activation.IsRegistered = false;
+        }
+    }
+
+    async Task IFencedByHeartbeat.ReloadAsync(CancellationToken cancellation)
+    {
+        if (Ownership is { } ownership) await ownership.ReloadAsync(cancellation);
+    }
+
+    void IFencedByHeartbeat.OwnershipConfirmed() => runHeld();
 
     // GH-6945. Whether the slot's listener has lost (or not yet taken) the database lock that fences the slot's owner
     private volatile bool _fencedOut;
@@ -176,9 +222,10 @@ internal sealed class ActorSlot : IActorSlot
     ///     GH-6945. With <c>DurabilitySettings.FenceExclusiveDatabaseQueueListeners</c> on, whether the slot's listener
     ///     is without the database lock that fences the slot's owner: it lost it, or has not taken it yet. Another
     ///     session may hold it, and with it the slot, so the slot hands no message from its mailboxes to a handler and
-    ///     keeps no actor in memory meanwhile. Always false with the fence off
+    ///     keeps no actor in memory meanwhile. Always false with the fence off. GH-7105: the same goes for a slot without
+    ///     that fence while its node does not know whether it still owns it
     /// </summary>
-    internal bool IsFencedOut => _fencedOut;
+    internal bool IsFencedOut => _fencedOut || IsOutOfTouch;
 
     /// <summary>
     ///     GH-6945. The slot's listener no longer holds its database lock. Hold every mailbox where it is and forget the
@@ -200,6 +247,11 @@ internal sealed class ActorSlot : IActorSlot
     internal void FenceRegained()
     {
         _fencedOut = false;
+        runHeld();
+    }
+
+    private void runHeld()
+    {
         var mailbox = Mailbox;
         foreach (var activation in _activations.Values)
         {
@@ -211,7 +263,13 @@ internal sealed class ActorSlot : IActorSlot
     ///     GH-6257. Called by the slot's listener before it drains the companion queue on a real stop: stop the eager
     ///     load, the passivation loop and the reminder timer, so nothing new is put into a mailbox that is draining
     /// </summary>
-    public ValueTask ReleasingAsync(IWolverineRuntime runtime) => stopOwnershipAsync();
+    public ValueTask ReleasingAsync(IWolverineRuntime runtime)
+    {
+        // GH-7105. Nothing confirms the slot any more. If it is in doubt it stays held, so the drain hands its messages back
+        // instead of running them
+        _ownershipFence?.Dispose();
+        return stopOwnershipAsync();
+    }
 
     /// <summary>
     ///     GH-6255. The execution block of the slot's companion local queue: a mailbox per actor, keyed by the actor id
@@ -821,6 +879,51 @@ internal sealed class ActorActivation : IActorActivation
             return true;
         }
     }
+
+    // GH-7105. The message that was put back during the run that is ending, which the mailbox must not count as finished
+    private Envelope? _wentBack;
+
+    /// <summary>
+    ///     GH-7105. Put a message that was taken from the mailbox back in front of it, ahead of everything that arrived since.
+    ///     False when this activation was dropped, and nothing will run its mailbox again
+    /// </summary>
+    public bool PutBack(Envelope envelope)
+    {
+        lock (_locker)
+        {
+            if (_dropped) return false;
+
+            var waiting = _mailbox.ToArray();
+            _mailbox.Clear();
+            _mailbox.Enqueue((envelope, System.Diagnostics.Stopwatch.GetTimestamp()));
+            foreach (var queued in waiting) _mailbox.Enqueue(queued);
+
+            // Whichever lane it came from, it waits in the mailbox now
+            if (ActorControlLanes.Classify(envelope) != ActorControlLane.None) _controlsInMailbox++;
+
+            _wentBack = envelope;
+            return true;
+        }
+    }
+
+    /// <summary>GH-7105. Whether the message that just ran went back into the mailbox. Asked once, by the mailbox runner</summary>
+    public bool WentBack(Envelope envelope)
+    {
+        lock (_locker)
+        {
+            var wentBack = ReferenceEquals(_wentBack, envelope);
+            _wentBack = null;
+            return wentBack;
+        }
+    }
+
+    /// <summary>
+    ///     GH-7105. A message that finds it was handled elsewhere is done, and a reminder that another node has fired is
+    ///     dropped, in doubt or not
+    /// </summary>
+    public bool FailedOutOfTouch(Exception exception) =>
+        Slot.IsOutOfTouch && exception is not DuplicateIncomingEnvelopeException &&
+        !StaleActorReminderException.IsCauseOf(exception);
 
     // GH-6412. Set when the actor's tenant is purged, cleared when the next message is taken from the mailbox
     private bool _purgedWhileRunning;

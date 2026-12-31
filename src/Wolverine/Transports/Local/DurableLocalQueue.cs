@@ -343,7 +343,7 @@ internal class DurableLocalQueue : ISendingAgent, IListenerCircuit, ILocalQueue,
                 return;
             }
 
-            await startQueueAsync();
+            await startQueueAsync(resumingFromPause: reason != CircuitBreakerResetReason.ExplicitStart);
         }
         finally
         {
@@ -363,7 +363,9 @@ internal class DurableLocalQueue : ISendingAgent, IListenerCircuit, ILocalQueue,
         }
     }
 
-    private async ValueTask startQueueAsync()
+    /// <param name="resumingFromPause">GH-7156. True for the end of a pause and for a rebuild, which a drain since then
+    /// overrules: only an explicit start brings back a queue that was drained</param>
+    private async ValueTask startQueueAsync(bool resumingFromPause = false)
     {
         // L1. A pause that did not wait for its drain leaves it here. The drain ends in a release of every row this
         // node owns at this address, so it has to be over before a new receiver starts taking rows at the same one.
@@ -387,9 +389,26 @@ internal class DurableLocalQueue : ISendingAgent, IListenerCircuit, ILocalQueue,
         await receiver.ActivateAsync();
 
         List<Envelope>? held;
+        var drainedMeanwhile = false;
         lock (_receiverLock)
         {
-            _receiver = receiver;
+            // GH-7156. The node gave up its slot while this restart was under way, past the checks before it. The drain did
+            // not see this receiver, so it never runs anything
+            drainedMeanwhile = resumingFromPause && _drained;
+            if (!drainedMeanwhile) _receiver = receiver;
+        }
+
+        if (drainedMeanwhile)
+        {
+            _logger.LogInformation("The pause of {Uri} ended after the queue was drained, so it does not start again", Uri);
+            receiver.Latch();
+            await receiver.DrainAsync();
+            await receiver.DisposeAsync();
+            return;
+        }
+
+        lock (_receiverLock)
+        {
             held = _heldWhilePaused;
             _heldWhilePaused = null;
 
@@ -482,7 +501,7 @@ internal class DurableLocalQueue : ISendingAgent, IListenerCircuit, ILocalQueue,
             try
             {
                 // A pause since then owns the restart, through its Restarter
-                if (_receiver == null && !_paused && !_drained) await startQueueAsync();
+                if (_receiver == null && !_paused && !_drained) await startQueueAsync(resumingFromPause: true);
             }
             catch (Exception e)
             {
@@ -676,6 +695,16 @@ internal class DurableLocalQueue : ISendingAgent, IListenerCircuit, ILocalQueue,
         }
 
         receiver?.Latch();
+
+        // GH-7156. A pause took the receiver away and did not wait for its drain. A handler that was running before the pause
+        // may still be running, and the node is giving up its slot: wait for it, as a drain of the receiver itself would
+        var pausedDrain = receiver == null ? Volatile.Read(ref _pausedDrain) : null;
+        if (pausedDrain != null)
+        {
+#pragma warning disable VSTHRD003 // started by the pause, and waiting for it is the point
+            await pausedDrain;
+#pragma warning restore VSTHRD003
+        }
 
         foreach (var (listener, envelope) in held) await handBackAsync(listener, envelope);
 

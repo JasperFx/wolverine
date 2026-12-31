@@ -13,6 +13,7 @@ using Wolverine.Postgresql;
 using Wolverine.RabbitMQ;
 using Wolverine.RDBMS;
 using Wolverine.Runtime;
+using Wolverine.Runtime.Agents;
 using Wolverine.Tracking;
 using Wolverine.Transports;
 using Xunit;
@@ -229,5 +230,48 @@ public class Bug_6431_queued_rows_after_a_timed_out_drain : PostgresqlContext, I
         running.Any(id => Gh6431WorkHandler.Finishes.ContainsKey(id)).ShouldBeFalse();
 
         await everythingFinishesExactlyOnceAsync(running.Concat(queued).ToArray());
+    }
+
+    /// <summary>
+    /// GH-7105. This node was silent for so long that its peers took it for gone. They handed its rows back, and another
+    /// node claimed them while they still waited here. A drain that gives up on a running handler releases what is waiting
+    /// by id, and has to leave those alone: released, they run a second time while the other node is still at it
+    /// </summary>
+    [Fact]
+    public async Task a_timed_out_drain_leaves_the_rows_another_node_claimed_meanwhile_alone()
+    {
+        var (running, queued) = await twoRunningAndTwoQueuedAsync();
+
+        // In the node table, or the sweep for rows of departed nodes hands the rows back
+        var runtime = _host.GetRuntime();
+        var otherNode = await runtime.Storage.Nodes.PersistAsync(
+            new WolverineNode { NodeId = Guid.NewGuid(), ControlUri = new Uri("stub://other-node"), LastHealthCheck = DateTimeOffset.UtcNow },
+            TestContext.Current.CancellationToken);
+        otherNode.ShouldNotBe(runtime.DurabilitySettings.AssignedNodeNumber);
+
+        var runningRows = running.Select(id => Gh6431WorkHandler.Envelopes[id]).ToArray();
+        var queuedRows = (await inboxRowsAsync()).Keys.Except(runningRows).ToArray();
+        queuedRows.Length.ShouldBe(2);
+        await claimForAsync(otherNode, queuedRows);
+
+        await theInboxHasAFaultAsync();
+
+        // Several recovery polls: a row that was released is claimed and started here
+        (await SpecAssert.ContinuallyAsync(() => !queued.Any(started), 4.Seconds(), cancellation: TestContext.Current.CancellationToken))
+            .ShouldBeTrue("A message another node had claimed ran here too");
+
+        var rows = await inboxRowsAsync();
+        foreach (var id in queuedRows) rows[id].ShouldBe(("Incoming", otherNode));
+    }
+
+    private static async Task claimForAsync(int node, Guid[] ids)
+    {
+        await using var conn = new NpgsqlConnection(Servers.PostgresConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(
+            $"update {SchemaName}.{DatabaseConstants.IncomingTable} set owner_id = @node where id = any(@ids)", conn);
+        cmd.Parameters.AddWithValue("node", node);
+        cmd.Parameters.AddWithValue("ids", ids);
+        (await cmd.ExecuteNonQueryAsync()).ShouldBe(ids.Length);
     }
 }

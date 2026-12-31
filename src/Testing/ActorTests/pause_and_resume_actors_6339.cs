@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Bobcat;
 using IntegrationTests;
 using JasperFx.Core;
@@ -119,6 +120,30 @@ public abstract class pause_and_resume_actors_6339<TBackend> : IAsyncLifetime wh
             .ShouldBe(ActorStatus.Active);
         (await theRegistry.ResumeAsync(actor, TestContext.Current.CancellationToken)).Outcome
             .ShouldBe(ActorControlOutcome.Refused);
+    }
+
+    // GH-7138. A storage reset forgets the paused actor, and the messages it held went with the inbox. The slot's drain used to
+    // count them as still in flight, and the shutdown waited out the whole drain timeout for them
+    [Fact]
+    public async Task a_storage_reset_lets_go_of_the_messages_a_paused_actor_held()
+    {
+        var id = Guid.NewGuid();
+        var actor = new Uri($"actor://counter/{id}");
+        var identity = actor.ToString();
+        await sendAndWaitAsync(new StartCounter(id));
+
+        (await theRegistry.PauseAsync(actor, "suspended", TestContext.Current.CancellationToken)).Outcome
+            .ShouldBe(ActorControlOutcome.Accepted);
+        await sendIncrementsAsync(id, 1, 2);
+        await Poll.UntilAsync(() => slotOf(identity).TryFind(identity, out var held) && held.QueueCount == 2);
+
+        await _host.ResetResourceState(TestContext.Current.CancellationToken);
+
+        // Well under the drain timeout of 30 seconds
+        theRuntime.Options.Durability.DrainTimeout.ShouldBe(30.Seconds());
+        var started = Stopwatch.GetTimestamp();
+        await _host.StopAsync(TestContext.Current.CancellationToken);
+        Stopwatch.GetElapsedTime(started).ShouldBeLessThan(10.Seconds());
     }
 
     [Fact]

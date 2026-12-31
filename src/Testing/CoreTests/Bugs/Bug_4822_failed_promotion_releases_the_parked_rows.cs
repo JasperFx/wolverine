@@ -92,7 +92,9 @@ public class Bug_4822_failed_promotion_releases_the_parked_rows : IAsyncLifetime
 
         await _host.GetRuntime().EnqueueDirectlyAsync([forwarded, failed, neverTried]);
 
-        await _store.Received(1).ReassignIncomingAsync(TransportConstants.AnyNode,
+        // GH-7151. Only what this node still owns
+        await _store.DidNotReceive().ReassignIncomingAsync(Arg.Any<int>(), Arg.Any<IReadOnlyList<Envelope>>());
+        await _store.Received(1).ReleaseClaimedIncomingAsync(_host.GetRuntime().Options.Durability.AssignedNodeNumber,
             Arg.Is<IReadOnlyList<Envelope>>(released =>
                 released.Select(x => x.Id).OrderBy(x => x)
                     .SequenceEqual(new[] { failed.Id, neverTried.Id }.OrderBy(x => x))

@@ -35,7 +35,9 @@ public class TwoNodeSpecHost : IAsyncLifetime
     {
     }
 
-    private static readonly PostgresqlActors Backend = new();
+    /// <summary>Where the slots are: on PostgreSQL queues, unless a host puts them on another transport</summary>
+    protected virtual PostgresqlActors Backend { get; } = new();
+
     private readonly Dictionary<string, IHost> _nodes = new();
 
     // GH-6945. Nodes a specification killed: out of the cluster, torn down with the fixture

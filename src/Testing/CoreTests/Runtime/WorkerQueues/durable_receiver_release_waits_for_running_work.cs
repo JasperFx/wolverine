@@ -215,8 +215,8 @@ public class durable_receiver_release_waits_for_running_work : IAsyncLifetime
 
         await waitForAsync(
             () => theRuntime.Storage.ReceivedCalls().Any(x =>
-                x.GetMethodInfo().Name == nameof(IMessageStore.ReassignIncomingAsync) &&
-                x.GetArguments()[0] is int owner && owner == TransportConstants.AnyNode &&
+                x.GetMethodInfo().Name == nameof(IMessageStore.ReleaseClaimedIncomingAsync) &&
+                x.GetArguments()[0] is int owner && owner == theRuntime.DurabilitySettings.AssignedNodeNumber &&
                 ((IReadOnlyList<Envelope>)x.GetArguments()[1]!).Contains(queued)),
             "The abandoned envelope's row was never handed back");
 

@@ -467,12 +467,15 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
             // this node still owned the slot. It does not any more, so the queue has to be drained like in any other
             // stop, or this node runs its backlog beside the slot's next owner (GH-4777). Stopped is a pause this stop
             // overtook while it was still taking the listener out of service
-            if (Status == ListeningStatus.Paused || (Status == ListeningStatus.Stopped && _companionLeftRunning))
+            // GH-7156. GloballyLatched is the end of such a pause that found a restriction on the listener
+            if (Status == ListeningStatus.Paused ||
+                (Status is ListeningStatus.Stopped or ListeningStatus.GloballyLatched && _companionLeftRunning))
             {
                 _companionLeftRunning = false;
                 await drainCompanionQueueAsync();
 
-                Status = ListeningStatus.Stopped;
+                // A listener the restriction holds stays held
+                if (Status != ListeningStatus.GloballyLatched) Status = ListeningStatus.Stopped;
                 _runtime.Tracker.Publish(new ListenerState(Uri, Endpoint.EndpointName, Status));
                 _logger.LogInformation("Stopped the paused message listener at {Uri}", Uri);
                 return;
@@ -1189,17 +1192,19 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         // GH-5257. A restarted listener's retries must not see the last stop's signal
         _pipeline.ResetStopping();
 
-        _companionLeftRunning = false;
-
         if (_runtime.DurabilitySettings.Mode == DurabilityMode.Balanced
             && _runtime.Restrictions.IsPaused(Uri))
         {
+            // GH-7156. Not a start: a pause that left the slot's companion queue working still has, and the stop that gives
+            // the slot up has to drain it
             Status = ListeningStatus.GloballyLatched;
             _runtime.Tracker.Publish(new ListenerState(Uri, Endpoint.EndpointName, Status));
             _logger.LogInformation(
                 "Listener at {Uri} is not being started because of an existing agent restriction", Uri);
             return;
         }
+
+        _companionLeftRunning = false;
 
         // CritterWatch#942 — never re-attach a listener to a terminally faulted receiver. A faulted
         // block (jasperfx#506) rejects every post and its QueueCount freezes, so reusing it turns a
@@ -1415,7 +1420,7 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         if (recoversOwnInbox())
         {
             _inboxRecovery?.SafeDispose();
-            _inboxRecovery = new ListenerInboxRecoveryLoop(_runtime, this, _logger, holdsFence,
+            _inboxRecovery = new ListenerInboxRecoveryLoop(_runtime, this, _logger, mayRecoverInbox,
                 () => Endpoint.GlobalPartitionCatchUp?.RecoveryFoundNothing(false));
         }
 
@@ -1509,7 +1514,7 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         if (companionQueueToRecover() is not { } companion) return;
 
         _companionInboxRecovery?.SafeDispose();
-        _companionInboxRecovery = new ListenerInboxRecoveryLoop(_runtime, companion, _logger, holdsFence,
+        _companionInboxRecovery = new ListenerInboxRecoveryLoop(_runtime, companion, _logger, mayRecoverInbox,
             () => Endpoint.GlobalPartitionCatchUp?.RecoveryFoundNothing(true));
     }
 
@@ -1519,6 +1524,15 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
     /// holds the lock may still be working through those messages.
     /// </summary>
     private bool holdsFence() => FenceStatus.AllowsExclusiveWork();
+
+    // GH-7105. The same goes for an actor slot while its node does not know whether it still owns it: what its peers released
+    // is for the new owner, which would otherwise handle newer messages of an actor ahead of the ones claimed here
+    private bool mayRecoverInbox() => holdsFence() && !isActorSlotOutOfTouch();
+
+    private bool isActorSlotOutOfTouch() =>
+        Endpoint.GlobalPartitionLocalQueueUri != null &&
+        _runtime.Endpoints.AgentForLocalQueue(Endpoint.GlobalPartitionLocalQueueUri) is IListenerCircuit
+            { Endpoint.ActorSlot.IsOutOfTouch: true };
 
     private void stopInboxRecovery()
     {
@@ -1920,7 +1934,9 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
                 }
 
                 // One batch, so the store's own chunking applies
-                await store.ReassignIncomingAsync(TransportConstants.AnyNode, items.Select(x => x.Envelope).ToArray());
+                // GH-7151. Only what this node still owns: after a long outage its peers may have handed the rows on already
+                await store.ReleaseClaimedIncomingAsync(_runtime.DurabilitySettings.AssignedNodeNumber,
+                    items.Select(x => x.Envelope).ToArray());
 
                 _logger.LogInformation(
                     "Released the inbox rows of {Count} recovered envelope(s) handed back at {Uri} while the message store was unavailable",
@@ -2246,7 +2262,8 @@ internal class RetryOnInlineChannelCallback : IRecoveredEnvelopeListener
             // The recovered copy resumes from the persisted attempts, so a requeue policy still runs out
             await store.Inbox.IncrementIncomingEnvelopeAttemptsAsync(envelope);
             incremented = true;
-            await store.ReassignIncomingAsync(TransportConstants.AnyNode, [envelope]);
+            // GH-7151. Only if this node still owns it
+            await store.ReleaseClaimedIncomingAsync(_runtime.DurabilitySettings.AssignedNodeNumber, [envelope]);
         }
         catch (Exception e)
         {

@@ -72,7 +72,7 @@ public class deferred_recovered_envelopes_6933
             entered.TrySetResult();
             return gate.Task;
         });
-        theStore.ReassignIncomingAsync(Arg.Any<int>(), Arg.Any<IReadOnlyList<Envelope>>()).Returns(_ =>
+        theStore.ReleaseClaimedIncomingAsync(Arg.Any<int>(), Arg.Any<IReadOnlyList<Envelope>>()).Returns(_ =>
         {
             released.TrySetResult();
             return Task.CompletedTask;
@@ -109,7 +109,8 @@ public class deferred_recovered_envelopes_6933
         Received.InOrder(() =>
         {
             _ = theInbox.IncrementIncomingEnvelopeAttemptsAsync(theEnvelope);
-            _ = theStore.ReassignIncomingAsync(TransportConstants.AnyNode, Arg.Any<IReadOnlyList<Envelope>>());
+            _ = theStore.ReleaseClaimedIncomingAsync(theRuntime.DurabilitySettings.AssignedNodeNumber,
+                Arg.Any<IReadOnlyList<Envelope>>());
         });
     }
 
@@ -127,7 +128,7 @@ public class deferred_recovered_envelopes_6933
     [Fact]
     public async Task a_release_the_store_refuses_does_not_throw()
     {
-        theStore.ReassignIncomingAsync(Arg.Any<int>(), Arg.Any<IReadOnlyList<Envelope>>())
+        theStore.ReleaseClaimedIncomingAsync(Arg.Any<int>(), Arg.Any<IReadOnlyList<Envelope>>())
             .Returns(Task.FromException(new InvalidOperationException("The database is down")));
 
         await Should.NotThrowAsync(() =>
@@ -138,8 +139,10 @@ public class deferred_recovered_envelopes_6933
 
     private async Task assertReleasedAsync()
     {
-        await theStore.Received(1).ReassignIncomingAsync(TransportConstants.AnyNode,
+        // GH-7151. Only if this node still owns it: after a long outage another node may have claimed it
+        await theStore.Received(1).ReleaseClaimedIncomingAsync(theRuntime.DurabilitySettings.AssignedNodeNumber,
             Arg.Is<IReadOnlyList<Envelope>>(x => x.Count == 1 && ReferenceEquals(x[0], theEnvelope)));
+        await theStore.DidNotReceive().ReassignIncomingAsync(Arg.Any<int>(), Arg.Any<IReadOnlyList<Envelope>>());
 
         // The transport knows nothing of this envelope
         await theTransport.DidNotReceive().DeferAsync(Arg.Any<Envelope>());

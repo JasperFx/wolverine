@@ -540,6 +540,12 @@ internal partial class OracleMessageStore
         return reassignIncomingAsync(TransportConstants.AnyNode, incoming, ownerId);
     }
 
+    // GH-7151
+    public Task ReassignClaimedIncomingAsync(int fromOwnerId, int toOwnerId, IReadOnlyList<Envelope> incoming)
+    {
+        return reassignIncomingAsync(toOwnerId, incoming, fromOwnerId);
+    }
+
     // With onlyFrom, only the envelopes that node still owns
     private async Task reassignIncomingAsync(int ownerId, IReadOnlyList<Envelope> incoming, int? onlyFrom)
     {

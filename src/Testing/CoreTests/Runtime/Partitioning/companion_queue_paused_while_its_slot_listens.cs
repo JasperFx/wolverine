@@ -11,6 +11,7 @@ using Wolverine;
 using Wolverine.ErrorHandling;
 using Wolverine.Persistence.Durability;
 using Wolverine.Runtime;
+using Wolverine.Runtime.Agents;
 using Wolverine.Runtime.Partitioning;
 using Wolverine.Runtime.WorkerQueues;
 using Wolverine.Tracking;
@@ -36,6 +37,7 @@ public class companion_queue_paused_while_its_slot_listens : IAsyncLifetime
     public ValueTask InitializeAsync()
     {
         CompanionPauseHandler.Handled.Clear();
+        CompanionPauseHandler.Reset();
         return ValueTask.CompletedTask;
     }
 
@@ -44,6 +46,7 @@ public class companion_queue_paused_while_its_slot_listens : IAsyncLifetime
         if (_host == null) return;
 
         theStore.Gate.TrySetResult();
+        CompanionPauseHandler.Release.Set();
         await _host.StopAsync();
         _host.Dispose();
     }
@@ -326,6 +329,87 @@ public class companion_queue_paused_while_its_slot_listens : IAsyncLifetime
         await areHandledOnceInOrderAsync(Enumerable.Range(1, 10).ToArray());
     }
 
+    // A message that took the shortcut and is still running in the companion queue
+    private async Task startASlowMessageAsync()
+    {
+        CompanionPauseHandler.Release.Reset();
+        await _host.MessageBus().PublishAsync(new CompanionPauseMessage(-1, false), new DeliveryOptions { GroupId = theGroup });
+        await waitForAsync(() => CompanionPauseHandler.Running == 1, () => "The slow message is not running");
+        theSlot.Deliveries.ShouldBe(0, "the slow message has to take the shortcut");
+    }
+
+    // GH-7156. The pause ends while the agent restriction holds the listener: it does not start, and the slot's companion
+    // queue, which the pause left working, still has to be drained when the node gives the slot up
+    [Fact]
+    public async Task a_slot_held_by_a_restriction_at_the_end_of_its_pause_drains_its_companion_queue_when_given_up()
+    {
+        await startAsync(PausedBy.ErrorPolicy, false, 1.Minutes());
+        await theSlotListener.PauseAsync(500.Milliseconds());
+        theSlotListener.Status.ShouldBe(ListeningStatus.Paused);
+        theCompanionStatus.ShouldBe(ListeningStatus.Accepting);
+
+        // What the leader does to a slot that an operator paused: the restriction is read on every start of its listener
+        var restrictions = new AgentRestrictions();
+        restrictions.PauseAgent(theSlot.Uri);
+        theRuntime.Restrictions = restrictions;
+        theRuntime.Options.Durability.Mode = DurabilityMode.Balanced;
+        try
+        {
+            await waitForAsync(() => theSlotListener.Status == ListeningStatus.GloballyLatched,
+                () => $"The slot's listener is {theSlotListener.Status}");
+        }
+        finally
+        {
+            theRuntime.Options.Durability.Mode = DurabilityMode.Solo;
+        }
+
+        await theSlotListener.StopAndDrainAsync();
+
+        theCompanionStatus.ShouldNotBe(ListeningStatus.Accepting);
+        theSlotListener.Status.ShouldBe(ListeningStatus.GloballyLatched);
+    }
+
+    // GH-7156. A pause takes the companion queue's receiver away and drains it in the background. A message that was running
+    // before the pause may still run when the node gives the slot up, so that stop waits for it
+    [Fact]
+    public async Task a_slot_given_up_while_its_companion_queue_is_paused_waits_for_what_still_runs()
+    {
+        await startAsync(PausedBy.ErrorPolicy, false, 1.Minutes());
+        await startASlowMessageAsync();
+        await theCompanion.PauseAsync(1.Minutes());
+        theCompanionStatus.ShouldBe(ListeningStatus.Paused);
+
+        var stopping = theSlotListener.StopAndDrainAsync().AsTask();
+        await Task.WhenAny(stopping, Task.Delay(500.Milliseconds(), TestContext.Current.CancellationToken));
+        stopping.IsCompleted.ShouldBeFalse("the stop has to wait for the message that still runs");
+
+        CompanionPauseHandler.Release.Set();
+        await stopping.WaitAsync(10.Seconds(), TestContext.Current.CancellationToken);
+        CompanionPauseHandler.Handled.ShouldBe([-1]);
+    }
+
+    // GH-7156. The pause of the companion queue ends, and its restart is past every check when the node gives the slot up.
+    // The restart must not start the queue again on a node that no longer owns the slot
+    [Fact]
+    public async Task the_end_of_a_pause_that_meets_the_drain_does_not_start_the_companion_queue_again()
+    {
+        await startAsync(PausedBy.ErrorPolicy, false, 1.Minutes());
+        await startASlowMessageAsync();
+
+        // The restart waits for the slow message, through the drain of the pause, past the checks before it
+        await theCompanion.PauseAsync(200.Milliseconds());
+        await Task.Delay(1.Seconds(), TestContext.Current.CancellationToken);
+        theCompanionStatus.ShouldBe(ListeningStatus.Paused);
+
+        var stopping = theSlotListener.StopAndDrainAsync().AsTask();
+        await Task.Delay(250.Milliseconds(), TestContext.Current.CancellationToken);
+        CompanionPauseHandler.Release.Set();
+        await stopping.WaitAsync(10.Seconds(), TestContext.Current.CancellationToken);
+
+        (await SpecAssert.ContinuallyAsync(() => theCompanionStatus != ListeningStatus.Accepting, 2.Seconds(),
+            cancellation: TestContext.Current.CancellationToken)).ShouldBeTrue("the companion queue stays stopped");
+    }
+
     // The blocks that run the messages, wherever the receiver keeps them
     private static IEnumerable<Block<Envelope>> blocksIn(DurableReceiver receiver)
     {
@@ -397,6 +481,10 @@ internal class ReleaseRecordingStore : ProbedInboxOutageStore, IMessageStore, IM
 
         return Task.CompletedTask;
     }
+
+    // GH-7105. How a receiver hands back what it never ran
+    public new Task ReleaseClaimedIncomingAsync(int ownerId, IReadOnlyList<Envelope> incoming) =>
+        ReassignIncomingAsync(TransportConstants.AnyNode, incoming);
 }
 
 public record CompanionPauseMessage(int Number, bool Fails);
@@ -407,9 +495,28 @@ public static class CompanionPauseHandler
 {
     public static ConcurrentQueue<int> Handled { get; } = new();
 
+    /// <summary>GH-7156. What a message with a number below zero waits for</summary>
+    public static ManualResetEventSlim Release { get; } = new(true);
+
+    private static int _running;
+    public static int Running => Volatile.Read(ref _running);
+
+    public static void Reset()
+    {
+        Release.Set();
+        Volatile.Write(ref _running, 0);
+    }
+
     public static void Handle(CompanionPauseMessage message)
     {
         if (message.Fails) throw new CompanionPauseException();
+
+        if (message.Number < 0)
+        {
+            Interlocked.Increment(ref _running);
+            Release.Wait();
+        }
+
         Handled.Enqueue(message.Number);
     }
 }

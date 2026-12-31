@@ -163,6 +163,25 @@ public class reading_a_slots_reminders_again
         theReminders.Count.ShouldBe(6);
     }
 
+    // GH-7105. Another node may have owned the slot in between, so what this one changed last is no better than the rows
+    [Fact]
+    public void after_the_node_was_out_of_touch_the_rows_win_over_what_it_changed_shortly_before()
+    {
+        theReminders.Load([reminder("moved", 1), reminder("cancelled", 1)]);
+        theReminders.Apply([
+            ActorReminderChange.Replace(reminder("moved", 5)), ActorReminderChange.Delete(A, "cancelled")
+        ]);
+        _now += TimeSpan.FromSeconds(1);
+
+        var reading = theReminders.BeginReload(TimeSpan.Zero);
+        theReminders.Apply([ActorReminderChange.Replace(reminder("scheduled", 5))]);
+        theReminders.Reload(reading, [reminder("moved", 7), reminder("cancelled", 1)]);
+
+        held().ShouldBe([
+            ("cancelled", Nine.AddMinutes(1)), ("moved", Nine.AddMinutes(7)), ("scheduled", Nine.AddMinutes(5))
+        ]);
+    }
+
     [Fact]
     public void rows_read_for_a_slot_that_was_cleared_or_started_again_since_are_not_used()
     {

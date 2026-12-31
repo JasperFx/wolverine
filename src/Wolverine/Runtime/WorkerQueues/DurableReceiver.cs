@@ -908,6 +908,17 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
         return EnqueueAsync(envelope);
     }
 
+    /// <summary>
+    ///     GH-7105. <paramref name="envelope" /> went back into its actor's mailbox by its own execution, which is still
+    ///     running. It stays in this receiver's hands, as a requeue does, so inbox recovery leaves it alone and a drain hands
+    ///     it back
+    /// </summary>
+    internal void WaitToStartAgain(Envelope envelope)
+    {
+        enterCustody(envelope);
+        waitToStart(envelope);
+    }
+
     public IHandlerPipeline Pipeline { get; } = null!;
 
     public Uri Uri { get; set; }
@@ -1207,7 +1218,7 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
         {
             var envelopes = group.ToArray();
             held &= await executeWithRetriesAsync(
-                () => group.Key.Store.ReassignIncomingAsync(-owner, envelopes)).ConfigureAwait(false);
+                () => group.Key.Store.ReassignClaimedIncomingAsync(owner, -owner, envelopes)).ConfigureAwait(false);
         }
 
         if (held)
@@ -1632,12 +1643,16 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
 
         var succeeded = true;
 
-        // ReassignIncomingAsync on a multi-tenanted store takes one tenant at a time
+        // GH-7105. Only what this node still owns. When its peers took it for gone, they handed these rows back already, and
+        // another node may be running them
+        var owner = _settings.AssignedNodeNumber;
+
+        // Reassigning by id on a multi-tenanted store takes one tenant at a time
         foreach (var group in abandoned.DistinctBy(x => x.Id).GroupBy(x => (Store: x.Store ?? _runtime.Storage, x.TenantId)))
         {
             var envelopes = group.ToArray();
             if (await executeWithRetriesAsync(() =>
-                    group.Key.Store.ReassignIncomingAsync(TransportConstants.AnyNode, envelopes), attempts)
+                    group.Key.Store.ReleaseClaimedIncomingAsync(owner, envelopes), attempts)
                 .ConfigureAwait(false))
             {
                 continue;

@@ -198,6 +198,11 @@ public partial class WolverineRuntime : IAgentRuntime
         // injects the current node if a stale snapshot omitted it (GH-2682).
         await KickstartHealthDetectionAsync();
 
+        // GH-7152. The health check may have ejected a node meanwhile, and a node that has gone silent without being ejected
+        // yet is no place to run an agent either: read the nodes again, and leave out those past StaleNodeTimeout. Placed
+        // among the nodes read before, a pin moved a healthy agent to a node that was gone and waited for it to start there
+        nodes = await liveNodesForRestrictionsAsync(cancellationToken);
+
         // GH-3396 / CritterWatch GH-698: EvaluateAssignmentsAsync *returns* the commands that carry
         // the restriction out to the cluster — pausing an agent detaches it from the grid, which
         // produces a StopRemoteAgent. Discarding that return value meant the pause was persisted and
@@ -249,6 +254,16 @@ public partial class WolverineRuntime : IAgentRuntime
         }
 
         await assertReleasedAgentsAreRunningAsync(changes, NodeController.LastAssignments, cancellationToken, assignments);
+    }
+
+    // GH-7152. This node always counts, as EvaluateAssignmentsAsync() puts it in when a snapshot leaves it out (GH-2682)
+    private async Task<IReadOnlyList<WolverineNode>> liveNodesForRestrictionsAsync(CancellationToken cancellationToken)
+    {
+        var (nodes, _) = await Storage.Nodes.LoadNodeAgentStateAsync(cancellationToken);
+        var staleBefore = (NodeController?.TimeProvider ?? TimeProvider.System).GetUtcNow()
+            .Subtract(Options.Durability.StaleNodeTimeout);
+
+        return nodes.Where(x => x.NodeId == Options.UniqueNodeId || x.LastHealthCheck >= staleBefore).ToArray();
     }
 
     /// <summary>
@@ -525,6 +540,7 @@ public partial class WolverineRuntime : IAgentRuntime
         if (Options.Durability.Mode == DurabilityMode.Balanced)
         {
             NodeController.DeferredWork = new DeferredAgentCommandRunner(this, NodeController, _agentCancellation.Token);
+            if (Actors is { HoldsSlotsWhenOutOfTouch: true }) NodeController.UseOwnershipFences();
         }
     }
 

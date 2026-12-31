@@ -43,6 +43,10 @@ public class paused_durable_local_queue
             foreach (var envelope in incoming) Released.Add((ownerId, envelope.Id));
             return Task.CompletedTask;
         }
+
+        // GH-7151. A promoted envelope is released only if this node still owns it
+        public new Task ReleaseClaimedIncomingAsync(int ownerId, IReadOnlyList<Envelope> incoming) =>
+            ReassignIncomingAsync(TransportConstants.AnyNode, incoming);
     }
 
     private static async Task<IHost> hostWith(IMessageStore? store = null, Action<WolverineOptions>? configure = null)

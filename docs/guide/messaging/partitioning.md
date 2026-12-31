@@ -900,7 +900,8 @@ During the pause:
 * Messages that were already in the inbox keep running from the companion local queue.
 * What this node sends to the slot's groups goes through the slot's queue, because the listener isn't receiving.
 * If the slot moves to another node, the paused listener stops for good on the old node and the companion queue is
-  drained, as in any other move.
+  drained, as in any other move. That includes a pause that ends while an agent restriction holds the listener
+  <Badge type="tip" text="7.6" />: the listener stays held, and its companion queue is still drained when the slot moves.
 
 What happens to the messages the listener had received but couldn't store depends on the transport:
 
@@ -940,6 +941,10 @@ What arrives through the listener during that pause is held in memory, and runs 
 * A database queue's messages are in the inbox already. The held messages count toward the slot's
   [buffering limits](/guide/messaging/listeners), so back pressure stops the listener if they pile up.
 * If the slot moves to another node, the held messages go with it, back to the broker or through the inbox.
+* If the slot moves to another node during the pause, the move waits for a message that was already running in the
+  companion queue when the pause began, and the end of the pause doesn't start the queue again on the old node
+  <Badge type="tip" text="7.6" />. Before 7.6 such a message could still run beside the new owner, and a pause that
+  ended just as the move came could start the queue again.
 
 ### Configuration
 

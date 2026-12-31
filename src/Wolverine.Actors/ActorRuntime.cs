@@ -581,6 +581,8 @@ internal sealed class ActorRuntime : IActorsRuntime
                     slot.External.Uri);
             }
 
+            // GH-7138. Their rows are gone, and a drain would wait for them for its whole timeout
+            slot.Mailbox?.AbandonHeld();
             slot.DropAll();
         }
     }
@@ -728,6 +730,9 @@ internal sealed class ActorRuntime : IActorsRuntime
             .Select(x => new KeyValuePair<string, string>(x.Alias, x.PlacementDescription))),
         Recorded = Clock.GetUtcNow()
     };
+
+    /// <inheritdoc />
+    public bool HoldsSlotsWhenOutOfTouch => AllSlots().Any(x => x.IsHeldWhenOutOfTouch(Runtime));
 
     /// <inheritdoc />
     public async Task RunStartupChecksAsync(CancellationToken token)

@@ -1298,6 +1298,9 @@ public class DurabilitySettings : IDescribeMyself
     /// <para>GH-7104 (7.5). A node that could not write its own health check for nearly this long, because the message store
     /// was down or because it was frozen itself, does not count the silence of the other nodes in that time. They get one
     /// more <see cref="HealthCheckPollingTime" /> to write theirs.</para>
+    ///
+    /// <para>GH-7105 (7.5). Nor does it trust its own agents after that time: another node may have been given them. Actor
+    /// slots on a transport without a fence are held until it has read that they are still its own.</para>
     /// </summary>
     public TimeSpan StaleNodeTimeout { get; set; } = 1.Minutes();
 

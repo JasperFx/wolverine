@@ -116,6 +116,12 @@ internal interface IActorsRuntime
     /// </summary>
     Task RunStartupChecksAsync(CancellationToken token);
 
+    /// <summary>
+    ///     GH-7105. Whether this node may own slots that it has to hold when it was out of touch with the cluster, so its node
+    ///     controller looks into every gap in its heartbeats, also while it owns no slot yet
+    /// </summary>
+    bool HoldsSlotsWhenOutOfTouch { get; }
+
     Task<int> PurgeTenantAsync(string tenantId, CancellationToken token);
 
     /// <summary>GH-7047. <c>AskActorAsync&lt;T&gt;()</c>, for the HTTP endpoints and gRPC methods Wolverine generates</summary>
@@ -175,6 +181,12 @@ internal interface IActorSlot
     /// <summary>The companion queue drained: forget the slot's actors</summary>
     ValueTask ReleasedAsync(IWolverineRuntime runtime);
 
+    /// <summary>
+    ///     GH-7105. This node may have lost the slot and does not know yet. It recovers nothing for the slot meanwhile: the rows
+    ///     may be waiting for the slot's new owner
+    /// </summary>
+    bool IsOutOfTouch { get; }
+
     /// <summary>The execution block of the companion queue: one mailbox per actor</summary>
     IBlock<Envelope> BuildMailbox(int boundedCapacity, Func<Envelope, CancellationToken, Task> execute,
         IHandlerPipeline pipeline);
@@ -202,6 +214,18 @@ internal interface IActorActivation
     ///     owner without counting an attempt. Decided once, so a step that got past its commit is never held afterwards
     /// </summary>
     bool HoldsInterruptedStep();
+
+    /// <summary>
+    ///     GH-7105. Whether the message running now failed while this node did not know whether it still owns the actor's slot.
+    ///     Its failure, a version conflict most of all, then says nothing about the message: it is neither retried here nor
+    ///     put through the error policies, but waits with the actor's other messages (<see cref="PutBack" />)
+    /// </summary>
+    bool FailedOutOfTouch(Exception exception);
+
+    /// <summary>
+    ///     GH-7105. Put the message running now back in front of the actor's mailbox. False when the actor is gone from memory
+    /// </summary>
+    bool PutBack(Envelope envelope);
 }
 
 /// <summary>

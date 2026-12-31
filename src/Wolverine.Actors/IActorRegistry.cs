@@ -384,6 +384,33 @@ public record ActorPauseApplied(string ActorUri, bool Paused, bool OwnsSlot) : I
 }
 
 /// <summary>
+///     GH-7125. Asks another node to wait until the parking of an actor that it is still writing to the registry row is
+///     written, and answers with <see cref="ActorParkingAwaited" />. Asked by <see cref="IActorRegistry.ResumeAsync" />
+///     before it refuses an actor whose row does not say paused. Not meant to be used directly
+/// </summary>
+public record AwaitActorParking(string ActorUri) : IAgentCommand
+{
+    public async Task<AgentCommands> ExecuteAsync(IWolverineRuntime runtime, CancellationToken cancellationToken)
+    {
+        if (runtime is WolverineRuntime { Actors: ActorRuntime actors })
+        {
+            await actors.ParkRecordedAsync(ActorUri, cancellationToken).ConfigureAwait(false);
+        }
+
+        return [new ActorParkingAwaited(ActorUri)];
+    }
+}
+
+/// <summary>
+///     GH-7125. The answer to <see cref="AwaitActorParking" />: any parking of the actor this node was writing is written
+/// </summary>
+public record ActorParkingAwaited(string ActorUri) : IAgentCommand
+{
+    public Task<AgentCommands> ExecuteAsync(IWolverineRuntime runtime, CancellationToken cancellationToken) =>
+        Task.FromResult(AgentCommands.Empty);
+}
+
+/// <summary>
 ///     GH-6348. What <see cref="ControlActorReminder" /> does to a reminder
 /// </summary>
 public enum ActorReminderControl
@@ -817,6 +844,14 @@ internal sealed class ActorRegistry : IActorRegistry
 
         var record = await actors.Store.FindAsync(identity, token);
         if (record == null) return new ActorControlResult(actor, ActorControlOutcome.NotFound, $"No actor {identity} is registered");
+
+        // GH-7125. An actor that parked on another node a moment ago is written to its row in the background, and only that
+        // node knows about it until then. Ask before refusing, so the answer does not depend on which node was asked
+        if (record.Status is ActorStatus.Active or ActorStatus.Passivated && await parkingWrittenElsewhereAsync(identity, token))
+        {
+            record = await actors.Store.FindAsync(identity, token) ?? record;
+        }
+
         if (record.Status != ActorStatus.Paused)
         {
             return new ActorControlResult(actor, ActorControlOutcome.Refused, $"Actor {identity} is not paused");
@@ -827,6 +862,20 @@ internal sealed class ActorRegistry : IActorRegistry
 
         _runtime.Logger.LogInformation("Resumed actor {Actor}", identity);
         return new ActorControlResult(actor, ActorControlOutcome.Accepted, $"Resumed actor {identity}{unreached}");
+    }
+
+    // GH-7125. Whether another node was asked to finish writing a parking of the actor. Not when this node owns its slot:
+    // ParkRecordedAsync() above has already waited for that. Outside Balanced mode there is no other node to ask
+    private async Task<bool> parkingWrittenElsewhereAsync(string identity, CancellationToken token)
+    {
+        if (!actors.TryResolve(identity, out var type, out _, out var tenant) || actors.SlotFor(type, identity, tenant).IsOwned)
+        {
+            return false;
+        }
+
+        var answers = await actors.AskEveryPeerAsync<ActorParkingAwaited>(new AwaitActorParking(identity),
+            $"finish writing the parking of actor {identity}", token);
+        return answers.Length > 0;
     }
 
     // GH-6339 / GH-6405. Outside the mailbox, which a pause holds still, and in effect before the control answers: right

@@ -49,7 +49,9 @@ public partial class NodeAgentController
         lock (_heartbeatLock)
         {
             noteGap(now);
+            noteOwnershipGap(now);
             _lastHeartbeat = now;
+            extendOwnership(now);
         }
     }
 
@@ -75,6 +77,7 @@ public partial class NodeAgentController
             // Also here, because the store can stop answering, or this node freeze, between its heartbeat and its look at
             // the others
             noteGap(now);
+            noteOwnershipGap(now);
 
             if (_outOfTouchSince is not { } since) return now;
 

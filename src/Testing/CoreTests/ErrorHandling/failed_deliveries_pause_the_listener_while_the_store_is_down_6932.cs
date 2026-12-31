@@ -313,7 +313,7 @@ public class failed_deliveries_pause_the_listener_while_the_store_is_down_6932 :
             : Task.CompletedTask);
 
         var releases = new ConcurrentQueue<(int Owner, Envelope[] Envelopes)>();
-        theStore.ReassignIncomingAsync(Arg.Any<int>(), Arg.Any<IReadOnlyList<Envelope>>()).Returns(call =>
+        theStore.ReleaseClaimedIncomingAsync(Arg.Any<int>(), Arg.Any<IReadOnlyList<Envelope>>()).Returns(call =>
         {
             if (_storeIsDown) return Task.FromException(new InvalidOperationException("The database is down"));
             releases.Enqueue((call.Arg<int>(), call.Arg<IReadOnlyList<Envelope>>().ToArray()));
@@ -344,9 +344,10 @@ public class failed_deliveries_pause_the_listener_while_the_store_is_down_6932 :
             await Task.Delay(20.Milliseconds(), TestContext.Current.CancellationToken);
         }
 
-        // One batch, to any node, with each envelope's attempts persisted first
+        // One batch, to any node, with each envelope's attempts persisted first. GH-7151: only what this node still owns
         var release = releases.ShouldHaveSingleItem();
-        release.Owner.ShouldBe(TransportConstants.AnyNode);
+        release.Owner.ShouldBe(theRuntime.DurabilitySettings.AssignedNodeNumber);
+        await theStore.DidNotReceive().ReassignIncomingAsync(Arg.Any<int>(), Arg.Any<IReadOnlyList<Envelope>>());
         release.Envelopes.ShouldBe(recovered, ignoreOrder: true);
         foreach (var envelope in recovered)
         {

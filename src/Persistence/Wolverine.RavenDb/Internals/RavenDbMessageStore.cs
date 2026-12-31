@@ -199,6 +199,20 @@ public partial class RavenDbMessageStore : IMessageStoreWithAgentSupport
         await session.SaveChangesAsync();
     }
 
+    // GH-7151
+    public async Task ReassignClaimedIncomingAsync(int fromOwnerId, int toOwnerId, IReadOnlyList<Envelope> incoming)
+    {
+        if (incoming.Count == 0) return;
+
+        using var session = _store.OpenAsyncSession();
+        foreach (var envelope in incoming.DistinctBy(_identity))
+        {
+            session.Advanced.Defer(ownershipPatch(envelope, toOwnerId, onlyFrom: fromOwnerId));
+        }
+
+        await session.SaveChangesAsync();
+    }
+
     public async Task<IReadOnlyList<Envelope>> TryClaimIncomingAsync(int ownerId, IReadOnlyList<Envelope> incoming)
     {
         if (incoming.Count == 0) return Array.Empty<Envelope>();

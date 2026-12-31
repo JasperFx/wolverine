@@ -899,6 +899,34 @@ public abstract partial class MessageStoreCompliance : IAsyncLifetime
         (await readRowAsync(claimedElsewhere)).OwnerId.ShouldBe(theirs);
     }
 
+    // GH-7151. A node that moves the rows still running at its shutdown to its "stopping" owner leaves those another node
+    // has claimed since alone
+    [Fact]
+    public virtual async Task reassigning_claimed_incoming_leaves_what_another_node_has_claimed_since()
+    {
+        var destination = UnlistenedInboxDestination();
+
+        var theirs = LiveNodeNumber();
+        var mine = theirs + 1;
+        Envelope ownedBy(int owner)
+        {
+            var envelope = ObjectMother.Envelope();
+            envelope.Status = EnvelopeStatus.Incoming;
+            envelope.Destination = destination;
+            envelope.OwnerId = owner;
+            return envelope;
+        }
+
+        var claimedHere = ownedBy(mine);
+        var claimedElsewhere = ownedBy(theirs);
+        await thePersistence.Inbox.StoreIncomingAsync([claimedHere, claimedElsewhere]);
+
+        await thePersistence.ReassignClaimedIncomingAsync(mine, -mine, [claimedHere, claimedElsewhere]);
+
+        (await readRowAsync(claimedHere)).OwnerId.ShouldBe(-mine);
+        (await readRowAsync(claimedElsewhere)).OwnerId.ShouldBe(theirs);
+    }
+
     private async Task<Envelope> readRowAsync(Envelope envelope)
     {
         return (await thePersistence.Admin.AllIncomingAsync())

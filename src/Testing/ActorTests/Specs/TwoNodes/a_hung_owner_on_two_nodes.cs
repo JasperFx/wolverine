@@ -56,7 +56,8 @@ public class UnfencedTwoNodeSpecHost : TwoNodeSpecHost
 /// </summary>
 public abstract class HungOwnerSpec(TwoNodeSpecHost app) : TwoNodeActorSpec(app), IAsyncDisposable
 {
-    private readonly List<Func<Task>> _cleanUp = new();
+    // Run at the end of the specification, whatever became of it
+    protected readonly List<Func<Task>> _cleanUp = new();
     private string? _twoCopies;
     private CancellationTokenSource? _watching;
 
@@ -166,10 +167,12 @@ public abstract class HungOwnerSpec(TwoNodeSpecHost app) : TwoNodeActorSpec(app)
 
     // GH-7020. A node that has just taken a database queue slot sends through the slot's queue until it has read what
     // waited there; after that it takes the local shortcut to its own copy of the slot
+    // A node owns the slot a moment before its listener accepts, and has nothing to catch up on until then
     [Given("node {node} has caught up on the slot of the beacon {id}")]
     public Task GivenCaughtUp(string node, Guid id) =>
         SpecAssert.EventuallyAsync($"node {node} caught up",
-            () => slotOf(App.Node(node), id).External.GlobalPartitionCatchUp?.IsCaughtUp ?? true, true, timeout: Timeout);
+            () => slotListenerOn(node, id) is { Status: ListeningStatus.Accepting } &&
+                  (slotOf(App.Node(node), id).External.GlobalPartitionCatchUp?.IsCaughtUp ?? true), true, timeout: Timeout);
 
     [Given("node {node} is waiting for the slot of the beacon {id}")]
     public Task GivenWaitingFor(string node, Guid id) => ThenWaitingFor(node, id);

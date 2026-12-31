@@ -129,16 +129,23 @@ internal sealed class ActorSlotReminders
     ///     be read. What this node changes until then, or changed so shortly before that the store may not have it yet, wins
     ///     over what is read
     /// </summary>
-    public ChangedWhileLoading BeginReload()
+    /// <param name="trustedFor">
+    ///     How recent a change of this node has to be to win, <see cref="TrustedFor" /> by default. GH-7105: zero after this
+    ///     node was out of touch, when another owner may have changed the same reminder since
+    /// </param>
+    public ChangedWhileLoading BeginReload(TimeSpan? trustedFor = null)
     {
         lock (_locker)
         {
             var now = _now();
+            var trustedSince = now - (trustedFor ?? TrustedFor);
             var changed = new ChangedWhileLoading();
 
             forgetOldRemovals(now);
-            foreach (var (_, uri, name, tenant) in _removed)
+            foreach (var (at, uri, name, tenant) in _removed)
             {
+                if (at < trustedSince) continue;
+
                 if (tenant != null) changed.Tenants.Add(tenant);
                 else if (name != null) changed.Reminders.Add((uri!, name));
                 else changed.Actors.Add(uri!);
@@ -146,7 +153,7 @@ internal sealed class ActorSlotReminders
 
             foreach (var (key, entry) in _entries)
             {
-                if (entry.ChangedAt >= now - TrustedFor) changed.Reminders.Add(key);
+                if (entry.ChangedAt >= trustedSince) changed.Reminders.Add(key);
             }
 
             return _changed = changed;

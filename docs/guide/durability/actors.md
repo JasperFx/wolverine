@@ -1604,7 +1604,10 @@ at startup too, whether or not it's also mapped in a `DbContext`: EF Core can't 
 
 If a message for an actor fails for any reason, Wolverine throws away the copy in memory, and the retry (or the next
 message) loads the actor from the database again. If something outside the actor's mailbox changed the actor, the
-version check fails, the stale copy is thrown away, and Wolverine retries the message once against a fresh load.
+version check fails, the stale copy is thrown away, and Wolverine retries the message once against a fresh load. Other
+failures aren't retried by default, except when the message failed while its node
+[didn't know whether it still owned the actor](#a-node-that-was-out-of-touch) <Badge type="tip" text="7.5" />. It then
+runs once more.
 
 Completing an actor makes the same check <Badge type="tip" text="7.5" />. A message that calls `MarkCompleted()` on a
 stale copy is retried once against a fresh load, so nothing another node saved to the actor in the meantime is lost, and
@@ -2544,6 +2547,9 @@ its queue while it holds a lock the database itself enforces, so the new owner w
 gone. It costs one more database connection for every slot a node owns. See
 [Fencing Exclusive Database Queues](/guide/messaging/exclusive-node-processing#fencing-exclusive-database-queues).
 
+A broker has no such lock. For slots on RabbitMQ, Azure Service Bus and most other brokers, a node that wakes up
+[holds its actors by itself](#a-node-that-was-out-of-touch) until it knows it still owns them.
+
 Since 7.5, the fence is **on by default** for actor slots on database queues in `Balanced` mode: PostgreSQL, SQL
 Server, MySQL and Oracle. You don't need to do anything to get it. That's a change for an existing `Balanced` application with actor
 slots on those queues: each node now holds one more connection per slot it owns. Nothing else changes, and nothing
@@ -2847,7 +2853,8 @@ Since 7.5, Wolverine declares the slot queues of an actor topology on RabbitMQ w
 [single active consumer](https://www.rabbitmq.com/docs/consumers#single-active-consumer). You don't need to do anything
 to get it. The broker hands a slot queue's messages to one consumer at a time, so a node that hangs and wakes up after
 its slot moved waits as a standby instead of reading the slot next to its new owner, and takes over only when the
-active consumer goes away. Only actor slot queues get this default; every other Wolverine queue, the slot queues of a
+active consumer goes away. That covers what is still in the queue. What a node had already read when it hung is covered by
+[the node itself](#a-node-that-was-out-of-touch). Only actor slot queues get this default; every other Wolverine queue, the slot queues of a
 global partitioned topology without actors included, is declared as before.
 
 The durability chaos rig is why. Over two-minute runs, three nodes on four RabbitMQ actor slots, with nodes killed,
@@ -2910,27 +2917,267 @@ explicitly; a queue that asks for it explicitly and already exists without it fa
 ### What Keeps a Second Node off a Slot {#what-keeps-a-second-node-off-a-slot}
 
 When a node hangs and wakes up after its slots were given away, the leader's assignment can't stop it from reading a
-slot until it hears of the move. What can is the transport underneath. Written from reading each transport's code,
-with the ones a specification checks marked:
+slot until it hears of the move. Two things can: the transport underneath, and the node itself, which since 7.5
+[holds its actors](#a-node-that-was-out-of-touch) until it knows its slots are still its own. The transport decides who
+reads a slot's messages. It does nothing about messages a node had already read, so that part is up to the node.
+Written from reading each transport's code, with the ones a specification checks marked:
 
-| Slots on | Kept to one reader by the transport? | Notes |
-|----------|--------------------------------------|-------|
-| PostgreSQL, SQL Server, MySQL queues | **Yes, with the fence on** | On by default in `Balanced` mode since 7.5; `opts.Durability.FenceExclusiveDatabaseQueueListeners = false` turns it off, with a startup warning. Checked by a specification |
-| Oracle queues | **Yes, with the fence on** | On by default in `Balanced` mode since 7.5, like the other database queues. It needs `EXECUTE` on `SYS.DBMS_LOCK`, and a node without that grant fails at startup, naming it and `FenceExclusiveDatabaseQueueListeners = false`, the way out. Checked by a specification |
-| SQLite queues | Not needed | A single node only |
-| RabbitMQ queues | **Yes, with a single active consumer** | On by default for actor slot queues since 7.5 (a queue that already existed without it is used as it is, with a warning); `WithoutSingleActiveConsumer()` opts out, and then both nodes get some of the slot's messages. Both are checked by specifications |
-| Kafka topics | **Yes, through the consumer group**, for a slot topic with one partition | Every node joins the same consumer group (the service name by default), and Kafka gives a partition to one member of the group at a time. A slot topic with more than one partition is split between the nodes. A consumer that was hung can still finish messages it fetched before the group took the partition away. Checked by a specification |
-| Pulsar topics | **Yes, by default** | Wolverine subscribes `Exclusive` unless told otherwise, so the broker refuses a second consumer. `Failover` also keeps to one reader; `Shared` and `KeyShared` don't |
-| Azure Service Bus queues | No | Competing consumers. Sessions would hold a lock per session, but slot queues don't use them |
-| Amazon SQS queues | No | Competing consumers |
-| Google Cloud Pub/Sub topics | No | Subscribers of one subscription share its messages |
-| NATS subjects | No | A slot subject is a JetStream work-queue stream, and the nodes listening to it pull from the same consumer and share its messages |
-| Redis streams | No | A consumer group shares a stream's entries between its consumers |
+| Slots on | Kept to one reader by the transport? | Does the node hold its actors? | Notes |
+|----------|--------------------------------------|--------------------------------|-------|
+| PostgreSQL, SQL Server, MySQL queues | **Yes, with the fence on** | Yes, by the same fence | On by default in `Balanced` mode since 7.5; `opts.Durability.FenceExclusiveDatabaseQueueListeners = false` turns it off, with a startup warning, and then neither protects the slot. Checked by a specification |
+| Oracle queues | **Yes, with the fence on** | Yes, by the same fence | On by default in `Balanced` mode since 7.5, like the other database queues. It needs `EXECUTE` on `SYS.DBMS_LOCK`, and a node without that grant fails at startup, naming it and `FenceExclusiveDatabaseQueueListeners = false`, the way out. Checked by a specification |
+| SQLite queues | Not needed | Not needed | A single node only |
+| RabbitMQ queues | **Yes, with a single active consumer** | **Yes** | On by default for actor slot queues since 7.5 (a queue that already existed without it is used as it is, with a warning); `WithoutSingleActiveConsumer()` opts out, and then both nodes get some of the slot's messages. All of it is checked by specifications |
+| Kafka topics | **Yes, through the consumer group**, for a slot topic with one partition | No | Every node joins the same consumer group (the service name by default), and Kafka gives a partition to one member of the group at a time. A slot topic with more than one partition is split between the nodes. Messages a node had already read before it froze can still run there, next to the new owner. That a partition has one reader is checked by a specification |
+| Pulsar topics | **Yes, by default** | No | Wolverine subscribes `Exclusive` unless told otherwise, so the broker refuses a second consumer. `Failover` also keeps to one reader; `Shared` and `KeyShared` don't. Messages a node had already read before it froze can still run there, next to the new owner |
+| Azure Service Bus queues | No | **Yes** | Competing consumers. Sessions would hold a lock per session, but slot queues don't use them |
+| Amazon SQS queues | No | **Yes** | Competing consumers |
+| Google Cloud Pub/Sub topics | No | **Yes** | Subscribers of one subscription share its messages |
+| NATS subjects | No | **Yes** | A slot subject is a JetStream work-queue stream, and the nodes listening to it pull from the same consumer and share its messages |
+| Redis streams | No | **Yes** | A consumer group shares a stream's entries between its consumers |
 
-Where the transport doesn't keep a slot to one reader, the version check still keeps each actor's saved state right,
-but for that window both nodes run handlers for the same actor, and their saves conflict. After the actor's one retry
-for a conflict, your own rule for a `ConcurrencyException` decides, and without one the message is dead-lettered, so
-give actors on those transports a rule such as `opts.Policies.OnException<ConcurrencyException>().RetryTimes(3)`.
+#### A Node That Was out of Touch <Badge type="tip" text="7.5" /> {#a-node-that-was-out-of-touch}
+
+The other nodes give a node's slots away when it has written no health check for `opts.Durability.StaleNodeTimeout`, one
+minute by default. That node may still be alive: a paused virtual machine, a laptop that slept, or a very long garbage
+collection. When it wakes up it has actors, messages and reminders in memory, and doesn't know that another node has
+taken them over.
+
+So a node watches the age of its own last health check. Once that is one health check period short of the timeout (50
+seconds by default), it holds the actors of its slots: it starts no actor message, fires no reminder, takes no messages for
+the slot back from the inbox, and drops the actors it had in memory. Then it
+
+1. writes a health check, and tries again every second as long as that fails,
+2. waits one `HealthCheckPollingTime`, because the leader may have given a slot away just before, and the new owner is
+   only recorded once it has started. With a control queue in the message store, it waits up to another five seconds,
+3. reads from the message store who owns each slot.
+
+If the slot is still its own, it reads the slot's paused actors and reminders again and goes on, in the order the messages
+arrived. If another node owns it, it stops its copy of the slot, and the messages it held go back to the inbox for the new
+owner.
+
+An outage of the message store looks the same from the inside: no node can write a health check. If it lasts that long,
+every node holds its actors, no slot moves, and each node goes on by itself about ten seconds after the store is back
+(fifteen with a control queue in the message store). A shorter outage holds nothing. An application on a single node
+doesn't wait at all. Neither does one in `Solo` mode, which has no other node to lose a slot to.
+
+The hold is on by default for the transports marked in the table. `HoldSlotsWhenOutOfTouch = false` in `UseActors()` turns
+it off, and then a node that wakes up runs what it holds, next to the new owner.
+
+What is still possible:
+
+- **A message that was already running** when the node froze can't be stopped. It finishes, and its save is refused by the
+  version check if the new owner has saved the actor meanwhile. If it fails while the node doesn't know whether it still
+  owns the slot, for that or any other reason, it goes back in front of the actor's other messages, and runs again on
+  whichever node turns out to own the actor.
+- **Effects outside the database can happen twice.** A message that runs again repeats what its handler did before it
+  failed, and so does one that the new owner was handling too: an HTTP call is made again, an e-mail is sent again. Only
+  what is saved with the actor counts once. Make such calls idempotent, or send a message for them instead, which goes
+  out with the actor's save.
+- **A new owner that takes longer to start** than the node waits in step 2 isn't seen in step 3. For a moment both nodes
+  run the slot, until the old one finds out from its next health checks.
+- **A clock that doesn't jump** when the machine wakes up hides the freeze. The node goes by the system's time, like the
+  health checks themselves, so a virtual machine has to have its clock synchronized when it's resumed.
+
+::: warning
+Apart from the single retry after a lost version check, Wolverine doesn't retry a failed actor message by default. A message
+that failed while its node was out of touch is the one exception, whether you have an error handling policy or not. It
+happens at most once each time the node was out of touch, and that attempt isn't counted. If the message fails again after
+that, your error handling policies decide as usual, and without one it's dead-lettered.
+:::
+
+For those moments, and for Kafka and Pulsar, where a node can still finish the messages it had read, the version check
+keeps each actor's saved state right, but both nodes may run handlers for the same actor. After the actor's one retry for a
+conflict, your own rule for a `ConcurrencyException` decides, and without one the message is dead-lettered, so a rule such
+as `opts.Policies.OnException<ConcurrencyException>().RetryTimes(3)` is still a good idea.
+
+<!-- spec: An owner that was out of touch -->
+**Rule: A node that wakes up after its slots were given away runs nothing for their actors, and what it holds goes to the new owner**
+
+*messages a woken node still holds are handled by the new owner in order*
+
+- **Given** node `one` is the leader
+- **And** node `two` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `two`
+- **And** the beacon `#theBeacon` is held in memory on node `two`
+- **And** node `two` is frozen, and its health checks stop
+- **And** the leader gives the slot of the beacon `#theBeacon` to node `one`
+- **And** the slot of the beacon `#theBeacon` is to stay on node `one`
+- **When** node `two` wakes up, and goes on with `Flash(BeaconId: #theBeacon, Number: 1)` and `Flash(BeaconId: #theBeacon, Number: 2)` before anything else
+- **Then** after `2 seconds`, the beacon `#theBeacon` has not flashed on node `two`
+- **And** the beacon `#theBeacon` is not held in memory on node `two`
+- **When** node `two` writes a health check again
+- **Then** the beacon `#theBeacon` flashed `1 on one, 2 on one`
+- **And** node `two` no longer owns the slot of the beacon `#theBeacon`
+- **And** no message was dead-lettered
+
+*a reminder that comes due on a woken node fires on the new owner*
+
+- **Given** node `one` is the leader
+- **And** node `two` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `two`
+- **And** `DimLater(BeaconId: #theBeacon)` has been sent from node `two`
+- **And** node `two` is frozen, and its health checks stop
+- **And** the leader gives the slot of the beacon `#theBeacon` to node `one`
+- **And** the slot of the beacon `#theBeacon` is to stay on node `one`
+- **When** `15 minutes` later, node `two` wakes up and looks for due reminders before anything else
+- **Then** the beacon `#theBeacon` was not dimmed
+- **When** node `two` writes a health check again
+- **And** the slots of node `one` look for due reminders
+- **Then** the beacon `#theBeacon` was dimmed on node `one`
+- **And** node `two` no longer owns the slot of the beacon `#theBeacon`
+
+**Rule: A pause of the slot's listener changes nothing: when it ends the node still holds the slot, and it never brings back a slot that was given up**
+
+*a listener that starts again on a woken node does not end the hold*
+
+- **Given** node `one` is the leader
+- **And** node `two` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `two`
+- **And** node `two` is frozen, and its health checks stop
+- **And** node `two` pauses its listener for the slot of the beacon `#theBeacon` for `8 seconds`
+- **And** the leader gives the slot of the beacon `#theBeacon` to node `one`
+- **And** the slot of the beacon `#theBeacon` is to stay on node `one`
+- **When** the pause of node `two`'s listener for the slot of the beacon `#theBeacon` is over, and it listens again
+- **And** node `two` wakes up, and goes on with `Flash(BeaconId: #theBeacon, Number: 1)` and `Flash(BeaconId: #theBeacon, Number: 2)` before anything else
+- **Then** after `2 seconds`, the beacon `#theBeacon` has not flashed on node `two`
+- **When** node `two` writes a health check again
+- **Then** the beacon `#theBeacon` flashed `1 on one, 2 on one`
+- **And** node `two` no longer owns the slot of the beacon `#theBeacon`
+- **And** no message was dead-lettered
+
+*the end of a pause does not bring back a slot the node gave up*
+
+- **Given** node `one` is the leader
+- **And** node `two` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `two`
+- **And** node `two` is frozen, and its health checks stop
+- **And** the leader gives the slot of the beacon `#theBeacon` to node `one`
+- **And** the slot of the beacon `#theBeacon` is to stay on node `one`
+- **When** node `two` wakes up, and goes on with `Flash(BeaconId: #theBeacon, Number: 1)` and `Flash(BeaconId: #theBeacon, Number: 2)` before anything else
+- **Given** node `two` pauses its listener for the slot of the beacon `#theBeacon` for `15 seconds`
+- **When** node `two` writes a health check again
+- **Then** the beacon `#theBeacon` flashed `1 on one, 2 on one`
+- **And** node `two` no longer owns the slot of the beacon `#theBeacon`
+- **And** after `17 seconds`, node `two` still does not listen to the slot of the beacon `#theBeacon`
+- **And** no message was dead-lettered
+
+**Rule: After an outage of the message store every node finds its slots still its own, and goes on by itself**
+
+*no slot moves and what was held is handled where it was*
+
+- **Given** node `one` is the leader
+- **And** node `two` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `two`
+- **And** the message store is away, and neither node can write a health check
+- **When** `Flash(BeaconId: #theBeacon, Number: 1)` is sent from node `two`, and nothing waits for it to be handled
+- **And** `Flash(BeaconId: #theBeacon, Number: 2)` is sent from node `two`, and nothing waits for it to be handled
+- **Then** after `1 second`, the flashes of the beacon `#theBeacon` are still `(none)`
+- **When** the message store is back
+- **Then** the beacon `#theBeacon` flashed `1 on two, 2 on two`
+- **And** node `two` still owns the slot of the beacon `#theBeacon`
+- **And** no message was dead-lettered
+
+**Rule: A node that does not know whether it still owns a slot takes none of the slot's messages back from the inbox**
+
+*a node out of touch takes no messages back from the inbox*
+
+- **Given** node `one` is the leader
+- **And** node `two` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `two`
+- **And** the message store is away, and neither node can write a health check
+- **When** `Flash(BeaconId: #theBeacon, Number: 1)` is sent from node `two`, and nothing waits for it to be handled
+- **And** `Flash(BeaconId: #theBeacon, Number: 2)` is sent from node `two`, and nothing waits for it to be handled
+- **And** the inbox messages of node `two` are handed back, as its peers do for a node they take for gone
+- **Then** after `3 seconds`, no node has taken the `2` messages for itself
+- **When** the message store is back
+- **Then** the beacon `#theBeacon` flashed `1 on two, 2 on two`
+- **And** no message was dead-lettered
+
+**Rule: A message that was already running when the node lost touch may finish, and its save counts only if no other node saved the actor meanwhile**
+
+*a running message finishes and the next one waits*
+
+- **Given** node `one` is the leader
+- **And** node `two` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `two`
+- **And** `SlowFlash(BeaconId: #theBeacon, Number: 1)` is being handled on node `two`
+- **And** the message store is away, and neither node can write a health check
+- **When** `Flash(BeaconId: #theBeacon, Number: 2)` is sent from node `two`, and nothing waits for it to be handled
+- **And** the handler of the beacon `#theBeacon` that was running on node `two` finishes
+- **Then** the beacon `#theBeacon` flashed `1 on two`
+- **And** after `1 second`, the flashes of the beacon `#theBeacon` are still `1 on two`
+- **When** the message store is back
+- **Then** the beacon `#theBeacon` flashed `1 on two, 2 on two`
+- **And** node `two` still owns the slot of the beacon `#theBeacon`
+
+*a running message whose slot moved counts once on the new owner*
+
+- **Given** node `one` is the leader
+- **And** node `two` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `two`
+- **And** `SlowFlash(BeaconId: #theBeacon, Number: 1)` is being handled on node `two`
+- **And** node `two` is frozen, and its health checks stop
+- **And** the leader gives the slot of the beacon `#theBeacon` to node `one`
+- **And** the slot of the beacon `#theBeacon` is to stay on node `one`
+- **And** `Signal(BeaconId: #theBeacon)` has been sent from node `one`
+- **When** the handler of the beacon `#theBeacon` that was running on node `two` finishes
+- **And** node `two` writes a health check again
+- **Then** the beacon `#theBeacon` flashed `1 on one`
+- **And** the messages of the beacon `#theBeacon` were handled on nodes `two, one`, in that order
+- **And** node `two` no longer owns the slot of the beacon `#theBeacon`
+- **And** no message was dead-lettered
+
+**Rule: A message that fails while the node does not know whether it still owns the slot waits with the others, and is not dead-lettered**
+
+*a version conflict out of touch does not dead letter the message*
+
+- **Given** node `one` is the leader
+- **And** node `two` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `two`
+- **And** `SlowFlash(BeaconId: #theBeacon, Number: 1)` is being handled on node `two`
+- **And** the message store is away, and neither node can write a health check
+- **When** `Flash(BeaconId: #theBeacon, Number: 2)` is sent from node `two`, and nothing waits for it to be handled
+- **And** the handler of the beacon `#theBeacon` that was running on node `two` fails with a version conflict, every time it runs
+- **Then** no message was dead-lettered
+- **When** nothing else saves the beacon `#theBeacon` on node `two` any more
+- **And** the message store is back
+- **Then** the beacon `#theBeacon` flashed `1 on two, 2 on two`
+- **And** no message was dead-lettered
+
+**Rule: A message goes back at most once each time its node was out of touch. A second failure follows the usual error rules**
+
+*a message that fails again once the node is back in touch is dead lettered*
+
+- **Given** node `one` is the leader
+- **And** node `two` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `two`
+- **And** `SlowFlash(BeaconId: #theBeacon, Number: 1)` is being handled on node `two`
+- **And** the message store is away, and neither node can write a health check
+- **When** `Flash(BeaconId: #theBeacon, Number: 2)` is sent from node `two`, and nothing waits for it to be handled
+- **And** the handler of the beacon `#theBeacon` that was running on node `two` fails with `The lamp is broken`, every time it runs
+- **Then** the slow flash of the beacon `#theBeacon` has run `1` times on node `two`
+- **And** no message was dead-lettered
+- **When** the message store is back
+- **Then** only `SlowFlash` was dead-lettered, with `The lamp is broken`
+- **And** the beacon `#theBeacon` flashed `2 on two`
+- **And** the slow flash of the beacon `#theBeacon` has run `2` times on node `two`
+
+**Rule: With HoldSlotsWhenOutOfTouch turned off, a node that wakes up runs what it holds, next to the new owner**
+
+*a woken node handles what it holds when the hold is turned off*
+
+- **Given** node `one` is the leader
+- **And** node `two` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `two`
+- **And** node `two` is frozen, and its health checks stop
+- **And** the leader gives the slot of the beacon `#theBeacon` to node `one`
+- **And** the slot of the beacon `#theBeacon` is to stay on node `one`
+- **When** node `two` wakes up, and goes on with `Flash(BeaconId: #theBeacon, Number: 1)` and `Flash(BeaconId: #theBeacon, Number: 2)` before anything else
+- **Then** the beacon `#theBeacon` flashed `1 on two, 2 on two`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/TwoNodes/an_owner_that_was_out_of_touch.cs' title='Specification source'>an_owner_that_was_out_of_touch.cs</a></sup>
+<!-- endSpec -->
 
 <!-- spec: A Kafka slot read by two nodes -->
 **Rule: On Kafka the consumer group keeps a second node off a slot topic with one partition**
@@ -3308,6 +3555,40 @@ The pause is recorded on the actor's registry row, not just in memory, so it sur
 the slot moves, the messages the paused actor was holding go back to the inbox unacknowledged, and the slot's next owner
 reads the pause from the registry before it dispatches anything, so it holds the actor too.
 
+If the message store can't be reached when the slot starts <Badge type="tip" text="7.6" />, the slot dispatches nothing
+until it has read which of its actors are paused or parked. It tries again as it does for
+[its reminders](#when-a-slot-cant-read-its-reminders): half a second after the first failure, twice as long after each
+one that follows, and never more than 30 seconds apart. The messages wait in the mailboxes, in order, and go back to the
+inbox if the slot stops before then. Before 7.6 the slot went on without them, and a paused actor handled its messages
+until the slot started again.
+
+<!-- spec: A slot that cannot read its paused actors -->
+**Rule: A slot that cannot read its paused actors when it starts runs nothing until it can, or until it stops**
+
+*a paused actor stays paused once the message store is back*
+
+- **Given** `OpenAuction(AuctionId: #theAuction, ClosesInSeconds: 3600)` has already been received
+- **And** an operator has paused the `Auction` `#theAuction` because `under review`
+- **And** the slot of the auction `#theAuction` has started again, and could not read which of its actors are paused
+- **When** `PlaceBid(AuctionId: #theAuction, Amount: 100)` is sent, and nobody waits for it to be handled
+- **Then** after `2 seconds`, the highest bid for the auction `#theAuction` is still `0`
+- **When** the message store answers the slot of the auction `#theAuction` again
+- **Then** after `1 second`, the highest bid for the auction `#theAuction` is still `0`
+- **When** an operator resumes the `Auction` `#theAuction`
+- **Then** the highest bid for the auction `#theAuction` is `100`
+
+*the slot stops although it has not read them*
+
+- **Given** `OpenAuction(AuctionId: #theAuction, ClosesInSeconds: 3600)` has already been received
+- **And** an operator has paused the `Auction` `#theAuction` because `under review`
+- **And** the slot of the auction `#theAuction` has started again, and could not read which of its actors are paused
+- **When** `PlaceBid(AuctionId: #theAuction, Amount: 100)` is sent, and nobody waits for it to be handled
+- **And** the slot of the auction `#theAuction` stops, within `10 seconds`
+- **Then** after `1 second`, the highest bid for the auction `#theAuction` is still `0`
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_slot_that_cannot_read_its_paused_actors.cs' title='Specification source'>a_slot_that_cannot_read_its_paused_actors.cs</a></sup>
+<!-- endSpec -->
+
 A few choices worth knowing about:
 
 * A paused actor's messages count toward its slot's buffering limits like any other messages, so a flood of messages to
@@ -3487,7 +3768,12 @@ opts.UseActors(actors =>
   which also clears its parked flag. There's no automatic resume yet
 * An actor is normally registered by its first successful message. One that is parked before that, because its first
   messages all failed, is registered when it is parked, so it can be resumed like any other. If the parking can't be
-  written to the registry right away, Wolverine keeps trying, and a resume waits for it
+  written to the registry right away, Wolverine keeps trying, and a resume waits for it. Since 7.6
+  <Badge type="tip" text="7.6" /> that's true whichever node you call `ResumeAsync()` on: before it answers that the
+  actor isn't paused, it asks the other nodes to finish writing a parking first. Before 7.6, a resume on another node
+  right after the actor parked could be refused, and a second try a moment later worked. During a rolling upgrade, a node on an
+  older Wolverine can't answer that question, so a resume right after a park may wait up to ten seconds for it, and is
+  then refused as before
 * An ask to a parked actor is refused at once with `ActorAskRefusal.Parked`, and isn't kept
 * A parked actor still counts its held messages toward its slot's buffering limits, so give the actor type a
   [mailbox limit](#mailbox-limits) too. Off by default. An actor type declared with `[Actor(Pausable = false)]` can't
@@ -4501,7 +4787,9 @@ completed actors, and the registry's own timestamps. Only the polls themselves (
 A node reads its slots' actors and reminders into memory as it starts. When a test clears the storage after that
 with `IHost.ResetResourceState()`, Wolverine also drops what the node holds in memory, so an actor or a reminder
 left behind by an earlier test run can't show up in this one. Before Wolverine 7.4 the copies in memory survived
-the reset.
+the reset. The messages a paused or parked actor was holding go too <Badge type="tip" text="7.6" />, because their
+inbox rows were cleared with the rest. Before 7.6 the host still counted them, and its shutdown waited the whole
+`DrainTimeout` for them.
 
 The rules for reminders as specifications:
 

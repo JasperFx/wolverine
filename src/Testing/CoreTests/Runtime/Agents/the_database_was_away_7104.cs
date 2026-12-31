@@ -271,7 +271,7 @@ public class the_database_was_away_7104
     }
 
     // What the nodes share, reduced to what a health check uses
-    private class ClusterStore : INodeAgentPersistence
+    internal class ClusterStore : INodeAgentPersistence
     {
         public List<WolverineNode> Nodes { get; } = [];
         public bool IsDown { get; set; }
@@ -326,6 +326,29 @@ public class the_database_was_away_7104
             return Task.CompletedTask;
         }
 
+        public Task<bool> TryClaimAssignmentAsync(Guid nodeId, Uri agentUri, CancellationToken cancellationToken)
+        {
+            assertIsUp();
+            var owner = Nodes.FirstOrDefault(x => x.ActiveAgents.Contains(agentUri));
+            if (owner == null) Nodes.Single(x => x.NodeId == nodeId).ActiveAgents.Add(agentUri);
+            return Task.FromResult(owner == null || owner.NodeId == nodeId);
+        }
+
+        // The row and nothing else: the controller claims the agents one by one
+        public Task ReregisterNodeAsync(WolverineNode node, CancellationToken cancellationToken)
+        {
+            assertIsUp();
+            Nodes.RemoveAll(x => x.NodeId == node.NodeId);
+            var row = new WolverineNode
+            {
+                NodeId = node.NodeId, AssignedNodeNumber = node.AssignedNodeNumber, ControlUri = node.ControlUri,
+                LastHealthCheck = node.LastHealthCheck
+            };
+            row.Capabilities.AddRange(node.Capabilities);
+            Nodes.Add(row);
+            return Task.CompletedTask;
+        }
+
         public Task DeleteAsync(Guid nodeId, int assignedNodeNumber)
         {
             assertIsUp();
@@ -359,9 +382,7 @@ public class the_database_was_away_7104
         public Task<int> PersistAsync(WolverineNode node, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task PersistAgentRestrictionsAsync(IReadOnlyList<AgentRestriction> restrictions, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task AssignAgentsAsync(Guid nodeId, IReadOnlyList<Uri> agents, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<bool> TryClaimAssignmentAsync(Guid nodeId, Uri agentUri, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<WolverineNode?> LoadNodeAsync(Guid nodeId, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task ReregisterNodeAsync(WolverineNode node, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task OverwriteHealthCheckTimeAsync(Guid nodeId, DateTimeOffset lastHeartbeatTime) => throw new NotSupportedException();
         public Task<IReadOnlyList<NodeRecord>> FetchRecentRecordsAsync(int count) => throw new NotSupportedException();
     }
