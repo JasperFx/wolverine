@@ -52,7 +52,7 @@ stack to find where the call to that method came from, and uses that to determin
 approach to bootstrap your application through `Program.Main(args)`, the application assembly is going to be the application's main assembly that holds the
 `Program.Main()` entrypoint.
 
-<Badge type="tip" text="7.6" /> On the way up the stack, Wolverine passes over assemblies that can't be the application:
+<Badge type="tip" text="7.5" /> On the way up the stack, Wolverine passes over assemblies that can't be the application:
 the framework, test runners, generated code, and any library that references no Wolverine assembly at all, such as a
 database driver whose continuation happened to run the registration. If nothing is left, the entry assembly is the
 application assembly.

@@ -868,9 +868,9 @@ both of these are true:
 When nothing is waiting, as on most starts, the node finds that out as it starts listening to the slot, and takes the
 shortcut from its first message.
 
-<Badge type="tip" text="7.6" /> While it catches up, the node doesn't wait a polling interval for either of them: after a
+While it catches up, the node doesn't wait a polling interval for either of them: after a
 recovery pass that picked messages up, the next pass follows at once, and the listener reads the queue again as soon as
-the catch-up begins. The conditions are the same as before; only the wait between the checks is shorter.
+the catch-up begins. The conditions for catching up are the ones above.
 
 So a group's messages from **one sender** keep the order they were sent in when their slot moves, on a clean stop and
 on a rebalance alike. The node logs `Caught up with global partition slot ...` when it switches over. A node resuming a
@@ -904,8 +904,8 @@ During the pause:
 * Messages that were already in the inbox keep running from the companion local queue.
 * What this node sends to the slot's groups goes through the slot's queue, because the listener isn't receiving.
 * If the slot moves to another node, the paused listener stops for good on the old node and the companion queue is
-  drained, as in any other move. That includes a pause that ends while an agent restriction holds the listener
-  <Badge type="tip" text="7.6" />: the listener stays held, and its companion queue is still drained when the slot moves.
+  drained, as in any other move. That includes a pause that ends while an agent restriction holds the listener: the
+  listener stays held, and its companion queue is still drained when the slot moves.
 
 What happens to the messages the listener had received but couldn't store depends on the transport:
 
@@ -946,11 +946,9 @@ What arrives through the listener during that pause is held in memory, and runs 
   [buffering limits](/guide/messaging/listeners), so back pressure stops the listener if they pile up.
 * If the slot moves to another node, the held messages go with it, back to the broker or through the inbox.
 * If the slot moves to another node during the pause, the move waits for a message that was already running in the
-  companion queue when the pause began, and the end of the pause doesn't start the queue again on the old node
-  <Badge type="tip" text="7.6" />. Before 7.6 such a message could still run beside the new owner, and a pause that
-  ended just as the move came could start the queue again.
+  companion queue when the pause began, and the end of the pause doesn't start the queue again on the old node.
 
-::: warning A circuit breaker belongs on the companion queue <Badge type="tip" text="7.6" />
+::: warning A circuit breaker belongs on the companion queue <Badge type="tip" text="7.5" />
 The slot's messages run in its companion local queue, so a `CircuitBreaker()` configured on the slot's own listener never
 counts a failure and never pauses anything. Wolverine logs a warning at startup when it finds one, naming the companion
 queue. Configure the circuit breaker on the companion queues instead, for example

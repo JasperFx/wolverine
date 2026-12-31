@@ -623,7 +623,7 @@ of service 1 and 2 on that connection. That holds up the other topics, and the t
 [a named broker](#connecting-to-multiple-mqtt-brokers), even if it is the same broker.
 :::
 
-### Replies at Quality of Service 0 <Badge type="tip" text="7.6" />
+### Replies at Quality of Service 0 <Badge type="tip" text="7.5" />
 
 Messages at quality of service 0 don't count towards that limit. To keep replies coming while a listener is paused,
 subscribe to this node's reply topic at quality of service 0:

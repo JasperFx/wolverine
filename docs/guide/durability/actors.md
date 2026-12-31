@@ -582,8 +582,8 @@ builder.UseWolverine(opts =>
 });
 ```
 
-Each slot also [reads its reminders again](#reading-a-slots-reminders-again) once a minute. From 7.6 on that read only
-asks for the reminders due in the next two minutes, but it still costs a little more here than on the other stores:
+Each slot also [reads its reminders again](#reading-a-slots-reminders-again) once a minute. That read only asks
+for the reminders due in the next two minutes, but it still costs a little more here than on the other stores:
 
 * In RavenDB, every slot loads the reminders of all slots that run the same actor types that are due that soon, and
   picks out its own
@@ -3557,11 +3557,11 @@ The pause is recorded on the actor's registry row, not just in memory, so it sur
 the slot moves, the messages the paused actor was holding go back to the inbox unacknowledged, and the slot's next owner
 reads the pause from the registry before it dispatches anything, so it holds the actor too.
 
-If the message store can't be reached when the slot starts <Badge type="tip" text="7.6" />, the slot dispatches nothing
+If the message store can't be reached when the slot starts <Badge type="tip" text="7.5" />, the slot dispatches nothing
 until it has read which of its actors are paused or parked. It tries again as it does for
 [its reminders](#when-a-slot-cant-read-its-reminders): half a second after the first failure, twice as long after each
 one that follows, and never more than 30 seconds apart. The messages wait in the mailboxes, in order, and go back to the
-inbox if the slot stops before then. Before 7.6 the slot went on without them, and a paused actor handled its messages
+inbox if the slot stops before then. Before 7.5 the slot went on without them, and a paused actor handled its messages
 until the slot started again.
 
 <!-- spec: A slot that cannot read its paused actors -->
@@ -3770,12 +3770,10 @@ opts.UseActors(actors =>
   which also clears its parked flag. There's no automatic resume yet
 * An actor is normally registered by its first successful message. One that is parked before that, because its first
   messages all failed, is registered when it is parked, so it can be resumed like any other. If the parking can't be
-  written to the registry right away, Wolverine keeps trying, and a resume waits for it. Since 7.6
-  <Badge type="tip" text="7.6" /> that's true whichever node you call `ResumeAsync()` on: before it answers that the
-  actor isn't paused, it asks the other nodes to finish writing a parking first. Before 7.6, a resume on another node
-  right after the actor parked could be refused, and a second try a moment later worked. During a rolling upgrade, a node on an
-  older Wolverine can't answer that question, so a resume right after a park may wait up to ten seconds for it, and is
-  then refused as before
+  written to the registry right away, Wolverine keeps trying, and a resume waits for it, whichever node you call
+  `ResumeAsync()` on: before it answers that the actor isn't paused, it asks the other nodes to finish writing a parking
+  first. During a rolling upgrade, a node on an older Wolverine can't answer that question, so such a resume may wait up
+  to ten seconds for it before it's refused
 * An ask to a parked actor is refused at once with `ActorAskRefusal.Parked`, and isn't kept
 * A parked actor still counts its held messages toward its slot's buffering limits, so give the actor type a
   [mailbox limit](#mailbox-limits) too. Off by default. An actor type declared with `[Actor(Pausable = false)]` can't
@@ -4650,7 +4648,7 @@ a read is left for the next one, because the message store may not have that cha
 reached, the slot goes on with the reminders it has and logs one warning.
 
 A slot reads **all** of its reminders only once, when it starts, which is also what the node that takes a slot over
-from another node does. <Badge type="tip" text="7.6" /> After that, each read only asks for the reminders that come due
+from another node does. After that, each read only asks for the reminders that come due
 within two intervals, two minutes by default, overdue ones included. A slot with 100,000 reminders spread over the next
 month reads a handful of them every minute instead of all 100,000. The reminders the slot holds that are due later stay
 in memory as they are, and a later read takes over whatever another writer did to them before they come due:
@@ -4668,10 +4666,8 @@ same clock its reminders fire by, never on the database's, and an overdue remind
 behind is always read.
 
 ::: info
-Before 7.6 every read loaded all of the slot's reminders, and the docs for 7.5 recommended a longer `ReminderReloadTime`
-for slots with tens of thousands of reminders. That's no longer necessary. If you've written your own `IActorStore`,
-it keeps working as it did: the new `LoadRemindersDueByAsync()` method falls back to reading all of the slot's
-reminders unless you implement it.
+If you've written your own `IActorStore`, it keeps working: `LoadRemindersDueByAsync()` falls back to reading all of the
+slot's reminders unless you implement it.
 :::
 
 `ReminderReloadTime` changes the interval, and `TimeSpan.Zero` turns it off:
@@ -4836,8 +4832,8 @@ completed actors, and the registry's own timestamps. Only the polls themselves (
 A node reads its slots' actors and reminders into memory as it starts. When a test clears the storage after that
 with `IHost.ResetResourceState()`, Wolverine also drops what the node holds in memory, so an actor or a reminder
 left behind by an earlier test run can't show up in this one. Before Wolverine 7.4 the copies in memory survived
-the reset. The messages a paused or parked actor was holding go too <Badge type="tip" text="7.6" />, because their
-inbox rows were cleared with the rest. Before 7.6 the host still counted them, and its shutdown waited the whole
+the reset. The messages a paused or parked actor was holding go too <Badge type="tip" text="7.5" />, because their
+inbox rows were cleared with the rest. Before 7.5 the host still counted them, and its shutdown waited the whole
 `DrainTimeout` for them.
 
 The rules for reminders as specifications:
@@ -6303,7 +6299,7 @@ Everything else on `UseActors()` has a default you rarely need to change:
 | `RefuseLayoutMismatch` <Badge type="tip" text="7.5" /> | `false` | Whether a node that disagrees with the recorded topology layout, while another node is alive, refuses to start. See [the layout check](#nodes-agree-on-a-topologys-layout) |
 | `ReloadOnEveryMessage` <Badge type="tip" text="7.5" /> | `false` | A testing switch: keep no actor in memory between messages, so every message loads its actor from storage. Logs a warning outside `Development`. See [testing actors](#testing-actors) |
 | `ReminderPollingTime`        | 1 second   | How often a slot looks for reminders that have come due, which is also a reminder's resolution  |
-| `ReminderReloadTime` <Badge type="tip" text="7.5" /> | 1 minute | How often the node that owns a slot reads the slot's reminders from the message store again, to find the ones another writer changed. From 7.6 on, each read asks only for the reminders due within two of these intervals. `TimeSpan.Zero` turns it off. See [reading a slot's reminders again](#reading-a-slots-reminders-again) |
+| `ReminderReloadTime` <Badge type="tip" text="7.5" /> | 1 minute | How often the node that owns a slot reads the slot's reminders from the message store again, to find the ones another writer changed. Each read asks only for the reminders due within two of these intervals. `TimeSpan.Zero` turns it off. See [reading a slot's reminders again](#reading-a-slots-reminders-again) |
 | `ReminderRetryDelay`         | 30 seconds | How long after a failed reminder message the reminder is delivered again                         |
 | `MaxRemindersPerPoll` <Badge type="tip" text="7.5" /> | none | How many due reminders one slot delivers at each poll, the earliest first. See [reminder policies](#reminder-policies) |
 | `ExpectProgressWithin`       | none       | The default for how long a [long-running step](#long-running-work) may go without reporting progress |
