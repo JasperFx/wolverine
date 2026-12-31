@@ -102,14 +102,14 @@ internal sealed class ActorSlotOwnership
     // as the slot is this node's. Before, the slot went on without them, and a paused or parked actor handled its messages
     private async Task loadPausedActorsAsync(CancellationToken token)
     {
-        var store = actors.Store;
-        if (!store.Enabled) return;
+        if (!actors.Store.Enabled) return;
 
         for (var failures = 0; ; failures++)
         {
             try
             {
-                await markPausedActorsAsync(store, token);
+                // Read anew on every attempt, as the reminders' attempts do
+                await markPausedActorsAsync(actors.Store, token);
                 if (failures > 0)
                 {
                     _runtime.Logger.LogInformation(
