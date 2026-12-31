@@ -941,6 +941,15 @@ What arrives through the listener during that pause is held in memory, and runs 
   [buffering limits](/guide/messaging/listeners), so back pressure stops the listener if they pile up.
 * If the slot moves to another node, the held messages go with it, back to the broker or through the inbox.
 
+::: warning A circuit breaker belongs on the companion queue <Badge type="tip" text="7.6" />
+The slot's messages run in its companion local queue, so a `CircuitBreaker()` configured on the slot's own listener never
+counts a failure and never pauses anything. Wolverine logs a warning at startup when it finds one, naming the companion
+queue. Configure the circuit breaker on the companion queues instead, for example
+`opts.LocalQueue("global-orders1").CircuitBreaker(...)` for the first slot of a topology named "orders". A topology with
+`ProcessInParallelWithNativeAcks()` has no companion queues: there the slot handles its own messages, and a circuit
+breaker on it works.
+:::
+
 ### Configuration
 
 Global partitioning is configured through `MessagePartitioningRules.GlobalPartitioned()`. You need to:
