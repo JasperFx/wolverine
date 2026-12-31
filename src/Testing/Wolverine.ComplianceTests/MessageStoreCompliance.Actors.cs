@@ -699,6 +699,64 @@ public abstract partial class MessageStoreCompliance
         (await theActors.LoadRemindersAsync([], 1, 4, CancellationToken.None)).ShouldBeEmpty();
     }
 
+    // GH-7121. The owner of a slot reads only the reminders due soon again, and takes one it holds that is due by then and
+    // does not come back as deleted
+    [Fact]
+    public async Task actors_a_slot_reads_only_its_own_reminders_due_by_a_time()
+    {
+        var alias = newAlias("device");
+        var other = newAlias("truck");
+        var inSlot = actorRecord(alias, "a", hash: 5);
+        var elsewhere = actorRecord(alias, "b", hash: 6);
+        var otherType = actorRecord(other, "a", hash: 5);
+
+        await theActors.ApplyReminderChangesAsync([
+            ActorReminderChange.Replace(reminderFor(inSlot, "overdue", Nine.AddDays(-3))),
+            ActorReminderChange.Replace(reminderFor(inSlot, "due", Nine)),
+            ActorReminderChange.Replace(reminderFor(inSlot, "at-the-time", Nine.AddMinutes(2))),
+            ActorReminderChange.Replace(reminderFor(inSlot, "later", Nine.AddMinutes(2).AddSeconds(2))),
+            ActorReminderChange.Replace(reminderFor(inSlot, "next-week", Nine.AddDays(7))),
+            ActorReminderChange.Replace(reminderFor(elsewhere, "due", Nine)),
+            ActorReminderChange.Replace(reminderFor(otherType, "due", Nine))
+        ], CancellationToken.None);
+
+        (await theActors.LoadRemindersDueByAsync([alias], 1, 4, Nine.AddMinutes(2), CancellationToken.None))
+            .Select(x => x.Name).Order().ShouldBe(["at-the-time", "due", "overdue"]);
+
+        (await theActors.LoadRemindersDueByAsync([alias, other], 1, 4, Nine.AddMinutes(2), CancellationToken.None))
+            .Select(x => $"{x.Alias == other}:{x.Name}").Order()
+            .ShouldBe(["False:at-the-time", "False:due", "False:overdue", "True:due"]);
+
+        (await theActors.LoadRemindersDueByAsync([], 1, 4, Nine.AddMinutes(2), CancellationToken.None)).ShouldBeEmpty();
+
+        // Every field comes back, as it does from the read of all of them
+        var all = await theActors.LoadRemindersAsync([alias], 1, 4, CancellationToken.None);
+        (await theActors.LoadRemindersDueByAsync([alias], 1, 4, Nine.AddDays(30), CancellationToken.None))
+            .OrderBy(x => x.Name).ShouldBe(all.OrderBy(x => x.Name));
+    }
+
+    // A due time is kept with the offset it was written with by some stores, which then must not compare times as text
+    [Fact]
+    public async Task actors_a_due_time_written_with_another_offset_is_compared_as_an_instant()
+    {
+        var record = actorRecord(newAlias("device"), "a", hash: 1);
+        var east = TimeSpan.FromHours(5);
+        var west = TimeSpan.FromHours(-5);
+
+        await theActors.ApplyReminderChangesAsync([
+            // 14:01 in the east is 09:01 UTC: due
+            ActorReminderChange.Replace(reminderFor(record, "east", Nine.AddMinutes(1).ToOffset(east))),
+
+            // 05:00 in the west is 10:00 UTC: not due yet, though it reads earlier than 09:02
+            ActorReminderChange.Replace(reminderFor(record, "west", Nine.AddHours(1).ToOffset(west)))
+        ], CancellationToken.None);
+
+        (await theActors.LoadRemindersDueByAsync([record.Alias], 1, 4, Nine.AddMinutes(2), CancellationToken.None))
+            .Select(x => x.Name).ShouldBe(["east"]);
+        (await theActors.LoadRemindersDueByAsync([record.Alias], 1, 4, Nine.AddMinutes(2).ToOffset(west),
+            CancellationToken.None)).Select(x => x.Name).ShouldBe(["east"]);
+    }
+
     [Fact]
     public async Task actors_inserting_reminders_if_absent_leaves_an_existing_one_alone()
     {
