@@ -2930,8 +2930,8 @@ Written from reading each transport's code, with the ones a specification checks
 | Oracle queues | **Yes, with the fence on** | Yes, by the same fence | On by default in `Balanced` mode since 7.5, like the other database queues. It needs `EXECUTE` on `SYS.DBMS_LOCK`, and a node without that grant fails at startup, naming it and `FenceExclusiveDatabaseQueueListeners = false`, the way out. Checked by a specification |
 | SQLite queues | Not needed | Not needed | A single node only |
 | RabbitMQ queues | **Yes, with a single active consumer** | **Yes** | On by default for actor slot queues since 7.5 (a queue that already existed without it is used as it is, with a warning); `WithoutSingleActiveConsumer()` opts out, and then both nodes get some of the slot's messages. All of it is checked by specifications |
-| Kafka topics | **Yes, through the consumer group**, for a slot topic with one partition | No | Every node joins the same consumer group (the service name by default), and Kafka gives a partition to one member of the group at a time. A slot topic with more than one partition is split between the nodes. Messages a node had already read before it froze can still run there, next to the new owner. That a partition has one reader is checked by a specification |
-| Pulsar topics | **Yes, by default** | No | Wolverine subscribes `Exclusive` unless told otherwise, so the broker refuses a second consumer. `Failover` also keeps to one reader; `Shared` and `KeyShared` don't. Messages a node had already read before it froze can still run there, next to the new owner |
+| Kafka topics | **Yes, through the consumer group**, for a slot topic with one partition | **Yes** <Badge type="tip" text="7.5" /> | Every node joins the same consumer group (the service name by default), and Kafka gives a partition to one member of the group at a time. A slot topic with more than one partition is split between the nodes. The group can't stop a node that froze from running messages it had already read, so the node holds them like any other broker's. Both are checked by specifications |
+| Pulsar topics | **Yes, by default** | **Yes** <Badge type="tip" text="7.5" /> | Wolverine subscribes `Exclusive` unless told otherwise, so the broker refuses a second consumer. `Failover` also keeps to one reader; `Shared` and `KeyShared` don't. The subscription can't stop a node that froze from running messages it had already read, so the node holds them. While it holds the subscription, the new owner can't start the slot's listener, so a node that wakes up usually finds the slot nobody's, takes it back and runs what it held. Checked by specifications |
 | Azure Service Bus queues | No | **Yes** | Competing consumers. Sessions would hold a lock per session, but slot queues don't use them |
 | Amazon SQS queues | No | **Yes** | Competing consumers |
 | Google Cloud Pub/Sub topics | No | **Yes** | Subscribers of one subscription share its messages |
@@ -2988,7 +2988,7 @@ happens at most once each time the node was out of touch, and that attempt isn't
 that, your error handling policies decide as usual, and without one it's dead-lettered.
 :::
 
-For those moments, and for Kafka and Pulsar, where a node can still finish the messages it had read, the version check
+For those moments, where a node can still finish a message it was already running, the version check
 keeps each actor's saved state right, but both nodes may run handlers for the same actor. After the actor's one retry for a
 conflict, your own rule for a `ConcurrencyException` decides, and without one the message is dead-lettered, so a rule such
 as `opts.Policies.OnException<ConcurrencyException>().RetryTimes(3)` is still a good idea.
@@ -3179,6 +3179,80 @@ as `opts.Policies.OnException<ConcurrencyException>().RetryTimes(3)` is still a 
 - **Then** the beacon `#theBeacon` flashed `1 on two, 2 on two`
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/TwoNodes/an_owner_that_was_out_of_touch.cs' title='Specification source'>an_owner_that_was_out_of_touch.cs</a></sup>
+<!-- endSpec -->
+
+On Kafka and Pulsar <Badge type="tip" text="7.5" />:
+
+<!-- spec: An owner that was out of touch, on Kafka and Pulsar -->
+**Rule: A node that wakes up after its Kafka slots were given away runs nothing it had already read, and the new owner does**
+
+*messages a woken node had read from kafka are handled by the new owner*
+
+- **Given** node `one` is the leader
+- **And** node `two` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `two`
+- **And** the beacon `#theBeacon` is held in memory on node `two`
+- **And** node `two` is frozen, and its health checks stop
+- **And** the leader gives the slot of the beacon `#theBeacon` to node `one`
+- **And** the slot of the beacon `#theBeacon` is to stay on node `one`
+- **When** node `two` wakes up, and goes on with `Flash(BeaconId: #theBeacon, Number: 1)` and `Flash(BeaconId: #theBeacon, Number: 2)` before anything else
+- **Then** after `2 seconds`, the beacon `#theBeacon` has not flashed on node `two`
+- **And** the beacon `#theBeacon` is not held in memory on node `two`
+- **When** node `two` writes a health check again
+- **Then** the beacon `#theBeacon` flashed `1 on one, 2 on one`
+- **And** node `two` no longer owns the slot of the beacon `#theBeacon`
+- **And** no message was dead-lettered
+
+**Rule: After an outage of the message store a node finds its Kafka or Pulsar slots still its own, and goes on by itself**
+
+*a kafka slot does not move and what was held is handled where it was*
+
+- **Given** node `one` is the leader
+- **And** node `two` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `two`
+- **And** the message store is away, and neither node can write a health check
+- **When** `Flash(BeaconId: #theBeacon, Number: 1)` is sent from node `two`, and nothing waits for it to be handled
+- **And** `Flash(BeaconId: #theBeacon, Number: 2)` is sent from node `two`, and nothing waits for it to be handled
+- **Then** after `1 second`, the flashes of the beacon `#theBeacon` are still `(none)`
+- **When** the message store is back
+- **Then** the beacon `#theBeacon` flashed `1 on two, 2 on two`
+- **And** node `two` still owns the slot of the beacon `#theBeacon`
+- **And** no message was dead-lettered
+
+**Rule: On Pulsar a woken node runs nothing it had already read until the message store says whose slot it is**
+
+*messages a woken node had read from pulsar wait until it knows whose slot it is*
+
+- **Given** node `one` is the leader
+- **And** node `two` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `two`
+- **And** the beacon `#theBeacon` is held in memory on node `two`
+- **And** node `two` is frozen, and its health checks stop
+- **And** the leader gives the slot of the beacon `#theBeacon` to node `one`
+- **When** node `two` wakes up, and goes on with `Flash(BeaconId: #theBeacon, Number: 1)` and `Flash(BeaconId: #theBeacon, Number: 2)` before anything else
+- **Then** after `2 seconds`, the beacon `#theBeacon` has not flashed on node `two`
+- **And** the beacon `#theBeacon` is not held in memory on node `two`
+- **When** node `two` writes a health check again
+- **Then** the beacon `#theBeacon` flashed `1 on two, 2 on two`
+- **And** no message was dead-lettered
+
+**Rule: After an outage of the message store a node finds its Kafka or Pulsar slots still its own, and goes on by itself**
+
+*a pulsar slot does not move and what was held is handled where it was*
+
+- **Given** node `one` is the leader
+- **And** node `two` owns the slot of the beacon `#theBeacon`
+- **And** `LightBeacon(BeaconId: #theBeacon)` has been sent from node `two`
+- **And** the message store is away, and neither node can write a health check
+- **When** `Flash(BeaconId: #theBeacon, Number: 1)` is sent from node `two`, and nothing waits for it to be handled
+- **And** `Flash(BeaconId: #theBeacon, Number: 2)` is sent from node `two`, and nothing waits for it to be handled
+- **Then** after `1 second`, the flashes of the beacon `#theBeacon` are still `(none)`
+- **When** the message store is back
+- **Then** the beacon `#theBeacon` flashed `1 on two, 2 on two`
+- **And** node `two` still owns the slot of the beacon `#theBeacon`
+- **And** no message was dead-lettered
+
+<sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTransportTests/Specs/an_owner_that_was_out_of_touch_on_kafka_and_pulsar.cs' title='Specification source'>an_owner_that_was_out_of_touch_on_kafka_and_pulsar.cs</a></sup>
 <!-- endSpec -->
 
 <!-- spec: A Kafka slot read by two nodes -->
