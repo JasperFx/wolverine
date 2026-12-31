@@ -89,7 +89,11 @@ public class TwoNodeSpecHost : IAsyncLifetime
 
                 opts.UseActors(actors =>
                 {
-                    actors.GlobalPartitioned(t => Backend.UseSlots(opts, t, Schema, "beacons", 2));
+                    actors.GlobalPartitioned(t =>
+                    {
+                        Backend.UseSlots(opts, t, Schema, "beacons", 2);
+                        SlotWarmUps.Include(opts, t);
+                    });
 
                     // Only a specification's own step delivers a reminder
                     actors.ReminderPollingTime = 1.Hours();
@@ -117,6 +121,9 @@ public class TwoNodeSpecHost : IAsyncLifetime
 
         // A slot's registered actors and reminders are loaded in the background
         foreach (var slot in SlotsOwnedBy(host)) await slot.Loaded.WaitAsync(30.Seconds());
+
+        // GH-7122. A broker slot that just started on the node catches up by a round trip, which takes a message
+        await SlotWarmUps.CatchUpAsync(host, 30.Seconds());
     }
 
     /// <summary>The node stops cleanly, as it does when its process is shut down</summary>

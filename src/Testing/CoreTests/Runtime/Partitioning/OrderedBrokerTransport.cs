@@ -90,6 +90,13 @@ internal class OrderedBrokerQueue : Endpoint
 
     public int Deliveries => Volatile.Read(ref _deliveries);
 
+    /// <summary>Forget what was delivered and refused so far</summary>
+    public void ResetCounts()
+    {
+        lock (_gate) _deliveries = 0;
+        Volatile.Write(ref _refused, 0);
+    }
+
     public int Waiting
     {
         get

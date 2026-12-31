@@ -63,21 +63,34 @@ public static class ShardedProcessing
     }
 
     /// <summary>
-    /// Assert that every companion local queue was executed against. In single node mode global
-    /// partitioning shortcuts straight to the companion local queues, since this node owns every
-    /// exclusive listener -- so this is the assertion that the slot fan-out really happened.
+    /// Assert that every slot was executed against. In single node mode this node owns every exclusive listener, so a
+    /// message runs in the slot's companion local queue, either through the local shortcut or, right after the slot
+    /// started and until it caught up (GH-7122), through the slot's own queue at the broker -- so this is the assertion
+    /// that the slot fan-out really happened.
     /// </summary>
     public static void AssertEveryShardWasUsed(ITrackedSession tracked, string baseName, int numberOfSlots)
     {
         var destinations = tracked.Executed.Envelopes().Select(x => x.Destination).ToArray();
 
         var missing = Enumerable.Range(1, numberOfSlots)
-            .Select(i => new Uri($"local://global-{baseName}{i}/"))
-            .Where(uri => !destinations.Contains(uri))
+            .Where(i => !destinations.Any(x => IsSlotDestination(x, baseName, i)))
+            .Select(i => $"{baseName}{i}")
             .ToArray();
 
         missing.ShouldBeEmpty(
-            $"Expected every companion local queue to be used. Saw: {string.Join(", ", destinations.Distinct())}");
+            $"Expected every slot to be used. Saw: {string.Join(", ", destinations.Distinct())}");
+    }
+
+    /// <summary>
+    /// Whether <paramref name="destination" /> is slot <paramref name="slot" /> of the sharded topology named
+    /// <paramref name="baseName" />: its companion local queue ("local://global-{baseName}{slot}/") or its own queue,
+    /// topic or stream at the broker, whose address ends with "{baseName}{slot}"
+    /// </summary>
+    public static bool IsSlotDestination(Uri? destination, string baseName, int slot)
+    {
+        if (destination == null) return false;
+        return destination.GetLeftPart(UriPartial.Path).TrimEnd('/')
+            .EndsWith($"{baseName}{slot}", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

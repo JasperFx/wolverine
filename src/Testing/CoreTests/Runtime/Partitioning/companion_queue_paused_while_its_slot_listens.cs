@@ -94,7 +94,17 @@ public class companion_queue_paused_while_its_slot_listens : IAsyncLifetime
         // A group of the first slot
         theGroup = Enumerable.Range(0, 100).Select(x => $"group{x}").First(x =>
             new Envelope { GroupId = x }.SlotForSending(2, theRuntime.Options.MessagePartitioning) == 0);
+
+        // GH-7122. A slot that just started catches up by a round trip through its queue before it takes the shortcut,
+        // and these specifications are about the shortcut after that
+        await _host.MessageBus().PublishAsync(new CompanionPauseMessage(WarmUp, false), new DeliveryOptions { GroupId = theGroup });
+        await waitForAsync(() => theSlot.GlobalPartitionCatchUp is { IsCaughtUp: true } && CompanionPauseHandler.Handled.Contains(WarmUp),
+            () => "the slot never caught up");
+        CompanionPauseHandler.Handled.Clear();
+        theSlot.ResetCounts();
     }
+
+    private const int WarmUp = 1_000_000;
 
     private OrderedBrokerQueue theSlot =>
         theRuntime.Options.Transports.GetOrCreate<OrderedBrokerTransport>().Queues["slot1"];

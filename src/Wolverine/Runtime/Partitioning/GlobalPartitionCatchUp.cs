@@ -8,8 +8,8 @@ namespace Wolverine.Runtime.Partitioning;
 /// <summary>
 ///     GH-7020. A listener of a global partition slot that can say when it read the slot's queue, so the node that has
 ///     just taken the slot knows when it has read everything that was waiting there. The PostgreSQL and SQL Server
-///     database queue listeners report their reads; a listener that does not (the brokers) gets no catch-up, and its
-///     node takes the local shortcut as soon as it listens, as before
+///     database queue listeners report their reads. GH-7122: a listener that does not (every broker) catches up by a
+///     round trip instead, see <see cref="GlobalPartitionCatchUp.Delivered" />
 /// </summary>
 internal interface IReportGlobalPartitionReads
 {
@@ -45,7 +45,12 @@ internal interface IReportGlobalPartitionReads
 ///         <item>
 ///             A read of the slot's queue that started after this node's last write to the queue came back empty, while
 ///             no message this node routed through the queue is still on its way there: not yet written by the slot's
-///             sending agent, or still in an open transaction's outbox.
+///             sending agent, or still in an open transaction's outbox. GH-7122: on a slot whose listener does not report
+///             its reads (every broker), instead every message this node routed through the queue while catching up has
+///             come back through the slot's listener, and at least one has. In a queue that delivers in order to one
+///             consumer, what waited ahead of them has then been handed to the companion queue. Until one comes back, the
+///             slot's messages go through the queue; one that never comes back stops holding the catch-up after
+///             <see cref="UnwrittenSendTimeout" />, with a warning.
 ///         </item>
 ///     </list>
 ///     Once caught up, the route reads one volatile flag per message. The lock below is only taken while catching up.
@@ -134,6 +139,13 @@ internal sealed class GlobalPartitionCatchUp
     private bool _companionRecoveredSinceWait = true;
     private Action? _readAgain;
 
+    // GH-7122. True when the slot's listener does not report its reads (every broker). Caught up then takes a round trip
+    // instead of an empty read: every message this node routed through the queue while catching up has come back
+    // through the slot's listener, at least one has, and so everything that waited ahead of them in the queue has been
+    // handed to the companion queue before them
+    private volatile bool _roundTrip;
+    private bool _returnedSinceBegin;
+
     public GlobalPartitionCatchUp(Endpoint slot, IWolverineRuntime runtime)
     {
         _slot = slot;
@@ -170,12 +182,19 @@ internal sealed class GlobalPartitionCatchUp
     ///     GH-7132. Whether to wait for the old owner's hand-back, until <see cref="WaitForTheOldOwnerAsync" /> finds it
     ///     done
     /// </param>
-    public void Begin(bool recoversSlot, bool recoversCompanion, bool waitsForTheOldOwner = false)
+    /// <param name="roundTrip">
+    ///     GH-7122. The slot's listener does not report its reads: caught up takes a round trip through the queue, see
+    ///     <see cref="Delivered" />
+    /// </param>
+    public void Begin(bool recoversSlot, bool recoversCompanion, bool waitsForTheOldOwner = false,
+        bool roundTrip = false)
     {
         CancellationTokenSource? previous;
         lock (_gate)
         {
             _caughtUp = false;
+            _roundTrip = roundTrip;
+            _returnedSinceBegin = false;
             _recoveryOfSlotIsClean = !recoversSlot;
             _recoveryOfCompanionIsClean = !recoversCompanion;
             _lastEmptyReadStarted = -1;
@@ -452,6 +471,24 @@ internal sealed class GlobalPartitionCatchUp
     }
 
     /// <summary>
+    ///     GH-7122. The slot's listener handed <paramref name="envelope" /> to the companion queue. On a slot that catches up
+    ///     by a round trip, a message this node routed through the queue while catching up has come back, behind
+    ///     everything that waited ahead of it in the queue
+    /// </summary>
+    public void Delivered(Envelope envelope)
+    {
+        if (_caughtUp || !_roundTrip) return;
+
+        lock (_gate)
+        {
+            if (!_routedThroughQueue.Remove(envelope.Id)) return;
+            _returnedSinceBegin = true;
+        }
+
+        tryComplete();
+    }
+
+    /// <summary>
     ///     This node wrote a message to the slot's queue
     /// </summary>
     public void Written(Envelope envelope)
@@ -536,31 +573,44 @@ internal sealed class GlobalPartitionCatchUp
         // Outside the lock: the sending agent has locks of its own. A message the route hands it after this read was
         // routed under the lock, so it is still in _routedThroughQueue below
         var waitingToBeSent = messagesTheSendingAgentHolds();
+        var givenUpOn = 0;
 
         lock (_gate)
         {
             if (_caughtUp) return;
             if (_waitingForOldOwner) return;
             if (!_recoveryOfSlotIsClean || !_recoveryOfCompanionIsClean) return;
-            if (_lastEmptyReadStarted <= _lastWrite) return;
+            if (_roundTrip ? !_returnedSinceBegin : _lastEmptyReadStarted <= _lastWrite) return;
             if (waitingToBeSent > 0) return;
 
             if (_routedThroughQueue.Count > 0)
             {
                 var cutoff = Stopwatch.GetTimestamp() - (long)(UnwrittenSendTimeout.TotalSeconds * Stopwatch.Frequency);
-                foreach (var stale in _routedThroughQueue.Where(x => x.Value < cutoff).Select(x => x.Key).ToArray())
+                var stale = _routedThroughQueue.Where(x => x.Value < cutoff).Select(x => x.Key).ToArray();
+                foreach (var id in stale)
                 {
-                    _routedThroughQueue.Remove(stale);
+                    _routedThroughQueue.Remove(id);
                 }
 
                 if (_routedThroughQueue.Count > 0) return;
+
+                // GH-7122. On a broker the message never came back through the slot's listener: it expired, the broker
+                // dead-lettered it, or its transaction rolled back. Whatever was queued ahead of it may still be there
+                if (_roundTrip && stale.Length > 0) givenUpOn = stale.Length;
             }
 
             _caughtUp = true;
         }
 
+        if (givenUpOn > 0)
+        {
+            _logger.LogWarning(
+                "Global partition slot {Slot} stopped waiting for {Count} message(s) it sent through its queue to come back after {Timeout} (the catch-up's UnwrittenSendTimeout), and takes the local shortcut again. Messages still waiting in the queue can run after newer messages of their groups. See GH-7122",
+                _slot.Uri, givenUpOn, UnwrittenSendTimeout);
+        }
+
         _logger.LogInformation(
-            "Caught up with global partition slot {Slot} after {Elapsed}: everything waiting in its queue has been read, so its messages now go straight to the companion local queue",
+            "Caught up with global partition slot {Slot} after {Elapsed}: everything waiting in its queue has been received, so its messages now go straight to the companion local queue",
             _slot.Uri, Stopwatch.GetElapsedTime(_started));
     }
 

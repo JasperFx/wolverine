@@ -1235,9 +1235,9 @@ public abstract partial class Endpoint : ICircuitParameters, IDescribesPropertie
     internal bool IsActorSlot { get; set; }
 
     /// <summary>
-    /// GH-7020. On a slot of a global partitioned topology whose listener reports its reads of the slot's queue (the
-    /// PostgreSQL and SQL Server database queues), the catch-up of the node that has just taken the slot. Null on every
-    /// other endpoint, and on a node that has never listened to the slot
+    /// GH-7020. On a slot of a global partitioned topology, the catch-up of the node that has just taken the slot or
+    /// started listening to it again. The database queues catch up by their reads of the slot's queue, every broker by a
+    /// round trip through it (GH-7122). Null on every other endpoint, and on a node that has never listened to the slot
     /// </summary>
     internal Wolverine.Runtime.Partitioning.GlobalPartitionCatchUp? GlobalPartitionCatchUp { get; set; }
 

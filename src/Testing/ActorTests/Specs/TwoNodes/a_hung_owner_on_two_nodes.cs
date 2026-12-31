@@ -1,3 +1,4 @@
+using ActorTests.Backends;
 using Bobcat;
 using Bobcat.Xunit;
 using IntegrationTests;
@@ -169,10 +170,17 @@ public abstract class HungOwnerSpec(TwoNodeSpecHost app) : TwoNodeActorSpec(app)
     // waited there; after that it takes the local shortcut to its own copy of the slot
     // A node owns the slot a moment before its listener accepts, and has nothing to catch up on until then
     [Given("node {node} has caught up on the slot of the beacon {id}")]
-    public Task GivenCaughtUp(string node, Guid id) =>
-        SpecAssert.EventuallyAsync($"node {node} caught up",
+    public async Task GivenCaughtUp(string node, Guid id)
+    {
+        await SpecAssert.EventuallyAsync($"node {node} listens to the slot",
+            () => slotListenerOn(node, id) is { Status: ListeningStatus.Accepting }, true, timeout: Timeout);
+
+        // GH-7122. A broker slot catches up by a round trip, which takes a message
+        await SlotWarmUps.CatchUpAsync(App.Node(node), Timeout);
+        await SpecAssert.EventuallyAsync($"node {node} caught up",
             () => slotListenerOn(node, id) is { Status: ListeningStatus.Accepting } &&
                   (slotOf(App.Node(node), id).External.GlobalPartitionCatchUp?.IsCaughtUp ?? true), true, timeout: Timeout);
+    }
 
     [Given("node {node} is waiting for the slot of the beacon {id}")]
     public Task GivenWaitingFor(string node, Guid id) => ThenWaitingFor(node, id);
