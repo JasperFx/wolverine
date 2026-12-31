@@ -417,6 +417,146 @@ public class batches_of_a_listener_are_limited_7118 : IAsyncLifetime
         theRuntime.BatchingPendingCounts.PendingFor(endpoint.Uri).ShouldBe(0);
     }
 
+    [Theory]
+    [InlineData(EndpointMode.NativeAck)]
+    [InlineData(EndpointMode.Inline)]
+    public async Task raising_the_limit_lets_waiting_messages_in_at_once_7130(EndpointMode mode)
+    {
+        var (_, endpoint) = await startAsync(mode, 5, 2);
+        deliver(endpoint, items(0, 12));
+        await waitUntil(() => endpoint.Listener.Completed.Count == 5 && endpoint.BatchMemberLimit.Waiting > 0);
+
+        // The batches in front of them are still busy
+        endpoint.BufferingLimits = new BufferingLimits(20, 10);
+
+        await waitUntil(() => endpoint.Listener.Completed.Count == 12);
+        endpoint.BatchMemberLimit.Maximum.ShouldBe(20);
+        endpoint.BatchMemberLimit.Held.ShouldBe(12);
+
+        theBatches.Gate.SetResult();
+        await waitUntil(() => theBatches.Handled.Count == 12 && endpoint.BatchMemberLimit.Held == 0);
+    }
+
+    [Fact]
+    public async Task lowering_the_limit_waits_for_the_messages_in_batches_7130()
+    {
+        var (_, endpoint) = await startAsync(EndpointMode.NativeAck, 10, 5);
+        var limit = endpoint.BatchMemberLimit;
+        var members = await enterAsync(limit, 8);
+
+        endpoint.BufferingLimits = new BufferingLimits(6, 3);
+
+        // The messages in batches keep their places
+        limit.Maximum.ShouldBe(6);
+        limit.Held.ShouldBe(8);
+
+        using var stopping = new CancellationTokenSource();
+        var next = new Envelope();
+        var entering = limit.TryEnterAsync(next, theItemBatching, stopping.Token, CancellationToken.None).AsTask();
+
+        // Down to the new limit, so there is still no room
+        members[0].ReleaseBatchPlace();
+        members[1].ReleaseBatchPlace();
+        limit.Held.ShouldBe(6);
+        limit.Waiting.ShouldBe(1);
+
+        members[2].ReleaseBatchPlace();
+        (await entering.WaitAsync(5.Seconds(), TestContext.Current.CancellationToken)).ShouldBeTrue();
+        limit.Held.ShouldBe(6);
+
+        foreach (var member in members.Append(next)) member.ReleaseBatchPlace();
+        limit.Held.ShouldBe(0);
+
+        // And exactly the new number fits
+        await enterAsync(limit, 6);
+        await stopping.CancelAsync();
+        (await limit.TryEnterAsync(new Envelope(), theItemBatching, stopping.Token, CancellationToken.None))
+            .ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task raising_the_limit_again_before_the_batches_are_finished_7130()
+    {
+        var (_, endpoint) = await startAsync(EndpointMode.NativeAck, 10, 5);
+        var limit = endpoint.BatchMemberLimit;
+        var members = await enterAsync(limit, 10);
+
+        endpoint.BufferingLimits = new BufferingLimits(5, 2);
+        endpoint.BufferingLimits = new BufferingLimits(12, 6);
+
+        limit.Held.ShouldBe(10);
+        members.AddRange(await enterAsync(limit, 2));
+
+        var stopped = new CancellationToken(true);
+        (await limit.TryEnterAsync(new Envelope(), theItemBatching, stopped, CancellationToken.None)).ShouldBeFalse();
+
+        foreach (var member in members) member.ReleaseBatchPlace();
+        limit.Held.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task lowering_the_limit_leaves_room_for_every_batch_7130()
+    {
+        var (_, endpoint) = await startAsync(EndpointMode.NativeAck, 20, 10);
+        var limit = endpoint.BatchMemberLimit;
+
+        // Two message types with batches of 5
+        var other = theRuntime.Options.BatchDefinitions.Single(x => x.ElementType == typeof(OtherLimitedItem7118));
+        await enterAsync(limit, 1);
+        (await limit.TryEnterAsync(new Envelope(), other, CancellationToken.None, CancellationToken.None))
+            .ShouldBeTrue();
+
+        endpoint.BufferingLimits = new BufferingLimits(3, 1);
+
+        limit.Maximum.ShouldBe(10);
+        await enterAsync(limit, 8);
+        limit.Held.ShouldBe(10);
+    }
+
+    [Fact]
+    public async Task a_change_while_the_limit_is_built_is_not_lost_7130()
+    {
+        await startAsync(EndpointMode.NativeAck, 10, 5);
+
+        for (var i = 0; i < 2000; i++)
+        {
+            var endpoint = new BatchedStubEndpoint("changing") { BufferingLimits = new BufferingLimits(10, 5) };
+            using var start = new Barrier(2);
+
+            var building = Task.Run(() =>
+            {
+                start.SignalAndWait();
+                return endpoint.BatchMemberLimit;
+            }, TestContext.Current.CancellationToken);
+            var changing = Task.Run(() =>
+            {
+                start.SignalAndWait();
+                endpoint.BufferingLimits = new BufferingLimits(20, 10);
+            }, TestContext.Current.CancellationToken);
+
+            await Task.WhenAll(building, changing);
+            endpoint.BatchMemberLimit.Maximum.ShouldBe(20);
+        }
+    }
+
+    private BatchingOptions theItemBatching
+        => theRuntime.Options.BatchDefinitions.Single(x => x.ElementType == typeof(LimitedItem7118));
+
+    // Members of a batch that is never finished by itself
+    private async Task<List<Envelope>> enterAsync(BatchMemberLimit limit, int count)
+    {
+        using var timeout = new CancellationTokenSource(5.Seconds());
+        var members = new List<Envelope>();
+        for (var i = 0; i < count; i++)
+        {
+            var member = new Envelope();
+            (await limit.TryEnterAsync(member, theItemBatching, timeout.Token, CancellationToken.None)).ShouldBeTrue();
+            members.Add(member);
+        }
+
+        return members;
+    }
+
     [Fact]
     public async Task a_buffered_listener_does_not_wait()
     {

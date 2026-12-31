@@ -263,8 +263,9 @@ A few things to know for an inline or native-ack listener:
 - **The limit is never smaller than your batches.** If the batch sizes of the message types that a listener batches add
   up to more than `BufferingLimits.Maximum`, that sum is the limit. A batch can always fill up. For good throughput
   allow several batches: with a large `BatchSize`, raise `BufferingLimits`.
-- **The limit is fixed once the first batched message has arrived.** If you change the endpoint's `BufferingLimits` while
-  the application runs, this limit stays as it is.
+- **The limit follows a change at runtime.** If you change the endpoint's `BufferingLimits` while the application runs, a
+  higher limit lets waiting messages in at once. With a lower one, the messages that are already in batches stay there,
+  and the next ones wait until enough of them are finished.
 - **Locks are renewed while a native-ack message waits.** An inline message that waits is protected as it is during a
   slow handler, such as by `ExtendVisibilityWhileHandling()` on Amazon SQS.
 - **A stop ends the wait at once.** The message goes back to the broker unacknowledged, and no attempt is counted.
