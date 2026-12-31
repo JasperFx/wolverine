@@ -547,6 +547,9 @@ until it finishes, so no other node can pick up a message that is still executin
 waiting in the listener's queue never started, so its row is handed back as soon as the drain gives up, and it
 runs once the listener is back rather than after the slowest running handler. A release that hits a database
 that is still down is retried, backing off up to 30 seconds, until it lands or the host stops.
+For a SQL Server, MySQL, Oracle or SQLite queue with a database per tenant, the rows the listener for each
+database received are handed back in that database too. (Before 7.5 they stayed owned by the node until it
+stopped.) <!-- Jeremy to review -->
 
 <!-- Jeremy to review -->
 The same holds when the node shuts down. <Badge type="tip" text="7.0" /> A message still running when the shutdown's

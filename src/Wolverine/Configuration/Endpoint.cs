@@ -458,6 +458,12 @@ public abstract partial class Endpoint : ICircuitParameters, IDescribesPropertie
     internal virtual IReadOnlyList<Uri> InboxAddressesIn(IMessageStore store) => [Uri];
 
     /// <summary>
+    /// GH-7162. Whether <see cref="InboxAddressesIn"/> can answer more than this endpoint's own address, so a draining
+    /// receiver has more to hand back than the rows at <see cref="Uri"/>
+    /// </summary>
+    internal virtual bool InboxAddressesVaryByDatabase => false;
+
+    /// <summary>
     ///     GH-6682. Whether this endpoint keys what it sends by the envelope's group id, so messages with the same group id
     ///     keep their order on the way through it (a Kafka topic's record key). The Event Model reports the order such a
     ///     sender keeps from the application's message partitioning rules.

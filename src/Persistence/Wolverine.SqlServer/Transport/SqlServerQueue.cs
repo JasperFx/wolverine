@@ -204,6 +204,9 @@ public class SqlServerQueue : Endpoint, IBrokerQueue, IDatabaseBackedEndpoint, I
 
     private Wolverine.Persistence.Durability.PerDatabaseInboxAddresses? _inboxAddresses;
 
+    // GH-7162
+    internal override bool InboxAddressesVaryByDatabase => Parent.Databases != null;
+
     /// <summary>
     /// GH-7159. With a database per tenant, the MultiTenantedQueueListener above listens to each database through a
     /// listener of its own that stamps that database's address on its rows. An exclusive queue recovers its own inbox, so
