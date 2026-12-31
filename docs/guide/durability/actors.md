@@ -3747,7 +3747,9 @@ opts.UseActors(actors =>
   written to the registry right away, Wolverine keeps trying, and a resume waits for it. Since 7.6
   <Badge type="tip" text="7.6" /> that's true whichever node you call `ResumeAsync()` on: before it answers that the
   actor isn't paused, it asks the other nodes to finish writing a parking first. Before 7.6, a resume on another node
-  right after the actor parked could be refused, and a second try a moment later worked
+  right after the actor parked could be refused, and a second try a moment later worked. During a rolling upgrade, a node on an
+  older Wolverine can't answer that question, so a resume right after a park may wait up to ten seconds for it, and is
+  then refused as before
 * An ask to a parked actor is refused at once with `ActorAskRefusal.Parked`, and isn't kept
 * A parked actor still counts its held messages toward its slot's buffering limits, so give the actor type a
   [mailbox limit](#mailbox-limits) too. Off by default. An actor type declared with `[Actor(Pausable = false)]` can't
