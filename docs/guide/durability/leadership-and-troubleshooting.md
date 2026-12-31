@@ -170,6 +170,12 @@ The pause is an ordinary `Paused` agent restriction whose URI is a pattern rathe
 yourself with `PauseAgent()`, next to other pins and pauses, and apply it with `ApplyRestrictionsAsync()`. Nothing in
 any node-persistence table changes.
 
+`ApplyRestrictionsAsync()` places the agents among the nodes that are alive when it does so <Badge type="tip" text="7.6" />:
+it reads the nodes again after its health check, and leaves out a node that has written no health check for
+`StaleNodeTimeout`. Before 7.6 it used the nodes it had read before the health check, so a node that had just gone
+silent could still be given an agent. A pin then moved a healthy agent to that node, and the call waited for a start
+that never came.
+
 A few things to know about how it behaves:
 
 * It covers exactly one version of one shard. Version 1 of the same projection, the shard of another projection and
