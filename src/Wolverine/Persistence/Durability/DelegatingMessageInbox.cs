@@ -15,12 +15,58 @@ internal class DelegatingMessageInbox : IMessageInbox, IMessageInboxHeartbeat, I
 
     private readonly ILogger _logger;
 
-    public DelegatingMessageInbox(IMessageInbox inner, MessageStoreCollection stores, ILogger? logger = null)
+    // GH-7158. Only for a listener's inbox: DurableReceiver's
+    private readonly bool _brakeAncillaryWrites;
+
+    /// <param name="brakeAncillaryWrites">
+    ///     GH-7158. True for a listener's inbox: while an ancillary store is in its write brake's cool-down, an incoming
+    ///     write to it is refused with <see cref="AncillaryStoreBrakedException" /> without opening a connection
+    /// </param>
+    public DelegatingMessageInbox(IMessageInbox inner, MessageStoreCollection stores, ILogger? logger = null,
+        bool brakeAncillaryWrites = false)
     {
         _inner = inner;
         _stores = stores;
         _logger = logger ?? NullLogger.Instance;
+        _brakeAncillaryWrites = brakeAncillaryWrites;
     }
+
+    // GH-7158. The ancillary store's brake, or null when the write is not braked
+    private TenantWriteBrake? brakeFor(IMessageStore? store)
+    {
+        if (!_brakeAncillaryWrites || store == null || ReferenceEquals(store.Inbox, _inner)) return null;
+        return _stores.AncillaryWriteBrakeFor(store);
+    }
+
+    /// <summary>
+    ///     GH-7158. As GH-4659 does for a tenant database: a write to an ancillary store in its cool-down is refused without
+    ///     a connection, one write a cycle tries the store, and a write the store answers -- a success, or a duplicate --
+    ///     lifts the brake
+    /// </summary>
+    private static async Task writeBrakedAsync(IMessageStore store, TenantWriteBrake brake, Func<Task> write)
+    {
+        if (!brake.TryEnter()) throw new AncillaryStoreBrakedException(store.Name);
+
+        try
+        {
+            await write().ConfigureAwait(false);
+            brake.Release();
+        }
+        catch (DuplicateIncomingEnvelopeException)
+        {
+            // GH-4435. Never wrapped: the receiver's deduplication keys off the exact type
+            brake.Release();
+            throw;
+        }
+        catch (Exception)
+        {
+            brake.Trip();
+            throw;
+        }
+    }
+
+    private Task storeIncomingAsync(IMessageStore? store, Func<Task> write) =>
+        brakeFor(store) is { } brake ? writeBrakedAsync(store!, brake, write) : write();
 
     // GH-5171. Same routing as the writes below: Envelope.Store first, then the inner inbox
     internal object CoalescingPartitionFor(Envelope envelope)
@@ -84,7 +130,8 @@ internal class DelegatingMessageInbox : IMessageInbox, IMessageInboxHeartbeat, I
             await _stores.DeferredReleases.BeforeWriteAsync(database, envelope).ConfigureAwait(false);
         }
 
-        await (envelope.Store?.Inbox ?? _inner).StoreIncomingAsync(envelope).ConfigureAwait(false);
+        await storeIncomingAsync(envelope.Store, () => (envelope.Store?.Inbox ?? _inner).StoreIncomingAsync(envelope))
+            .ConfigureAwait(false);
     }
 
     /// <summary>
@@ -129,7 +176,8 @@ internal class DelegatingMessageInbox : IMessageInbox, IMessageInboxHeartbeat, I
                 await _stores.DeferredReleases.BeforeWriteAsync(database, envelopes).ConfigureAwait(false);
             }
 
-            await (groups[0].Key?.Inbox ?? _inner).StoreIncomingAsync(envelopes);
+            await storeIncomingAsync(groups[0].Key, () => (groups[0].Key?.Inbox ?? _inner).StoreIncomingAsync(envelopes))
+                .ConfigureAwait(false);
             return;
         }
 
@@ -141,7 +189,8 @@ internal class DelegatingMessageInbox : IMessageInbox, IMessageInboxHeartbeat, I
                 await _stores.DeferredReleases.BeforeWriteAsync(database, batch).ConfigureAwait(false);
             }
 
-            await (group.Key?.Inbox ?? _inner).StoreIncomingAsync(batch);
+            await storeIncomingAsync(group.Key, () => (group.Key?.Inbox ?? _inner).StoreIncomingAsync(batch))
+                .ConfigureAwait(false);
         }
     }
 

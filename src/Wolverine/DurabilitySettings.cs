@@ -627,6 +627,7 @@ public class DurabilitySettings : IDescribeMyself
     /// connection. This bounds the cost of that spin to one connection attempt per store per cycle; the
     /// refusals in between never reach the network. Raising it reduces the load on a database that is
     /// already struggling, at the cost of taking longer to notice it has recovered.
+    /// GH-7158 (7.6): the same cycle brakes a listener's writes to a single-database ancillary store that refused one.
     /// </remarks>
     public TimeSpan TenantWriteBrakeCycle { get; set; } = 2.Seconds();
 

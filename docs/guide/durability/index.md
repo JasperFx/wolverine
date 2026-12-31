@@ -589,6 +589,15 @@ struggling database poked so often, and accept that Wolverine will take a little
 recovered.
 :::
 
+An [ancillary store](/guide/durability/marten/ancillary-stores) gets the same brake <Badge type="tip" text="7.6" />, with
+the same `TenantWriteBrakeCycle`. While it's down, the messages for it go back to the broker without opening a connection
+to it, and one write per cycle finds out whether it's back. The brake is kept per store and shared by every listener in
+the application. A write it holds back is reported as an
+[AncillaryStoreBrakedException](/errors/ancillary-store-braked-exception), so you can tell it apart from the database
+actually refusing you. An ancillary store with a database per tenant isn't braked as a whole, because that would hold back
+its tenants whose databases work; each of its tenant databases has a brake of its own instead. Before 7.6 an ancillary
+store had no brake, so every message for it that went back to the broker tried a connection on its way.
+
 ### A short wait before the message goes back <Badge type="tip" text="7.6" />
 
 A message whose own store refused it -- one tenant's database, or an [ancillary store](/guide/durability/marten/ancillary-stores) --
@@ -609,8 +618,9 @@ opts.Durability.StoreOutageRedeliveryDelay = 1.Seconds();
 opts.Durability.StoreOutageWaitingLimit = 5;
 ```
 
-Wolverine never probes the store that is down for this. Each message tries its own write, and the first one after the
-store is back is stored and handled.
+Wolverine never probes the store that is down for this. Each message tries its own write -- or, while the store's
+[brake](#what-the-redelivery-costs-you) holds it, is refused without one -- and the first one after the store is back is
+stored and handled.
 
 ### What you should expect to see
 
@@ -620,6 +630,7 @@ store is back is stored and handled.
 | An ancillary store is down <Badge type="tip" text="7.6" /> | The same: a `Warning` per deferral and the listener still running |
 | The main store is down | A `Warning` that the listener paused, then nothing until the probe succeeds |
 | A tenant is down and you're using the brake | The same warnings, but one connection attempt per store per cycle instead of hundreds per second |
+| An ancillary store is down <Badge type="tip" text="7.6" /> | The same warnings, one connection attempt per cycle, and an `AncillaryStoreBrakedException` for each write held back |
 
 If you see a durable listener paused and the tenant databases look healthy, check the main store. That's the only
 thing that pauses a durable listener. An inline or native-ack listener pauses when the store can't take its failed
