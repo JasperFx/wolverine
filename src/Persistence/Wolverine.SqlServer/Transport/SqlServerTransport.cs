@@ -179,8 +179,9 @@ public class SqlServerTransport : BrokerTransport<SqlServerQueue>
     ///     <see cref="MultiTenantedQueueListener"/> sitting at the bare "sqlserver://queue" address, while the
     ///     per-database listeners underneath it stamp "sqlserver://queue/database" onto every envelope they
     ///     receive. Map the second shape back to the first so that inbox recovery can find the listener an
-    ///     orphaned row belongs to. Exclusive queues are excluded on purpose: those listen through the sticky
-    ///     per-tenant agents, which DO register the per-database address themselves.
+    ///     orphaned row belongs to, and back pressure counts batched messages for it (GH-7123). Exclusive queues
+    ///     too: unlike PostgreSQL, SQL Server has no sticky per-tenant agents, so an exclusive queue listens through
+    ///     the same MultiTenantedQueueListener at the queue's address.
     /// </summary>
     public override Uri? TryResolveListenerAddress(Uri receivedAt)
     {
@@ -191,7 +192,6 @@ public class SqlServerTransport : BrokerTransport<SqlServerQueue>
         if (!Queues.Contains(queueName)) return null;
 
         var queue = Queues[queueName];
-        if (queue.ListenerScope == ListenerScope.Exclusive) return null;
 
         // Already the address the queue endpoint itself is registered under, so there is nothing to translate
         return queue.Uri == receivedAt ? null : queue.Uri;
