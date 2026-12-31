@@ -1176,6 +1176,13 @@ public class DurabilitySettings : IDescribeMyself
     public TimeSpan ScheduledJobPollingTime { get; set; } = 5.Seconds();
 
     /// <summary>
+    ///     GH-7126. While a global partition slot catches up after a move, how soon its inbox recovery looks again after a
+    ///     pass that recovered messages, instead of a whole <see cref="ScheduledJobPollingTime" />: the slot counts as
+    ///     caught up only after a pass that finds nothing. Internal: a test seam, so a test can hold a slot behind
+    /// </summary>
+    internal TimeSpan CatchUpRecoveryRepeat { get; set; } = TimeSpan.FromMilliseconds(50);
+
+    /// <summary>
     ///     GH-6002. The most batches of <see cref="RecoveryBatchSize" /> due scheduled messages one scheduled job poll
     ///     promotes. A poll keeps taking batches while each one comes back full, so a burst of messages that come due
     ///     together drains in one poll instead of one batch every <see cref="ScheduledJobPollingTime" />. Each batch

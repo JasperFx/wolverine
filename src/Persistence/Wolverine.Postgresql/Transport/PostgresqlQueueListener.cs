@@ -65,6 +65,11 @@ internal class PostgresqlQueueListener : IListener, IReportReceiveLoopHealth, IF
     /// </summary>
     public GlobalPartitionCatchUp? CatchUp { get; set; }
 
+    /// <summary>
+    ///     GH-7126. Ends the wait for the next read at once
+    /// </summary>
+    public void ReadAgain() => _loop?.Wake();
+
     public async Task<bool> QueueIsEmptyAsync(CancellationToken token)
     {
         await using var conn = await _dataSource.OpenConnectionAsync(token);

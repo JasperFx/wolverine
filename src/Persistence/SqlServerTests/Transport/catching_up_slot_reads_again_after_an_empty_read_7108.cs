@@ -52,7 +52,7 @@ public class catching_up_slot_reads_again_after_an_empty_read_7108 : IAsyncLifet
         SqlSlotReadHandler.Handled.Clear();
     }
 
-    private async Task startHostAsync(bool fenced)
+    private async Task startHostAsync(bool fenced, bool holdTheCatchUp = true)
     {
         _host = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
@@ -62,6 +62,10 @@ public class catching_up_slot_reads_again_after_an_empty_read_7108 : IAsyncLifet
 
                 // The listener's polling interval, and the time between two inbox recovery passes
                 opts.Durability.ScheduledJobPollingTime = 1.Minutes();
+
+                // GH-7126. While a slot catches up, the pass after one that recovered follows soon. Held at a minute here
+                // too, so the leftover message keeps the slot behind for as long as the test needs
+                if (holdTheCatchUp) opts.Durability.CatchUpRecoveryRepeat = 1.Minutes();
 
                 opts.UseSqlServerPersistenceAndTransport(Servers.SqlServerConnectionString, Schema,
                         transportSchema: $"{Schema}_queues")
@@ -148,6 +152,24 @@ public class catching_up_slot_reads_again_after_an_empty_read_7108 : IAsyncLifet
         // Every one of them went through the queue: the slot is still catching up
         theSlot.GlobalPartitionCatchUp!.IsCaughtUp.ShouldBeFalse();
         SqlSlotReadHandler.Handled.Where(x => x.GroupId == groupId).Select(x => x.Number).ShouldBe([1, 2, 3, 4, 5]);
+    }
+
+    [Fact]
+    public async Task a_slot_that_recovered_a_handed_back_message_catches_up_without_waiting_a_polling_interval_7126()
+    {
+        var groupId = Guid.NewGuid();
+        await leaveOneToRecoverAsync(groupId, 1);
+
+        await startHostAsync(fenced: false, holdTheCatchUp: false);
+        await handledAsync(groupId, 1);
+
+        // GH-7126. The pass that recovered the message is followed by one that finds nothing, soon rather than a minute
+        // later, so the slot catches up and the next message takes the shortcut
+        await waitForAsync(() => theSlot.GlobalPartitionCatchUp!.IsCaughtUp,
+            () => "The slot did not catch up within 10 seconds of recovering the message handed back to it", 10.Seconds());
+
+        await _host!.MessageBus().PublishAsync(new SqlSlotRead(groupId, 2));
+        await handledAsync(groupId, 2);
     }
 
     [Fact]

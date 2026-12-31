@@ -38,6 +38,43 @@ internal class OracleQueueListener : IListener, IFencedListener, IReportGlobalPa
     /// </summary>
     public GlobalPartitionCatchUp? CatchUp { get; set; }
 
+    // GH-7126. Ends the pause before the next read at once. One permit at most: a wake while reading makes the next
+    // pause end at once, one extra read
+    private readonly SemaphoreSlim _readAgain = new(0, 1);
+
+    /// <summary>
+    ///     GH-7126. Ends the wait for the next read at once
+    /// </summary>
+    public void ReadAgain()
+    {
+        try
+        {
+            if (_readAgain.CurrentCount == 0) _readAgain.Release();
+        }
+        catch (SemaphoreFullException)
+        {
+            // There is a wake-up pending already
+        }
+        catch (ObjectDisposedException)
+        {
+            // The listener is gone
+        }
+    }
+
+    // The pause before the next read, which ReadAgain() ends early. False once the listener is stopping
+    private async Task<bool> pauseBeforeNextReadAsync(TimeSpan time)
+    {
+        try
+        {
+            await _readAgain.WaitAsync(time, _cancellation.Token);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
     public async Task<bool> QueueIsEmptyAsync(CancellationToken token)
     {
         await using var conn = await _dataSource.OpenConnectionAsync(token);
@@ -464,7 +501,7 @@ internal class OracleQueueListener : IListener, IFencedListener, IReportGlobalPa
                 }
                 // Slow down if this is a periodically used queue. GH-7020: a slot catching up reads again soon, so it
                 // finds the queue empty, and switches to the shortcut, as soon as it has read what waited
-                else if (!await pauseAsync(CatchUp is { IsCaughtUp: false } && _pollingInterval > GlobalPartitionCatchUp.ReadAgainAfter
+                else if (!await pauseBeforeNextReadAsync(CatchUp is { IsCaughtUp: false } && _pollingInterval > GlobalPartitionCatchUp.ReadAgainAfter
                              ? GlobalPartitionCatchUp.ReadAgainAfter
                              : _pollingInterval))
                 {

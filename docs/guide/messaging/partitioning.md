@@ -868,6 +868,10 @@ both of these are true:
 When nothing is waiting, as on most starts, the node finds that out as it starts listening to the slot, and takes the
 shortcut from its first message.
 
+<Badge type="tip" text="7.6" /> While it catches up, the node doesn't wait a polling interval for either of them: after a
+recovery pass that picked messages up, the next pass follows at once, and the listener reads the queue again as soon as
+the catch-up begins. The conditions are the same as before; only the wait between the checks is shorter.
+
 So a group's messages from **one sender** keep the order they were sent in when their slot moves, on a clean stop and
 on a rebalance alike. The node logs `Caught up with global partition slot ...` when it switches over. A node resuming a
 slot after back pressure catches up the same way, since what was sent meanwhile went through the queue too.

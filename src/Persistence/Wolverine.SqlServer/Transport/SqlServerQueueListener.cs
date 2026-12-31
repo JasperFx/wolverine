@@ -73,6 +73,11 @@ internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth, IFe
     /// </summary>
     public GlobalPartitionCatchUp? CatchUp { get; set; }
 
+    /// <summary>
+    ///     GH-7126. Ends the wait for the next read at once
+    /// </summary>
+    public void ReadAgain() => _loop?.Wake();
+
     public async Task<bool> QueueIsEmptyAsync(CancellationToken token)
     {
         await using var conn = _database.CreateSqlConnection();
