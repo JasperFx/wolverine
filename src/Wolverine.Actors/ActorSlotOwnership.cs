@@ -494,6 +494,21 @@ internal sealed class ActorSlotOwnership
     };
 
     /// <summary>
+    ///     GH-7121. How far ahead a slot that reads its reminders again reads, from <paramref name="now" /> on the
+    ///     application's clock: two reload intervals, or one and a poll when a poll is the longer. The next read starts an
+    ///     interval from now, at the first poll after that, so a reminder due before then is in memory in time, and one more
+    ///     interval covers a read that takes a while or fails. Anything near the far end is that far from coming due, so
+    ///     the next read puts right whatever a store rounded off there. The window is measured on the application's clock
+    ///     of the node that reads, which is also the clock the reminders fire by, never on the database's. It has no start:
+    ///     an overdue reminder, such as one written by a node whose clock is behind, is always read
+    /// </summary>
+    internal static DateTimeOffset ReminderReloadDueBy(DateTimeOffset now, TimeSpan interval, TimeSpan polling)
+    {
+        var ahead = interval + (polling > interval ? polling : interval);
+        return now < DateTimeOffset.MaxValue - ahead ? now + ahead : DateTimeOffset.MaxValue;
+    }
+
+    /// <summary>
     ///     GH-7109. Read the slot's reminders from the message store again when it is time to, and take over what another
     ///     writer changed. Asked at every poll, one call at a time. False when it was not time yet. Never throws: a slot
     ///     that cannot read them goes on with the ones it holds
@@ -512,11 +527,15 @@ internal sealed class ActorSlotOwnership
         var reading = _slot.Reminders.BeginReload();
         try
         {
+            // GH-7121. Only the reminders due soon: the slot took over all of them when it started, and holds on to the
+            // ones due later until they are due soon too
+            var dueBy = ReminderReloadDueBy(now, interval, actors.Options.ReminderPollingTime);
             var aliases = actors.Types.Where(x => x.Topology == _slot.Topology).Select(x => x.Alias).ToArray();
-            var stored = await actors.Store.LoadRemindersAsync(aliases, _slot.Index, _slot.Topology.Slots.Length, token);
+            var stored = await actors.Store.LoadRemindersDueByAsync(aliases, _slot.Index, _slot.Topology.Slots.Length,
+                dueBy, token);
             token.ThrowIfCancellationRequested();
 
-            var different = _slot.Reminders.Reload(reading, stored, actors.Store.ReminderDueTolerance);
+            var different = _slot.Reminders.Reload(reading, stored, actors.Store.ReminderDueTolerance, dueBy);
             _reloadFailed = false;
 
             if (different > 0)

@@ -40,8 +40,22 @@ internal sealed class ActorSqlDialect
     /// <summary>Applied to every command before parameters are added, such as binding by name on Oracle</summary>
     public Action<DbCommand>? PrepareCommand { get; init; }
 
+    /// <summary>
+    ///     GH-7121. SQLite keeps a reminder's due time as text with the offset it was written with, and compares text as
+    ///     text, so two times with different offsets are compared as instants with <c>julianday()</c> instead
+    /// </summary>
+    public bool CompareTimesAsJulianDays { get; init; }
+
     public string Modulo(string column, string parameter) =>
         ModuloAsFunction ? $"MOD({column}, {parameter})" : $"{column} % {parameter}";
+
+    /// <summary>
+    ///     GH-7121. A time column at or before a parameter, as instants. A stored time SQLite cannot read as one counts as
+    ///     due, because leaving out a reminder that is due is what must not happen
+    /// </summary>
+    public string DueAtOrBefore(string column, string parameter) => CompareTimesAsJulianDays
+        ? $"(julianday({column}) <= julianday({parameter}) or julianday({column}) is null)"
+        : $"{column} <= {parameter}";
 
     public object Boolean(bool value) => BooleansAsNumbers ? value ? 1 : 0 : value;
 

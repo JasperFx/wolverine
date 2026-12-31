@@ -115,13 +115,15 @@ public class a_slot_reads_its_reminders_again_7109 : IAsyncLifetime
         theSlot.Reminders.Count.ShouldBe(0);
     }
 
+    // GH-7121. A read asks only for the reminders due within two minutes, so the inspection at 09:10 is first asked for,
+    // and found to be gone, by a read from 09:08 on: still before it would have fired
     [Fact]
-    public async Task by_default_a_reminder_another_writer_deleted_is_gone_within_a_minute()
+    public async Task by_default_a_reminder_another_writer_deleted_is_gone_before_it_comes_due()
     {
         await startAsync(actors => actors.ReminderPollingTime = 50.Milliseconds());
         await anotherWriterAsync(ActorReminderChange.Delete(theUri, "inspect"));
 
-        theClock.Advance(1.Minutes());
+        theClock.Advance(9.Minutes());
 
         await Poll.UntilAsync(() => theSlot.Reminders.Count == 0, 30.Seconds());
     }

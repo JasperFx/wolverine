@@ -212,4 +212,119 @@ public class reading_a_slots_reminders_again
 
         reload(reminder("poll", 2)).ShouldBe(1);
     }
+
+    // ---- GH-7121. Only the reminders due by a time are read --------------------------------------
+
+    private static readonly DateTimeOffset TenPast = Nine.AddMinutes(10);
+
+    private int? reloadDueBy(DateTimeOffset dueBy, params ActorReminder[] stored) =>
+        theReminders.Reload(theReminders.BeginReload(), stored, ActorReminderChange.DueTolerance, dueBy);
+
+    [Fact]
+    public void the_window_is_two_intervals_or_one_and_a_poll_when_a_poll_is_longer()
+    {
+        ActorSlotOwnership.ReminderReloadDueBy(Nine, TimeSpan.FromMinutes(1), TimeSpan.FromSeconds(1))
+            .ShouldBe(Nine.AddMinutes(2));
+        ActorSlotOwnership.ReminderReloadDueBy(Nine, TimeSpan.FromMinutes(1), TimeSpan.FromHours(1))
+            .ShouldBe(Nine.AddMinutes(61));
+        ActorSlotOwnership.ReminderReloadDueBy(DateTimeOffset.MaxValue.AddDays(-1), TimeSpan.FromDays(365),
+            TimeSpan.FromSeconds(1)).ShouldBe(DateTimeOffset.MaxValue);
+    }
+
+    [Fact]
+    public void a_reminder_due_later_that_was_not_asked_for_is_kept()
+    {
+        theReminders.Load([reminder("soon", 5), reminder("tomorrow", 24 * 60)]);
+
+        reloadDueBy(TenPast, reminder("soon", 5)).ShouldBe(0);
+
+        held().ShouldBe([("soon", Nine.AddMinutes(5)), ("tomorrow", Nine.AddMinutes(24 * 60))]);
+    }
+
+    [Fact]
+    public void a_reminder_due_by_then_that_did_not_come_back_was_deleted()
+    {
+        theReminders.Load([reminder("overdue", -30), reminder("soon", 5), reminder("late", 9)]);
+
+        reloadDueBy(TenPast).ShouldBe(3);
+
+        theReminders.Count.ShouldBe(0);
+    }
+
+    [Fact]
+    public void a_reminder_another_writer_moved_past_the_window_leaves_memory_and_comes_back_once_it_is_due_soon()
+    {
+        theReminders.Load([reminder("poll", 5)]);
+
+        // Moved to an hour from now: not asked for, so it does not come back
+        reloadDueBy(TenPast).ShouldBe(1);
+        theReminders.Find(A, "poll").ShouldBeNull();
+        theReminders.TakeDue(Nine.AddMinutes(5)).ShouldBeEmpty();
+
+        _now = Nine.AddMinutes(55);
+        reloadDueBy(Nine.AddMinutes(65), reminder("poll", 60)).ShouldBe(1);
+        held().ShouldBe([("poll", Nine.AddMinutes(60))]);
+    }
+
+    [Fact]
+    public void a_reminder_another_writer_added_or_moved_into_the_window_is_taken_over()
+    {
+        theReminders.Load([reminder("moved-in", 24 * 60), reminder("moved-within", 8)]);
+
+        reloadDueBy(TenPast, reminder("moved-in", 6), reminder("moved-within", 2), reminder("added", 4)).ShouldBe(3);
+
+        held().ShouldBe([
+            ("added", Nine.AddMinutes(4)), ("moved-in", Nine.AddMinutes(6)), ("moved-within", Nine.AddMinutes(2))
+        ]);
+    }
+
+    // A store that keeps due times more coarsely than this node can give one right at the far end back a little later
+    // than it was asked for. That one is kept, and the next read, long before it is due, settles it
+    [Fact]
+    public void a_reminder_held_right_at_the_end_of_the_window_is_kept_when_it_does_not_come_back()
+    {
+        theReminders.Load([reminder("edge", 10) with { NextDue = TenPast.AddMilliseconds(-400) }]);
+
+        theReminders.Reload(theReminders.BeginReload(), [], TimeSpan.FromMilliseconds(500), TenPast).ShouldBe(0);
+        theReminders.Count.ShouldBe(1);
+
+        theReminders.Reload(theReminders.BeginReload(), [], TimeSpan.FromMilliseconds(0.5), TenPast).ShouldBe(1);
+        theReminders.Count.ShouldBe(0);
+    }
+
+    // The default of IActorStore.LoadRemindersDueByAsync() reads all of them, and that is still right
+    [Fact]
+    public void a_store_that_gives_back_more_than_was_asked_for_is_taken_over_all_the_same()
+    {
+        theReminders.Load([reminder("soon", 5), reminder("tomorrow", 24 * 60), reminder("next-week", 7 * 24 * 60)]);
+
+        reloadDueBy(TenPast, reminder("soon", 5), reminder("tomorrow", 25 * 60), reminder("added", 2 * 24 * 60))
+            .ShouldBe(2);
+
+        held().ShouldBe([
+            ("added", Nine.AddMinutes(2 * 24 * 60)), ("next-week", Nine.AddMinutes(7 * 24 * 60)),
+            ("soon", Nine.AddMinutes(5)), ("tomorrow", Nine.AddMinutes(25 * 60))
+        ]);
+    }
+
+    [Fact]
+    public void what_changes_while_the_reminders_due_soon_are_read_wins_over_them()
+    {
+        ActorReminder[] stored = [reminder("cancelled", 5), reminder("moved", 5), reminder("untouched", 5)];
+        theReminders.Load(stored);
+
+        var reading = theReminders.BeginReload();
+        theReminders.Apply([
+            ActorReminderChange.Delete(A, "cancelled"),
+            ActorReminderChange.Replace(reminder("moved", 7)),
+            ActorReminderChange.Replace(reminder("scheduled", 3))
+        ]);
+
+        // The rows are from before all three changes
+        theReminders.Reload(reading, stored, ActorReminderChange.DueTolerance, TenPast).ShouldBe(0);
+
+        held().ShouldBe([
+            ("moved", Nine.AddMinutes(7)), ("scheduled", Nine.AddMinutes(3)), ("untouched", Nine.AddMinutes(5))
+        ]);
+    }
 }

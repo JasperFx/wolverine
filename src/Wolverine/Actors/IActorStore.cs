@@ -222,6 +222,17 @@ public interface IActorStore
         CancellationToken token);
 
     /// <summary>
+    ///     GH-7121. The reminders of one slot's actors that come due at or before <paramref name="dueBy" />, overdue ones
+    ///     included, for the owner of a slot that reads its reminders again. Every such reminder has to come back: the
+    ///     owner takes one it holds that is due by then and does not come back as deleted, or moved later. A store may
+    ///     return more than that. The default does, and is as correct as it was before: it reads all of the slot's
+    ///     reminders with <see cref="LoadRemindersAsync" />
+    /// </summary>
+    Task<IReadOnlyList<ActorReminder>> LoadRemindersDueByAsync(IReadOnlyList<string> aliases, int slot, int slotCount,
+        DateTimeOffset dueBy, CancellationToken token) =>
+        LoadRemindersAsync(aliases, slot, slotCount, token);
+
+    /// <summary>
     ///     GH-6257. The reminders of one actor
     /// </summary>
     Task<IReadOnlyList<ActorReminder>> RemindersForAsync(string actorUri, CancellationToken token);
@@ -333,6 +344,10 @@ public sealed class NullActorStore : IActorStore
 
     public Task<IReadOnlyList<ActorReminder>> LoadRemindersAsync(IReadOnlyList<string> aliases, int slot, int slotCount,
         CancellationToken token) => Task.FromResult<IReadOnlyList<ActorReminder>>([]);
+
+    public Task<IReadOnlyList<ActorReminder>> LoadRemindersDueByAsync(IReadOnlyList<string> aliases, int slot,
+        int slotCount, DateTimeOffset dueBy, CancellationToken token) =>
+        Task.FromResult<IReadOnlyList<ActorReminder>>([]);
 
     public Task<IReadOnlyList<ActorReminder>> RemindersForAsync(string actorUri, CancellationToken token) =>
         Task.FromResult<IReadOnlyList<ActorReminder>>([]);

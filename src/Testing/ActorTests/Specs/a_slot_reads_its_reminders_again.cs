@@ -38,6 +38,48 @@ public class a_slot_reads_its_reminders_again(TwoOwnersSpecHost app) : TwoOwners
         ThenRemindersInMemory(theAuction, "close");
     }
 
+    // ---- GH-7121. Only the reminders due soon are read again ---------------------------------
+
+    private const string DueSoon =
+        "Read again, a slot reads only the reminders due within two ReminderReloadTimes, and keeps the later ones it holds";
+
+    [BobcatSpec(Rule = DueSoon)]
+    public async Task a_reminder_another_writer_moved_to_tomorrow_leaves_memory()
+    {
+        GivenTheClockReads("09:00");
+        await GivenReceived(new OpenAuction(theAuction));
+        await GivenAnotherWriterMoved("close", theAuction, "1 day");
+
+        await WhenReadAgainAfter("1 minute", theAuction);
+
+        ThenRemindersInMemory(theAuction, "check");
+    }
+
+    [BobcatSpec(Rule = DueSoon)]
+    public async Task a_reminder_another_writer_scheduled_for_tomorrow_is_not_read_yet()
+    {
+        GivenTheClockReads("09:00");
+        await GivenReceived(new OpenAuction(theAuction));
+        await GivenAnotherWriterScheduledALastCall(theAuction, "1 day");
+
+        await WhenReadAgainAfter("1 minute", theAuction);
+
+        ThenRemindersInMemory(theAuction, "check, close");
+    }
+
+    [BobcatSpec(Rule = DueSoon)]
+    public async Task a_reminder_another_writer_scheduled_for_tomorrow_fires_on_time()
+    {
+        GivenTheClockReads("09:00");
+        await GivenReceived(new OpenAuction(theAuction, ClosesInSeconds: 3 * 24 * 3600));
+        await GivenAnotherWriterScheduledALastCall(theAuction, "1 day");
+        await GivenReadAgainAfter("23 hours", theAuction);
+
+        await WhenElapsed("1 hour");
+
+        await ThenLastCalls(theAuction, 1);
+    }
+
     // ---- the other writer ------------------------------------------------------------------
 
     [Given("another writer has scheduled a last call of the auction {id} in {time}")]
@@ -54,6 +96,15 @@ public class a_slot_reads_its_reminders_again(TwoOwnersSpecHost app) : TwoOwners
                 Interval = null
             })
         ], CancellationToken.None);
+    }
+
+    [Given("another writer has moved the {name} reminder of the auction {id} to {time} from now")]
+    public async Task GivenAnotherWriterMoved(string name, Guid id, string time)
+    {
+        var stored = (await theStore.RemindersForAsync(theUri, CancellationToken.None)).Single(x => x.Name == name);
+        await theStore.ApplyReminderChangesAsync(
+            [ActorReminderChange.Replace(stored with { NextDue = Clock.GetUtcNow().Add(Elapsed.Parse(time)) })],
+            CancellationToken.None);
     }
 
     [Given("another writer has cancelled the {name} reminder of the auction {id}")]

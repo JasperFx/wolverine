@@ -16,6 +16,8 @@ public class InterceptedActorStore : DispatchProxy, IDisposable
     private object _messageStore = null!;
     private PropertyInfo _property = null!;
     private int _loads;
+    private int _fullLoads;
+    private long _lastDueBy;
 
     /// <summary>Before a slot reads its reminders. Throw from it, or wait in it</summary>
     public Func<Task> BeforeLoadingReminders { get; set; } = () => Task.CompletedTask;
@@ -32,8 +34,21 @@ public class InterceptedActorStore : DispatchProxy, IDisposable
     /// <summary>GH-7127. Before a slot reads which of its actors are paused or parked. Throw from it, or wait in it</summary>
     public Func<Task> BeforeLoadingPausedActors { get; set; } = () => Task.CompletedTask;
 
-    /// <summary>How many times a slot has begun to read its reminders</summary>
+    /// <summary>How many times a slot has begun to read its reminders, all of them or only those due soon</summary>
     public int Loads => Volatile.Read(ref _loads);
+
+    /// <summary>GH-7121. How many of those reads were of all of the slot's reminders</summary>
+    public int FullLoads => Volatile.Read(ref _fullLoads);
+
+    /// <summary>GH-7121. The time the last read of the reminders due soon asked for, or null for none yet</summary>
+    public DateTimeOffset? LastDueBy
+    {
+        get
+        {
+            var ticks = Interlocked.Read(ref _lastDueBy);
+            return ticks > 0 ? new DateTimeOffset(ticks, TimeSpan.Zero) : null;
+        }
+    }
 
     public static InterceptedActorStore Around(IHost host)
     {
@@ -68,6 +83,10 @@ public class InterceptedActorStore : DispatchProxy, IDisposable
                 return loadPausedAsync((IReadOnlyList<string>)args[0]!, (int)args[1]!, (int)args[2]!,
                     (CancellationToken)args[4]!);
 
+            case nameof(IActorStore.LoadRemindersDueByAsync):
+                return loadRemindersDueByAsync((IReadOnlyList<string>)args![0]!, (int)args[1]!, (int)args[2]!,
+                    (DateTimeOffset)args[3]!, (CancellationToken)args[4]!);
+
             case nameof(IActorStore.RemindersForAsync):
                 return remindersForAsync((string)args![0]!, (CancellationToken)args[1]!);
 
@@ -89,6 +108,7 @@ public class InterceptedActorStore : DispatchProxy, IDisposable
         int slotCount, CancellationToken token)
     {
         Interlocked.Increment(ref _loads);
+        Interlocked.Increment(ref _fullLoads);
         await BeforeLoadingReminders();
         var reminders = await _inner.LoadRemindersAsync(aliases, slot, slotCount, token);
         await AfterLoadingReminders();
@@ -100,6 +120,17 @@ public class InterceptedActorStore : DispatchProxy, IDisposable
     {
         await BeforeLoadingPausedActors();
         return await _inner.LoadSlotAsync(aliases, slot, slotCount, ActorStatus.Paused, token);
+    }
+
+    private async Task<IReadOnlyList<ActorReminder>> loadRemindersDueByAsync(IReadOnlyList<string> aliases, int slot,
+        int slotCount, DateTimeOffset dueBy, CancellationToken token)
+    {
+        Interlocked.Increment(ref _loads);
+        Interlocked.Exchange(ref _lastDueBy, dueBy.UtcTicks);
+        await BeforeLoadingReminders();
+        var reminders = await _inner.LoadRemindersDueByAsync(aliases, slot, slotCount, dueBy, token);
+        await AfterLoadingReminders();
+        return reminders;
     }
 
     private async Task<IReadOnlyList<ActorReminder>> remindersForAsync(string actorUri, CancellationToken token)

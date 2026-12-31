@@ -195,7 +195,9 @@ public sealed class ActorOptions
     ///     find the ones another writer added, moved or deleted: a second node that thinks it owns the slot too, or an actor
     ///     message run with <c>InvokeAsync()</c> on a node that does not own the actor. The slots take turns, so they do not
     ///     all read at once. Default 1 minute. <see cref="TimeSpan.Zero" /> turns it off, and a slot then reads them only
-    ///     when it starts
+    ///     when it starts. GH-7121 (7.6): a slot reads all of its reminders only when it starts. Each read after that asks
+    ///     only for the ones due within two of these intervals (or one and a <see cref="ReminderPollingTime" />, if that is
+    ///     longer), and the slot keeps the later ones it holds until they are due that soon
     /// </summary>
     public TimeSpan ReminderReloadTime { get; set; } = 1.Minutes();
 

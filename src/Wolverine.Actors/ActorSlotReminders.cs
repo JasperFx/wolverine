@@ -164,17 +164,24 @@ internal sealed class ActorSlotReminders
     ///     GH-7109. Make the reminders read from the message store the ones this slot holds: another writer may have added,
     ///     moved or deleted some. A reminder that is still at the same occurrence is left alone, with its retry time and a
     ///     delivery that is on its way, as <see cref="Refresh" /> does. How many reminders were different, or null, and
-    ///     nothing changes, when the slot was given up, cleared or started again since <paramref name="reading" /> began
+    ///     nothing changes, when the slot was given up, cleared or started again since <paramref name="reading" /> began.
+    ///     GH-7121: <paramref name="dueBy" /> says <paramref name="stored" /> holds only the reminders due by then. One this
+    ///     slot holds that is due later and did not come back is kept, because it was not asked for. One due by then that
+    ///     did not come back was deleted, or moved later, and is dropped: it comes back with a later read once it is due
+    ///     soon. A store keeps due times to within <paramref name="dueTolerance" />, so one held right at the edge is kept
     /// </summary>
-    public int? Reload(ChangedWhileLoading reading, IReadOnlyList<ActorReminder> stored, TimeSpan? dueTolerance = null)
+    public int? Reload(ChangedWhileLoading reading, IReadOnlyList<ActorReminder> stored, TimeSpan? dueTolerance = null,
+        DateTimeOffset? dueBy = null)
     {
         var names = stored.Select(x => (x.ActorUri, x.Name)).ToHashSet();
+        var askedFor = dueBy - (dueTolerance ?? ActorReminderChange.DueTolerance);
         lock (_locker)
         {
             if (!ReferenceEquals(_changed, reading)) return null;
             _changed = null;
 
-            var gone = _entries.Where(x => !names.Contains(x.Key) && !reading.Covers(x.Value.Reminder))
+            var gone = _entries.Where(x => (askedFor == null || x.Value.Reminder.NextDue <= askedFor) &&
+                                           !names.Contains(x.Key) && !reading.Covers(x.Value.Reminder))
                 .Select(x => x.Key).ToArray();
             foreach (var key in gone) _entries.Remove(key);
 

@@ -582,13 +582,15 @@ builder.UseWolverine(opts =>
 });
 ```
 
-Each slot also [reads its reminders again](#reading-a-slots-reminders-again) once a minute, and that costs more here than
-on the other stores:
+Each slot also [reads its reminders again](#reading-a-slots-reminders-again) once a minute. From 7.6 on that read only
+asks for the reminders due in the next two minutes, but it still costs a little more here than on the other stores:
 
-* In RavenDB, every slot loads the reminders of all slots that run the same actor types, and picks out its own
-* In CosmosDB, every slot runs a query across all partitions, and each one is charged in request units
+* In RavenDB, every slot loads the reminders of all slots that run the same actor types that are due that soon, and
+  picks out its own
+* In CosmosDB, every slot runs a query across all partitions, and each one is charged in request units, even when it
+  finds nothing
 
-If you have many reminders, set `ReminderReloadTime` to a longer interval, or to `TimeSpan.Zero` to turn it off:
+If that matters to you, set `ReminderReloadTime` to a longer interval, or to `TimeSpan.Zero` to turn it off:
 
 ```cs
 opts.UseActors(actors =>
@@ -4635,8 +4637,8 @@ What's left to know about:
 
 ### Reading a Slot's Reminders Again <Badge type="tip" text="7.5" /> {#reading-a-slots-reminders-again}
 
-The node that owns a slot reads all of the slot's reminders from the message store again about once a minute. It takes
-over what someone else added, moved or deleted there since:
+The node that owns a slot reads the slot's reminders from the message store again about once a minute. It takes over
+what someone else added, moved or deleted there since:
 
 * another node that [owned the slot at the same time](#reminders-while-two-nodes-own-a-slot)
 * an actor message run with `InvokeAsync()` on a node that doesn't own the actor. The message runs on that node, and the
@@ -4647,10 +4649,30 @@ a failed reminder keeps waiting for its `ReminderRetryDelay`. A reminder that th
 a read is left for the next one, because the message store may not have that change yet. If the message store can't be
 reached, the slot goes on with the reminders it has and logs one warning.
 
-Every read loads all of the slot's reminders, so its cost grows with their number. Consider a longer interval when your
-slots hold tens of thousands of reminders each, or when you have many reminders in RavenDB or CosmosDB: with RavenDB
-every slot loads the reminders of all slots, and CosmosDB charges request units for every read. See
-[Actors in RavenDB and CosmosDB](#actors-in-ravendb-and-cosmosdb).
+A slot reads **all** of its reminders only once, when it starts, which is also what the node that takes a slot over
+from another node does. <Badge type="tip" text="7.6" /> After that, each read only asks for the reminders that come due
+within two intervals, two minutes by default, overdue ones included. A slot with 100,000 reminders spread over the next
+month reads a handful of them every minute instead of all 100,000. The reminders the slot holds that are due later stay
+in memory as they are, and a later read takes over whatever another writer did to them before they come due:
+
+* a reminder another writer scheduled for next week is read once it's due within two intervals, so it still fires on
+  time
+* a reminder that was due soon, and that another writer deleted or moved to next week, drops out of memory at the next
+  read, and the moved one comes back once it's due soon again
+* a reminder due next week that another writer deleted stays in memory until it would be due soon, and is dropped then,
+  long before it would have fired
+
+The second interval is a margin. It means a reminder due just after the next read is already in memory even if that
+read starts a poll late, takes a while, or fails outright. The window is measured on the slot's node's own clock, the
+same clock its reminders fire by, never on the database's, and an overdue reminder written by a node whose clock is
+behind is always read.
+
+::: info
+Before 7.6 every read loaded all of the slot's reminders, and the docs for 7.5 recommended a longer `ReminderReloadTime`
+for slots with tens of thousands of reminders. That's no longer necessary. If you've written your own `IActorStore`,
+it keeps working as it did: the new `LoadRemindersDueByAsync()` method falls back to reading all of the slot's
+reminders unless you implement it.
+:::
 
 `ReminderReloadTime` changes the interval, and `TimeSpan.Zero` turns it off:
 
@@ -4684,6 +4706,33 @@ again.
 - **And** another writer has cancelled the `check` reminder of the auction `#theAuction`
 - **When** `1 minute` passes, and the slot of the auction `#theAuction` reads its reminders again
 - **Then** the slot only knows these reminders of the auction `#theAuction`: `close`
+
+**Rule: Read again, a slot reads only the reminders due within two ReminderReloadTimes, and keeps the later ones it holds**
+
+*a reminder another writer moved to tomorrow leaves memory*
+
+- **Given** the application's clock reads `09:00`
+- **And** `OpenAuction(AuctionId: #theAuction, ClosesInSeconds: 3600)` has already been received
+- **And** another writer has moved the `close` reminder of the auction `#theAuction` to `1 day` from now
+- **When** `1 minute` passes, and the slot of the auction `#theAuction` reads its reminders again
+- **Then** the slot only knows these reminders of the auction `#theAuction`: `check`
+
+*a reminder another writer scheduled for tomorrow is not read yet*
+
+- **Given** the application's clock reads `09:00`
+- **And** `OpenAuction(AuctionId: #theAuction, ClosesInSeconds: 3600)` has already been received
+- **And** another writer has scheduled a last call of the auction `#theAuction` in `1 day`
+- **When** `1 minute` passes, and the slot of the auction `#theAuction` reads its reminders again
+- **Then** the slot only knows these reminders of the auction `#theAuction`: `check, close`
+
+*a reminder another writer scheduled for tomorrow fires on time*
+
+- **Given** the application's clock reads `09:00`
+- **And** `OpenAuction(AuctionId: #theAuction, ClosesInSeconds: 259200)` has already been received
+- **And** another writer has scheduled a last call of the auction `#theAuction` in `1 day`
+- **And** `23 hours` has passed, and the slot of the auction `#theAuction` has read its reminders again
+- **When** `1 hour` passes
+- **Then** the auction `#theAuction` has made `1` last call(s)
 
 <sup>Specification: <a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Specs/a_slot_reads_its_reminders_again.cs' title='Specification source'>a_slot_reads_its_reminders_again.cs</a></sup>
 <!-- endSpec -->
@@ -6254,7 +6303,7 @@ Everything else on `UseActors()` has a default you rarely need to change:
 | `RefuseLayoutMismatch` <Badge type="tip" text="7.5" /> | `false` | Whether a node that disagrees with the recorded topology layout, while another node is alive, refuses to start. See [the layout check](#nodes-agree-on-a-topologys-layout) |
 | `ReloadOnEveryMessage` <Badge type="tip" text="7.5" /> | `false` | A testing switch: keep no actor in memory between messages, so every message loads its actor from storage. Logs a warning outside `Development`. See [testing actors](#testing-actors) |
 | `ReminderPollingTime`        | 1 second   | How often a slot looks for reminders that have come due, which is also a reminder's resolution  |
-| `ReminderReloadTime` <Badge type="tip" text="7.5" /> | 1 minute | How often the node that owns a slot reads the slot's reminders from the message store again, to find the ones another writer changed. `TimeSpan.Zero` turns it off. See [reading a slot's reminders again](#reading-a-slots-reminders-again) |
+| `ReminderReloadTime` <Badge type="tip" text="7.5" /> | 1 minute | How often the node that owns a slot reads the slot's reminders from the message store again, to find the ones another writer changed. From 7.6 on, each read asks only for the reminders due within two of these intervals. `TimeSpan.Zero` turns it off. See [reading a slot's reminders again](#reading-a-slots-reminders-again) |
 | `ReminderRetryDelay`         | 30 seconds | How long after a failed reminder message the reminder is delivered again                         |
 | `MaxRemindersPerPoll` <Badge type="tip" text="7.5" /> | none | How many due reminders one slot delivers at each poll, the earliest first. See [reminder policies](#reminder-policies) |
 | `ExpectProgressWithin`       | none       | The default for how long a [long-running step](#long-running-work) may go without reporting progress |
