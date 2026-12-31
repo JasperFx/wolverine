@@ -475,6 +475,23 @@ internal sealed class RavenDbActorStore : IActorStore, IActorLayoutStore
         return docs.Where(x => x.PlacementHash % slotCount == slot).Select(x => x.ToReminder()).ToList();
     }
 
+    /// <summary>
+    ///     GH-7121. The window goes into the indexed query, so the documents of the topology's other slots that come back
+    ///     are only the ones due as soon, and the slot is picked out here as <see cref="LoadRemindersAsync" /> does
+    /// </summary>
+    public async Task<IReadOnlyList<ActorReminder>> LoadRemindersDueByAsync(IReadOnlyList<string> aliases, int slot,
+        int slotCount, DateTimeOffset dueBy, CancellationToken token)
+    {
+        if (aliases.Count == 0) return [];
+
+        using var session = openSession();
+        var docs = await fresh<WolverineActorReminderDocument>(session)
+            .Where(x => x.Alias.In(aliases) && x.NextDue <= dueBy)
+            .ToListAsync(token).ConfigureAwait(false);
+
+        return docs.Where(x => x.PlacementHash % slotCount == slot).Select(x => x.ToReminder()).ToList();
+    }
+
     public async Task<IReadOnlyList<ActorReminder>> RemindersForAsync(string actorUri, CancellationToken token)
     {
         using var session = openSession();

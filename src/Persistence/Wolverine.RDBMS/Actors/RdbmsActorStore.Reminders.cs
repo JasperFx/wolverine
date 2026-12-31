@@ -33,16 +33,27 @@ internal sealed partial class RdbmsActorStore
         await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
     }
 
-    public async Task<IReadOnlyList<ActorReminder>> LoadRemindersAsync(IReadOnlyList<string> aliases, int slot,
-        int slotCount, CancellationToken token)
+    public Task<IReadOnlyList<ActorReminder>> LoadRemindersAsync(IReadOnlyList<string> aliases, int slot,
+        int slotCount, CancellationToken token) => loadSlotRemindersAsync(aliases, slot, slotCount, null, token);
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<ActorReminder>> LoadRemindersDueByAsync(IReadOnlyList<string> aliases, int slot,
+        int slotCount, DateTimeOffset dueBy, CancellationToken token) =>
+        loadSlotRemindersAsync(aliases, slot, slotCount, dueBy, token);
+
+    private async Task<IReadOnlyList<ActorReminder>> loadSlotRemindersAsync(IReadOnlyList<string> aliases, int slot,
+        int slotCount, DateTimeOffset? dueBy, CancellationToken token)
     {
         if (aliases.Count == 0) return [];
 
         var aliasParameters = aliases.Select((_, i) => $"@a{i}").Join(", ");
+
+        // GH-7121. Bound from the reading node's clock, never the database's
+        var due = dueBy == null ? string.Empty : $" and {_dialect.DueAtOrBefore(DatabaseConstants.ReminderNextDue, "@dueBy")}";
         await using var connCmd = await openAsync(token).ConfigureAwait(false);
         await using var cmd = command(connCmd,
                 $"select {ReminderFields} from {_reminders} where {_dialect.Modulo(DatabaseConstants.PlacementHash, "@count")} = @slot " +
-                $"and {DatabaseConstants.ActorAlias} in ({aliasParameters})")
+                $"and {DatabaseConstants.ActorAlias} in ({aliasParameters}){due}")
             .With("count", (long)slotCount)
             .With("slot", (long)slot);
 
@@ -50,6 +61,8 @@ internal sealed partial class RdbmsActorStore
         {
             cmd.With($"a{i}", aliases[i]);
         }
+
+        if (dueBy is { } time) cmd.With("dueBy", time.ToUniversalTime());
 
         return await readRemindersAsync(cmd, token).ConfigureAwait(false);
     }

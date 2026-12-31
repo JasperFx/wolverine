@@ -440,11 +440,15 @@ internal sealed class ActorSlotOwnership
         var reading = _slot.Reminders.BeginReload();
         try
         {
+            // GH-7121. Only the reminders due soon: the slot took over all of them when it started, and holds on to the
+            // ones due later until they are due soon too
+            var dueBy = ReminderReloadDueBy(now, interval, actors.Options.ReminderPollingTime);
             var aliases = actors.Types.Where(x => x.Topology == _slot.Topology).Select(x => x.Alias).ToArray();
-            var stored = await actors.Store.LoadRemindersAsync(aliases, _slot.Index, _slot.Topology.Slots.Length, token);
+            var stored = await actors.Store.LoadRemindersDueByAsync(aliases, _slot.Index, _slot.Topology.Slots.Length,
+                dueBy, token);
             token.ThrowIfCancellationRequested();
 
-            var different = _slot.Reminders.Reload(reading, stored, actors.Store.ReminderDueTolerance);
+            var different = _slot.Reminders.Reload(reading, stored, actors.Store.ReminderDueTolerance, dueBy);
             _reloadFailed = false;
 
             if (different > 0)

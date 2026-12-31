@@ -598,18 +598,40 @@ internal sealed class CosmosDbActorStore : IActorStore, IActorLayoutStore
         return expired.Count;
     }
 
-    public async Task<IReadOnlyList<ActorReminder>> LoadRemindersAsync(IReadOnlyList<string> aliases, int slot,
-        int slotCount, CancellationToken token)
+    public Task<IReadOnlyList<ActorReminder>> LoadRemindersAsync(IReadOnlyList<string> aliases, int slot,
+        int slotCount, CancellationToken token) => loadSlotRemindersAsync(aliases, slot, slotCount, null, token);
+
+    /// <summary>
+    ///     GH-7121. Still a cross-partition query, because each actor has a partition of its own, but one that returns, and
+    ///     is charged for, only the slot's reminders that are due soon. The due time is compared as a timestamp, not as a
+    ///     string, for the reason given on <c>CosmosDbDurabilityAgent.tryDeleteExpiredHandledEnvelopes</c>: a stored
+    ///     due time keeps the offset it was written with. One the function cannot read counts as due
+    /// </summary>
+    public Task<IReadOnlyList<ActorReminder>> LoadRemindersDueByAsync(IReadOnlyList<string> aliases, int slot,
+        int slotCount, DateTimeOffset dueBy, CancellationToken token) =>
+        loadSlotRemindersAsync(aliases, slot, slotCount, dueBy, token);
+
+    private async Task<IReadOnlyList<ActorReminder>> loadSlotRemindersAsync(IReadOnlyList<string> aliases, int slot,
+        int slotCount, DateTimeOffset? dueBy, CancellationToken token)
     {
         if (aliases.Count == 0) return [];
 
         var query = new QueryDefinition(
                 "SELECT * FROM c WHERE c.docType = @docType AND ARRAY_CONTAINS(@aliases, c.alias) " +
-                "AND c.placementHash % @count = @slot")
+                "AND c.placementHash % @count = @slot" +
+                (dueBy == null
+                    ? string.Empty
+                    : " AND (DateTimeToTimestamp(c.nextDue) <= @dueBy OR NOT IS_NUMBER(DateTimeToTimestamp(c.nextDue)))"))
             .WithParameter("@docType", DocumentTypes.ActorReminder)
             .WithParameter("@aliases", aliases.ToArray())
             .WithParameter("@count", slotCount)
             .WithParameter("@slot", slot);
+
+        // Rounded up to the millisecond: one more reminder is harmless, one fewer is not
+        if (dueBy is { } time)
+        {
+            query = query.WithParameter("@dueBy", time.AddTicks(TimeSpan.TicksPerMillisecond - 1).ToUnixTimeMilliseconds());
+        }
 
         var docs = await queryAsync<ActorReminderDocument>(query, token).ConfigureAwait(false);
         return docs.Select(x => x.ToReminder()).ToList();

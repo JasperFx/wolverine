@@ -1025,6 +1025,9 @@ internal partial class SqliteMessageStore : MessageDatabase<SqliteConnection>, I
     // GH-6359. SQLite has no "offset ... fetch next" clause
     protected override bool ActorQueriesPageWithLimit => true;
 
+    // GH-7121. A reminder's due time is TEXT, with the offset it was written with
+    protected override bool ActorTimesCompareAsJulianDays => true;
+
     protected override void writeMessageIdArrayQueryList(DbCommandBuilder builder, Guid[] messageIds)
     {
         var ids = string.Join(",", messageIds.Select(id => $"'{id:D}'"));

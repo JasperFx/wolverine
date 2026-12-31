@@ -229,7 +229,8 @@ public abstract partial class MessageDatabase<T> : DatabaseBase<T>,
                 QuotedTableNameFor(DatabaseConstants.ActorRemindersTableName), IsUniqueConstraintViolation,
                 new Actors.ActorSqlDialect
                 {
-                    PageWithLimit = ActorQueriesPageWithLimit, ReminderDueTolerance = ActorReminderDueTolerance
+                    PageWithLimit = ActorQueriesPageWithLimit, ReminderDueTolerance = ActorReminderDueTolerance,
+                    CompareTimesAsJulianDays = ActorTimesCompareAsJulianDays
                 },
                 QuotedTableNameFor(DatabaseConstants.ActorLayoutsTableName));
         }
@@ -348,6 +349,12 @@ public abstract partial class MessageDatabase<T> : DatabaseBase<T>,
     /// provider's column keeps, and never less than half a millisecond
     /// </summary>
     protected virtual TimeSpan ActorReminderDueTolerance => TimeSpan.FromTicks(TimeSpan.TicksPerMillisecond / 2);
+
+    /// <summary>
+    /// GH-7121. Does this provider keep the due time of an actor reminder as text, so that two times are compared as
+    /// instants with <c>julianday()</c>? SQLite only
+    /// </summary>
+    protected virtual bool ActorTimesCompareAsJulianDays => false;
 
     /// <inheritdoc />
     public Wolverine.Actors.IActorStore Actors { get; private set; } = Wolverine.Actors.NullActorStore.Instance;
