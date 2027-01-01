@@ -241,7 +241,8 @@ public Task<OrderReply> PlaceOrder(PlaceOrderRequest request, CallContext contex
 - Validate is matched **per request type**: a `Validate(PlaceOrderRequest)` doesn't fire for
   RPC methods whose first parameter is a different request type on the same service class
 - Validate isn't woven for **bidirectional or client streaming** methods, because there is no single
-  request instance in scope before the stream is consumed
+  request instance in scope before the stream is consumed. If that leaves it without any method to run for, Wolverine logs a
+  warning when the application starts
 - `Validate` doesn't run first. The hooks from `grpc.AddMiddleware<T>()` run before the ones on the class, and those run
   in alphabetical order by method name. A `Before` or `Load` method on the same class runs ahead of `Validate`,
   also for a request that `Validate` then rejects
@@ -270,9 +271,12 @@ example.
 
 ::: warning A hook that needs a service
 On a hand-written service class, and in a code-first service that Wolverine generates, **a `Before` or `Validate` that takes
-a service as a parameter is skipped, without a warning**. It can only take the request, the `CallContext`, and parameters
-with an attribute such as `[Entity]`. Put a check that needs a service in the message handler, and
-[let it throw](#a-check-in-the-message-handler). Hooks on a proto-first stub can take services.
+a service as a parameter never runs**. It can only take the request, the `CallContext`, and parameters with an attribute such
+as `[Entity]`. Wolverine logs a warning when the application starts if it finds such a hook. For a hook on a handler class
+it only does so if the hook returns a `Status?` or is scoped to gRPC, because any other one still runs in the handler's own
+pipeline. A start from pre-generated code with `TypeLoadMode.Static` doesn't look at the handler classes. Put a check that
+needs a service in the message handler, and [let it throw](#a-check-in-the-message-handler). Hooks on a proto-first stub can
+take services.
 :::
 
 A code-first service that Wolverine generates has no class of its own to put a hook on, so Wolverine takes the hooks of

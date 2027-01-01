@@ -515,12 +515,32 @@ public partial class GrpcServiceChain : Chain<GrpcServiceChain, ModifyGrpcServic
     internal IReadOnlyList<MethodInfo> FindOverridesThatNeverRun()
     {
         return SupportedMethods
-            .Select(rpc => StubType.GetMethod(rpc.Method.Name,
-                rpc.Method.GetParameters().Select(x => x.ParameterType).ToArray()))
+            .Select(StubMethodFor)
             .OfType<MethodInfo>()
             .Where(x => !x.IsAbstract && x.DeclaringType != ProtoServiceBase &&
                         x.GetBaseDefinition().DeclaringType == ProtoServiceBase)
             .ToArray();
+    }
+
+    /// <summary>
+    ///     Hooks on the stub that run in front of none of its RPCs, such as one that takes what only a streaming client sends.
+    /// </summary>
+    internal IReadOnlyList<MethodInfo> FindBeforesThatNeverRun()
+    {
+        var befores = DiscoveredBefores;
+        var running = SupportedMethods
+            .Where(x => x.Kind is GrpcMethodKind.Unary or GrpcMethodKind.ServerStreaming)
+            .SelectMany(x => beforesFor(x, befores))
+            .ToHashSet();
+
+        return befores.Where(x => !running.Contains(x)).ToArray();
+    }
+
+    // The stub's own override of an RPC, or the method of the proto base if it has none
+    internal MethodInfo? StubMethodFor(GrpcRpcMethod rpc)
+    {
+        return StubType.GetMethod(rpc.Method.Name,
+            rpc.Method.GetParameters().Select(x => x.ParameterType).ToArray());
     }
 
     public static Type? FindProtoServiceBase(Type stubType)

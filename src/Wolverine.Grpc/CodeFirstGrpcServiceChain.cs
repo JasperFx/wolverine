@@ -137,13 +137,29 @@ public partial class CodeFirstGrpcServiceChain : Chain<CodeFirstGrpcServiceChain
             foreach (var type in assembly.GetExportedTypes())
             {
                 if (!type.IsClass) continue;
-                if (type.GetMethods().Any(m =>
-                        HandlerMethodNames.Contains(m.Name)
-                        && m.GetParameters().Length > 0
-                        && m.GetParameters()[0].ParameterType == requestType))
+                if (handledTypes(type).Contains(requestType))
                     yield return type;
             }
         }
+    }
+
+    private static IEnumerable<Type> handledTypes(Type type)
+    {
+        return type.GetMethods()
+            .Where(m => HandlerMethodNames.Contains(m.Name) && m.GetParameters().Length > 0)
+            .Select(m => m.GetParameters()[0].ParameterType);
+    }
+
+    /// <summary>
+    ///     The exported classes of these assemblies that look like a message handler, by the type they handle. Goes over the
+    ///     types once, however many RPCs there are.
+    /// </summary>
+    internal static ILookup<Type, Type> FindHandlerTypes(IEnumerable<Assembly> assemblies)
+    {
+        return assemblies.SelectMany(x => x.GetExportedTypes())
+            .Where(x => x.IsClass)
+            .SelectMany(x => handledTypes(x).Distinct().Select(requestType => (requestType, HandlerType: x)))
+            .ToLookup(x => x.requestType, x => x.HandlerType);
     }
 
     // --- Chain<> abstract member implementations ---
@@ -256,9 +272,7 @@ public partial class CodeFirstGrpcServiceChain : Chain<CodeFirstGrpcServiceChain
             // metadata here, and both shapes return Task<TResponse> so the body can await the
             // detection call. A server-streaming method returns IAsyncEnumerable<T> directly so
             // its body cannot await the detection call.
-            var detectTenantId = TenantDetection != null
-                                 && rpc.Kind is CodeFirstMethodKind.Unary or CodeFirstMethodKind.ClientStreaming
-                                 && contextArg != null;
+            var detectTenantId = TenantDetection != null && CanDetectTenantId(rpc);
 
             if (detectTenantId)
             {
@@ -325,11 +339,7 @@ public partial class CodeFirstGrpcServiceChain : Chain<CodeFirstGrpcServiceChain
                 var rpcRequestType = rpc.Method.GetParameters()[0].ParameterType;
                 var handlerTypes = HandlerTypesFor(rpcRequestType).ToArray();
 
-                var befores = handlerTypes
-                    .SelectMany(ht => MiddlewarePolicy.FilterMethods<WolverineBeforeAttribute>(
-                                          this, ht.GetMethods(), MiddlewarePolicy.BeforeMethodNames))
-                    .OrderBy(m => m.Name, StringComparer.Ordinal)
-                    .ToArray();
+                var befores = beforesOf(handlerTypes);
 
                 afters = handlerTypes
                     .SelectMany(ht => MiddlewarePolicy.FilterMethods<WolverineAfterAttribute>(
@@ -414,6 +424,36 @@ public partial class CodeFirstGrpcServiceChain : Chain<CodeFirstGrpcServiceChain
                     generatedMethod.Frames.Add(frame);
             }
         }
+    }
+
+    private MethodInfo[] beforesOf(IEnumerable<Type> handlerTypes)
+    {
+        return handlerTypes
+            .SelectMany(ht => MiddlewarePolicy.FilterMethods<WolverineBeforeAttribute>(
+                this, ht.GetMethods(), MiddlewarePolicy.BeforeMethodNames))
+            .OrderBy(m => m.Name, StringComparer.Ordinal)
+            .ToArray();
+    }
+
+    /// <summary>
+    ///     The before-hooks of the handler classes behind this service's RPCs, each with whether it runs in front of the
+    ///     RPC.
+    /// </summary>
+    /// <param name="handlerTypes">From <see cref="FindHandlerTypes" /></param>
+    internal IEnumerable<(MethodInfo Before, bool Runs)> FindBefores(ILookup<Type, Type> handlerTypes)
+    {
+        return SupportedMethods
+            .Select(x => (RequestType: x.Method.GetParameters()[0].ParameterType,
+                TakesHooks: x.Kind != CodeFirstMethodKind.ClientStreaming))
+            .Distinct()
+            .SelectMany(rpc => beforesOf(handlerTypes[rpc.RequestType])
+                .Select(x => (x, rpc.TakesHooks && IsBeforeApplicable(x, rpc.RequestType))));
+    }
+
+    internal static bool CanDetectTenantId(CodeFirstRpcMethod rpc)
+    {
+        return rpc.Kind is CodeFirstMethodKind.Unary or CodeFirstMethodKind.ClientStreaming
+               && rpc.Method.GetParameters().Any(x => x.ParameterType == typeof(CallContext));
     }
 
     Task<bool> ICodeFile.AttachTypes(GenerationRules rules, Assembly assembly, IServiceProvider? services,
