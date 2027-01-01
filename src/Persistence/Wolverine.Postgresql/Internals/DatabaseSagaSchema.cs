@@ -35,7 +35,7 @@ namespace Wolverine.Postgresql.Internals;
     Justification = "Reflection-based STJ over runtime saga state type; AOT consumers supply a JsonSerializerContext. See AOT guide.")]
 [UnconditionalSuppressMessage("AOT", "IL3050",
     Justification = "Reflection-based STJ over runtime saga state type; AOT consumers supply a JsonSerializerContext. See AOT guide.")]
-public class DatabaseSagaSchema<T, TId> : IDatabaseSagaSchema<TId, T> where T : Saga
+public class DatabaseSagaSchema<T, TId> : IDatabaseSagaSchema<TId, T>, IBatchedSagaSchema<T> where T : Saga
 {
     private readonly DatabaseSettings _settings;
     private readonly string _insertSql;
@@ -108,55 +108,94 @@ public class DatabaseSagaSchema<T, TId> : IDatabaseSagaSchema<TId, T> where T : 
 
     public async Task InsertAsync(T saga, DbTransaction transaction, CancellationToken cancellationToken)
     {
+        var write = await BuildInsertAsync(saga, transaction, cancellationToken);
+        await SagaWriteBatch.ExecuteOneAtATimeAsync(transaction, [write], cancellationToken);
+    }
+
+    public async Task UpdateAsync(T saga, DbTransaction transaction, CancellationToken cancellationToken)
+    {
+        var write = await BuildUpdateAsync(saga, transaction, cancellationToken);
+        await SagaWriteBatch.ExecuteOneAtATimeAsync(transaction, [write], cancellationToken);
+    }
+
+    public async Task DeleteAsync(T saga, DbTransaction transaction, CancellationToken cancellationToken)
+    {
+        var write = await BuildDeleteAsync(saga, transaction, cancellationToken);
+        await SagaWriteBatch.ExecuteOneAtATimeAsync(transaction, [write], cancellationToken);
+    }
+
+    // GH-7115. Built here, sent by the caller: alone, or in one batch with the inbox "handled" mark
+
+    async ValueTask<BatchedWrite> IBatchedSagaSchema<T>.BuildInsertAsync(T saga, DbTransaction transaction,
+        CancellationToken cancellationToken) => await BuildInsertAsync(saga, transaction, cancellationToken);
+
+    async ValueTask<BatchedWrite> IBatchedSagaSchema<T>.BuildUpdateAsync(T saga, DbTransaction transaction,
+        CancellationToken cancellationToken) => await BuildUpdateAsync(saga, transaction, cancellationToken);
+
+    async ValueTask<BatchedWrite> IBatchedSagaSchema<T>.BuildDeleteAsync(T saga, DbTransaction transaction,
+        CancellationToken cancellationToken) => await BuildDeleteAsync(saga, transaction, cancellationToken);
+
+    internal async ValueTask<BatchedWrite> BuildInsertAsync(T saga, DbTransaction transaction, CancellationToken cancellationToken)
+    {
         // GH-5345: the storage, not user code, owns LastModified. Set before the body is serialized.
         saga.LastModified = (_settings.Durability?.Clock ?? TimeProvider.System).GetUtcNow();
         var id = IdSource(saga);
         if (id == null || id.Equals(default(TId))) throw new LightweightSagaStorageException(nameof(saga));
         
         await EnsureStorageExistsAsync(cancellationToken);
-        await transaction.CreateCommand(_insertSql).As<NpgsqlCommand>()
+        var cmd = transaction.CreateCommand(_insertSql).As<NpgsqlCommand>()
             .With("id", id!)
             .With("body", JsonSerializer.SerializeToUtf8Bytes(saga, _settings.SagaSerializerOptions), NpgsqlDbType.Jsonb)
             .With("last_modified", saga.LastModified)
-            .With("completed_at", (object?)saga.CompletedAt ?? DBNull.Value, NpgsqlDbType.TimestampTz)
-            .ExecuteNonQueryAsync(cancellationToken);
+            .With("completed_at", (object?)saga.CompletedAt ?? DBNull.Value, NpgsqlDbType.TimestampTz);
 
-        saga.Version = 1;
+        return new BatchedWrite(cmd, (_, _) =>
+        {
+            saga.Version = 1;
+            return Task.CompletedTask;
+        });
     }
 
-    public async Task UpdateAsync(T saga, DbTransaction transaction, CancellationToken cancellationToken)
+    internal async ValueTask<BatchedWrite> BuildUpdateAsync(T saga, DbTransaction transaction, CancellationToken cancellationToken)
     {
         // GH-5345: the storage, not user code, owns LastModified. Set before the body is serialized.
         saga.LastModified = (_settings.Durability?.Clock ?? TimeProvider.System).GetUtcNow();
         await EnsureStorageExistsAsync(cancellationToken);
 
         var id = IdSource(saga);
-        var count = await transaction.CreateCommand(_updateSql).As<NpgsqlCommand>()
+        var cmd = transaction.CreateCommand(_updateSql).As<NpgsqlCommand>()
             .With("body", JsonSerializer.SerializeToUtf8Bytes(saga, _settings.SagaSerializerOptions), NpgsqlDbType.Jsonb)
             .With("id", id!)
             .With("version", saga.Version)
             .With("last_modified", saga.LastModified)
-            .With("completed_at", (object?)saga.CompletedAt ?? DBNull.Value, NpgsqlDbType.TimestampTz)
-            .ExecuteNonQueryAsync(cancellationToken);
+            .With("completed_at", (object?)saga.CompletedAt ?? DBNull.Value, NpgsqlDbType.TimestampTz);
 
-        if (count == 0)
-            throw new SagaConcurrencyException(
-                $"Saga of type {saga.GetType().FullNameInCode()} and id {id} cannot be updated because of optimistic concurrency violations");
-        
-        saga.Version++;
+        return new BatchedWrite(cmd, (count, _) =>
+        {
+            if (count == 0)
+                throw new SagaConcurrencyException(
+                    $"Saga of type {saga.GetType().FullNameInCode()} and id {id} cannot be updated because of optimistic concurrency violations");
+
+            saga.Version++;
+            return Task.CompletedTask;
+        });
     }
 
-    public async Task DeleteAsync(T saga, DbTransaction transaction, CancellationToken cancellationToken)
+    internal async ValueTask<BatchedWrite> BuildDeleteAsync(T saga, DbTransaction transaction, CancellationToken cancellationToken)
     {
         await EnsureStorageExistsAsync(cancellationToken);
         var id = IdSource(saga);
         var cmd = transaction.CreateCommand(_deleteSql).With("id", id!);
         if (_deleteChecksVersion) cmd.With("version", saga.Version);
 
-        var count = await cmd.ExecuteNonQueryAsync(cancellationToken);
-        if (_deleteChecksVersion && count == 0)
-            throw new SagaConcurrencyException(
-                $"Actor of type {saga.GetType().FullNameInCode()} and id {id} cannot be completed because it was changed or completed since this copy of it was loaded");
+        return new BatchedWrite(cmd, (count, _) =>
+        {
+            if (_deleteChecksVersion && count == 0)
+                throw new SagaConcurrencyException(
+                    $"Actor of type {saga.GetType().FullNameInCode()} and id {id} cannot be completed because it was changed or completed since this copy of it was loaded");
+
+            return Task.CompletedTask;
+        });
     }
 
     public async Task<T?> LoadAsync(TId id, DbTransaction tx, CancellationToken cancellationToken)

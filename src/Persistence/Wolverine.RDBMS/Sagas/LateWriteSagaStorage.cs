@@ -3,6 +3,7 @@ using Wolverine.Actors;
 using Wolverine.Persistence.Durability;
 using Wolverine.Persistence.Sagas;
 using Wolverine.RDBMS.Actors;
+using Wolverine.RDBMS.Transactions;
 using Wolverine.Runtime;
 
 namespace Wolverine.RDBMS.Sagas;
@@ -81,6 +82,16 @@ internal sealed class LateWriteSagaStorage<TId, TSaga> : ISagaStorage<TId, TSaga
 
     void IDatabaseSagaStorage.AfterCommit(Action action) => _afterCommit += action;
 
+    void IDatabaseSagaStorage.InboxMarked() => _inboxMarked = true;
+
+    private bool _inboxMarked;
+
+    /// <summary>
+    ///     GH-7115. The message being handled. Its inbox row is marked handled in the write transaction, so the actor's
+    ///     state and the mark commit together
+    /// </summary>
+    internal MessageContext? Context { get; init; }
+
     public async Task<TSaga?> LoadAsync(TId id, CancellationToken cancellationToken)
     {
         assertNotFinished();
@@ -120,15 +131,26 @@ internal sealed class LateWriteSagaStorage<TId, TSaga> : ISagaStorage<TId, TSaga
         {
             assertNotFinished();
 
+            IReadOnlyList<Envelope> marked = [];
             if (_tx != null || hasWrites())
             {
                 await beginWritingAsync(cancellationToken).ConfigureAwait(false);
                 await writeAsync(cancellationToken).ConfigureAwait(false);
+
+                // GH-7115. After the writes, so a stale write the version check refuses rolls the mark back with it
+                if (!_inboxMarked && Context != null)
+                {
+                    marked = await SqlTransactionScope.MarkHandledInTransactionAsync(Context, _database, _connection,
+                        _tx!, cancellationToken).ConfigureAwait(false);
+                }
+
                 await _tx!.CommitAsync(cancellationToken).ConfigureAwait(false);
             }
 
             _finished = true;
             _tx = null;
+
+            foreach (var envelope in marked) envelope.Status = EnvelopeStatus.Handled;
 
             _afterCommit?.Invoke();
         }

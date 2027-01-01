@@ -541,9 +541,10 @@ internal sealed class ActorTopology
 
     /// <summary>
     ///     GH-7105. The slot transports that keep the last owner of a slot from going on by themselves, or have only one node:
-    ///     the database queues with their fence, SQLite, Kafka's consumer groups and Pulsar's exclusive subscriptions
+    ///     the database queues with their fence, and SQLite. GH-7146: not Kafka and Pulsar. Their consumer group and exclusive
+    ///     subscription keep a second node from reading a slot, but not a frozen node from running what it had already read
     /// </summary>
-    internal static readonly string[] SchemesWithAFenceOfTheirOwn = [..FencedByDefaultSchemes, "sqlite", "kafka", "pulsar"];
+    internal static readonly string[] SchemesWithAFenceOfTheirOwn = [..FencedByDefaultSchemes, "sqlite"];
 
     public string Name { get; }
 

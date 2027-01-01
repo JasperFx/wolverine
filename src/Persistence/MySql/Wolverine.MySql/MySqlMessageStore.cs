@@ -31,6 +31,10 @@ namespace Wolverine.MySql;
 
 internal partial class MySqlMessageStore : MessageDatabase<MySqlConnection>, ISagaStorageCodeSource, IConnectionPoolSize
 {
+    // GH-7115. In a MySqlConnector batch the row counts of the commands came back wrong (a saga update that matched
+    // read as 0 rows), and the version check reads them, so the saga storage sends its statements one at a time here
+    internal override bool BatchesCommands => false;
+
     /// <summary>GH-7061. MySqlConnector's Maximum Pool Size (100 unless the connection string says otherwise)</summary>
     int? IConnectionPoolSize.MaxConnectionPoolSize
     {
