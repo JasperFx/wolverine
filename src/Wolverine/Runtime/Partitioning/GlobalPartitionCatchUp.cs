@@ -8,7 +8,8 @@ namespace Wolverine.Runtime.Partitioning;
 /// <summary>
 ///     GH-7020. A listener of a global partition slot that can say when it read the slot's queue, so the node that has
 ///     just taken the slot knows when it has read everything that was waiting there. The PostgreSQL and SQL Server
-///     database queue listeners report their reads. GH-7122: a listener that does not (every broker) catches up by a
+///     database queue listeners report their reads. GH-7122: a listener that does not, on a queue that delivers in order to one consumer
+///     (<see cref="Endpoint.DeliversInOrderToOneConsumer" />), catches up by a
 ///     round trip instead, see <see cref="GlobalPartitionCatchUp.Delivered" />
 /// </summary>
 internal interface IReportGlobalPartitionReads
@@ -46,7 +47,7 @@ internal interface IReportGlobalPartitionReads
 ///             A read of the slot's queue that started after this node's last write to the queue came back empty, while
 ///             no message this node routed through the queue is still on its way there: not yet written by the slot's
 ///             sending agent, or still in an open transaction's outbox. GH-7122: on a slot whose listener does not report
-///             its reads (every broker), instead every message this node routed through the queue while catching up has
+///             its reads and whose queue delivers in order to one consumer, instead every message this node routed through the queue while catching up has
 ///             come back through the slot's listener, and at least one has. In a queue that delivers in order to one
 ///             consumer, what waited ahead of them has then been handed to the companion queue. Until one comes back, the
 ///             slot's messages go through the queue; one that never comes back stops holding the catch-up after
@@ -139,7 +140,7 @@ internal sealed class GlobalPartitionCatchUp
     private bool _companionRecoveredSinceWait = true;
     private Action? _readAgain;
 
-    // GH-7122. True when the slot's listener does not report its reads (every broker). Caught up then takes a round trip
+    // GH-7122. True when the slot's listener does not report its reads, on a queue that delivers in order. Caught up then takes a round trip
     // instead of an empty read: every message this node routed through the queue while catching up has come back
     // through the slot's listener, at least one has, and so everything that waited ahead of them in the queue has been
     // handed to the companion queue before them

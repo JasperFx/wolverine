@@ -90,6 +90,9 @@ internal class OrderedBrokerQueue : Endpoint
 
     public int Deliveries => Volatile.Read(ref _deliveries);
 
+    // GH-7122. It delivers in order, so its slots catch up by a round trip
+    internal override bool DeliversInOrderToOneConsumer => true;
+
     /// <summary>Forget what was delivered and refused so far</summary>
     public void ResetCounts()
     {

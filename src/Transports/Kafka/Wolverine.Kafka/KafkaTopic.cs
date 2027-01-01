@@ -27,6 +27,11 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
     // GH-6682 (jasperfx#1442): every CommitMode commits or stores only the offsets of finished records, so the consumer
     // group reads anything unfinished again after a crash. Not a hot-tail listener, whose throwaway group never replays,
     // nor one whose consumer options turn on Kafka's own auto-commit with automatic offset storage
+    // GH-7122. A partition is read in order. A topic with several partitions is only in order within each of them, so a
+    // message that came back through one says nothing about the others. -1 is the broker's default, one partition unless
+    // the broker was set up otherwise
+    internal override bool DeliversInOrderToOneConsumer => Specification.NumPartitions is -1 or 1 && !IsHotTail;
+
     internal override bool RedeliversUnacknowledged
     {
         get

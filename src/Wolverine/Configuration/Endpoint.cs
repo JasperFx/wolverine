@@ -480,6 +480,16 @@ public abstract partial class Endpoint : ICircuitParameters, IDescribesPropertie
     internal virtual bool RedeliversUnacknowledged => false;
 
     /// <summary>
+    ///     GH-7122. Whether the queue behind this endpoint hands its messages to a global partition slot's one consumer in
+    ///     the order they were sent: a RabbitMQ queue, a Kafka topic with one partition, a NATS JetStream stream, an
+    ///     exclusive or failover Pulsar subscription, a Redis stream, an Azure Service Bus queue or subscription with
+    ///     sessions, an Amazon SQS FIFO queue. On such a slot a listener that does not report its reads catches up by a
+    ///     round trip (see <see cref="Wolverine.Runtime.Partitioning.GlobalPartitionCatchUp" />). False for everything else,
+    ///     whose slots take the local shortcut as soon as they listen, with the order of a group best effort
+    /// </summary>
+    internal virtual bool DeliversInOrderToOneConsumer => false;
+
+    /// <summary>
     ///     GH-6715. Whether a <see cref="EndpointMode.BufferedInMemory"/> listener on this endpoint settles each delivery
     ///     only once its message is handled, rather than as soon as it is queued in memory (see
     ///     <c>ISettlesAfterHandlingListener</c>). Most buffered listeners acknowledge on receipt, so a crash loses what is
@@ -1236,7 +1246,7 @@ public abstract partial class Endpoint : ICircuitParameters, IDescribesPropertie
 
     /// <summary>
     /// GH-7020. On a slot of a global partitioned topology, the catch-up of the node that has just taken the slot or
-    /// started listening to it again. The database queues catch up by their reads of the slot's queue, every broker by a
+    /// started listening to it again. The database queues catch up by their reads of the slot's queue, an ordered broker queue by a
     /// round trip through it (GH-7122). Null on every other endpoint, and on a node that has never listened to the slot
     /// </summary>
     internal Wolverine.Runtime.Partitioning.GlobalPartitionCatchUp? GlobalPartitionCatchUp { get; set; }

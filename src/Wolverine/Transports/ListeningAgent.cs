@@ -1477,10 +1477,12 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         // GH-7132. The same test the slot's listener reads nothing before this has begun by
         if (!Endpoint.IsGlobalPartitionSlotThatCatchesUp) return;
 
-        // GH-7122. A listener that does not report its reads (every broker) catches up by a round trip through the queue
+        // GH-7122. A listener that does not report its reads catches up by a round trip through the queue, if the queue
+        // delivers in order to its one consumer. Anywhere else a round trip proves nothing, and the slot takes the shortcut
+        // as soon as it listens
         if (Listener is not IReportGlobalPartitionReads reader)
         {
-            await beginRoundTripCatchUpAsync();
+            if (Endpoint.DeliversInOrderToOneConsumer) await beginRoundTripCatchUpAsync();
             return;
         }
 
@@ -1536,8 +1538,9 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
     }
 
     /// <summary>
-    /// GH-7122. A broker can't say whether the slot's queue is empty, so a slot whose listener does not report its reads
-    /// catches up by a round trip: until a message this node routed through the queue has come back through this listener
+    /// GH-7122. A broker can't say whether the slot's queue is empty, so a slot whose listener does not report its reads, on
+    /// a queue that delivers in order to one consumer (<see cref="Endpoint.DeliversInOrderToOneConsumer" />), catches up by
+    /// a round trip: until a message this node routed through the queue has come back through this listener
     /// (and every other one routed since), the slot's messages go through the queue behind whatever waited there. Begun on
     /// every start, so after a slot moves and after a pause alike. Costs one trip through the broker after each start
     /// </summary>

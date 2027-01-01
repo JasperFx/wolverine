@@ -75,8 +75,8 @@ internal class GlobalPartitionedRoute : IMessageRoute
             {
                 // GH-7020. A node that has just taken the slot sends through the slot's queue until it has read
                 // everything that waited there and recovered what the old owner handed back. A message sent straight to
-                // the companion queue before then would run ahead of the earlier messages of its group. A broker slot
-                // catches up by a round trip through its queue (GH-7122)
+                // the companion queue before then would run ahead of the earlier messages of its group. An ordered broker
+                // slot catches up by a round trip through its queue (GH-7122); any other slot's catch-up is null
                 var catchUp = externalEndpoint.GlobalPartitionCatchUp;
                 if (catchUp != null && !catchUp.IsCaughtUp)
                 {

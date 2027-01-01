@@ -61,6 +61,9 @@ public class AmazonSqsQueue : Endpoint, IBrokerQueue, IMassTransitInteropEndpoin
 
     internal bool IsFifoQueue => QueueName.EndsWith(".fifo", StringComparison.OrdinalIgnoreCase);
 
+    // GH-7122. A standard queue delivers in no particular order
+    internal override bool DeliversInOrderToOneConsumer => IsFifoQueue;
+
     /// <summary>
     ///     The <c>MessageDeduplicationId</c> to send for this envelope, or null for none. A FIFO queue
     ///     without <c>ContentBasedDeduplication</c> rejects any send that carries no
