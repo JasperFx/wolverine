@@ -2,8 +2,9 @@ name: docs-snippets
 
 # GH-6546. The docs embed code from src through mdsnippets, which writes each snippet's source line range into the
 # markdown. A change that moves those lines, or edits a snippet, leaves the docs stale until mdsnippets runs again, and
-# nothing noticed until somebody next ran it. This runs it and fails when it rewrites anything: run `mdsnippets` from
-# the repository root (dotnet tool install -g MarkdownSnippets.Tool) and commit what it changes.
+# nothing noticed until somebody next ran it. This runs it and fails when it changes a snippet's content (line ranges
+# alone don't count; the docs build refreshes those): run `mdsnippets` from the repository root
+# (dotnet tool install -g MarkdownSnippets.Tool) and commit what it changes.
 
 on:
   push:
@@ -39,11 +40,23 @@ jobs:
       - name: Run mdsnippets
         run: mdsnippets
 
-      - name: Fail on snippet drift
+      - name: Fail on snippet drift (line ranges ignored)
+        shell: bash
         run: |
-          if [ -n "$(git status --porcelain)" ]; then
-            echo "::error::mdsnippets rewrote the files below. Run 'mdsnippets' from the repository root and commit the result."
-            git status --porcelain
-            git diff --stat
+          # Only a change to a snippet's code, or a snippet added or removed, fails this check. A snippet whose
+          # source merely moved changes nothing but the #Lx-Ly range of its "snippet source" link; that is noise,
+          # and the docs build runs mdsnippets anyway, so the published links are always current.
+          strip() { sed -E 's/#L[0-9]+-L[0-9]+//g'; }
+          drift=""
+          for f in $(git diff --name-only); do
+            if ! diff -q <(git show HEAD:"$f" | strip) <(strip < "$f") > /dev/null; then drift="$drift $f"; fi
+          done
+          untracked=$(git ls-files --others --exclude-standard)
+          if [ -n "$drift$untracked" ]; then
+            echo "::error::mdsnippets changed snippet content. Run 'mdsnippets' from the repository root and commit the result."
+            [ -n "$drift" ] && git diff -- $drift
+            [ -n "$untracked" ] && echo "$untracked"
             exit 1
           fi
+          moved=$(git diff --name-only)
+          if [ -n "$moved" ]; then echo "::notice::Only snippet line ranges moved (not a failure): $(echo $moved)"; fi
