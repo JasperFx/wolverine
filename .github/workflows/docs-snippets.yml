@@ -46,7 +46,8 @@ jobs:
           # Only a change to a snippet's code, or a snippet added or removed, fails this check. A snippet whose
           # source merely moved changes nothing but the #Lx-Ly range of its "snippet source" link; that is noise,
           # and the docs build runs mdsnippets anyway, so the published links are always current.
-          strip() { sed -E 's/#L[0-9]+-L[0-9]+//g'; }
+          # Only the line range of mdsnippets' own "snippet source" link, never text inside a snippet's code
+          strip() { sed -E "s/#L[0-9]+(-L[0-9]+)?' title='Snippet source file'/' title='Snippet source file'/g"; }
           drift=""
           for f in $(git diff --name-only); do
             if ! diff -q <(git show HEAD:"$f" | strip) <(strip < "$f") > /dev/null; then drift="$drift $f"; fi

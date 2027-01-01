@@ -62,7 +62,7 @@ internal class StickyPostgresqlQueueListenerAgent : IAgent
         // The endpoint is addressed by the DATABASE, not by the identifier that got us here: that is what
         // MultiTenantedQueueSender and MultiTenantedQueueListener stamp for the non-exclusive queues, and
         // received_at has to agree with them for inbox recovery.
-        var tenantEndpoint = new TenantedPostgresqlQueue(queue, database.NpgsqlDataSource, database.Name);
+        var tenantEndpoint = new TenantedPostgresqlQueue(queue, database.NpgsqlDataSource, database.Name, database);
         return tenantEndpoint;
     }
 

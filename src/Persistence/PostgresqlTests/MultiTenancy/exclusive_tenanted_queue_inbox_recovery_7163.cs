@@ -201,6 +201,25 @@ public class exclusive_tenanted_queue_inbox_recovery_7163 : PostgresqlContext, I
         return count;
     }
 
+    [Fact]
+    public async Task the_listener_of_each_database_recovers_from_that_database_only()
+    {
+        var runtime = _host.GetRuntime();
+        var allStores = await runtime.Stores.FindAllAsync();
+        allStores.Count.ShouldBeGreaterThan(1);
+
+        foreach (var store in await tenantStoresAsync(runtime))
+        {
+            var agent = runtime.Endpoints.FindListeningAgent(PostgresqlQueue.ToUri(QueueName, store.Name));
+            agent.ShouldNotBeNull();
+
+            // The stores its own inbox recovery queries on every pass: one, not one per database
+            var queried = allStores.Where(x => agent.Endpoint.InboxAddressesIn(x).Count > 0).ToArray();
+            queried.Length.ShouldBe(1);
+            queried[0].Name.ShouldBe(store.Name);
+        }
+    }
+
     private async Task<IReadOnlyList<IMessageStore>> tenantStoresAsync(IWolverineRuntime runtime)
     {
         var stores = runtime.Stores.Main.As<MultiTenantedMessageStore>();
@@ -263,8 +282,9 @@ public class ExclusiveTenantedQueueMessageHandler
 {
     public static void Handle(ExclusiveTenantedQueueMessage message, Envelope envelope)
     {
-        // The listener it came in through: a local queue's when the durability agent recovered it there
-        ExclusiveTenantedQueueMessages.Record(message.Id, envelope.Listener?.Address ?? envelope.Destination!);
+        // The receiver that ran it stamps its own address as the reply address (the seeds leave it empty): a local queue's
+        // when the durability agent recovered it there
+        ExclusiveTenantedQueueMessages.Record(message.Id, envelope.ReplyUri!);
     }
 }
 
