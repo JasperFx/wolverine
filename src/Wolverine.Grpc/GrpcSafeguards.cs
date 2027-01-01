@@ -48,12 +48,14 @@ internal static class GrpcSafeguards
         foreach (var chain in graph.HandWrittenChains)
         {
             warnAboutUncheckedTenants(chain.ServiceClassType, "a unary method",
+                "check the tenant id in the RPC method or through authorization",
                 chain.SupportedMethods.Where(x => !HandWrittenGrpcServiceChain.CanDetectTenantId(x)).Select(x => x.Method), logger);
         }
 
         foreach (var chain in graph.CodeFirstChains)
         {
             warnAboutUncheckedTenants(chain.ServiceContractType, "a unary or client-streaming method",
+                "check the tenant through authorization",
                 chain.SupportedMethods.Where(x => !CodeFirstGrpcServiceChain.CanDetectTenantId(x)).Select(x => x.Method), logger);
         }
     }
@@ -63,21 +65,26 @@ internal static class GrpcSafeguards
     /// </summary>
     public static void WarnAboutSkipped(Type serviceType, GrpcTenantIdDetection? tenantDetection, ILogger logger)
     {
+        // A stub is only an option for a service that comes from a .proto file
+        var whatElse = GrpcServiceChain.FindProtoServiceBase(serviceType) != null
+            ? "use an abstract [WolverineGrpcService] stub"
+            : "put [ServiceContract] on the interface of the service";
+
         var deduplicated = serviceType.GetMethods().Where(isDeduplicated).Select(x => x.Name).Distinct().ToList();
         if (isDeduplicated(serviceType)) deduplicated.Insert(0, "the class");
 
         if (deduplicated.Count > 0)
         {
             logger.LogWarning(
-                "[Deduplicated] does nothing on the gRPC service {ServiceType} ({Places}), so a repeated call runs again. The class is mapped as it is, without a generated class that could look for the key. Put the attribute on a message handler that the RPC method calls, with a member of the message as the key, or use an abstract [WolverineGrpcService] stub",
-                serviceType.FullNameInCode(), deduplicated.Join(", "));
+                "[Deduplicated] does nothing on the gRPC service {ServiceType} ({Places}), so a repeated call runs again. The class is mapped as it is, without a generated class that could look for the key. Put the attribute on a message handler that the RPC method calls, with a member of the message as the key, or {WhatElse}",
+                serviceType.FullNameInCode(), deduplicated.Join(", "), whatElse);
         }
 
         if (tenantDetection is { AssertTenantExists: true, Strategies.Count: > 0 })
         {
             logger.LogWarning(
-                "TenantId.AssertExists() doesn't cover the gRPC service {ServiceType}, so a call without a tenant id isn't refused there. The class is mapped as it is, without a generated class that could look for the tenant id. Check it in the RPC methods or through authorization, or use an abstract [WolverineGrpcService] stub",
-                serviceType.FullNameInCode());
+                "TenantId.AssertExists() doesn't cover the gRPC service {ServiceType}, so a call without a tenant id isn't refused there. The class is mapped as it is, without a generated class that could look for the tenant id. Check it in the RPC methods or through authorization, or {WhatElse}",
+                serviceType.FullNameInCode(), whatElse);
         }
     }
 
@@ -85,10 +92,14 @@ internal static class GrpcSafeguards
     ///     The hooks of a generated code-first service come off the handler classes, where they run in the handler's own
     ///     pipeline too, and can take services there. So this is only about the hooks that are meant for gRPC.
     /// </summary>
-    public static void WarnAboutSkippedHandlerHooks(GrpcGraph graph, ILogger logger)
+    public static void WarnAboutSkippedHandlerHooks(GrpcGraph graph, IEnumerable<Assembly> assemblies, ILogger logger)
     {
+        if (graph.CodeFirstChains.Count == 0) return;
+
+        var handlers = CodeFirstGrpcServiceChain.FindHandlerTypes(assemblies);
+
         // One handler class can be behind several services, and a hook that doesn't fit one can fit another
-        var skipped = graph.CodeFirstChains.SelectMany(x => x.FindBefores())
+        var skipped = graph.CodeFirstChains.SelectMany(x => x.FindBefores(handlers))
             .GroupBy(x => x.Before, x => x.Runs)
             .Where(x => !x.Any(runs => runs) && isForGrpc(x.Key))
             .Select(x => x.Key)
@@ -98,8 +109,15 @@ internal static class GrpcSafeguards
         {
             logger.LogWarning(
                 "Wolverine never calls {Methods} of {HandlerType} in front of a gRPC call, so such a call isn't checked by it. In a generated code-first service a hook can only take the request of a unary or server-streaming RPC, a CallContext, and parameters with an attribute such as [Entity]. Move a check that needs anything else, such as a service, into the message handler",
-                hooks.Select(x => x.Name).Distinct().Join(", "), hooks.Key.FullNameInCode());
+                namesOf(hooks), hooks.Key.FullNameInCode());
         }
+    }
+
+    // With the parameters, because another method of the same name can be a hook that does run
+    private static string namesOf(IEnumerable<MethodInfo> hooks)
+    {
+        return hooks.Select(x => $"{x.Name}({x.GetParameters().Select(p => p.ParameterType.NameInCode()).Join(", ")})")
+            .Distinct().Join(", ");
     }
 
     private static void warnAboutSkippedHooks(Type serviceType, IReadOnlyList<MethodInfo> hooks, string whatToDo,
@@ -108,8 +126,8 @@ internal static class GrpcSafeguards
         if (hooks.Count == 0) return;
 
         logger.LogWarning(
-            "Wolverine never calls {Methods} on the gRPC service {ServiceType}, so a call isn't checked by it. {WhatToDo} Mark a method that is no hook with [WolverineIgnore]",
-            hooks.Select(x => x.Name).Distinct().Join(", "), serviceType.FullNameInCode(), whatToDo);
+            "Wolverine never calls {Methods} on the gRPC service {ServiceType}, so a call isn't checked by it. {WhatToDo} If your own code calls it, or it is no hook, mark it with [WolverineIgnore]",
+            namesOf(hooks), serviceType.FullNameInCode(), whatToDo);
     }
 
     private static void warnAboutIgnoredDeduplication(GrpcGraph graph, ILogger logger)
@@ -118,7 +136,7 @@ internal static class GrpcSafeguards
         {
             warnAboutIgnoredDeduplication(chain, chain.StubType,
                 chain.SupportedMethods.Select(x => (x.Method, chain.StubMethodFor(x))),
-                "the stub class, for all of its RPCs. To deduplicate one RPC, put the attribute on its message handler, with a member of the request as the key",
+                "the stub class, for all of its RPCs. To deduplicate one unary RPC, put the attribute on its message handler, with a member of the request as the key. A single streaming RPC can't be deduplicated",
                 logger);
         }
 
@@ -129,7 +147,7 @@ internal static class GrpcSafeguards
             warnAboutIgnoredDeduplication(chain, chain.ServiceClassType,
                 chain.SupportedMethods.Select(x =>
                     (x.Method, (MethodInfo?)map.TargetMethods[Array.IndexOf(map.InterfaceMethods, x.Method)])),
-                $"the methods of the contract {chain.ServiceContractType.FullNameInCode()}, or from the service class for all of its methods. Move the attribute to the contract's method",
+                $"the methods of the contract {chain.ServiceContractType.FullNameInCode()}, or from the service class for all of its methods. Move the attribute to the contract's method if that is a unary one with a CallContext parameter, and take the key from the metadata of the call. gRPC can't deduplicate any other method",
                 logger);
         }
     }
@@ -138,7 +156,9 @@ internal static class GrpcSafeguards
         IEnumerable<(MethodInfo Rpc, MethodInfo? Implementation)> methods, string whereItBelongs, ILogger logger)
     {
         var ignored = methods
-            .Select(x => (x.Rpc.Name, Attribute: x.Implementation?.GetCustomAttribute<DeduplicatedAttribute>(),
+            // The first is the method's own. GetCustomAttribute() throws if a base method has one of another type
+            .Select(x => (x.Rpc.Name,
+                Attribute: x.Implementation?.GetCustomAttributes<DeduplicatedAttribute>().FirstOrDefault(),
                 Requirement: GrpcDeduplication.RequirementFor(chain, serviceType, x.Rpc)))
             .Where(x => x.Attribute != null)
             .ToArray();
@@ -179,15 +199,15 @@ internal static class GrpcSafeguards
 
     private static string headerOf(string? key) => key ?? DeduplicationRequirement.DefaultHeaderName;
 
-    private static void warnAboutUncheckedTenants(Type serviceType, string coveredMethod, IEnumerable<MethodInfo> methods,
-        ILogger logger)
+    private static void warnAboutUncheckedTenants(Type serviceType, string coveredMethod, string whatElse,
+        IEnumerable<MethodInfo> methods, ILogger logger)
     {
         var names = methods.Select(x => x.Name).ToArray();
         if (names.Length == 0) return;
 
         logger.LogWarning(
-            "TenantId.AssertExists() doesn't cover {Methods} of the gRPC service {ServiceType}, so a call without a tenant id isn't refused there. Wolverine can only look for the tenant id in {CoveredMethod} with a CallContext parameter. Add the parameter if that is all that is missing, or else check the tenant id in the message handler or through authorization",
-            names.Join(", "), serviceType.FullNameInCode(), coveredMethod);
+            "TenantId.AssertExists() doesn't cover {Methods} of the gRPC service {ServiceType}, so a call without a tenant id isn't refused there. Wolverine can only look for the tenant id in {CoveredMethod} with a CallContext parameter. Add the parameter if that is all that is missing, or else {WhatElse}",
+            names.Join(", "), serviceType.FullNameInCode(), coveredMethod, whatElse);
     }
 
     private static bool isDeduplicated(MemberInfo member)

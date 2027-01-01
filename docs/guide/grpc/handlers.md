@@ -274,8 +274,9 @@ On a hand-written service class, and in a code-first service that Wolverine gene
 a service as a parameter never runs**. It can only take the request, the `CallContext`, and parameters with an attribute such
 as `[Entity]`. Wolverine logs a warning when the application starts if it finds such a hook. For a hook on a handler class
 it only does so if the hook returns a `Status?` or is scoped to gRPC, because any other one still runs in the handler's own
-pipeline. A start from pre-generated code doesn't look at the handler classes. Put a check that needs a service in the
-message handler, and [let it throw](#a-check-in-the-message-handler). Hooks on a proto-first stub can take services.
+pipeline. A start from pre-generated code with `TypeLoadMode.Static` doesn't look at the handler classes. Put a check that
+needs a service in the message handler, and [let it throw](#a-check-in-the-message-handler). Hooks on a proto-first stub can
+take services.
 :::
 
 A code-first service that Wolverine generates has no class of its own to put a hook on, so Wolverine takes the hooks of

@@ -1,15 +1,19 @@
 using System.ServiceModel;
 using Grpc.Core;
+using JasperFx;
+using JasperFx.CodeGeneration;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using ProtoBuf;
 using ProtoBuf.Grpc;
+using ProtoBuf.Grpc.Configuration;
 using ProtoBuf.Grpc.Server;
 using Shouldly;
 using Wolverine.Attributes;
 using Wolverine.Grpc.Tests.GrpcSafeguards.Generated;
+using Wolverine.Persistence;
 using Xunit;
 
 namespace Wolverine.Grpc.Tests.GrpcSafeguards;
@@ -29,7 +33,7 @@ public class safeguards_that_do_nothing(safeguards_that_do_nothing.Applications 
     {
         var warning = warningsOf<SkippedHooksGrpcService>(apps.Plain).ShouldHaveSingleItem();
 
-        warning.ShouldContain($"{nameof(SkippedHooksGrpcService.LoadAsync)}, {nameof(SkippedHooksGrpcService.Validate)} on");
+        warning.ShouldContain("never calls LoadAsync(SafeguardLookup), Validate(SafeguardRequest, SafeguardLookup) on");
         warning.ShouldNotContain(nameof(SkippedHooksGrpcService.Before));
         warning.ShouldNotContain(nameof(SkippedHooksGrpcService.Authorize));
     }
@@ -39,7 +43,7 @@ public class safeguards_that_do_nothing(safeguards_that_do_nothing.Applications 
     {
         var warning = warningsOf(nameof(SafeguardHandler), apps.Plain).ShouldHaveSingleItem();
 
-        warning.ShouldContain($"{nameof(SafeguardHandler.Before)}, {nameof(SafeguardHandler.Validate)} of");
+        warning.ShouldContain("never calls Before(SafeguardLookup), Validate(SafeguardRequest, SafeguardLookup) of");
 
         // The handler's own pipeline calls this one
         warning.ShouldNotContain(nameof(SafeguardHandler.LoadAsync));
@@ -50,7 +54,15 @@ public class safeguards_that_do_nothing(safeguards_that_do_nothing.Applications 
     {
         var warning = warningsOf(nameof(SafeguardStreamHandler), apps.Plain).ShouldHaveSingleItem();
 
-        warning.ShouldContain($"{nameof(SafeguardStreamHandler.Before)} of");
+        warning.ShouldContain("never calls Before() of");
+    }
+
+    [Fact]
+    public void hooks_of_a_hand_written_service_for_a_request_that_the_client_streams()
+    {
+        var warning = warningsOf<StreamedHooksGrpcService>(apps.Plain).ShouldHaveSingleItem();
+
+        warning.ShouldContain("never calls Validate(IAsyncEnumerable<");
     }
 
     [Fact]
@@ -58,7 +70,7 @@ public class safeguards_that_do_nothing(safeguards_that_do_nothing.Applications 
     {
         var warning = warningsOf<DeduplicatedOverrideStub>(apps.Plain).Where(x => x.Contains("never calls")).ShouldHaveSingleItem();
 
-        warning.ShouldContain($"never calls {nameof(DeduplicatedOverrideStub.Validate)} on");
+        warning.ShouldContain("never calls Validate(ProtoSafeguardItem) on");
     }
 
     [Fact]
@@ -68,6 +80,14 @@ public class safeguards_that_do_nothing(safeguards_that_do_nothing.Applications 
 
         warning.ShouldContain($"[Deduplicated] does nothing on {nameof(ISkippedDeduplication.OnTheClass)} of");
         warning.ShouldContain(nameof(ISkippedDeduplication));
+    }
+
+    [Fact]
+    public void deduplicated_on_an_override_and_on_its_base_method()
+    {
+        var warning = warningsOf<InheritedDeduplicationGrpcService>(apps.Plain).ShouldHaveSingleItem();
+
+        warning.ShouldContain($"[Deduplicated] does nothing on {nameof(IInheritedDeduplication.Once)} of");
     }
 
     [Fact]
@@ -87,7 +107,7 @@ public class safeguards_that_do_nothing(safeguards_that_do_nothing.Applications 
 
         var handWritten = warningsOf<DeduplicatedSettingsGrpcService>(apps.Plain).ShouldHaveSingleItem();
         handWritten.ShouldContain(
-            $"settings of [Deduplicated] on {nameof(IDeduplicatedSettings.OtherKey)}, {nameof(IDeduplicatedSettings.OtherLease)}, {nameof(IDeduplicatedSettings.OtherWindow)}, {nameof(IDeduplicatedSettings.Stricter)} of");
+            $"settings of [Deduplicated] on {nameof(IDeduplicatedSettings.OtherKey)}, {nameof(IDeduplicatedSettings.OtherLease)}, {nameof(IDeduplicatedSettings.OtherSource)}, {nameof(IDeduplicatedSettings.OtherWindow)}, {nameof(IDeduplicatedSettings.Stricter)} of");
     }
 
     [Fact]
@@ -96,6 +116,18 @@ public class safeguards_that_do_nothing(safeguards_that_do_nothing.Applications 
         var warning = warningsOf<MappedSafeguardGrpcService>(apps.Plain).ShouldHaveSingleItem();
 
         warning.ShouldContain($"(the class, {nameof(MappedSafeguardGrpcService.Attributed)})");
+        warning.ShouldContain("abstract [WolverineGrpcService] stub");
+
+        // There is no stub for a service that doesn't come from a .proto file
+        warningsOf<MappedCodeFirstGrpcService>(apps.Plain).ShouldHaveSingleItem().ShouldContain("put [ServiceContract] on");
+    }
+
+    [Fact]
+    public async Task nothing_about_deduplication_that_a_policy_added()
+    {
+        var warnings = await Applications.MapAsync(options => options.AddPolicy<DeduplicateEverything>());
+
+        warningsOf<SkippedDeduplicationGrpcService>(warnings).ShouldNotContain(x => x.Contains("does nothing"));
     }
 
     [Fact]
@@ -134,18 +166,18 @@ public class safeguards_that_do_nothing(safeguards_that_do_nothing.Applications 
 
         public async ValueTask InitializeAsync()
         {
-            Plain = await mapAsync(_ => { });
-            AssertingTenants = await mapAsync(options =>
+            Plain = await MapAsync(_ => { });
+            AssertingTenants = await MapAsync(options =>
             {
                 options.TenantId.IsRequestHeaderValue("tenant-id");
                 options.TenantId.AssertExists();
             });
-            AssertingWithoutDetection = await mapAsync(options => options.TenantId.AssertExists());
+            AssertingWithoutDetection = await MapAsync(options => options.TenantId.AssertExists());
         }
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
-        private static async Task<string[]> mapAsync(Action<WolverineGrpcOptions> configure)
+        internal static async Task<string[]> MapAsync(Action<WolverineGrpcOptions> configure)
         {
             var warnings = new CapturedWarnings();
 
@@ -238,6 +270,30 @@ public class SkippedHooksGrpcService : ISkippedHooks
 }
 
 [ServiceContract]
+public interface IStreamedHooks
+{
+    Task<SafeguardReply> Unary(OtherSafeguardRequest request, CallContext context = default);
+    IAsyncEnumerable<SafeguardReply> Chat(IAsyncEnumerable<SafeguardRequest> requests, CallContext context = default);
+}
+
+public class StreamedHooksGrpcService : IStreamedHooks
+{
+    public static Status? Validate(IAsyncEnumerable<SafeguardRequest> requests) => null;
+
+    public static Status? Validate(OtherSafeguardRequest request) => null;
+
+    public Task<SafeguardReply> Unary(OtherSafeguardRequest request, CallContext context = default)
+        => Task.FromResult(new SafeguardReply());
+
+    public async IAsyncEnumerable<SafeguardReply> Chat(IAsyncEnumerable<SafeguardRequest> requests,
+        CallContext context = default)
+    {
+        await Task.Yield();
+        yield return new SafeguardReply();
+    }
+}
+
+[ServiceContract]
 [WolverineGrpcService]
 public interface IGeneratedSafeguards
 {
@@ -268,7 +324,7 @@ public static class SafeguardHandler
     public static Status? Validate(SafeguardRequest request, SafeguardLookup lookup) => null;
 
     // Runs for the other RPC of the service, so it isn't left out
-    public static Status? ValidateAsync(OtherSafeguardRequest request) => null;
+    public static Status? Validate(OtherSafeguardRequest request) => null;
 
     [WolverineBefore(MiddlewareScoping.Grpc)]
     public static void Before(SafeguardLookup lookup)
@@ -309,6 +365,46 @@ public class SkippedDeduplicationGrpcService : ISkippedDeduplication
 
     public Task<SafeguardReply> Plain(SafeguardRequest request, CallContext context = default)
         => Task.FromResult(new SafeguardReply());
+}
+
+public class DeduplicateEverything : IGrpcChainPolicy
+{
+    public void Apply(IReadOnlyList<GrpcServiceChain> protoFirstChains,
+        IReadOnlyList<CodeFirstGrpcServiceChain> codeFirstChains,
+        IReadOnlyList<HandWrittenGrpcServiceChain> handWrittenChains,
+        GenerationRules rules, IServiceContainer container)
+    {
+        var chain = handWrittenChains.Single(x => x.ServiceClassType == typeof(SkippedDeduplicationGrpcService));
+        chain.Deduplication = new DeduplicationRequirement();
+    }
+}
+
+[ServiceContract]
+public interface IInheritedDeduplication
+{
+    Task<SafeguardReply> Once(SafeguardRequest request, CallContext context = default);
+}
+
+public class OncePerHourAttribute : DeduplicatedAttribute
+{
+    public OncePerHourAttribute()
+    {
+        WindowInSeconds = 3600;
+    }
+}
+
+public abstract class DeduplicatedBase : IInheritedDeduplication
+{
+    [Deduplicated]
+    public virtual Task<SafeguardReply> Once(SafeguardRequest request, CallContext context = default)
+        => Task.FromResult(new SafeguardReply());
+}
+
+public class InheritedDeduplicationGrpcService : DeduplicatedBase
+{
+    [OncePerHour]
+    public override Task<SafeguardReply> Once(SafeguardRequest request, CallContext context = default)
+        => base.Once(request, context);
 }
 
 [ServiceContract]
@@ -371,6 +467,9 @@ public interface IDeduplicatedSettings
     [Deduplicated]
     Task<SafeguardReply> OtherLease(SafeguardRequest request, CallContext context = default);
 
+    [Deduplicated("order-key")]
+    Task<SafeguardReply> OtherSource(SafeguardRequest request, CallContext context = default);
+
     [Deduplicated("order-key", WindowInSeconds = 60, LeaseInSeconds = DeduplicatedAttribute.NoLease)]
     Task<SafeguardReply> Same(SafeguardRequest request, CallContext context = default);
 
@@ -395,6 +494,9 @@ public class DeduplicatedSettingsGrpcService : IDeduplicatedSettings
     [Deduplicated(LeaseInSeconds = 10)]
     public Task<SafeguardReply> OtherLease(SafeguardRequest request, CallContext context = default) => _reply;
 
+    [Deduplicated(ValueSource.InputMember, "order-key")]
+    public Task<SafeguardReply> OtherSource(SafeguardRequest request, CallContext context = default) => _reply;
+
     [Deduplicated("order-key", WindowInSeconds = 60, LeaseInSeconds = DeduplicatedAttribute.NoLease)]
     public Task<SafeguardReply> Same(SafeguardRequest request, CallContext context = default) => _reply;
 
@@ -407,4 +509,18 @@ public class MappedSafeguardGrpcService : MappedSafeguardTest.MappedSafeguardTes
     [Deduplicated]
     public override Task<ProtoSafeguardReply> Attributed(ProtoSafeguardRequest request, ServerCallContext context)
         => Task.FromResult(new ProtoSafeguardReply());
+}
+
+// protobuf-net's own attribute, which Wolverine doesn't look for
+[Service]
+public interface IMappedCodeFirst
+{
+    Task<SafeguardReply> Once(SafeguardRequest request, CallContext context = default);
+}
+
+public class MappedCodeFirstGrpcService : IMappedCodeFirst
+{
+    [Deduplicated]
+    public Task<SafeguardReply> Once(SafeguardRequest request, CallContext context = default)
+        => Task.FromResult(new SafeguardReply());
 }

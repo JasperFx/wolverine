@@ -188,7 +188,7 @@ public partial class GrpcGraph : ICodeFileCollectionWithServices, IDescribeMysel
         // These hooks are on handler classes, which have to be searched for. A start from pre-generated code doesn't do that
         if (scanned)
         {
-            GrpcSafeguards.WarnAboutSkippedHandlerHooks(this, logger);
+            GrpcSafeguards.WarnAboutSkippedHandlerHooks(this, _options.Assemblies, logger);
         }
 
         // GH-4156 / GH-6422. The pre-built types are NOT asserted here: this runs from MapWolverineGrpcServices() in

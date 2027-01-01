@@ -194,8 +194,10 @@ a trusted `tenant-id` header. That goes for:
 - a service that Wolverine maps without a generated wrapper, such as a concrete class over a proto-generated base class
 
 Wolverine logs a warning for each of these when the application starts, and also if there is no strategy at all.
-Where the tenant matters on one of these, enforce the claim through authorization, or check the tenant id in the
-handler. With a strategy configured, every method of a proto-first stub is covered.
+Where the tenant matters on one of these, enforce the claim through authorization, or read the tenant id from the
+metadata of the call in an RPC method of your own. The message handler is too late: without detection it doesn't see the
+tenant id that the caller sent, unless the header is trusted. With a strategy configured, every method of a proto-first stub
+is covered.
 :::
 
 ## Scope and Limitations
