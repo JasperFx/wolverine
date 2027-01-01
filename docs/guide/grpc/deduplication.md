@@ -47,7 +47,8 @@ An attribute on the contract's method wins over the one on the class.
 
 ::: warning Anywhere else it does nothing
 On a method of a hand-written class or a proto-first stub, or on a concrete class over a proto-generated base class,
-`[Deduplicated]` **is ignored without an error, and a repeated call runs again**.
+`[Deduplicated]` **is ignored, and a repeated call runs again**. Wolverine logs a warning that names the method when the
+application starts.
 :::
 
 To deduplicate one unary RPC of a proto-first service, put the attribute on the

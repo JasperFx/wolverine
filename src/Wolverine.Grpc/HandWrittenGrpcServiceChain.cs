@@ -230,9 +230,7 @@ public partial class HandWrittenGrpcServiceChain : Chain<HandWrittenGrpcServiceC
             // their bodies cannot await the detection call.
             var contextParam = rpc.Method.GetParameters()
                 .FirstOrDefault(p => p.ParameterType == typeof(CallContext));
-            var detectTenantId = TenantDetection != null
-                                 && rpc.Kind == HandWrittenMethodKind.Unary
-                                 && contextParam != null;
+            var detectTenantId = TenantDetection != null && CanDetectTenantId(rpc);
 
             if (detectTenantId)
             {
@@ -353,7 +351,27 @@ public partial class HandWrittenGrpcServiceChain : Chain<HandWrittenGrpcServiceC
         return _generatedRuntimeType != null;
     }
 
+    /// <summary>
+    ///     Hooks on the service class that fit none of its RPCs, because they take something other than what
+    ///     <see cref="IsBeforeApplicable"/> allows, such as a service.
+    /// </summary>
+    internal IReadOnlyList<MethodInfo> FindBeforesThatNeverRun()
+    {
+        var requestTypes = SupportedMethods
+            .Where(x => x.Kind != HandWrittenMethodKind.BidirectionalStreaming)
+            .Select(x => x.Method.GetParameters()[0].ParameterType)
+            .ToArray();
+
+        return DiscoveredBefores.Where(x => !requestTypes.Any(type => IsBeforeApplicable(x, type))).ToArray();
+    }
+
     // --- Static helpers ---
+
+    internal static bool CanDetectTenantId(HandWrittenRpcMethod rpc)
+    {
+        return rpc.Kind == HandWrittenMethodKind.Unary
+               && rpc.Method.GetParameters().Any(x => x.ParameterType == typeof(CallContext));
+    }
 
     /// <summary>
     ///     Returns <c>true</c> when <paramref name="before"/> can be called in the context of an RPC

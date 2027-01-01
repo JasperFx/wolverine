@@ -515,12 +515,18 @@ public partial class GrpcServiceChain : Chain<GrpcServiceChain, ModifyGrpcServic
     internal IReadOnlyList<MethodInfo> FindOverridesThatNeverRun()
     {
         return SupportedMethods
-            .Select(rpc => StubType.GetMethod(rpc.Method.Name,
-                rpc.Method.GetParameters().Select(x => x.ParameterType).ToArray()))
+            .Select(StubMethodFor)
             .OfType<MethodInfo>()
             .Where(x => !x.IsAbstract && x.DeclaringType != ProtoServiceBase &&
                         x.GetBaseDefinition().DeclaringType == ProtoServiceBase)
             .ToArray();
+    }
+
+    // The stub's own override of an RPC, or the method of the proto base if it has none
+    internal MethodInfo? StubMethodFor(GrpcRpcMethod rpc)
+    {
+        return StubType.GetMethod(rpc.Method.Name,
+            rpc.Method.GetParameters().Select(x => x.ParameterType).ToArray());
     }
 
     public static Type? FindProtoServiceBase(Type stubType)

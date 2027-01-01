@@ -82,6 +82,8 @@ public partial class GrpcGraph : ICodeFileCollectionWithServices, IDescribeMysel
 
         var logger = Container.GetInstance<ILogger<GrpcGraph>>();
 
+        var scanned = false;
+
         // Cold-start fast path (GH-2926): in TypeLoadMode.Static, rebuild the chains from the
         // pre-generated GrpcServiceRegistry instead of scanning assemblies (and skip the codegen-time
         // validation scans). Never applies during `codegen write` itself — that must run a fresh scan
@@ -116,6 +118,7 @@ public partial class GrpcGraph : ICodeFileCollectionWithServices, IDescribeMysel
         }
         else
         {
+            scanned = true;
             AssertNoConcreteProtoStubs(_options.Assemblies);
 
             var stubs = FindProtoFirstStubs(_options.Assemblies).ToArray();
@@ -177,6 +180,15 @@ public partial class GrpcGraph : ICodeFileCollectionWithServices, IDescribeMysel
         foreach (var policy in grpcOptions.Policies)
         {
             policy.Apply(_chains, _codeFirstChains, _handWrittenChains, Rules, Container);
+        }
+
+        // Last, because a policy can add deduplication or tenant detection
+        GrpcSafeguards.WarnAboutSkipped(this, grpcOptions.TenantIdDetection, logger);
+
+        // These hooks are on handler classes, which have to be searched for. A start from pre-generated code doesn't do that
+        if (scanned)
+        {
+            GrpcSafeguards.WarnAboutSkippedHandlerHooks(this, logger);
         }
 
         // GH-4156 / GH-6422. The pre-built types are NOT asserted here: this runs from MapWolverineGrpcServices() in

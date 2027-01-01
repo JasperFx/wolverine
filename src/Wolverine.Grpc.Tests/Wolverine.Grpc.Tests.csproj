@@ -76,6 +76,7 @@
         <Protobuf Include="GrpcValidateConvention\Protos\grpc_validate_test.proto" GrpcServices="Both"/>
         <Protobuf Include="GrpcEntryPoints\Protos\grpc_entry_points_test.proto" GrpcServices="Both"/>
         <Protobuf Include="GrpcStubOverrides\Protos\grpc_stub_override_test.proto" GrpcServices="Both"/>
+        <Protobuf Include="GrpcSafeguards\Protos\grpc_safeguards_test.proto" GrpcServices="Both"/>
         <Protobuf Include="ParameterAttributes\Protos\grpc_parameter_attributes_test.proto" GrpcServices="Both"/>
     </ItemGroup>
 

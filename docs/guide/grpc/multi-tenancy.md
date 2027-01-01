@@ -193,6 +193,7 @@ a trusted `tenant-id` header. That goes for:
 - a method of a hand-written service class without a `CallContext` parameter
 - a service that Wolverine maps without a generated wrapper, such as a concrete class over a proto-generated base class
 
+Wolverine logs a warning for each of these when the application starts, and also if there is no strategy at all.
 Where the tenant matters on one of these, enforce the claim through authorization, or check the tenant id in the
 handler. With a strategy configured, every method of a proto-first stub is covered.
 :::

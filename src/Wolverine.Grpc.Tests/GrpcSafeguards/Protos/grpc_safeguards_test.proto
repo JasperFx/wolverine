@@ -1,0 +1,22 @@
+syntax = "proto3";
+
+option csharp_namespace = "Wolverine.Grpc.Tests.GrpcSafeguards.Generated";
+
+package wolverine.grpc.tests.safeguards;
+
+// Test-only services for the warnings about a [Deduplicated] or an AssertExists() that does nothing.
+service StubSafeguardTest {
+  rpc Attributed (ProtoSafeguardRequest) returns (ProtoSafeguardReply);
+  rpc Plain (ProtoSafeguardRequest) returns (ProtoSafeguardReply);
+}
+
+service MappedSafeguardTest {
+  rpc Attributed (ProtoSafeguardRequest) returns (ProtoSafeguardReply);
+  rpc Plain (ProtoSafeguardRequest) returns (ProtoSafeguardReply);
+}
+
+message ProtoSafeguardRequest {
+}
+
+message ProtoSafeguardReply {
+}

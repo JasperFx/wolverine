@@ -161,9 +161,12 @@ public static class WolverineGrpcExtensions
         // Map hand-written classes that have NO generated wrapper directly (i.e. those not
         // claimed by a HandWrittenGrpcServiceChain in the graph). Under TypeLoadMode.Static this reads
         // the pre-generated manifest instead of scanning assemblies (GH-2907).
+        var logger = runtime.LoggerFactory.CreateLogger<GrpcGraph>();
+        var tenantDetection = services.GetService<WolverineGrpcOptions>()?.TenantIdDetection;
         foreach (var type in ResolveDirectMappedServiceTypes(runtime, assemblies, graph))
         {
-            warnAboutIgnoredHooks(runtime.LoggerFactory.CreateLogger<GrpcGraph>(), type);
+            warnAboutIgnoredHooks(logger, type);
+            GrpcSafeguards.WarnAboutSkipped(type, tenantDetection, logger);
             MapGrpcServiceMethod.MakeGenericMethod(type).Invoke(null, [endpoints]);
         }
 
