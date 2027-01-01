@@ -151,25 +151,26 @@
          of the rc.4 stores; 3.20.1 (jasperfx#1325) holds a per-identity rebuild requested before the shard's first
          commit is recorded instead of refusing it. JasperFx 3.19 (jasperfx#1307, #1308): Example Mapping (rules and questions) and .Inferred() hints on the
          event-model descriptor, GH-6047. 3.18 (jasperfx#1300) brought specification bodies, GH-6019 -->
-    <!-- The JasperFx 3.44 and Marten 10.8 pins are ALPHAS, for the Wolverine 7.5 cycle only: the stable versions replace
-         them before 7.5 is released (jasperfx#1569). They bring rebuilding a projection by identity (jasperfx#1321,
-         marten#6518), projections in several shards (marten#6005), and the RebuildIncomplete, DefinitionChanged and
-         ShardCountChanged reasons for a shard that is not started. Marten 10.8 also tracks projection definitions
-         (marten#6006). Polecat and Fisher stay on their stable pins, because neither has any of that yet. Weasel is a
-         stable version too, and Marten 10.8.0-alpha.3 needs at least 10.6.4 (see the Weasel pins). -->
-    <PackageVersion Include="JasperFx" Version="3.44.0-alpha.3" />
-    <PackageVersion Include="JasperFx.Events" Version="3.44.0-alpha.3" />
-    <PackageVersion Include="JasperFx.Events.SourceGenerator" Version="3.44.0-alpha.3" />
-    <PackageVersion Include="JasperFx.Events.InMemory" Version="3.44.0-alpha.3" />
+    <!-- JasperFx 3.44.0 is the stable release. The Marten 10.8 pins are still ALPHAS, for the Wolverine 7.5 cycle only:
+         the stable version replaces them before 7.5 is released (jasperfx#1569). Together they bring rebuilding a
+         projection by identity (jasperfx#1321, marten#6518), projections in several shards (marten#6005), and the
+         RebuildIncomplete, DefinitionChanged and ShardCountChanged reasons for a shard that is not started. Marten 10.8
+         also tracks projection definitions (marten#6006). Polecat and Fisher stay on their stable pins, because neither
+         has any of that yet. Weasel is a stable version too, and Marten 10.8.0-alpha.3 needs at least 10.6.4 (see the
+         Weasel pins). -->
+    <PackageVersion Include="JasperFx" Version="3.44.0" />
+    <PackageVersion Include="JasperFx.Events" Version="3.44.0" />
+    <PackageVersion Include="JasperFx.Events.SourceGenerator" Version="3.44.0" />
+    <PackageVersion Include="JasperFx.Events.InMemory" Version="3.44.0" />
     <!-- Opt-in (GH-6596): no WolverineFx package references it. Only the test projects that exercise saga or document
          Where / OrderBy text do, as an application that wants those filters would. -->
-    <PackageVersion Include="JasperFx.DynamicLinq" Version="3.44.0-alpha.3" />
+    <PackageVersion Include="JasperFx.DynamicLinq" Version="3.44.0" />
     <!-- RuntimeCompiler is on its own line (the Roslyn compiler package), not the JasperFx one:
          6.0.0 goes with JasperFx 3.0 (net10.0;net11.0, Roslyn 5.9). 5.0.1 was jasperfx#1086,
          AssemblyGenerator sharing one Roslyn MetadataReference per assembly path across
          compilations instead of re-reading every referenced PE image into native memory each time. -->
     <PackageVersion Include="JasperFx.RuntimeCompiler" Version="6.0.0" />
-    <PackageVersion Include="JasperFx.SourceGenerator" Version="3.44.0-alpha.3" />
+    <PackageVersion Include="JasperFx.SourceGenerator" Version="3.44.0" />
     <PackageVersion Include="Lamar.Microsoft.DependencyInjection" Version="17.0.0" />
     <!-- Marten 10.5.0 (marten#6341, with JasperFx 3.33.0 and Weasel 10.3.0): DateOnly document identities, so an
          [Entity] keyed by a {day} route value loads a document stored under a DateOnly id (GH-6747).
