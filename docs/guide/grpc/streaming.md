@@ -129,9 +129,9 @@ The bidi-shaped interface method (both an `IAsyncEnumerable<TResponse>` return a
 `IAsyncEnumerable<TRequest>` parameter) is still not generated. See
 [bidirectional streaming](#code-first-manual-bridge) for the manual bridge.
 
-That bridge isn't an alternative for client streaming. A hand-written service class with a method like `ReportLocations` above
-fails at `MapWolverineGrpcServices()`, see [Supported method signatures](./contracts#supported-method-signatures). Put
-per-item logic in the handler instead.
+That bridge isn't an alternative for client streaming. A hand-written service class that Wolverine maps can't have a method
+like `ReportLocations` above, and fails at `MapWolverineGrpcServices()`. Put per-item logic in the handler instead. If it has to
+be in the service, [map the class yourself](./contracts#supported-method-signatures) with `app.MapGrpcService<T>()`.
 
 ### Handler (both styles)
 

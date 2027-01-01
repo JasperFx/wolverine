@@ -277,9 +277,10 @@ it lands inside both Wolverine interceptors, which is what you almost always wan
 
 ## When the server hangs
 
-A typed client stays on one HTTP/2 connection while calls keep coming, so it keeps calling a server that hangs, even when a
-TCP load balancer has a healthy server behind the same address. [When a server hangs](./hosting-and-testing#when-a-server-hangs) shows how to give a typed
-client HTTP/2 pings, and what they don't catch.
+A typed client can keep calling a server that hangs, even when a TCP load balancer has a healthy server behind the same
+address. With a proto-first client that lasts up to two minutes, and with a code-first client for as long as calls keep coming.
+[When a server hangs](./hosting-and-testing#when-a-server-hangs) shows how to give a typed client HTTP/2 pings, and what they
+don't catch.
 
 ## API Reference
 

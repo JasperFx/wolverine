@@ -125,7 +125,7 @@ In this table, `grpc` is the `WolverineGrpcOptions` you configure in `AddWolveri
 | `grpc.TenantId`                            | How the tenant id of a call is detected: `IsRequestHeaderValue()`, `IsClaimTypeNamed()`, `DetectWith()`, `DefaultIs()` and `AssertExists()`. See [Multi-Tenancy](./multi-tenancy). |
 | `grpc.TrustTenantIdHeader`                 | Whether to take the tenant id from the caller's `tenant-id` header. Not by default since 7.0. See [Trusting the `tenant-id` header](./multi-tenancy#trusting-the-tenant-id-header). |
 | `[Deduplicated]`                           | Refuses a repeat of a call by its `idempotency-key`. See [Idempotency Keys](./deduplication). |
-| `[AskActor]`                               | On a method of a code-first contract: asks the actor the request is for. See [gRPC and actors](./handlers#grpc-and-actors). |
+| `[AskActor]`                               | On a unary method of a code-first contract that Wolverine generates the service for: asks the actor the request is for. It's ignored with a hand-written service class, and a streaming method with it fails at startup. See [gRPC and actors](./handlers#grpc-and-actors). |
 | `IGrpcChain`                               | What the three chain kinds share for conventions: an `IChain`, an `IEndpointConventionBuilder`, and `ServiceType` / `GeneratedType`. |
 | `ModifyGrpcServiceChainAttribute`          | Abstract attribute for per-chain customization of proto-first chains. Apply to the stub class. |
 | `ModifyHandWrittenGrpcServiceChainAttribute` | Abstract attribute for per-chain customization of hand-written code-first service chains. Apply to the service class. |

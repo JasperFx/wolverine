@@ -153,19 +153,21 @@ See [Samples](./samples#greetercodefirstgrpc) for a walkthrough.
 
 ### Supported method signatures
 
-Wolverine recognises four signatures on a code-first contract. The generated implementation and a
-[hand-written service class](#code-first-hand-written-service-class) each support three of them:
+These are the signatures that Wolverine recognises on a code-first contract, with the ones that the generated implementation
+and a [hand-written service class](#code-first-hand-written-service-class) support:
 
 | Shape | Signature | Generated | Hand-written |
 |---|---|---|---|
 | Unary | `Task<TResponse> Name(TRequest, CallContext)` | Yes | Yes |
 | Server streaming | `IAsyncEnumerable<TResponse> Name(TRequest, CallContext)` | Yes | Yes |
-| Client streaming | `Task<TResponse> Name(IAsyncEnumerable<TRequest>, CallContext)` | Yes | Only with a plain `Task` return |
+| Client streaming | `Task<TResponse> Name(IAsyncEnumerable<TRequest>, CallContext)` | Yes | No |
+| Client streaming without a response | `Task Name(IAsyncEnumerable<TRequest>, CallContext)` | No | Yes |
 | Bidirectional streaming | `IAsyncEnumerable<TResponse> Name(IAsyncEnumerable<TRequest>, CallContext)` | No | Yes |
 
-protobuf-net.Grpc itself accepts more than these, such as a `ValueTask<TResponse>` or plain `Task` return, or a
-`CancellationToken` in place of the `CallContext`. Wolverine skips a method like that. The class it generates then
-doesn't implement the whole contract, so **`MapWolverineGrpcServices()` fails with `CS0535`**, naming the missing member.
+protobuf-net.Grpc itself accepts more than these, such as a `ValueTask<TResponse>` return, a unary method that returns a
+plain `Task`, or a `CancellationToken` in place of the `CallContext`. Wolverine skips a method that it doesn't support. The
+class it generates then doesn't implement the whole contract, so **`MapWolverineGrpcServices()` fails with `CS0535`**, naming
+the missing member.
 
 **A generated implementation needs the `CallContext` parameter**, because that's where it gets the caller's cancellation
 from. Without it, `MapWolverineGrpcServices()` throws an `UnResolvableVariableException`. On a hand-written class you can

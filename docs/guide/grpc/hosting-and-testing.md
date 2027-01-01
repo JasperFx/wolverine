@@ -59,9 +59,12 @@ When the deadline passes, a [typed client](./client) throws a `TimeoutException`
 handler on the server is cancelled. A call that the server makes in turn doesn't inherit the deadline, so pass the
 handler's token to it, or give it a deadline of its own.
 
-A deadline that passed doesn't tell you whether the work was done. Only retry what's safe to repeat, or send an
-[idempotency key](./deduplication). In a message handler, an [error policy](/guide/handlers/error-handling) can do the
-retry. It has to name both ways a call goes unanswered, because the typed client only translates the first:
+A deadline that passed doesn't tell you whether the work was done. Only retry what's safe to repeat. An
+[idempotency key](./deduplication) can make a call safe, if the RPC has `[Deduplicated]` and every try sends the same key.
+
+In a message handler, an [error policy](/guide/handlers/error-handling) can do the retry. It runs the whole handler again, so
+the rest of the handler has to be safe to repeat too. The policy has to name both ways a call goes unanswered, because the
+typed client only translates the first:
 
 ```csharp
 builder.Host.UseWolverine(opts =>
@@ -73,21 +76,31 @@ builder.Host.UseWolverine(opts =>
 });
 ```
 
+`ScheduleRetry` is for messages that come in through a queue. A handler that you call with `InvokeAsync()` ignores it, so use
+`RetryWithCooldown()` there.
+
 ## When a server hangs
 
-A typed client keeps one HTTP/2 connection for as long as it lasts. When the server at the other end hangs but its process
-stays up, nothing closes that connection while calls keep coming. Every call runs into its deadline, and the next one goes
-to the same server, even when a TCP load balancer has a healthy server behind the same address. .NET only drops the
-connection after a minute without calls, so a message that is retried sooner goes back to the hung server. This is how
-.NET's HTTP client works, and Wolverine doesn't change it.
+A typed client sends its calls over one HTTP/2 connection and keeps it open. When the server at the other end hangs but its
+process stays up, the client doesn't notice. Every call runs into its deadline, and the next one can go to the same server, even
+when a TCP load balancer has a healthy server behind the same address. How long that lasts depends on the client:
 
-HTTP/2 pings let the client notice. They're off by default, and you turn them on where you register the client:
+- A **proto-first** client opens a new connection every two minutes, so it gets away from the hung server by itself
+- A **code-first** client has no such limit. .NET drops its connection after a minute without calls, so while calls or
+  retries keep coming, it stays with the hung server
+
+These are the defaults of .NET's gRPC and HTTP clients, and Wolverine doesn't change them.
+
+HTTP/2 pings let the client notice sooner. They're off by default, and you turn them on where you register the client:
 
 ```csharp
 static SocketsHttpHandler withPings() => new()
 {
     KeepAlivePingDelay = TimeSpan.FromSeconds(30),
     KeepAlivePingTimeout = TimeSpan.FromSeconds(10),
+
+    // A new connection every two minutes. A proto-first client has this by default, but not with a handler of its own
+    PooledConnectionLifetime = TimeSpan.FromMinutes(2),
 
     // On in the handler that this one replaces
     EnableMultipleHttp2Connections = true
@@ -110,7 +123,7 @@ waiting on the old connection fails with `Internal` rather than `Unavailable`, s
 retry it.
 
 **Pings only catch a process that has stopped answering altogether.** A server whose handlers are stuck still answers
-pings, so its callers keep running into their deadlines on the same connection.
+pings, so its callers keep running into their deadlines until `PooledConnectionLifetime` gives them a new connection.
 
 A stream that stays open needs pings at both ends. See
 [A server stream that stays open](./streaming#a-server-stream-that-stays-open).
@@ -137,20 +150,28 @@ var greeter = new Greeter.GreeterClient(channel);
 
 ### Two services in one test
 
-To test a service together with the one it calls, start both and point the caller's typed client at the other test server.
-Registering the client again only adds to its options, so everything else that the application sets stays as it is:
+To test a service together with the one it calls, start both and point the caller's typed clients at the other test server.
+Register each client again with only the handler, and the address and everything else that the application sets stay as they
+are:
 
 ```csharp
 await using var ponger = await AlbaHost.For<Ponger.Program>();
 
 await using var pinger = await AlbaHost.For<Pinger.Program>(x => x.ConfigureServices(services =>
 {
+    // Code-first
     services.AddWolverineGrpcClient<IPingService>()
         .ConfigureChannel(channel => channel.HttpHandler = ponger.Server.CreateHandler());
+
+    // Proto-first
+    services.AddWolverineGrpcClient<Greeter.GreeterClient>()
+        .HttpClientBuilder!
+        .ConfigurePrimaryHttpMessageHandler(() => ponger.Server.CreateHandler());
 }));
 ```
 
-This works for code-first and proto-first clients. Do it for each client that the caller uses.
+**Don't use `ConfigureChannel` for a proto-first client here.** The call would reach the test server, but without the HTTP
+handlers that the application adds to the client, such as one for authentication or retries.
 
 With top-level statements, both applications have a `Program` class without a namespace, and a test can't tell them apart.
 Give each a type of its own to pass to `AlbaHost.For<T>()`. Any public class in the application's project will do.

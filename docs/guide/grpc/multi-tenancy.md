@@ -183,9 +183,10 @@ as an authentication failure instead, skip `AssertExists()` and enforce the clai
 Core authorization, which shows up as `Unauthenticated`/`PermissionDenied`.
 
 ::: warning `AssertExists()` doesn't cover every method
-The check is part of the detection, so `AssertExists()` does nothing unless you also configure a strategy, and a method
-without detection doesn't have the check either. **Such a call isn't refused, and runs without a tenant**, unless it carries
-a [trusted `tenant-id` header](#trusting-the-tenant-id-header). That goes for:
+The check is part of the detection, so `AssertExists()` does nothing without a strategy. You configure one yourself, or
+Wolverine adds one for the `tenant-id` header when you [trust it](#trusting-the-tenant-id-header). A method without detection
+doesn't have the check either. **Such a call isn't refused, and runs without a tenant**, unless it carries
+a trusted `tenant-id` header. That goes for:
 
 - a server-streaming method of a code-first contract
 - any streaming method of a hand-written service class

@@ -247,7 +247,7 @@ production without leaking internals.
 **This turns off the default table and `grpc.MapException()`**, because the providers run before both. A
 `KeyNotFoundException` then arrives as `Internal` instead of `NotFound`, and so does an exception type you mapped with
 `grpc.MapException()`. Exceptions you mapped inside `UseGrpcRichErrorDetails(cfg => ...)` keep their status, and so does an
-`RpcException` you throw yourself.
+`RpcException` you throw yourself. A call that the caller cancelled still ends as `Cancelled`.
 :::
 
 ### Reading rich details on the client

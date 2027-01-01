@@ -271,8 +271,8 @@ example.
 ::: warning A hook that needs a service
 On a hand-written service class, and in a code-first service that Wolverine generates, **a `Before` or `Validate` that takes
 a service as a parameter is skipped, without a warning**. It can only take the request, the `CallContext`, and parameters
-with an attribute such as `[Entity]`. Put a check that needs a service in the message handler. Hooks on a proto-first stub
-can take services.
+with an attribute such as `[Entity]`. Put a check that needs a service in the message handler, and
+[let it throw](#a-check-in-the-message-handler). Hooks on a proto-first stub can take services.
 :::
 
 A code-first service that Wolverine generates has no class of its own to put a hook on, so Wolverine takes the hooks of
@@ -294,7 +294,30 @@ public static class PlaceOrderHandler
 ```
 
 `MiddlewareScoping.MessageHandlers` does the opposite: the hook only runs in the handler's pipeline, for a gRPC call and for
-any other message. Use that, or no scope at all, for a hook that takes a service. Scoped to `Grpc` it would never run.
+any other message.
+
+#### A check in the message handler
+
+A hook that takes a service runs in the handler's pipeline, so leave its scope off or set it to `MessageHandlers`. Scoped to
+`Grpc` it would never run. To refuse the call, it has to throw:
+
+```csharp
+public static class PlaceOrderHandler
+{
+    public static async Task ValidateAsync(PlaceOrderRequest request, ICustomerStore customers, CancellationToken ct)
+    {
+        // The caller gets NotFound
+        if (!await customers.ExistsAsync(request.CustomerId, ct))
+            throw new KeyNotFoundException($"There is no customer {request.CustomerId}");
+    }
+
+    public static OrderReply Handle(PlaceOrderRequest request) => new() { /* ... */ };
+}
+```
+
+The [default table](./errors) turns the exception into a status. **Don't return a `Status?` from this hook.** Only the
+generated gRPC service looks at one. The handler's pipeline ignores it, and the handler runs for a request that should have been
+refused.
 
 An RPC method is never one of these hooks, whatever its name <Badge type="tip" text="7.3" />. A service whose contract
 has an RPC called `Authorize`, `Validate` or `Load` serves that RPC and nothing else: Wolverine doesn't run it in front
@@ -366,6 +389,12 @@ get full access to gRPC-specific properties (`ProtoServiceName`, `ServiceContrac
 without casting. It is called when `MapWolverineGrpcServices()` runs, after `AddMiddleware<T>()` weaving.
 Setting `Idempotency` on a gRPC chain has no effect. To refuse repeated calls, use
 [`[Deduplicated]`](./deduplication).
+
+::: warning Not for every kind of call
+**Middleware doesn't run for client streaming or bidirectional streaming**, whether it comes from a policy or from
+`grpc.AddMiddleware<T>()`. The audit above only sees unary and server-streaming calls. For something that has to see every
+call, use an ASP.NET Core [gRPC interceptor](https://learn.microsoft.com/aspnet/core/grpc/interceptors).
+:::
 
 ## Endpoint metadata and `[Authorize]`
 

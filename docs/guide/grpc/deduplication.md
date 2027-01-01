@@ -39,7 +39,7 @@ Every call to the service then needs a key, unless you set `Required = false`:
 | Service | On one RPC | On every RPC |
 |---|---|---|
 | Code-first contract, generated service | on the contract's method | on each method of the contract |
-| Hand-written service class | on the contract's method | on the class |
+| Hand-written service class | on the contract's method | on the class, if it only has unary methods |
 | Proto-first stub | not possible | on the stub |
 | Concrete class over a proto-generated base class | not possible | not possible |
 
@@ -50,7 +50,7 @@ On a method of a hand-written class or a proto-first stub, or on a concrete clas
 `[Deduplicated]` **is ignored without an error, and a repeated call runs again**.
 :::
 
-To deduplicate one RPC of a proto-first service, put the attribute on the
+To deduplicate one unary RPC of a proto-first service, put the attribute on the
 [message handler](/guide/durability/idempotency#logical-message-deduplication) behind it, and take the key from a member of
 the request:
 
@@ -62,11 +62,14 @@ public static class CreateOrderHandler
 }
 ```
 
-The caller of a repeated call gets `AlreadyExists` here too. The handler doesn't see the `idempotency-key` metadata, so a
-plain `[Deduplicated]` on it fails every call that comes in over gRPC.
+The caller of a repeated call gets `AlreadyExists` here too. **That only goes for a unary RPC.** A repeated call to a
+server-streaming one ends with `OK` and no items, as if there was nothing to send. The handler doesn't see the
+`idempotency-key` metadata, so a plain `[Deduplicated]` on it fails every call that comes in over gRPC.
 
-With `Durability.MessageDeduplicationMode` turned on (the default since 7.0, unless you set it to `None` or call
-`RestoreV6Defaults()`), `CreateOrder` now:
+### What the caller gets
+
+The attribute on the service reads the key from the metadata of the call. With `Durability.MessageDeduplicationMode` turned
+on (the default since 7.0, unless you set it to `None` or call `RestoreV6Defaults()`), `CreateOrder` now:
 
 - runs normally for the first call carrying a given `idempotency-key`
 - throws `RpcException` with **`StatusCode.AlreadyExists`** for any later call carrying the same key
@@ -121,8 +124,10 @@ detection](/guide/grpc/multi-tenancy) already has: a server-streaming method ret
 is no route to the request metadata at all.
 
 Where Wolverine reads the attribute (see the [table above](#deduplicating-an-rpc)), asking for deduplication on a shape that
-cannot support it is a **bootstrap failure** naming the method, not a silently unprotected RPC. Add a `CallContext`
-parameter, or drop the attribute.
+cannot support it is a **bootstrap failure** naming the method, not a silently unprotected RPC. If the shape is in the table
+and only the `CallContext` parameter is missing, add it. A `CallContext` doesn't help a shape that isn't in the table, so
+drop the attribute there. When a hand-written class has a streaming method too, move the attribute from the class to the
+unary methods of its contract.
 
 ## Other key sources
 
