@@ -11,11 +11,21 @@ namespace ActorTests.Backends;
 /// <summary>A message that does nothing, sent to a slot so that the slot catches up</summary>
 public record SlotWarmUp(int Slot);
 
+/// <summary>
+///     The same for a second topology, an actor type on slots of its own: a message type may be published through only one
+///     partitioned topology
+/// </summary>
+public record OwnSlotsWarmUp(int Slot);
+
 public static class SlotWarmUpHandler
 {
     public static void Handle(SlotWarmUp message)
     {
         // Nothing to do: getting here is the point
+    }
+
+    public static void Handle(OwnSlotsWarmUp message)
+    {
     }
 }
 
@@ -27,11 +37,21 @@ public static class SlotWarmUpHandler
 /// </summary>
 public static class SlotWarmUps
 {
-    /// <summary>Make <see cref="SlotWarmUp" /> a message of the actor topology, so it is routed to a slot</summary>
+    /// <summary>
+    ///     Make <see cref="SlotWarmUp" /> a message of the actor topology, so it is routed to a slot. A host with an actor
+    ///     type on slots of its own includes it in that topology too
+    /// </summary>
     public static void Include(WolverineOptions opts, GlobalPartitionedMessageTopology topology)
     {
         opts.Discovery.IncludeType(typeof(SlotWarmUpHandler));
         topology.Message<SlotWarmUp>();
+    }
+
+    /// <summary>The same for a second topology, an actor type on slots of its own</summary>
+    public static void IncludeInOwnSlots(WolverineOptions opts, GlobalPartitionedMessageTopology topology)
+    {
+        opts.Discovery.IncludeType(typeof(SlotWarmUpHandler));
+        topology.Message<OwnSlotsWarmUp>();
     }
 
     /// <summary>Until every slot <paramref name="host" /> owns has caught up, send each that hasn't a warm-up</summary>
@@ -58,8 +78,13 @@ public static class SlotWarmUps
             {
                 foreach (var slot in behind)
                 {
-                    await host.MessageBus().PublishAsync(new SlotWarmUp(slot.Index),
-                        new DeliveryOptions { GroupId = groupIdFor(slot.Index, slots.Length, runtime.Options.MessagePartitioning) });
+                    // A topology of its own (ForActor<T>().GlobalPartitioned()) has a slot count of its own. Each message
+                    // goes only through the topology that includes its type, if any does
+                    var slotCount = slots.Count(x => ReferenceEquals(x.Topology, slot.Topology));
+                    var options = new DeliveryOptions
+                        { GroupId = groupIdFor(slot.Index, slotCount, runtime.Options.MessagePartitioning) };
+                    await host.MessageBus().PublishAsync(new SlotWarmUp(slot.Index), options);
+                    await host.MessageBus().PublishAsync(new OwnSlotsWarmUp(slot.Index), options);
                 }
 
                 sent = Stopwatch.GetTimestamp();

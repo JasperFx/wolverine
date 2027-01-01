@@ -1,3 +1,4 @@
+using ActorTests.Backends;
 using JasperFx.Core;
 using Bobcat;
 using Bobcat.Xunit;
@@ -183,7 +184,13 @@ public class RedisSlotsSpecHost : ActorSpecHost
     // GH-6987. Gauges get slots of their own, so the application calls UseRedisTransport() a second time
     protected override void ConfigureActors(WolverineOptions opts, ActorOptions actors)
     {
-        actors.ForActor<Gauge>(x => x.GlobalPartitioned(t => Backend.UseSlots(opts, t, Schema, "gauges", 2)));
+        actors.ForActor<Gauge>(x => x.GlobalPartitioned(t =>
+        {
+            Backend.UseSlots(opts, t, Schema, "gauges", 2);
+
+            // GH-7122. Its slots catch up by a round trip too
+            SlotWarmUps.IncludeInOwnSlots(opts, t);
+        }));
     }
 }
 
