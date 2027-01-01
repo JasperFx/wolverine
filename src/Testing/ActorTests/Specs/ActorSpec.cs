@@ -83,7 +83,11 @@ public class ActorSpecHost : IAsyncLifetime
 
                 opts.UseActors(actors =>
                 {
-                    actors.GlobalPartitioned(t => Backend.UseSlots(opts, t, Schema, "specs", Slots));
+                    actors.GlobalPartitioned(t =>
+                    {
+                        Backend.UseSlots(opts, t, Schema, "specs", Slots);
+                        SlotWarmUps.Include(opts, t);
+                    });
 
                     // Only a specification's own "time passes" step delivers a reminder
                     actors.ReminderPollingTime = 1.Hours();
@@ -104,6 +108,9 @@ public class ActorSpecHost : IAsyncLifetime
     // started may need another poll of its queue (5 seconds) to catch up
     private async Task slotsHaveCaughtUpAsync()
     {
+        // GH-7122. A broker slot catches up by a round trip, which takes a message
+        await SlotWarmUps.CatchUpAsync(Host, 30.Seconds());
+
         var slots = Host.GetRuntime().ActorRuntime()!.AllSlots().Select(x => x.External).ToArray();
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         while (slots.Any(x => x.GlobalPartitionCatchUp is { IsCaughtUp: false }))

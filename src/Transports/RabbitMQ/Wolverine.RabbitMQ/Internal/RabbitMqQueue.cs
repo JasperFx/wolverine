@@ -152,6 +152,9 @@ public partial class RabbitMqQueue : RabbitMqEndpoint, IBrokerQueue, IRabbitMqQu
     // unacknowledged. Not a stream, whose consumer resumes from its offset argument rather than from what it acked
     internal override bool RedeliversUnacknowledged => QueueType != QueueType.stream;
 
+    // GH-7122. A queue hands its messages to its consumer in order
+    internal override bool DeliversInOrderToOneConsumer => true;
+
     /// <summary>
     /// GH-4199. On RabbitMQ the prefetch window IS the ceiling on unacknowledged deliveries -- it is applied
     /// with <c>BasicQosAsync</c> and the broker stops delivering once it is reached -- so it is the number a

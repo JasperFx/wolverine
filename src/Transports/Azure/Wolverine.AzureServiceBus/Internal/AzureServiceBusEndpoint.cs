@@ -268,6 +268,9 @@ public abstract class AzureServiceBusEndpoint : Endpoint<IAzureServiceBusEnvelop
     /// </summary>
     internal virtual bool RequiresSessions => false;
 
+    // GH-7122. Only with sessions does Service Bus deliver in order
+    internal override bool DeliversInOrderToOneConsumer => RequiresSessions;
+
     /// <summary>
     /// GH-4049. Azure Service Bus sessions and <see cref="EndpointMode.NativeAck" /> are mutually exclusive, and
     /// the pair has to be refused after <see cref="Endpoint.Compile" /> rather than in the <see cref="Endpoint.Mode" />

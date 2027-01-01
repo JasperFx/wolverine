@@ -1,3 +1,4 @@
+using Wolverine.ComplianceTests.Partitioning;
 using IntegrationTests;
 using JasperFx.Core;
 using Marten;
@@ -89,10 +90,12 @@ public class global_partitioned_sharded_processing
             _output.WriteLine(count.Key!.ToString() + " had " + count.Count());
         }
 
-        // In single-node mode, global partitioning routes directly to companion local queues
-        envelopes.Any(x => x.Destination == new Uri("local://global-gletters1/")).ShouldBeTrue();
-        envelopes.Any(x => x.Destination == new Uri("local://global-gletters2/")).ShouldBeTrue();
-        envelopes.Any(x => x.Destination == new Uri("local://global-gletters3/")).ShouldBeTrue();
-        envelopes.Any(x => x.Destination == new Uri("local://global-gletters4/")).ShouldBeTrue();
+        // In single-node mode every slot runs on this node: through the local shortcut once the slot has caught up, and
+        // through the slot's own queue before that, right after it starts (GH-7122)
+        for (var slot = 1; slot <= 4; slot++)
+        {
+            envelopes.Any(x => ShardedProcessing.IsSlotDestination(x.Destination, "gletters", slot))
+                .ShouldBeTrue($"slot {slot}");
+        }
     }
 }

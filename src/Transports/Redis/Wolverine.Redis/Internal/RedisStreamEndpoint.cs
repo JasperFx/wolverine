@@ -122,6 +122,9 @@ public class RedisStreamEndpoint : Endpoint<IRedisEnvelopeMapper, RedisEnvelopeM
     // XAUTOCLAIM, which EnableAutoClaim() turns on
     internal override bool RedeliversUnacknowledged => AutoClaimEnabled;
 
+    // GH-7122. A stream hands its entries to a consumer group in order
+    internal override bool DeliversInOrderToOneConsumer => true;
+
     /// <summary>
     /// Maximum number of messages to read in a single batch from Redis Stream (XREADGROUP / XAUTOCLAIM count).
     /// Defaults to 10, or to twice the number of concurrently-busy lanes when this endpoint is in

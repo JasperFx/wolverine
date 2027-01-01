@@ -1,3 +1,4 @@
+using Wolverine.Configuration;
 using Wolverine.Runtime.WorkerQueues;
 using Wolverine.Transports;
 
@@ -13,10 +14,18 @@ internal class GlobalPartitionedReceiverBridge : IReceiver, IHasQueueDepth
     private readonly ILocalQueue _localQueue;
     private readonly bool _envelopesArePersistedInInbox;
 
-    public GlobalPartitionedReceiverBridge(ILocalQueue localQueue, bool envelopesArePersistedInInbox = false)
+    private readonly Endpoint? _slot;
+
+    /// <param name="slot">
+    ///     GH-7122. The slot whose listener this bridge receives for, told of every delivery so that its catch-up can see
+    ///     the messages this node routed through the slot's queue come back
+    /// </param>
+    public GlobalPartitionedReceiverBridge(ILocalQueue localQueue, bool envelopesArePersistedInInbox = false,
+        Endpoint? slot = null)
     {
         _localQueue = localQueue;
         _envelopesArePersistedInInbox = envelopesArePersistedInInbox;
+        _slot = slot;
     }
 
     public IHandlerPipeline Pipeline => _localQueue.Pipeline;
@@ -54,6 +63,9 @@ internal class GlobalPartitionedReceiverBridge : IReceiver, IHasQueueDepth
 
         // Forward to local queue for sequential processing
         await _localQueue.ReceivedAsync(listener, envelope);
+
+        // GH-7122. After the hand-off: once the slot takes the shortcut, what this node sends lines up behind it
+        _slot?.GlobalPartitionCatchUp?.Delivered(envelope);
     }
 
     public ValueTask DrainAsync()

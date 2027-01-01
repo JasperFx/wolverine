@@ -900,10 +900,40 @@ A few things this does not cover:
 * A message this node routed through the queue but never wrote there, because its transaction rolled back, stops
   holding the catch-up back after two minutes.
 
-On the **message brokers** (RabbitMQ, Azure Service Bus, Amazon SQS, Kafka and the others) and the other database
-queues, there is no catch-up: the new owner takes the shortcut as soon as it listens to the slot, and the order of a
-group's messages is **best effort** around the moment its slot moves. Use the PostgreSQL, SQL Server, MySQL or Oracle
-queues for the slots if a group must keep its order through a move.
+<Badge type="tip" text="7.5" /> A **message broker** can't say whether the slot's queue is empty. Where the queue hands
+its messages to the slot's one consumer in the order they were sent, the new owner catches up by a **round trip**
+instead. Those queues are:
+
+* a RabbitMQ queue
+* a Kafka topic with one partition, which is the broker's default for the topics Wolverine creates
+* a NATS JetStream stream
+* a Pulsar topic with an exclusive or failover subscription, which is Wolverine's default
+* a Redis stream
+* an Azure Service Bus queue or subscription with sessions
+* an Amazon SQS FIFO queue
+
+Until a message the node sent through the slot's queue has come back through its own listener, and every other one it
+sent since then has too, it keeps sending the slot's messages through the queue, behind everything already waiting
+there. The first message that comes back proves that what waited ahead of it has been received, and the node switches
+to the shortcut. The inbox recovery and the wait for the old owner described above apply to these queues as well.
+
+This happens on **every start** of a slot's listener on the node that owns it: when the slot moves to the node, when
+the listener resumes after a [pause for an unavailable inbox](#when-the-inbox-is-unavailable), and after back pressure.
+What it costs:
+
+* After each start, the node's messages for the slot go through the broker until the first one is back: one trip
+  through the broker, as a node that does not own the slot pays for every message. A slot that nothing is sent to
+  meanwhile just stays on the broker path until something is.
+* A message that never comes back (it expired, the broker dead-lettered it, or its transaction rolled back) stops
+  holding the switch back after two minutes, once a later message has come back. Wolverine then logs a warning naming
+  the slot, because messages still waiting in the queue can run after newer messages of their groups.
+
+Everywhere else there is no catch-up, and the new owner takes the shortcut as soon as it listens to the slot: an SQS
+standard queue, Service Bus without sessions, a Kafka topic with several partitions, Google Cloud Pub/Sub, MQTT, the
+SQLite queues, and the PostgreSQL, SQL Server, MySQL and Oracle queues with a database per tenant. A round trip
+wouldn't prove anything there, so the order of a group's messages is **best effort** around the moment its slot moves
+or resumes. Use one of the queues above, or the PostgreSQL, SQL Server, MySQL or Oracle queues without tenant
+databases, if a group must keep its order through a move.
 
 ### When the Inbox Is Unavailable <Badge type="tip" text="7.5" />
 
@@ -931,9 +961,12 @@ What happens to the messages the listener had received but couldn't store depend
 | Azure Service Bus, Amazon SQS, NATS, Pulsar, Redis, Google Cloud Pub/Sub | They are handed back to the broker the way that transport requeues any message, so the order within a group is best effort. |
 | Database queues | Nothing goes back and forth. Taking a message off the queue and writing it to the inbox is one transaction, so while the database is down the listener simply can't take anything. It doesn't pause, and tries again after a short delay. |
 
-After the pause, a message this node sends can take the shortcut to the companion local queue and run ahead of messages of
-the same group that waited in the broker's queue. The PostgreSQL, SQL Server, MySQL and Oracle queues don't have that
-problem, for the reason described in [When a Slot Moves](#when-a-slot-moves).
+<Badge type="tip" text="7.5" /> After the pause, the node catches up before it takes the shortcut to the companion local
+queue again, as it does when a slot moves to it (see [When a Slot Moves](#when-a-slot-moves)): on a broker queue that
+delivers in order, its messages for the slot go through the slot's queue until one of them has come back through the
+listener, so a message it sends right after the pause runs after the messages of its group that waited in the broker's
+queue. (Before 7.5, it could take the shortcut and run ahead of them.) On the other brokers the order is best effort
+after a pause too.
 
 ::: tip
 A slot in `BufferedInMemory` mode has no inbox, so an unavailable database doesn't pause it.

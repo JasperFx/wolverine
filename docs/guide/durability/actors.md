@@ -6585,12 +6585,16 @@ PostgreSQL 17 in Docker) with handlers that do nothing but count. So they're wha
 your own code does anything. Your hardware and your network to the database will change them, but the proportions should
 hold up:
 
-* **One actor handles its messages one at a time, so it has a ceiling of its own.** That was about 800 messages a second
-  with Wolverine's lightweight saga storage and about 1,500 a second with Marten. Nearly all of that time is saving the
-  actor's state and marking the message as handled. If one actor needs more than that, split it into several actors.
+* **One actor handles its messages one at a time, so it has a ceiling of its own.** <Badge type="tip" text="7.5" />
+  Measured on a laptop with PostgreSQL in Docker, one busy actor handled about 1,050 messages a second with Wolverine's
+  lightweight saga storage, and about 1,100 when it sent its messages to itself. Before 7.5 that was about 670 and 780:
+  saving the actor's state and marking the message as handled now go to the database together, which takes about
+  0.4 ms after the handler instead of 0.8 ms. With Marten it was about 1,000 and 1,400 a second. Nearly all of that
+  time is still the database. If one actor needs more than that, split it into several actors.
 * **A node running many actors got through about 3,150 messages a second**, whether there were 1,000 or 10,000 actors, and
   whether `MaxConcurrentActorsPerSlot` was 10, 50 or 200. Only a limit of 1 was slower, at less than half. The default
-  of 50 is a good place to stay.
+  of 50 is a good place to stay. <Badge type="tip" text="7.5" /> In the 7.5 measurement, 100 actors got through about
+  3,600 messages a second, and the same handlers as plain sagas about 3,250.
 * **Registered actors are cheap.** 100,000 of them took about 1.3 KB of memory each, and a new node had them all loaded
   about 5 seconds after it started. A message doesn't wait for that: the first one was answered within 0.2 seconds.
 * **Reminders cost a message each.** 100,000 actors with a reminder that wasn't due cost next to nothing. A thousand

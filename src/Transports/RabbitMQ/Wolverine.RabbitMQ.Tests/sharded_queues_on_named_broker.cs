@@ -309,10 +309,16 @@ public class global_partitioning_on_named_broker : IAsyncLifetime
             .Timeout(60.Seconds())
             .ExecuteAndWaitAsync(publishLetters);
 
-        // The publishing node hands messages for its own slots straight to the companion local queues. The rest can
-        // only get to the other node through the named broker
-        tracked.Sent.Envelopes().Select(x => x.Destination!).Where(x => x.Scheme != "local").Distinct()
-            .ShouldBe(slotsOwnedBy(other), ignoreOrder: true);
+        // The messages for the other node's slots can only get there through the named broker. The publishing node hands
+        // messages for its own slots straight to the companion local queues once each has caught up, after a round trip
+        // through the slot's queue (GH-7122), so those may be among them too
+        var throughTheBroker = tracked.Sent.Envelopes().Select(x => x.Destination!).Where(x => x.Scheme != "local")
+            .Distinct().ToArray();
+        throughTheBroker.ShouldBeSubsetOf(slotsOwnedBy(other).Concat(slotsOwnedBy(publisher)));
+        foreach (var slot in slotsOwnedBy(other))
+        {
+            throughTheBroker.ShouldContain(slot);
+        }
 
         ShardedLetterHandler.Received.Count.ShouldBe(ids.Length * 2);
         ShardedLetterHandler.Received.Select(x => x.Id).Distinct().ShouldBe(ids, ignoreOrder: true);

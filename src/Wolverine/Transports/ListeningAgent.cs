@@ -1283,7 +1283,7 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
                 // stores them a second time -- a DuplicateIncomingEnvelopeException per message and
                 // every one of them permanently parked in the inbox instead of executed.
                 var alreadyPersisted = Endpoint is IDatabaseBackedEndpoint && Endpoint.Mode == EndpointMode.Durable;
-                _receiver = new GlobalPartitionedReceiverBridge(localQueue, alreadyPersisted);
+                _receiver = new GlobalPartitionedReceiverBridge(localQueue, alreadyPersisted, Endpoint);
 
                 // GH-6255. A slot of the actor topology: this node now owns the slot's actors. A resume of a listener
                 // that never gave the slot up changes nothing
@@ -1476,7 +1476,15 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
     {
         // GH-7132. The same test the slot's listener reads nothing before this has begun by
         if (!Endpoint.IsGlobalPartitionSlotThatCatchesUp) return;
-        if (Listener is not IReportGlobalPartitionReads reader) return;
+
+        // GH-7122. A listener that does not report its reads catches up by a round trip through the queue, if the queue
+        // delivers in order to its one consumer. Anywhere else a round trip proves nothing, and the slot takes the shortcut
+        // as soon as it listens
+        if (Listener is not IReportGlobalPartitionReads reader)
+        {
+            if (Endpoint.DeliversInOrderToOneConsumer) await beginRoundTripCatchUpAsync();
+            return;
+        }
 
         var catchUp = Endpoint.GlobalPartitionCatchUp ??= new GlobalPartitionCatchUp(Endpoint, _runtime);
         var companion = companionQueueToRecover();
@@ -1525,6 +1533,53 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         catch (Exception e)
         {
             // The listener's own reads and the recovery loops catch it up instead
+            _logger.LogDebug(e, "Could not tell whether anything is waiting for global partition slot {Uri}", Uri);
+        }
+    }
+
+    /// <summary>
+    /// GH-7122. A broker can't say whether the slot's queue is empty, so a slot whose listener does not report its reads, on
+    /// a queue that delivers in order to one consumer (<see cref="Endpoint.DeliversInOrderToOneConsumer" />), catches up by
+    /// a round trip: until a message this node routed through the queue has come back through this listener
+    /// (and every other one routed since), the slot's messages go through the queue behind whatever waited there. Begun on
+    /// every start, so after a slot moves and after a pause alike. Costs one trip through the broker after each start
+    /// </summary>
+    private async Task beginRoundTripCatchUpAsync()
+    {
+        var catchUp = Endpoint.GlobalPartitionCatchUp ??= new GlobalPartitionCatchUp(Endpoint, _runtime);
+        var companion = companionQueueToRecover();
+        var recoversSlot = recoversOwnInbox();
+
+        var handBackAddresses = new List<Uri>(2);
+        if (recoversSlot) handBackAddresses.Add(Endpoint.Uri);
+        if (companion != null) handBackAddresses.Add(companion.Endpoint.Uri);
+
+        catchUp.Begin(recoversSlot, companion != null, handBackAddresses.Count > 0, roundTrip: true);
+
+        try
+        {
+            // A broker listener can't be held still, so the wait for the old owner (GH-7132) only keeps the shortcut off
+            var handedBack = await catchUp.WaitForTheOldOwnerAsync(handBackAddresses, static () => { },
+                _runtime.Cancellation);
+
+            if (handedBack)
+            {
+                var pass = catchUp.StartRecoveryPass();
+                if (recoversSlot && await ListenerInboxRecovery.NothingToRecoverAsync(_runtime, Endpoint))
+                {
+                    catchUp.RecoveryFoundNothing(false, pass);
+                }
+
+                pass = catchUp.StartRecoveryPass();
+                if (companion != null && await ListenerInboxRecovery.NothingToRecoverAsync(_runtime, companion.Endpoint))
+                {
+                    catchUp.RecoveryFoundNothing(true, pass);
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            // The recovery loops catch it up instead
             _logger.LogDebug(e, "Could not tell whether anything is waiting for global partition slot {Uri}", Uri);
         }
     }

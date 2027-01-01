@@ -287,6 +287,10 @@ public class PulsarEndpoint : Endpoint<IPulsarEnvelopeMapper, PulsarEnvelopeMapp
     // no cursor, nor a non-persistent topic, which keeps nothing for a consumer that went away
     internal override bool RedeliversUnacknowledged => !IsHotTail && IsPersistent;
 
+    // GH-7122. An exclusive or failover subscription has one consumer, which gets the topic's messages in order
+    internal override bool DeliversInOrderToOneConsumer =>
+        SubscriptionType is SubscriptionType.Exclusive or SubscriptionType.Failover;
+
     /// <summary>
     /// GH-4047. The two ways a Pulsar endpoint can be configured into a state where native acks cannot deliver the
     /// no-loss guarantee. Both are checked after Compile() rather than in the <see cref="Endpoint.Mode"/> setter,

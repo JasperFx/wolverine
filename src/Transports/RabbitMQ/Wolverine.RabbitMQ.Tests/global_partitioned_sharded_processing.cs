@@ -86,10 +86,14 @@ public class global_partitioned_sharded_processing
             _output.WriteLine(count.Key?.ToString() + " had " + count.Count());
         }
 
-        // In single-node mode, global partitioning routes directly to companion local queues
-        envelopes.Any(x => x.Destination == new Uri("local://global-gletters1/")).ShouldBeTrue();
-        envelopes.Any(x => x.Destination == new Uri("local://global-gletters2/")).ShouldBeTrue();
-        envelopes.Any(x => x.Destination == new Uri("local://global-gletters3/")).ShouldBeTrue();
-        envelopes.Any(x => x.Destination == new Uri("local://global-gletters4/")).ShouldBeTrue();
+        // In single-node mode, every slot runs on this node. Global partitioning routes directly to the companion local
+        // queues once a slot has caught up; right after the slot starts its messages make a round trip through the slot's
+        // own queue first (GH-7122)
+        for (var slot = 1; slot <= 4; slot++)
+        {
+            var local = new Uri($"local://global-gletters{slot}/");
+            var queue = new Uri($"rabbitmq://queue/gletters{slot}");
+            envelopes.Any(x => x.Destination == local || x.Destination == queue).ShouldBeTrue($"slot {slot}");
+        }
     }
 }
