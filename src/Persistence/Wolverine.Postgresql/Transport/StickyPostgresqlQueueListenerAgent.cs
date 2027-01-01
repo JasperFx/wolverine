@@ -54,12 +54,15 @@ internal class StickyPostgresqlQueueListenerAgent : IAgent
 
         var queue = transport.Queues[_queue];
 
+        // GH-7163. The endpoint below listens the way the queue is configured to, so its configuration has to be applied
+        queue.Compile(_runtime);
+
         var database = (PostgresqlMessageStore)await transport.Databases.GetDatabaseAsync(_databaseIdentifier);
 
         // The endpoint is addressed by the DATABASE, not by the identifier that got us here: that is what
         // MultiTenantedQueueSender and MultiTenantedQueueListener stamp for the non-exclusive queues, and
         // received_at has to agree with them for inbox recovery.
-        var tenantEndpoint = new TenantedPostgresqlQueue(queue, database.NpgsqlDataSource, database.Name);
+        var tenantEndpoint = new TenantedPostgresqlQueue(queue, database.NpgsqlDataSource, database.Name, database);
         return tenantEndpoint;
     }
 

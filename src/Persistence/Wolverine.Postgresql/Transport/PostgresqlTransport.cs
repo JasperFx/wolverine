@@ -13,7 +13,8 @@ using MultiTenantedMessageStore = Wolverine.Persistence.Durability.MultiTenanted
 
 namespace Wolverine.Postgresql.Transport;
 
-public class PostgresqlTransport : BrokerTransport<PostgresqlQueue>, ITransportConfiguresRuntime, IAgentFamilySource
+public class PostgresqlTransport : BrokerTransport<PostgresqlQueue>, ITransportConfiguresRuntime, IAgentFamilySource,
+    IResolveSingleNodeListenerAddress
 {
     public const string ProtocolName = "postgresql";
 
@@ -211,6 +212,25 @@ public class PostgresqlTransport : BrokerTransport<PostgresqlQueue>, ITransportC
         if (queue.ListenerScope == ListenerScope.Exclusive) return null;
 
         // Already the address the queue endpoint itself is registered under, so there is nothing to translate
+        return queue.Uri == receivedAt ? null : queue.Uri;
+    }
+
+    /// <summary>
+    ///     GH-7163. The per-database address of an exclusive queue belongs to the queue: its sticky listener agent for
+    ///     that database is a single node listener that recovers those rows itself, on whichever node runs it. Without
+    ///     this, the durability agent on a node that does not run it recovered them into a local queue
+    /// </summary>
+    Uri? IResolveSingleNodeListenerAddress.TryResolveSingleNodeListenerAddress(Uri receivedAt)
+    {
+        if (Databases == null) return null;
+        if (receivedAt.Scheme != Protocol) return null;
+
+        var queueName = SanitizeIdentifier(receivedAt.Host);
+        if (!Queues.Contains(queueName)) return null;
+
+        var queue = Queues[queueName];
+        if (queue is not { IsListener: true, ListenerScope: ListenerScope.Exclusive }) return null;
+
         return queue.Uri == receivedAt ? null : queue.Uri;
     }
 
