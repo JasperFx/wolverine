@@ -413,14 +413,15 @@
          Marten 10.3.0+ declares Weasel.Postgresql and Weasel.Storage >= 10.2.0 (NU1605 otherwise); the other six move
          with them to stay on one Weasel line (GH-6668). Weasel 10.5.1 since Wolverine 7.4.2: Marten 10.7.0 declares
          Weasel.Postgresql and Weasel.Storage >= 10.5.0 (Polecat 6.5.0 and Fisher 2.4.0 need >= 10.4.1). Weasel 10.6.4
-         because Marten 10.8.0-alpha.3 declares >= 10.6.4 for the same two. -->
-    <PackageVersion Include="Weasel.Core" Version="10.6.4" />
-    <PackageVersion Include="Weasel.EntityFrameworkCore" Version="10.6.4" />
-    <PackageVersion Include="Weasel.MySql" Version="10.6.4" />
-    <PackageVersion Include="Weasel.Oracle" Version="10.6.4" />
-    <PackageVersion Include="Weasel.Postgresql" Version="10.6.4" />
-    <PackageVersion Include="Weasel.SqlServer" Version="10.6.4" />
-    <PackageVersion Include="Weasel.Sqlite" Version="10.6.4" />
+         because Marten 10.8.0-alpha.3 declares >= 10.6.4 for the same two. Weasel 10.7.1 for weasel#989: Oracle index
+         introspection without a catalog-wide constraint scan (minutes per Oracle host start on a churned database). -->
+    <PackageVersion Include="Weasel.Core" Version="10.7.1" />
+    <PackageVersion Include="Weasel.EntityFrameworkCore" Version="10.7.1" />
+    <PackageVersion Include="Weasel.MySql" Version="10.7.1" />
+    <PackageVersion Include="Weasel.Oracle" Version="10.7.1" />
+    <PackageVersion Include="Weasel.Postgresql" Version="10.7.1" />
+    <PackageVersion Include="Weasel.SqlServer" Version="10.7.1" />
+    <PackageVersion Include="Weasel.Sqlite" Version="10.7.1" />
     <!-- The eighth Weasel package, and the only one nothing referenced directly. Marten, Polecat and
          Fisher each request the Weasel.Storage matching their own Weasel line, which trails the
          version pinned for the seven siblings — so before this pin the solution ran Weasel.Storage
@@ -428,7 +429,7 @@
          siblings whenever that line moves. Wolverine.Marten/.Polecat/.Fisher/.ClaimCheck.Marten
          reference it directly so the pin actually wins; without transitive pinning a PackageVersion
          on its own would be inert here, since nothing else references it. -->
-    <PackageVersion Include="Weasel.Storage" Version="10.6.4" />
+    <PackageVersion Include="Weasel.Storage" Version="10.7.1" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.1" />
     <!-- xUnit v3. Test projects use xunit.v3 and must set <OutputType>Exe</OutputType>.
          Shared/base-class libraries that are referenced by test projects (notably
