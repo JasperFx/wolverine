@@ -426,10 +426,11 @@ public partial class CodeFirstGrpcServiceChain : Chain<CodeFirstGrpcServiceChain
     internal IEnumerable<(MethodInfo Before, bool Runs)> FindBefores()
     {
         return SupportedMethods
-            .Where(x => x.Kind != CodeFirstMethodKind.ClientStreaming)
-            .Select(x => x.Method.GetParameters()[0].ParameterType)
+            .Select(x => (RequestType: x.Method.GetParameters()[0].ParameterType,
+                TakesHooks: x.Kind != CodeFirstMethodKind.ClientStreaming))
             .Distinct()
-            .SelectMany(type => beforesOf(HandlerTypesFor(type)).Select(x => (x, IsBeforeApplicable(x, type))));
+            .SelectMany(rpc => beforesOf(HandlerTypesFor(rpc.RequestType))
+                .Select(x => (x, rpc.TakesHooks && IsBeforeApplicable(x, rpc.RequestType))));
     }
 
     internal static bool CanDetectTenantId(CodeFirstRpcMethod rpc)

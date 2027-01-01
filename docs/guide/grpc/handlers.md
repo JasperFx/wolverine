@@ -241,7 +241,8 @@ public Task<OrderReply> PlaceOrder(PlaceOrderRequest request, CallContext contex
 - Validate is matched **per request type**: a `Validate(PlaceOrderRequest)` doesn't fire for
   RPC methods whose first parameter is a different request type on the same service class
 - Validate isn't woven for **bidirectional or client streaming** methods, because there is no single
-  request instance in scope before the stream is consumed
+  request instance in scope before the stream is consumed. If that leaves it without any method to run for, Wolverine logs a
+  warning when the application starts
 - `Validate` doesn't run first. The hooks from `grpc.AddMiddleware<T>()` run before the ones on the class, and those run
   in alphabetical order by method name. A `Before` or `Load` method on the same class runs ahead of `Validate`,
   also for a request that `Validate` then rejects

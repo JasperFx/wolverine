@@ -46,6 +46,22 @@ public class safeguards_that_do_nothing(safeguards_that_do_nothing.Applications 
     }
 
     [Fact]
+    public void hooks_of_a_handler_class_behind_a_client_streaming_method()
+    {
+        var warning = warningsOf(nameof(SafeguardStreamHandler), apps.Plain).ShouldHaveSingleItem();
+
+        warning.ShouldContain($"{nameof(SafeguardStreamHandler.Before)} of");
+    }
+
+    [Fact]
+    public void hooks_of_a_proto_first_stub_for_a_request_that_the_client_streams()
+    {
+        var warning = warningsOf<DeduplicatedOverrideStub>(apps.Plain).Where(x => x.Contains("never calls")).ShouldHaveSingleItem();
+
+        warning.ShouldContain($"never calls {nameof(DeduplicatedOverrideStub.Validate)} on");
+    }
+
+    [Fact]
     public void deduplicated_on_a_method_of_a_hand_written_service()
     {
         var warning = warningsOf<SkippedDeduplicationGrpcService>(apps.Plain).ShouldHaveSingleItem();
@@ -57,9 +73,21 @@ public class safeguards_that_do_nothing(safeguards_that_do_nothing.Applications 
     [Fact]
     public void deduplicated_on_an_override_of_a_proto_first_stub()
     {
-        var warning = warningsOf<DeduplicatedOverrideStub>(apps.Plain).ShouldHaveSingleItem();
+        var warning = warningsOf<DeduplicatedOverrideStub>(apps.Plain).Where(x => x.Contains("[Deduplicated]")).ShouldHaveSingleItem();
 
         warning.ShouldContain($"[Deduplicated] does nothing on {nameof(DeduplicatedOverrideStub.Attributed)} of");
+    }
+
+    [Fact]
+    public void deduplicated_with_other_settings_than_the_ones_that_apply()
+    {
+        // The same settings twice are no loss
+        var stub = warningsOf<DeduplicatedSettingsStub>(apps.Plain).ShouldHaveSingleItem();
+        stub.ShouldContain($"settings of [Deduplicated] on {nameof(DeduplicatedSettingsStub.Stricter)} of");
+
+        var handWritten = warningsOf<DeduplicatedSettingsGrpcService>(apps.Plain).ShouldHaveSingleItem();
+        handWritten.ShouldContain(
+            $"settings of [Deduplicated] on {nameof(IDeduplicatedSettings.OtherKey)}, {nameof(IDeduplicatedSettings.OtherLease)}, {nameof(IDeduplicatedSettings.OtherWindow)}, {nameof(IDeduplicatedSettings.Stricter)} of");
     }
 
     [Fact]
@@ -215,6 +243,24 @@ public interface IGeneratedSafeguards
 {
     Task<SafeguardReply> Unary(SafeguardRequest request, CallContext context = default);
     IAsyncEnumerable<SafeguardReply> Stream(OtherSafeguardRequest request, CallContext context = default);
+    Task<SafeguardReply> Collect(IAsyncEnumerable<SafeguardRequest> requests, CallContext context = default);
+}
+
+public static class SafeguardStreamHandler
+{
+    [WolverineBefore(MiddlewareScoping.Grpc)]
+    public static void Before()
+    {
+    }
+
+    public static async Task<SafeguardReply> Handle(IAsyncEnumerable<SafeguardRequest> requests)
+    {
+        await foreach (var _ in requests)
+        {
+        }
+
+        return new SafeguardReply();
+    }
 }
 
 public static class SafeguardHandler
@@ -293,6 +339,66 @@ public abstract class DeduplicatedOverrideStub : StubSafeguardTest.StubSafeguard
     [Deduplicated]
     public abstract override Task<ProtoSafeguardReply> Attributed(ProtoSafeguardRequest request,
         ServerCallContext context);
+
+    public static Status? Validate(ProtoSafeguardItem item) => null;
+
+    public static Status? Before(ProtoSafeguardRequest request, SafeguardLookup lookup) => null;
+}
+
+[WolverineGrpcService]
+[Deduplicated(Required = false)]
+public abstract class DeduplicatedSettingsStub : StubSettingsTest.StubSettingsTestBase
+{
+    [Deduplicated]
+    public abstract override Task<ProtoSafeguardReply> Stricter(ProtoSafeguardRequest request, ServerCallContext context);
+
+    [Deduplicated(Required = false)]
+    public abstract override Task<ProtoSafeguardReply> Same(ProtoSafeguardRequest request, ServerCallContext context);
+}
+
+[ServiceContract]
+public interface IDeduplicatedSettings
+{
+    [Deduplicated(Required = false)]
+    Task<SafeguardReply> Stricter(SafeguardRequest request, CallContext context = default);
+
+    [Deduplicated]
+    Task<SafeguardReply> OtherKey(SafeguardRequest request, CallContext context = default);
+
+    [Deduplicated(WindowInSeconds = 60)]
+    Task<SafeguardReply> OtherWindow(SafeguardRequest request, CallContext context = default);
+
+    [Deduplicated]
+    Task<SafeguardReply> OtherLease(SafeguardRequest request, CallContext context = default);
+
+    [Deduplicated("order-key", WindowInSeconds = 60, LeaseInSeconds = DeduplicatedAttribute.NoLease)]
+    Task<SafeguardReply> Same(SafeguardRequest request, CallContext context = default);
+
+    [Deduplicated]
+    Task<SafeguardReply> OnTheContract(SafeguardRequest request, CallContext context = default);
+}
+
+public class DeduplicatedSettingsGrpcService : IDeduplicatedSettings
+{
+    private static readonly Task<SafeguardReply> _reply = Task.FromResult(new SafeguardReply());
+
+    [Deduplicated]
+    public Task<SafeguardReply> Stricter(SafeguardRequest request, CallContext context = default) => _reply;
+
+    [Deduplicated("order-key")]
+    public Task<SafeguardReply> OtherKey(SafeguardRequest request, CallContext context = default) => _reply;
+
+    // A window that Wolverine would refuse, if it read it
+    [Deduplicated(WindowInSeconds = -1)]
+    public Task<SafeguardReply> OtherWindow(SafeguardRequest request, CallContext context = default) => _reply;
+
+    [Deduplicated(LeaseInSeconds = 10)]
+    public Task<SafeguardReply> OtherLease(SafeguardRequest request, CallContext context = default) => _reply;
+
+    [Deduplicated("order-key", WindowInSeconds = 60, LeaseInSeconds = DeduplicatedAttribute.NoLease)]
+    public Task<SafeguardReply> Same(SafeguardRequest request, CallContext context = default) => _reply;
+
+    public Task<SafeguardReply> OnTheContract(SafeguardRequest request, CallContext context = default) => _reply;
 }
 
 [Deduplicated]

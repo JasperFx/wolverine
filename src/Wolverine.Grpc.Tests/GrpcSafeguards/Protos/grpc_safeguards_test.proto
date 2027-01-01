@@ -7,7 +7,13 @@ package wolverine.grpc.tests.safeguards;
 // Test-only services for the warnings about a [Deduplicated] or an AssertExists() that does nothing.
 service StubSafeguardTest {
   rpc Attributed (ProtoSafeguardRequest) returns (ProtoSafeguardReply);
+  rpc Collect (stream ProtoSafeguardItem) returns (ProtoSafeguardReply);
   rpc Plain (ProtoSafeguardRequest) returns (ProtoSafeguardReply);
+}
+
+service StubSettingsTest {
+  rpc Stricter (ProtoSafeguardRequest) returns (ProtoSafeguardReply);
+  rpc Same (ProtoSafeguardRequest) returns (ProtoSafeguardReply);
 }
 
 service MappedSafeguardTest {
@@ -16,6 +22,9 @@ service MappedSafeguardTest {
 }
 
 message ProtoSafeguardRequest {
+}
+
+message ProtoSafeguardItem {
 }
 
 message ProtoSafeguardReply {

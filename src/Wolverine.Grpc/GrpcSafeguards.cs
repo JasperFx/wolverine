@@ -5,7 +5,9 @@ using JasperFx.Core;
 using JasperFx.Core.Reflection;
 using Microsoft.Extensions.Logging;
 using Wolverine.Attributes;
+using Wolverine.Configuration;
 using Wolverine.Grpc.MultiTenancy;
+using Wolverine.Persistence;
 
 namespace Wolverine.Grpc;
 
@@ -18,9 +20,18 @@ internal static class GrpcSafeguards
 {
     public static void WarnAboutSkipped(GrpcGraph graph, GrpcTenantIdDetection tenantDetection, ILogger logger)
     {
+        foreach (var chain in graph.Chains)
+        {
+            warnAboutSkippedHooks(chain.StubType, chain.FindBeforesThatNeverRun(),
+                "On a proto-first stub a hook only runs in front of a unary or server-streaming RPC that has everything it takes. Move the check into the message handler.",
+                logger);
+        }
+
         foreach (var chain in graph.HandWrittenChains)
         {
-            warnAboutSkippedHooks(chain, logger);
+            warnAboutSkippedHooks(chain.ServiceClassType, chain.FindBeforesThatNeverRun(),
+                "On a hand-written service class a hook can only take the request of a unary or server-streaming RPC, a CallContext, and parameters with an attribute such as [Entity]. Move a check that needs anything else, such as a service, into the RPC method or the message handler.",
+                logger);
         }
 
         warnAboutIgnoredDeduplication(graph, logger);
@@ -86,56 +97,87 @@ internal static class GrpcSafeguards
         foreach (var hooks in skipped)
         {
             logger.LogWarning(
-                "Wolverine never calls {Methods} of {HandlerType} in front of a gRPC call, so such a call isn't checked by it. In a generated code-first service a hook can only take the request, a CallContext, and parameters with an attribute such as [Entity]. Move a check that needs anything else, such as a service, into the message handler",
+                "Wolverine never calls {Methods} of {HandlerType} in front of a gRPC call, so such a call isn't checked by it. In a generated code-first service a hook can only take the request of a unary or server-streaming RPC, a CallContext, and parameters with an attribute such as [Entity]. Move a check that needs anything else, such as a service, into the message handler",
                 hooks.Select(x => x.Name).Distinct().Join(", "), hooks.Key.FullNameInCode());
         }
     }
 
-    private static void warnAboutSkippedHooks(HandWrittenGrpcServiceChain chain, ILogger logger)
+    private static void warnAboutSkippedHooks(Type serviceType, IReadOnlyList<MethodInfo> hooks, string whatToDo,
+        ILogger logger)
     {
-        var hooks = chain.FindBeforesThatNeverRun();
         if (hooks.Count == 0) return;
 
         logger.LogWarning(
-            "Wolverine never calls {Methods} on the gRPC service {ServiceType}, so a call isn't checked by it. On a hand-written service class a hook can only take the request of a unary or server-streaming RPC, a CallContext, and parameters with an attribute such as [Entity]. Move a check that needs anything else, such as a service, into the RPC method or the message handler. Mark a method that is no hook with [WolverineIgnore]",
-            hooks.Select(x => x.Name).Distinct().Join(", "), chain.ServiceClassType.FullNameInCode());
+            "Wolverine never calls {Methods} on the gRPC service {ServiceType}, so a call isn't checked by it. {WhatToDo} Mark a method that is no hook with [WolverineIgnore]",
+            hooks.Select(x => x.Name).Distinct().Join(", "), serviceType.FullNameInCode(), whatToDo);
     }
 
     private static void warnAboutIgnoredDeduplication(GrpcGraph graph, ILogger logger)
     {
         foreach (var chain in graph.Chains)
         {
-            var methods = chain.SupportedMethods
-                .Where(x => GrpcDeduplication.RequirementFor(chain, chain.StubType, x.Method) == null)
-                .Select(chain.StubMethodFor)
-                .OfType<MethodInfo>()
-                .Where(isDeduplicated)
-                .ToArray();
-
-            if (methods.Length == 0) continue;
-
-            logger.LogWarning(
-                "[Deduplicated] does nothing on {Methods} of the proto-first gRPC stub {StubType}, so a repeated call runs again. Wolverine only reads it from the stub class, for all of its RPCs. To deduplicate one RPC, put the attribute on its message handler, with a member of the request as the key",
-                methods.Select(x => x.Name).Join(", "), chain.StubType.FullNameInCode());
+            warnAboutIgnoredDeduplication(chain, chain.StubType,
+                chain.SupportedMethods.Select(x => (x.Method, chain.StubMethodFor(x))),
+                "the stub class, for all of its RPCs. To deduplicate one RPC, put the attribute on its message handler, with a member of the request as the key",
+                logger);
         }
 
         foreach (var chain in graph.HandWrittenChains)
         {
             var map = chain.ServiceClassType.GetInterfaceMap(chain.ServiceContractType);
 
-            var methods = chain.SupportedMethods
-                .Where(x => GrpcDeduplication.RequirementFor(chain, chain.ServiceClassType, x.Method) == null)
-                .Where(x => isDeduplicated(map.TargetMethods[Array.IndexOf(map.InterfaceMethods, x.Method)]))
-                .ToArray();
-
-            if (methods.Length == 0) continue;
-
-            logger.LogWarning(
-                "[Deduplicated] does nothing on {Methods} of the gRPC service {ServiceType}, so a repeated call runs again. Wolverine reads it from the methods of the contract {ContractType}, or from the service class for all of its methods. Move the attribute to the contract's method",
-                methods.Select(x => x.Method.Name).Join(", "), chain.ServiceClassType.FullNameInCode(),
-                chain.ServiceContractType.FullNameInCode());
+            warnAboutIgnoredDeduplication(chain, chain.ServiceClassType,
+                chain.SupportedMethods.Select(x =>
+                    (x.Method, (MethodInfo?)map.TargetMethods[Array.IndexOf(map.InterfaceMethods, x.Method)])),
+                $"the methods of the contract {chain.ServiceContractType.FullNameInCode()}, or from the service class for all of its methods. Move the attribute to the contract's method",
+                logger);
         }
     }
+
+    private static void warnAboutIgnoredDeduplication(IChain chain, Type serviceType,
+        IEnumerable<(MethodInfo Rpc, MethodInfo? Implementation)> methods, string whereItBelongs, ILogger logger)
+    {
+        var ignored = methods
+            .Select(x => (x.Rpc.Name, Attribute: x.Implementation?.GetCustomAttribute<DeduplicatedAttribute>(),
+                Requirement: GrpcDeduplication.RequirementFor(chain, serviceType, x.Rpc)))
+            .Where(x => x.Attribute != null)
+            .ToArray();
+
+        var unprotected = ignored.Where(x => x.Requirement == null).Select(x => x.Name).ToArray();
+        if (unprotected.Length > 0)
+        {
+            logger.LogWarning(
+                "[Deduplicated] does nothing on {Methods} of the gRPC service {ServiceType}, so a repeated call runs again. Wolverine only reads it from {WhereItBelongs}",
+                unprotected.Join(", "), serviceType.FullNameInCode(), whereItBelongs);
+        }
+
+        // Deduplicated all the same, but not as the attribute says: it can ask for a key that the other one leaves optional
+        var different = ignored.Where(x => x.Requirement != null && !hasSettingsOf(x.Requirement, x.Attribute!))
+            .Select(x => x.Name).ToArray();
+        if (different.Length > 0)
+        {
+            logger.LogWarning(
+                "The settings of [Deduplicated] on {Methods} of the gRPC service {ServiceType} are ignored, and other ones apply. Wolverine only reads them from {WhereItBelongs}",
+                different.Join(", "), serviceType.FullNameInCode(), whereItBelongs);
+        }
+    }
+
+    // Only the settings that gRPC has a use for, and without the checks of WindowFor() and LeaseFor(): a setting that is
+    // ignored can't stop the application
+    private static bool hasSettingsOf(DeduplicationRequirement requirement, DeduplicatedAttribute attribute)
+    {
+        return isHeader(requirement.Source) == isHeader(attribute.Source)
+               && headerOf(requirement.Key).EqualsIgnoreCase(headerOf(attribute.Key))
+               && requirement.Required == attribute.Required
+               && (requirement.Window ?? TimeSpan.Zero) == TimeSpan.FromSeconds(attribute.WindowInSeconds)
+               && requirement.LeaseDisabled == (attribute.LeaseInSeconds == DeduplicatedAttribute.NoLease)
+               && (requirement.LeaseDisabled ||
+                   (requirement.Lease ?? TimeSpan.Zero) == TimeSpan.FromSeconds(attribute.LeaseInSeconds));
+    }
+
+    private static bool isHeader(ValueSource source) => source is ValueSource.Anything or ValueSource.Header;
+
+    private static string headerOf(string? key) => key ?? DeduplicationRequirement.DefaultHeaderName;
 
     private static void warnAboutUncheckedTenants(Type serviceType, string coveredMethod, IEnumerable<MethodInfo> methods,
         ILogger logger)
