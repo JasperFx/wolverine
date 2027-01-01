@@ -17,8 +17,8 @@ Wolverine reads the logical id from the call's **request metadata**, under the c
 
 ## Deduplicating an RPC
 
-`[Deduplicated]` goes on the individual RPC method, on any of the three service flavours -- proto-first
-stubs, code-first contracts, and hand-written service classes:
+`[Deduplicated]` goes on an RPC method of a code-first contract, whether Wolverine generates the service or you write
+the class yourself:
 
 ```csharp
 [ServiceContract]
@@ -33,11 +33,43 @@ public interface IOrderService
 }
 ```
 
-Putting it on the service type instead applies it to every RPC on that service; a method-level
-attribute always wins over the type-level one.
+On a proto-first stub or a hand-written service class, it goes on the class and applies to every RPC of that service.
+Every call to the service then needs a key, unless you set `Required = false`:
 
-With `Durability.MessageDeduplicationMode` turned on (the default since 7.0, unless you set it to `None` or call
-`RestoreV6Defaults()`), `CreateOrder` now:
+| Service | On one RPC | On every RPC |
+|---|---|---|
+| Code-first contract, generated service | on the contract's method | on each method of the contract |
+| Hand-written service class | on the contract's method | on the class, if it only has unary methods |
+| Proto-first stub | not possible | on the stub |
+| Concrete class over a proto-generated base class | not possible | not possible |
+
+An attribute on the contract's method wins over the one on the class.
+
+::: warning Anywhere else it does nothing
+On a method of a hand-written class or a proto-first stub, or on a concrete class over a proto-generated base class,
+`[Deduplicated]` **is ignored without an error, and a repeated call runs again**.
+:::
+
+To deduplicate one unary RPC of a proto-first service, put the attribute on the
+[message handler](/guide/durability/idempotency#logical-message-deduplication) behind it, and take the key from a member of
+the request:
+
+```csharp
+public static class CreateOrderHandler
+{
+    [Deduplicated(ValueSource.InputMember, nameof(CreateOrder.OrderKey))]
+    public static OrderReply Handle(CreateOrder request) => new() { /* ... */ };
+}
+```
+
+The caller of a repeated call gets `AlreadyExists` here too. **That only goes for a unary RPC.** A repeated call to a
+server-streaming one ends with `OK` and no items, as if there was nothing to send. The handler doesn't see the
+`idempotency-key` metadata, so a plain `[Deduplicated]` on it fails every call that comes in over gRPC.
+
+### What the caller gets
+
+The attribute on the service reads the key from the metadata of the call. With `Durability.MessageDeduplicationMode` turned
+on (the default since 7.0, unless you set it to `None` or call `RestoreV6Defaults()`), `CreateOrder` now:
 
 - runs normally for the first call carrying a given `idempotency-key`
 - throws `RpcException` with **`StatusCode.AlreadyExists`** for any later call carrying the same key
@@ -45,13 +77,13 @@ With `Durability.MessageDeduplicationMode` turned on (the default since 7.0, unl
   `A call with this 'idempotency-key' has already been claimed`
 - throws `RpcException` with **`StatusCode.InvalidArgument`** for a call carrying no key at all
 
-Both codes come from [AIP-193](https://google.aip.dev/193) -- the same table
+Both codes come from [AIP-193](https://google.aip.dev/193), the same table that
 [`WolverineGrpcExceptionInterceptor`](/guide/grpc/errors) already maps ordinary .NET exceptions
 through, so a client sees deduplication refusals in the shape it already handles every other refusal
 in.
 
-Throwing rather than returning is not a stylistic choice. A unary RPC has to produce a response
-message, and there is no honest response body for "this was already done" -- the status is the answer.
+Throwing rather than returning isn't a matter of style. A unary RPC has to produce a response
+message, and there's no honest response body for "this was already done", so the status is the answer.
 
 ::: info The refusal says "claimed" <Badge type="tip" text="7.3" />
 Before 7.3 the detail read `A call with this 'idempotency-key' has already been handled`. The key is claimed before
@@ -69,15 +101,14 @@ var reply = await client.CreateOrder(request, new CallContext(new CallOptions(he
 ```
 
 ::: warning
-gRPC metadata keys are lower-case. `Grpc.Core.Metadata` rejects a key containing upper-case
-characters outright, so `Idempotency-Key` will not compile into a working call. Wolverine lower-cases
-the configured header name on the server side for exactly this reason, so `[Deduplicated]` and
-`[Deduplicated("Idempotency-Key")]` both match a client sending `idempotency-key`.
+gRPC metadata keys are lower-case. `Grpc.Core.Metadata` turns `Idempotency-Key` into `idempotency-key` for you, but not
+every client in another language does. Wolverine lower-cases the configured header name on the server side, so
+`[Deduplicated]` and `[Deduplicated("Idempotency-Key")]` both match a client sending `idempotency-key`.
 :::
 
 ## Which RPC shapes are supported
 
-The logical id lives in request metadata, which every call shape carries -- but the generated method
+The logical id lives in request metadata, which every call shape carries. But the generated method
 has to be able to *await* the claim before doing any work, and it needs a route to the
 `ServerCallContext`.
 
@@ -92,8 +123,11 @@ detection](/guide/grpc/multi-tenancy) already has: a server-streaming method ret
 `IAsyncEnumerable<T>` directly, so its body cannot await, and without a `CallContext` parameter there
 is no route to the request metadata at all.
 
-Asking for deduplication on a shape that cannot support it is a **bootstrap failure** naming the
-method, not a silently unprotected RPC. Add a `CallContext` parameter, or drop the attribute.
+Where Wolverine reads the attribute (see the [table above](#deduplicating-an-rpc)), asking for deduplication on a shape that
+cannot support it is a **bootstrap failure** naming the method, not a silently unprotected RPC. If the shape is in the table
+and only the `CallContext` parameter is missing, add it. A `CallContext` doesn't help a shape that isn't in the table, so
+drop the attribute there. When a hand-written class has a streaming method too, move the attribute from the class to the
+unary methods of its contract.
 
 ## Other key sources
 
@@ -104,14 +138,14 @@ read one from.
 
 ## Failed calls do not poison the key
 
-A gRPC service method is never enrolled in a Wolverine transaction of its own -- it forwards to the
+A gRPC service method is never enrolled in a Wolverine transaction of its own: it forwards to the
 bus, and any transaction belongs to the handler on the other side. So the claim is always already
 committed by the time the forward runs, and Wolverine always issues a compensating release when the
 call throws. A retry with the same key gets through.
 
 ::: warning A hard kill strands the key
 That compensating release only runs in a live process. If the service is killed outright while the call is running
--- a pod eviction, an out of memory kill, a crash -- the release never runs, and the claim stays in the
+(a pod eviction, an out of memory kill, a crash), the release never runs, and the claim stays in the
 deduplication table until the deduplication window ends (24 hours by default). Every retry with that key in the
 meantime is refused with `AlreadyExists` and `A call with this 'idempotency-key' has already been claimed`, even though
 the work was never done. A graceful shutdown cancels the call, which fails, and the release runs as usual.

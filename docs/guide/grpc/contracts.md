@@ -1,15 +1,15 @@
 # Code-First and Proto-First Contracts
 
-Wolverine supports both idiomatic ways of defining a gRPC surface on .NET:
+Wolverine supports both of the usual ways to define a gRPC service on .NET:
 
-- **Code-first** -- a C# interface with `[ServiceContract]`, using
-  [protobuf-net.Grpc](https://protobuf-net.github.io/protobuf-net.Grpc/) to synthesise the wire
-  format at runtime.
-- **Proto-first** -- a `.proto` file compiled by `Grpc.Tools` into a `{Service}Base` stub.
+- **Code-first** is a C# interface with `[ServiceContract]`, using
+  [protobuf-net.Grpc](https://protobuf-net.github.io/protobuf-net.Grpc/) to build the wire
+  format at runtime
+- **Proto-first** is a `.proto` file compiled by `Grpc.Tools` into a `{Service}Base` stub
 
-They can coexist in the same host -- `AddCodeFirstGrpc()` and `AddGrpc()` are orthogonal. The table
-below is the quick decision lens; the rest of the page has both sides laid out together so you can
-scroll between them and compare.
+They can live in the same host, and you can call both `AddCodeFirstGrpc()` and `AddGrpc()`.
+The table below helps you pick one, and the rest of the page shows the two styles next to each other
+so you can compare them.
 
 ## Picking a style
 
@@ -17,21 +17,21 @@ scroll between them and compare.
 |---|---|---|
 | All callers are .NET | Fine | Fine |
 | You need a polyglot contract (Go/Python/mobile clients) | Possible but unusual | Preferred |
-| You want types that live only in C# | ✅ | Awkward (you'd re-declare in `.proto`) |
-| You want a contract your consumers can `buf breaking`-check | Not directly | ✅ |
-| You can regenerate code on every build | Optional | ✅ Required (`Grpc.Tools`) |
+| You want types that live only in C# | Yes | Awkward (you'd re-declare in `.proto`) |
+| You want a contract your consumers can `buf breaking`-check | Not directly | Yes |
+| You can regenerate code on every build | Optional | Required (`Grpc.Tools`) |
 | Streaming shape is expressed in… | The method signature (`IAsyncEnumerable<T>`) | The `.proto` (`stream`) |
-| Runtime dependency | `protobuf-net.Grpc` | `Grpc.AspNetCore` + generated bindings |
+| Runtime dependency | `protobuf-net.Grpc` | `Grpc.AspNetCore` and generated bindings |
 
-A common pragmatic split: **code-first for internal service-to-service calls** where both ends
-always deploy together, **proto-first for anything the outside world consumes**.
+A common split is **code-first for internal service-to-service calls**, where both ends
+always deploy together, and **proto-first for anything the outside world consumes**.
 
 ## Code-first codegen (generated implementation)
 
 Applying `[WolverineGrpcService]` to the **interface** itself alongside `[ServiceContract]` lets
 Wolverine generate the concrete implementation for you. Wolverine discovers the interface at startup,
-emits `{ServiceName}GrpcHandler` that injects `IMessageBus`, and maps it -- no service class to write
-or maintain. None of the samples uses this form any more: the GreeterCodeFirstGrpc sample registers its
+emits `{ServiceName}GrpcHandler` that injects `IMessageBus`, and maps it, so there's no service class
+to write or maintain. None of the samples uses this form any more: the GreeterCodeFirstGrpc sample registers its
 contract [without the attribute](#registering-a-contract-without-the-attribute) instead.
 
 ```csharp
@@ -83,12 +83,12 @@ builder.Services.AddWolverineGrpc();
 app.MapWolverineGrpcServices();
 ```
 
-The generated class name follows the convention `{InterfaceNameWithoutLeadingI}GrpcHandler` -- so
-`IGreeterCodeFirstService` → `GreeterCodeFirstServiceGrpcHandler`. The generated type implements the
+The generated class name follows the convention `{InterfaceNameWithoutLeadingI}GrpcHandler`, so
+`IGreeterCodeFirstService` becomes `GreeterCodeFirstServiceGrpcHandler`. The generated type implements the
 contract interface and is the class that protobuf-net.Grpc maps as the service endpoint.
 
-On the client side, use the same interface with `channel.CreateGrpcService<T>()` -- no stubs, no
-`.proto` file, no code-gen step:
+On the client side, use the same interface with `channel.CreateGrpcService<T>()`, with no stubs, no
+`.proto` file and no code-gen step:
 
 ```csharp
 using var channel = GrpcChannel.ForAddress("https://greeter.example");
@@ -136,48 +136,66 @@ the same generated `{InterfaceNameWithoutLeadingI}GrpcHandler`, the same middlew
 the same `TypeLoadMode.Static` registry. The name mirrors `opts.Discovery.IncludeType<T>()`, which
 does the same job for a handler type the assembly scan would not find. A few rules:
 
-- The type must be a public, non-generic interface marked `[ServiceContract]`; anything else throws
-  `ArgumentException` at registration time.
+- The type must be a public, non-generic interface marked `[ServiceContract]`. Anything else throws
+  `ArgumentException` at registration time
 - Registering a contract that already carries `[WolverineGrpcService]` is harmless, and so is
   registering the same contract twice (`AddWolverineGrpc(configure)` re-runs the callback on repeat
-  calls). One chain results either way.
+  calls). One chain results either way
 - A concrete `*GrpcService` class that implements a registered contract is left alone, exactly as
   it is for an attributed contract, so the RPC is never mapped twice. A concrete implementation marked
-  `[WolverineGrpcService]` is still a startup error (see below).
+  `[WolverineGrpcService]` is still a startup error (see below)
 - `opts.Discovery.IncludeAssembly(...)` is no longer needed for the contracts assembly, since nothing
-  in it is discovered by scanning. The handlers still have to be discoverable.
+  in it is discovered by scanning. The handlers still have to be discoverable
 
 The [GreeterCodeFirstGrpc](https://github.com/JasperFx/CritterStackSamples/tree/main/GreeterCodeFirstGrpc)
-sample demonstrates this end-to-end: its `Messages` project references only `protobuf-net.Grpc`.
+sample shows this end to end: its `Messages` project references only `protobuf-net.Grpc`.
 See [Samples](./samples#greetercodefirstgrpc) for a walkthrough.
 
-::: warning Bidirectional streaming is not generated on the generated-implementation path
-The generated implementation recognises **unary** (`Task<TResponse> Name(TRequest[, CallContext])`),
-**server streaming** (`IAsyncEnumerable<TResponse> Name(TRequest[, CallContext])`), and
-**client streaming** (`Task<TResponse> Name(IAsyncEnumerable<TRequest>[, CallContext])`) method
-shapes. The bidirectional shape -- an `IAsyncEnumerable<TRequest>` *parameter* combined with an
-`IAsyncEnumerable<TResponse>` *return* -- is skipped by method discovery. Because the generated class
-must implement the whole interface, a contract that declares a bidi method fails to compile at
-`MapWolverineGrpcServices()` with `CS0535` naming the missing member. This applies whether the
-contract is attributed or registered with `IncludeCodeFirstContract<T>()`. Use a hand-written
-service class for bidi RPCs on code-first contracts. Proto-first stubs code-generate all four
-shapes, including [bidirectional streaming](./streaming#bidirectional-streaming).
-:::
+### Supported method signatures
+
+These are the signatures that Wolverine recognises on a code-first contract, with the ones that the generated implementation
+and a [hand-written service class](#code-first-hand-written-service-class) support:
+
+| Shape | Signature | Generated | Hand-written |
+|---|---|---|---|
+| Unary | `Task<TResponse> Name(TRequest, CallContext)` | Yes | Yes |
+| Server streaming | `IAsyncEnumerable<TResponse> Name(TRequest, CallContext)` | Yes | Yes |
+| Client streaming | `Task<TResponse> Name(IAsyncEnumerable<TRequest>, CallContext)` | Yes | No |
+| Client streaming without a response | `Task Name(IAsyncEnumerable<TRequest>, CallContext)` | No | Yes |
+| Bidirectional streaming | `IAsyncEnumerable<TResponse> Name(IAsyncEnumerable<TRequest>, CallContext)` | No | Yes |
+
+protobuf-net.Grpc itself accepts more than these, such as a `ValueTask<TResponse>` return, a unary method that returns a
+plain `Task`, or a `CancellationToken` in place of the `CallContext`. Wolverine skips a method that it doesn't support. The
+class it generates then doesn't implement the whole contract, so **`MapWolverineGrpcServices()` fails with `CS0535`**, naming
+the missing member.
+
+**A generated implementation needs the `CallContext` parameter**, because that's where it gets the caller's cancellation
+from. Without it, `MapWolverineGrpcServices()` throws an `UnResolvableVariableException`. On a hand-written class you can
+leave it out, but the method then gets no [tenant id detection](./multi-tenancy#scope-and-limitations), and it can't tell
+that the caller has cancelled.
+
+For any other signature, write the class yourself, give it a name that doesn't end in `GrpcService`, and map it with
+`app.MapGrpcService<T>()`. Leave `[WolverineGrpcService]` off the class and the contract, and don't register the contract
+with `IncludeCodeFirstContract<T>()`, because Wolverine then still tries to generate the service. Wolverine's exception
+mapping applies to a class you map yourself, but `Validate` and the other hooks don't.
+
+Proto-first stubs code-generate all four shapes, including
+[bidirectional streaming](./streaming#bidirectional-streaming).
 
 ::: warning No conflict allowed
 Once the generated-implementation path owns a contract, whether through `[WolverineGrpcService]` on
 the interface or `IncludeCodeFirstContract<T>()`, a concrete implementing class marked
 `[WolverineGrpcService]` is a conflict. Wolverine throws `InvalidOperationException` at startup with
 a diagnostic naming the conflicting class. This mirrors the
-proto-first rule that the stub must be abstract.
+proto-first rule that a stub with the attribute must be abstract.
 :::
 
 ## Unary RPC
 
 ### Code-first (hand-written service class)
 
-When you prefer explicit control over the service class -- for example to add per-method logging or
-to call multiple downstream services from one RPC -- write the class yourself:
+When you want explicit control over the service class, for example to add per-method logging or
+to call several downstream services from one RPC, write the class yourself:
 
 ```csharp
 [ServiceContract]
@@ -205,10 +223,10 @@ Any class whose name ends in `GrpcService` is picked up by `MapWolverineGrpcServ
 suffix convention doesn't fit, apply `[WolverineGrpcService]` instead.
 
 Wolverine generates a thin **delegation wrapper** around the class at startup, named by stripping
-any `GrpcService` suffix and appending `GrpcHandler` (`PingGrpcService` → `PingGrpcHandler`).
+any `GrpcService` suffix and appending `GrpcHandler` (`PingGrpcService` becomes `PingGrpcHandler`).
 The wrapper implements the same `[ServiceContract]` interface, weaves
 any `Validate` / `[WolverineBefore]` middleware defined on the service class, then calls into the
-inner class -- which Wolverine resolves from the DI container or constructs via
+inner class, which Wolverine resolves from the DI container or constructs via
 `ActivatorUtilities` if no explicit registration exists. This gives hand-written service classes
 the same middleware and validation hooks available to the proto-first and generated-implementation
 paths.
@@ -235,21 +253,24 @@ public static class PingHandler
 At startup Wolverine scans assemblies, finds the abstract stub, and generates a concrete wrapper
 named `{ProtoServiceName}GrpcHandler` (e.g. `PingGrpcHandler`) that overrides each RPC and forwards
 to `IMessageBus`. The generated type participates in the same code-generation pipeline as handler
-and HTTP chains -- it shows up in `dotnet run -- describe` and `describe-routing` CLI diagnostics.
+and HTTP chains, so it shows up in `dotnet run -- describe` and `describe-routing` CLI diagnostics.
 
 ::: warning
-The stub **must be abstract**. Making it concrete short-circuits the code-generation pipeline -- 
-Wolverine throws `InvalidOperationException` with a diagnostic message pointing at the offending
-type. Proto-first handlers must live on separate classes, not on the stub itself. If the stub overrides an
+The stub **must be abstract and must have `[WolverineGrpcService]`**. With the attribute on a concrete class,
+`MapWolverineGrpcServices()` throws an `InvalidOperationException` that names the class. Without the attribute, an abstract
+stub isn't mapped and its callers get `Unimplemented`, while a concrete class whose name ends in `GrpcService` is mapped as
+it is: its own RPC methods run, and Wolverine generates nothing for it.
+
+Proto-first handlers must live on separate classes, not on the stub itself. If the stub overrides an
 RPC, that code never runs, and Wolverine logs a warning when it maps the services. To put an attribute such as
 `[Authorize]` on one RPC, declare the override as `public abstract override`, without a body.
 :::
 
 ## Server streaming
 
-Same handler shape on both sides -- `IAsyncEnumerable<T>` plus `[EnumeratorCancellation]`. The
-difference is purely in how the contract is declared. For the generated-implementation path, the
-interface method simply returns `IAsyncEnumerable<T>` -- see the [Code-first codegen](#code-first-codegen-generated-implementation)
+The handler has the same shape on both sides: `IAsyncEnumerable<T>` plus `[EnumeratorCancellation]`.
+The only difference is how the contract is declared. For the generated-implementation path, the
+interface method just returns `IAsyncEnumerable<T>`. See the [Code-first codegen](#code-first-codegen-generated-implementation)
 section above.
 
 ### Code-first (hand-written service class)
@@ -321,18 +342,18 @@ public static class GreeterHandler
 }
 ```
 
-Notice that the handler is identical between code-first and proto-first -- only the contract
-declaration changes. Cancellation from the client propagates into the handler's `CancellationToken`
-in both styles, so mid-stream cancellation cleanly unwinds. For the broader streaming story
+The handler is identical between code-first and proto-first, and only the contract
+declaration changes. Cancellation from the client reaches the handler's `CancellationToken`
+in both styles, so cancelling mid-stream unwinds cleanly. For the rest of streaming
 (bidirectional, limitations, timing) see [Streaming](./streaming).
 
 ## Client streaming
 
 A `stream TRequest → TResponse` RPC is code-generated on both the proto-first and the code-first
 paths (on code-first, a `Task<TResponse>` method taking `IAsyncEnumerable<TRequest>`). The handler
-receives the whole inbound stream as `IAsyncEnumerable<TRequest>` -- the message type Wolverine's
+receives the whole inbound stream as `IAsyncEnumerable<TRequest>`, which is the message type Wolverine's
 [`IMessageBus.StreamAsync`](/guide/messaging/message-bus.html#streaming-requests) dispatches
-on -- and returns the single response:
+on, and returns the single response:
 
 ```proto
 service Greeter {
@@ -354,13 +375,13 @@ public static class GreeterHandler
 }
 ```
 
-See [Streaming -- Client streaming](./streaming#client-streaming) for the generated
+See [Client streaming](./streaming#client-streaming) for the generated
 wrapper shape (both contract styles) and middleware caveats.
 
 ## Mixing both in one host
 
-Nothing stops you from running both styles together. The registration order doesn't matter -- call
-`AddCodeFirstGrpc()` and `AddGrpc()` and `AddWolverineGrpc()` in any order, then the single
+Nothing stops you from running both styles together. The registration order doesn't matter: call
+`AddCodeFirstGrpc()` and `AddGrpc()` and `AddWolverineGrpc()` in any order, and the single
 `MapWolverineGrpcServices()` call handles both:
 
 ```csharp
@@ -372,8 +393,7 @@ builder.Services.AddWolverineGrpc();
 app.MapWolverineGrpcServices();        // discovers code-first + proto-first in one pass
 ```
 
-This is what the `GreeterProtoFirstGrpc` sample does implicitly -- Wolverine sits in front and
-routes correctly regardless of which contract style produced the service.
+Each call reaches the right service, whichever contract style produced it.
 
 ## Writing a code-first service in F# <Badge type="tip" text="7.4" />
 
@@ -410,5 +430,5 @@ for the project layout and the sample.
 ## Wiring recap
 
 Whichever style you pick, the handler is an ordinary Wolverine handler. The gRPC service is a
-forwarder; the contract type is the thing that changes. If you haven't yet, [How gRPC Handlers
-Work](./handlers) walks through the full service → bus → handler flow.
+forwarder, and the contract type is the thing that changes. If you haven't read it yet, [How gRPC Handlers
+Work](./handlers) follows a call from the service through the bus to the handler.

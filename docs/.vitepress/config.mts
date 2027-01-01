@@ -411,6 +411,7 @@ const config: UserConfig<DefaultTheme.Config> = {
                                 {text: 'Typed gRPC Clients', link: '/guide/grpc/client'},
                                 {text: 'Multi-Tenancy', link: '/guide/grpc/multi-tenancy'},
                                 {text: 'Integration with Sagas', link: '/guide/grpc/sagas'},
+                                {text: 'Hosting and Testing', link: '/guide/grpc/hosting-and-testing'},
                                 {text: 'Samples', link: '/guide/grpc/samples'}
                             ]
                         }
