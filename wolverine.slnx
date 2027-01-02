@@ -323,6 +323,7 @@
          Its CI target builds and runs it at net10.0 (frameworkFor in build/SupervisedTests.cs). -->
     <Project Path="src/Transports/Kafka/Wolverine.Kafka.Tests/Wolverine.Kafka.Tests.csproj" />
     <Project Path="src/Transports/Kafka/Wolverine.Kafka/Wolverine.Kafka.csproj" />
+    <Project Path="src/Transports/Kafka/Wolverine.Kafka.Postgresql/Wolverine.Kafka.Postgresql.csproj" />
   </Folder>
   <Folder Name="/Transports/MQTT/">
     <Project Path="src/Transports/MQTT/Wolverine.MQTT.Tests/Wolverine.MQTT.Tests.csproj" />

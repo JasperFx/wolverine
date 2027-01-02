@@ -38,7 +38,10 @@ internal sealed class KafkaOffsetCommitter
         PerMessage,
 
         /// Commit the contiguous watermark after N messages / T elapsed.
-        Batch
+        Batch,
+
+        /// Persist the contiguous watermark to an IKafkaOffsetStore; no broker offset calls (GH-3478).
+        Database
     }
 
     private readonly IKafkaConsumer<string, byte[]> _consumer;
@@ -47,6 +50,19 @@ internal sealed class KafkaOffsetCommitter
     private readonly int _batchCount;
     private readonly TimeSpan _batchInterval;
     private readonly Strategy _strategy;
+    private readonly IKafkaOffsetStore? _offsetStore;
+    private readonly KafkaOffsetStoreKey? _offsetStoreKey;
+
+    // GH-3478. Assigned partitions whose stored position could not be loaded yet. They stay paused while a
+    // background retry loads and seeks them, rather than consuming from the broker position this mode never
+    // commits to. The generation tells a retry apart from a later assignment of the same partition.
+    private readonly Dictionary<TopicPartition, int> _pendingOffsetLoads = new();
+    private int _offsetLoadGeneration;
+    private CancellationTokenSource? _offsetLoadRetryCancellation;
+    private Task? _offsetLoadRetryTask;
+
+    /// <summary>GH-3478. First retry delay for a failed stored-offset load; doubles up to 30 seconds.</summary>
+    internal TimeSpan OffsetLoadRetryDelay { get; set; } = TimeSpan.FromSeconds(1);
 
     // Completed offsets, queued by handler threads until the loop or a revocation applies them
     private readonly ConcurrentQueue<TopicPartitionOffset> _completed = new();
@@ -84,7 +100,8 @@ internal sealed class KafkaOffsetCommitter
     private volatile bool _closing;
 
     public KafkaOffsetCommitter(IKafkaConsumer<string, byte[]> consumer, KafkaConsumerOptions config, CommitMode mode,
-        int batchCount, TimeSpan batchInterval, ILogger logger, TimeSpan revocationWait = default)
+        int batchCount, TimeSpan batchInterval, ILogger logger, TimeSpan revocationWait = default,
+        IKafkaOffsetStore? offsetStore = null, KafkaOffsetStoreKey? offsetStoreKey = null)
     {
         _consumer = consumer;
         _logger = logger;
@@ -92,6 +109,27 @@ internal sealed class KafkaOffsetCommitter
         _batchCount = batchCount < 1 ? 1 : batchCount;
         _batchInterval = batchInterval;
         _strategy = ResolveStrategy(config, mode);
+        _offsetStore = offsetStore;
+        _offsetStoreKey = offsetStoreKey ??
+                          (config.GroupId == null ? null : new KafkaOffsetStoreKey("kafka", null, config.GroupId));
+
+        if (_strategy == Strategy.Database)
+        {
+            // GH-3478: database-held offsets are keyed by consumer group and need somewhere to live.
+            // Fail at listener build rather than consuming with progress silently going nowhere.
+            if (_offsetStore == null)
+            {
+                throw new InvalidOperationException(
+                    "CommitMode.Database requires an IKafkaOffsetStore. Register one in the service collection " +
+                    "or pass it to CommitOffsetsToDatabase(store) on the listener configuration.");
+            }
+
+            if (_offsetStoreKey == null || string.IsNullOrEmpty(_offsetStoreKey.GroupId))
+            {
+                throw new InvalidOperationException(
+                    "CommitMode.Database requires a consumer GroupId: stored offsets are keyed by consumer group.");
+            }
+        }
         _lastCommitTimestamp = Stopwatch.GetTimestamp();
         _revocationWait = revocationWait < MaximumRevocationWait ? revocationWait : MaximumRevocationWait;
     }
@@ -111,6 +149,7 @@ internal sealed class KafkaOffsetCommitter
     {
         _closing = true;
         Volatile.Read(ref _revocationSignal)?.TrySetResult();
+        _offsetLoadRetryCancellation?.Cancel();
     }
 
     internal Strategy ResolvedStrategy => _strategy;
@@ -122,6 +161,14 @@ internal sealed class KafkaOffsetCommitter
     /// </summary>
     internal static Strategy ResolveStrategy(KafkaConsumerOptions config, CommitMode mode)
     {
+        // GH-3478: database mode owns the position outright. A broker auto-commit running beside it
+        // would move the group position independently of the stored watermark, so it wins over an
+        // explicit OffsetCommitMode.Auto (ApplyTo wires the client Manual for this mode).
+        if (mode == CommitMode.Database)
+        {
+            return Strategy.Database;
+        }
+
         if (config.OffsetCommitMode == OffsetCommitMode.Auto)
         {
             // The user (or StoreThenAutoFlush wiring) turned on Kafka's background committer. If offset
@@ -147,6 +194,14 @@ internal sealed class KafkaOffsetCommitter
     /// </summary>
     internal static void ApplyTo(KafkaConsumerOptions config, CommitMode mode)
     {
+        if (mode == CommitMode.Database)
+        {
+            // GH-3478: no broker commits at all in database mode, explicit auto-commit included
+            config.OffsetCommitMode = OffsetCommitMode.Manual;
+            config.EnableAutoOffsetStore = false;
+            return;
+        }
+
         if (config.OffsetCommitMode == OffsetCommitMode.Auto)
         {
             return; // respect the user's explicit auto-commit choice
@@ -265,17 +320,215 @@ internal sealed class KafkaOffsetCommitter
                     }
 
                     _revoked.Add(tp);
+                    _pendingOffsetLoads.Remove(tp);
                 }
             }
 
             if (toCommit != null)
             {
-                await commitOffsetsAsync(toCommit);
+                await commitOrPersistAsync(toCommit);
             }
         }
         finally
         {
             _commitGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// GH-3478. Partitions were assigned to this consumer. In database mode, seek each partition that has
+    /// a stored position to that next offset, so consumption resumes from the database-held watermark
+    /// rather than the broker-committed position. Partitions without a stored position keep the
+    /// consumer's normal starting position. Other strategies do nothing: the broker position stands, and
+    /// a revoked partition only counts as owned again once one of its records is tracked (GH-6228), so
+    /// assignment must not clear the revoked set.
+    ///
+    /// <para>The seek goes through the callback-scoped <see cref="IRebalanceConsumer"/> Dekaf hands the
+    /// rebalance listener, so records already fetched from the old position are discarded. The assigned
+    /// partitions are paused while the stored positions load: if the store fails, falling back to the
+    /// broker position would skip messages (auto.offset.reset=Latest) or replay everything (Earliest),
+    /// because this mode never commits to the broker. A failed load is retried in the callback, then in
+    /// the background with the partitions still paused, and only a successful load resumes them.</para>
+    /// </summary>
+    public async ValueTask PartitionsAssignedAsync(IRebalanceConsumer? rebalanceConsumer,
+        IEnumerable<TopicPartition> partitions, CancellationToken cancellationToken)
+    {
+        var assigned = partitions as IReadOnlyCollection<TopicPartition> ?? partitions.ToArray();
+
+        if (_strategy != Strategy.Database || assigned.Count == 0)
+        {
+            return;
+        }
+
+        var assignedArray = assigned.ToArray();
+        var pausedBefore = rebalanceConsumer?.Paused ?? _consumer.Paused ?? new HashSet<TopicPartition>();
+        pausePartitions(rebalanceConsumer, assignedArray);
+
+        var generation = Interlocked.Increment(ref _offsetLoadGeneration);
+        lock (_lock)
+        {
+            foreach (var tp in assigned) _pendingOffsetLoads[tp] = generation;
+        }
+
+        Exception? failure = null;
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            if (attempt > 0)
+            {
+                await Task.Delay(OffsetLoadRetryDelay * attempt, cancellationToken);
+            }
+
+            try
+            {
+                var stored = await loadStoredOffsetsAsync(assigned, cancellationToken);
+                if (!stillPending(assigned, generation)) return;
+
+                foreach (var offset in stored)
+                {
+                    seek(rebalanceConsumer,
+                        new TopicPartitionOffset(offset.Topic, offset.Partition, offset.NextOffset));
+                }
+
+                clearPending(assigned, generation);
+                resumePartitions(rebalanceConsumer,
+                    assignedArray.Where(tp => !pausedBefore.Contains(tp)).ToArray());
+                return;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception e)
+            {
+                failure = e;
+            }
+        }
+
+        _logger.LogWarning(failure,
+            "Error loading stored Kafka offsets for {Key}; partitions {Partitions} stay paused and the load " +
+            "will be retried", _offsetStoreKey, assignedArray);
+        startOffsetLoadRetry();
+    }
+
+    private ValueTask<IReadOnlyList<KafkaStoredOffset>> loadStoredOffsetsAsync(
+        IReadOnlyCollection<TopicPartition> partitions, CancellationToken cancellationToken)
+    {
+        return _offsetStore!.LoadAsync(_offsetStoreKey!,
+            partitions.Select(tp => (tp.Topic, tp.Partition)).ToArray(), cancellationToken);
+    }
+
+    private bool stillPending(IReadOnlyCollection<TopicPartition> partitions, int generation)
+    {
+        lock (_lock)
+        {
+            return partitions.All(tp =>
+                _pendingOffsetLoads.TryGetValue(tp, out var current) && current == generation);
+        }
+    }
+
+    private void clearPending(IReadOnlyCollection<TopicPartition> partitions, int generation)
+    {
+        lock (_lock)
+        {
+            foreach (var tp in partitions)
+            {
+                if (_pendingOffsetLoads.TryGetValue(tp, out var current) && current == generation)
+                {
+                    _pendingOffsetLoads.Remove(tp);
+                }
+            }
+        }
+    }
+
+    private void pausePartitions(IRebalanceConsumer? rebalanceConsumer, TopicPartition[] partitions)
+    {
+        if (rebalanceConsumer != null) rebalanceConsumer.Pause(partitions);
+        else _consumer.Partitions.Pause(partitions);
+    }
+
+    private void resumePartitions(IRebalanceConsumer? rebalanceConsumer, TopicPartition[] partitions)
+    {
+        if (partitions.Length == 0) return;
+        if (rebalanceConsumer != null) rebalanceConsumer.Resume(partitions);
+        else _consumer.Partitions.Resume(partitions);
+    }
+
+    private void seek(IRebalanceConsumer? rebalanceConsumer, TopicPartitionOffset offset)
+    {
+        if (rebalanceConsumer != null) rebalanceConsumer.Seek(offset);
+        else _consumer.Positions.Seek(offset);
+    }
+
+    // GH-3478. Retries a failed stored-offset load with the partitions still paused. The callback-scoped
+    // consumer view is gone by now, so the seek and resume go through the outer consumer; the partitions
+    // have not fetched anything while paused, so there is no fetched record to discard.
+    private void startOffsetLoadRetry()
+    {
+        lock (_lock)
+        {
+            if (_offsetLoadRetryTask is { IsCompleted: false }) return;
+            _offsetLoadRetryCancellation = new CancellationTokenSource();
+            _offsetLoadRetryTask = retryOffsetLoadsAsync(_offsetLoadRetryCancellation.Token);
+        }
+    }
+
+    private async Task retryOffsetLoadsAsync(CancellationToken cancellationToken)
+    {
+        var delay = OffsetLoadRetryDelay;
+        while (!cancellationToken.IsCancellationRequested && !_closing)
+        {
+            try
+            {
+                await Task.Delay(delay, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            KeyValuePair<TopicPartition, int>[] pending;
+            lock (_lock)
+            {
+                pending = _pendingOffsetLoads.ToArray();
+            }
+
+            if (pending.Length == 0) return;
+
+            var partitions = pending.Select(x => x.Key).ToArray();
+            try
+            {
+                var stored = await loadStoredOffsetsAsync(partitions, cancellationToken);
+
+                foreach (var offset in stored)
+                {
+                    var tp = new TopicPartition(offset.Topic, offset.Partition);
+                    if (stillPending([tp], pending.First(x => x.Key.Equals(tp)).Value) &&
+                        _consumer.Assignment.Contains(tp))
+                    {
+                        _consumer.Positions.Seek(
+                            new TopicPartitionOffset(offset.Topic, offset.Partition, offset.NextOffset));
+                    }
+                }
+
+                var toResume = pending
+                    .Where(x => stillPending([x.Key], x.Value) && _consumer.Assignment.Contains(x.Key))
+                    .Select(x => x.Key)
+                    .ToArray();
+                foreach (var (tp, generation) in pending) clearPending([tp], generation);
+                if (toResume.Length > 0) _consumer.Partitions.Resume(toResume);
+                return;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception e)
+            {
+                _logger.LogWarning(e,
+                    "Error loading stored Kafka offsets for {Key}; partitions {Partitions} stay paused and " +
+                    "the load will be retried", _offsetStoreKey, partitions);
+                delay = delay < TimeSpan.FromSeconds(30) ? delay * 2 : delay;
+            }
         }
     }
 
@@ -372,6 +625,7 @@ internal sealed class KafkaOffsetCommitter
             {
                 _watermarks.Remove(tp);
                 _revoked.Add(tp);
+                _pendingOffsetLoads.Remove(tp);
             }
         }
     }
@@ -405,7 +659,7 @@ internal sealed class KafkaOffsetCommitter
             }
             else
             {
-                await commitOffsetsAsync(taken);
+                await commitOrPersistAsync(taken);
             }
         }
         finally
@@ -473,8 +727,27 @@ internal sealed class KafkaOffsetCommitter
         return list;
     }
 
-    private async ValueTask commitOffsetsAsync(List<TopicPartitionOffset> offsets)
+    // GH-3478: one exit point for a taken watermark — broker commit for the broker strategies,
+    // offset-store persistence for database mode, which never touches the broker position
+    private async ValueTask commitOrPersistAsync(List<TopicPartitionOffset> offsets)
     {
+        if (_strategy == Strategy.Database)
+        {
+            try
+            {
+                await _offsetStore!.StoreAsync(_offsetStoreKey!,
+                    offsets.Select(o => new KafkaStoredOffset(o.Topic, o.Partition, o.Offset)).ToArray(),
+                    CancellationToken.None);
+            }
+            catch (Exception e)
+            {
+                _logger.LogWarning(e, "Error persisting Kafka offsets {Offsets} for {Key}", offsets,
+                    _offsetStoreKey);
+            }
+
+            return;
+        }
+
         try
         {
             await _consumer.CommitAsync(offsets, CancellationToken.None);

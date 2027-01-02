@@ -10,7 +10,7 @@
     <ItemGroup>
         <PackageReference Include="Microsoft.NET.Test.Sdk" />
         <PackageReference Include="Shouldly" />
-        <PackageReference Include="xunit.v3"/>
+        <PackageReference Include="xunit.v3" />
         <PackageReference Include="xunit.runner.visualstudio">
             <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
             <PrivateAssets>all</PrivateAssets>
@@ -38,7 +38,8 @@
         <ProjectReference Include="..\..\..\Persistence\Wolverine.Marten\Wolverine.Marten.csproj" />
         <ProjectReference Include="..\..\..\Testing\Wolverine.ComplianceTests\Wolverine.ComplianceTests.csproj" />
         <ProjectReference Include="..\BatchMessaging\BatchMessaging.csproj" />
-        <ProjectReference Include="..\Wolverine.Kafka\Wolverine.Kafka.csproj"/>
+        <ProjectReference Include="..\Wolverine.Kafka\Wolverine.Kafka.csproj" />
+        <ProjectReference Include="..\Wolverine.Kafka.Postgresql\Wolverine.Kafka.Postgresql.csproj" />
     </ItemGroup>
 
     <ItemGroup>

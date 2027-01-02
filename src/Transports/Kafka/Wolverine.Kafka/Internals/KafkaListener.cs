@@ -191,8 +191,25 @@ public class KafkaListener : IListener, ISupportDeadLetterQueue, IReportReceiveL
         _pollCancellation = CancellationTokenSource.CreateLinkedTokenSource(_cancellation.Token, _stopFetching.Token);
         // GH-6228. A revocation waits for the records still running on the partitions it takes away, bounded by the
         // drain timeout and by KafkaOffsetCommitter.MaximumRevocationWait
+        // GH-3478/GH-3303: stored offsets are keyed by broker, tenant and group, so a tenant cluster
+        // never overwrites the default cluster's positions (or another tenant's)
+        KafkaOffsetStoreKey? offsetStoreKey = null;
+        if (topic.CommitMode == CommitMode.Database)
+        {
+            string? tenantId = null;
+            if (tenantTransport != null)
+            {
+                var tenant = topic.Parent.Tenants.FirstOrDefault(x => ReferenceEquals(x.Transport, tenantTransport));
+                tenantId = tenant?.TenantId ?? throw new InvalidOperationException(
+                    $"The Kafka transport '{topic.Parent.Protocol}' has no tenant whose cluster is the one " +
+                    "this listener consumes");
+            }
+
+            offsetStoreKey = new KafkaOffsetStoreKey(topic.Parent.Protocol, tenantId, config.GroupId ?? "");
+        }
+
         _committer = new KafkaOffsetCommitter(consumer, config, topic.CommitMode, topic.CommitBatchCount,
-            topic.CommitBatchInterval, logger, drainTimeout);
+            topic.CommitBatchInterval, logger, drainTimeout, topic.OffsetStore, offsetStoreKey);
         if (rebalance != null)
         {
             rebalance.Committer = _committer;

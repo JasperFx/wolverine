@@ -161,6 +161,14 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
     public CommitMode CommitMode { get; set; } = CommitMode.StoreThenAutoFlush;
 
     /// <summary>
+    /// The offset store for <see cref="Kafka.CommitMode.Database"/> listeners (GH-3478). Set through
+    /// <c>CommitOffsetsToDatabase(store)</c>, or left null to resolve an <see cref="IKafkaOffsetStore"/>
+    /// from the service collection when the listener is built. Inherited by <see cref="KafkaTopicGroup"/>.
+    /// </summary>
+    [IgnoreDescription]
+    public IKafkaOffsetStore? OffsetStore { get; set; }
+
+    /// <summary>
     /// For durable (inbox-backed) listeners, the maximum number of already-fetched records the
     /// consume loop will drain in one pass so the inbox can persist them with one batched
     /// insert instead of one insert per record. 1 reverts to strict record-at-a-time consumption.
@@ -378,6 +386,13 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
     {
         EnvelopeMapper ??= BuildMapper(runtime);
 
+        // GH-3478: a database-mode listener without an explicit store resolves one from DI. The
+        // committer fails the build with a clear message if there is none either way.
+        if (CommitMode == CommitMode.Database)
+        {
+            OffsetStore ??= runtime.Services.GetService(typeof(IKafkaOffsetStore)) as IKafkaOffsetStore;
+        }
+
         var config = GetListenerConsumerConfig();
 
         ApplyHotTailConfig(config, runtime);
@@ -430,7 +445,7 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
     private KafkaListener buildDefaultClusterListener(IWolverineRuntime runtime, IReceiver receiver,
         KafkaConsumerOptions config, string[] topicNames)
     {
-        var rebalance = new KafkaRebalanceRelay();
+        var rebalance = new KafkaRebalanceRelay(CommitMode == CommitMode.Database);
         return new KafkaListener(this, config,
             Parent.CreateConsumer(config, rebalance), topicNames, receiver,
             runtime.LoggerFactory.CreateLogger<KafkaListener>(),
@@ -444,7 +459,7 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
         ApplyHotTailConfig(tenantConfig, runtime);
         KafkaOffsetCommitter.ApplyTo(tenantConfig, CommitMode);
 
-        var tenantRebalance = new KafkaRebalanceRelay();
+        var tenantRebalance = new KafkaRebalanceRelay(CommitMode == CommitMode.Database);
         return new KafkaListener(this, tenantConfig,
             tenant.Transport.CreateConsumer(tenantConfig, tenantRebalance), topicNames, tenantReceiver,
             runtime.LoggerFactory.CreateLogger<KafkaListener>(), runtime.DurabilitySettings.DrainTimeout,
