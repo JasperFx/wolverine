@@ -1,3 +1,4 @@
+using System.Data;
 using System.Text.RegularExpressions;
 using Npgsql;
 using NpgsqlTypes;
@@ -11,7 +12,7 @@ namespace Wolverine.ClaimCheck.Postgresql;
 /// PostgreSQL database — the zero-new-infrastructure option for critter-stack users, requiring no
 /// S3 / Azure / GCS account. The <see cref="ClaimCheckToken.Id"/> maps to the row's primary key.
 /// </summary>
-public class PostgresqlClaimCheckStore : IClaimCheckStoreWithExpiration
+public class PostgresqlClaimCheckStore : IClaimCheckStoreWithExpiration, IStreamingClaimCheckStore
 {
     // Postgres identifiers we build DDL/DML for are validated against this so the schema/table
     // names (which come from configuration) can be safely embedded in quoted identifiers.
@@ -76,11 +77,77 @@ public class PostgresqlClaimCheckStore : IClaimCheckStoreWithExpiration
         string contentType,
         CancellationToken cancellationToken = default)
     {
+        assertContentType(contentType);
+
+        return await insertAsync(payload.ToArray(), payload.Length, contentType, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Store everything from the current position of <paramref name="payload"/> to its end. PostgreSQL is told the
+    /// length of a value before its content, so a stream that cannot seek is written to a temporary file first,
+    /// and sent from there.
+    /// </summary>
+    public async Task<ClaimCheckToken> StoreAsync(
+        Stream payload,
+        string contentType,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+        assertContentType(contentType);
+
+        if (payload.CanSeek)
+        {
+            return await insertAsync(payload, payload.Length - payload.Position, contentType, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        // Npgsql would take the stream as it is, and read all of it into memory to learn its length
+        var file = openTemporaryFile();
+        await using (file.ConfigureAwait(false))
+        {
+            await payload.CopyToAsync(file, cancellationToken).ConfigureAwait(false);
+            file.Position = 0;
+
+            return await insertAsync(file, file.Length, contentType, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private static FileStream openTemporaryFile()
+    {
+        var options = new FileStreamOptions
+        {
+            Mode = FileMode.CreateNew,
+            Access = FileAccess.ReadWrite,
+            Share = FileShare.None,
+            Options = FileOptions.Asynchronous | FileOptions.SequentialScan | FileOptions.DeleteOnClose
+        };
+
+        if (!OperatingSystem.IsWindows())
+        {
+            // The temporary folder is shared there, and the default lets every user of the machine read the file
+            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        }
+
+        return new FileStream(
+            Path.Combine(Path.GetTempPath(), $"wolverine-claim-check-{Guid.NewGuid():N}.tmp"), options);
+    }
+
+    private static void assertContentType(string contentType)
+    {
         if (string.IsNullOrEmpty(contentType))
         {
             throw new ArgumentException("contentType must be provided", nameof(contentType));
         }
+    }
 
+    // body is what Npgsql takes for a bytea: an array, or a seekable stream, which it sends as it reads it
+    private async Task<ClaimCheckToken> insertAsync(
+        object body,
+        long length,
+        string contentType,
+        CancellationToken cancellationToken)
+    {
         await ensureProvisionedAsync(cancellationToken).ConfigureAwait(false);
 
         var id = Guid.NewGuid().ToString("N");
@@ -98,8 +165,8 @@ public class PostgresqlClaimCheckStore : IClaimCheckStoreWithExpiration
             "values (@id, @ct, @body, @len, @created)";
         cmd.Parameters.AddWithValue("id", id);
         cmd.Parameters.AddWithValue("ct", contentType);
-        cmd.Parameters.Add(new NpgsqlParameter("body", NpgsqlDbType.Bytea) { Value = payload.ToArray() });
-        cmd.Parameters.AddWithValue("len", (long)payload.Length);
+        cmd.Parameters.Add(new NpgsqlParameter("body", NpgsqlDbType.Bytea) { Value = body });
+        cmd.Parameters.AddWithValue("len", length);
         cmd.Parameters.Add(new NpgsqlParameter("created", NpgsqlDbType.TimestampTz)
             // wall clock: this store is built in configuration, not by the container, and has no InternalsVisibleTo
             // into Wolverine, so it cannot see the application's TimeProvider; ClaimCheckSweeper's cutoff must match
@@ -107,7 +174,7 @@ public class PostgresqlClaimCheckStore : IClaimCheckStoreWithExpiration
 
         await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
-        return new ClaimCheckToken(id, contentType, payload.Length);
+        return new ClaimCheckToken(id, contentType, length);
     }
 
     public async Task<ReadOnlyMemory<byte>> LoadAsync(
@@ -129,12 +196,65 @@ public class PostgresqlClaimCheckStore : IClaimCheckStoreWithExpiration
         var result = await cmd.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
         if (result is null || result is DBNull)
         {
-            throw new KeyNotFoundException(
-                $"No claim check payload found in {_qualifiedTable} for token id '{token.Id}'.");
+            throw missingPayload(token);
         }
 
         return (byte[])result;
     }
+
+    /// <summary>
+    /// Open a payload for reading. The stream holds a connection of its own until it is disposed.
+    /// </summary>
+    public async Task<Stream> OpenReadAsync(
+        ClaimCheckToken token,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(token);
+
+        await ensureProvisionedAsync(cancellationToken).ConfigureAwait(false);
+
+        var conn = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        NpgsqlCommand? cmd = null;
+        NpgsqlDataReader? reader = null;
+        try
+        {
+            cmd = conn.CreateCommand();
+            cmd.CommandText = $"select body from {_qualifiedTable} where id = @id";
+            cmd.Parameters.AddWithValue("id", token.Id);
+
+            // Without SequentialAccess the reader buffers the whole row before handing any of it over
+            reader = await cmd
+                .ExecuteReaderAsync(CommandBehavior.SequentialAccess | CommandBehavior.SingleRow, cancellationToken)
+                .ConfigureAwait(false);
+
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                throw missingPayload(token);
+            }
+
+            var body = await reader.GetStreamAsync(0, cancellationToken).ConfigureAwait(false);
+
+            return new ClaimCheckReadStream(body, reader, cmd, conn);
+        }
+        catch
+        {
+            if (reader is not null)
+            {
+                await reader.DisposeAsync().ConfigureAwait(false);
+            }
+
+            if (cmd is not null)
+            {
+                await cmd.DisposeAsync().ConfigureAwait(false);
+            }
+
+            await conn.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private KeyNotFoundException missingPayload(ClaimCheckToken token)
+        => new($"No claim check payload found in {_qualifiedTable} for token id '{token.Id}'.");
 
     public async Task DeleteAsync(ClaimCheckToken token, CancellationToken cancellationToken = default)
     {

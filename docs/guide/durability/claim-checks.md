@@ -443,6 +443,38 @@ Two limits worth knowing up front:
 
 This is a **read/consume path only** -- Wolverine does not produce MassTransit-compatible references, and
 the outbound path is unchanged by enabling it.
+
+## Streaming payloads <Badge type="tip" text="7.5" />
+
+A store can also be used directly, and for a payload too large to hold in memory it takes and returns a
+`Stream`:
+
+<<< @/../src/Testing/CoreTests/Persistence/ClaimCheck/StreamingSamples.cs#sample_streaming_claim_check_payloads
+
+These two are extension methods on `IClaimCheckStore`, so they work with any backend. What they cost
+depends on the backend:
+
+| Backend | Storing a stream | Opening one |
+| --- | --- | --- |
+| File system | A buffer at a time | A buffer at a time |
+| SQL Server | A buffer at a time | A buffer at a time, on a connection of its own |
+| PostgreSQL and Marten | A buffer at a time. A source that cannot seek goes through a temporary file first, because PostgreSQL is told the length of a value before its content | A buffer at a time, on a connection of its own |
+| Any other | The whole payload in memory | The whole payload in memory |
+
+When a source fails part way, or the store is cancelled, nothing of the payload is left behind.
+
+A `[Blob]` property of type `Stream` is still read into memory as its message is serialized, whichever
+backend you use.
+
+### Writing a streaming backend
+
+A custom `IClaimCheckStore` opts in by implementing `IStreamingClaimCheckStore`:
+
+<<< @/../src/Wolverine/Persistence/ClaimCheck/IStreamingClaimCheckStore.cs
+
+`ClaimCheckReadStream` is there for the store whose stream belongs to something else that has to be closed
+after it, such as a data reader and its connection.
+
 ## Expiring old payloads
 
 Nothing about a successful send tells Wolverine when the payload behind it stops being needed -- the
