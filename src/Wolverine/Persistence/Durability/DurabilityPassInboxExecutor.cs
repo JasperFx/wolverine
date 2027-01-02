@@ -77,6 +77,10 @@ internal class DurabilityPassInboxExecutor : IHandlerPipeline
                 : _runtime.Options.DetermineSerializer(envelope);
         }
 
+        // GH-7172. The envelope was loaded from its inbox row. A handler's own transaction has to mark that row as handled:
+        // inserting a second one for the same id fails on the primary key and rolls the handler's work back
+        envelope.WasPersistedInInbox = true;
+
         var channel = new DurabilityPassChannelCallback(this, envelope.Store);
         await invokeAsync(envelope, channel, token).ConfigureAwait(false);
 
