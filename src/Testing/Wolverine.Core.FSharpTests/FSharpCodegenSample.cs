@@ -47,6 +47,7 @@ public static class FSharpCodegenSample
                     // GH-6753: documented middleware with no F# rendering before 7.4
                     opts.Discovery.IncludeType<AskForAnswerHandler>();
                     opts.Discovery.IncludeType<VerboseCommandHandler>();
+                    opts.Discovery.IncludeType<FilesAttachedHandler>();
                     opts.Discovery.IncludeType<CheckedOperationHandler>();
                     opts.UseResultType<OperationResult>(r => !r.Succeeded, r => r.Value, r => r.Errors);
 
