@@ -402,6 +402,17 @@ parallel (buffered) handling, "offset + 1" per message is not a contiguous water
 exactly-once shape needs sequential handling per partition or a per-message record of processed offsets;
 the durable inbox already deduplicates for durable endpoints.
 
+The `WolverineFx.Kafka.Postgresql` package ships a ready-made PostgreSQL store:
+
+```csharp
+using Wolverine.Kafka.Postgresql;
+
+opts.ListenToKafkaTopic("orders")
+    .CommitOffsetsToPostgresql(connectionString);
+```
+
+That creates an opt-in `public.wolverine_kafka_offsets` table on first use (pass a schema and/or table name to `CommitOffsetsToPostgresql` to change that), keyed by broker, tenant id, consumer group, topic and partition. Writes never move a stored offset backwards, so a stale writer racing a rebalance can only cause redelivery, never a skipped record. The connecting role needs `CREATE` privilege on the schema the first time the store runs, or provision the table ahead of time. You can also pass an existing `NpgsqlDataSource`, or register `PostgresqlKafkaOffsetStore` yourself as the `IKafkaOffsetStore`.
+
 ### Recommended Configuration by Use Case
 
 **At-least-once delivery with de-duplication** (recommended for most use cases):

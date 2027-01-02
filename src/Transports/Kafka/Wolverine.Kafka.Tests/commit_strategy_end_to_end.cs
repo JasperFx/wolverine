@@ -147,6 +147,47 @@ public class commit_strategy_end_to_end
 
         throw new TimeoutException($"Only received {bag.Count} of {count} expected messages within {timeoutMs}ms");
     }
+    [Fact]
+    public async Task postgresql_database_mode_restart_resumes_from_the_stored_offset()
+    {
+        var topic = Guid.NewGuid().ToString();
+        var groupId = Guid.NewGuid().ToString();
+        var schemaName = "kafka_offsets_" + Guid.NewGuid().ToString("N")[..16];
+        var store = new Wolverine.Kafka.Postgresql.PostgresqlKafkaOffsetStore(IntegrationTests.Servers.PostgresConnectionString, schemaName);
+
+        using var publisher = await publisherAsync(topic);
+
+        var firstBatch = new ConcurrentBag<string>();
+        CommitResumeState.Sink = firstBatch;
+
+        var first = await databaseReceiverAsync(topic, groupId, store);
+        for (var i = 0; i < 5; i++)
+        {
+            await publisher.SendAsync(new CommitResumeMessage { Id = "first-" + i });
+        }
+
+        await waitForCountAsync(firstBatch, 5);
+        await first.StopAsync(TestContext.Current.CancellationToken);
+        first.Dispose();
+
+
+        var secondBatch = new ConcurrentBag<string>();
+        CommitResumeState.Sink = secondBatch;
+
+        using var second = await databaseReceiverAsync(topic, groupId, new Wolverine.Kafka.Postgresql.PostgresqlKafkaOffsetStore(IntegrationTests.Servers.PostgresConnectionString, schemaName));
+        for (var i = 0; i < 3; i++)
+        {
+            await publisher.SendAsync(new CommitResumeMessage { Id = "second-" + i });
+        }
+
+        await waitForCountAsync(secondBatch, 3);
+        await Task.Delay(1000, TestContext.Current.CancellationToken);
+
+        secondBatch.ShouldNotContain(x => x.StartsWith("first-"),
+            "The restarted consumer reprocessed messages instead of resuming from the stored offset");
+        secondBatch.Count(x => x.StartsWith("second-")).ShouldBe(3);
+    }
+
 }
 
 public class CommitResumeMessage
