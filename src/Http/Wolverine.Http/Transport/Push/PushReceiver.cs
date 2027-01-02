@@ -213,6 +213,10 @@ public class PushReceiver : IHandlerPipeline
             envelope.OwnerId = _runtime.Options.Durability.AssignedNodeNumber;
 
             await inbox.StoreIncomingAsync(envelope).ConfigureAwait(false);
+
+            // GH-7172. The handler's own transaction marks the claim as handled, rather than inserting a second row for the
+            // same id, which would roll the handler's work back
+            envelope.WasPersistedInInbox = true;
             return null;
         }
         catch (DuplicateIncomingEnvelopeException)
