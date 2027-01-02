@@ -18,6 +18,9 @@
         <!-- GH-5146: IncomingMaterializerBenchmarks reads inbox rows through DatabasePersistence over Npgsql -->
         <ProjectReference Include="..\..\Persistence\Wolverine.RDBMS\Wolverine.RDBMS.csproj"/>
         <PackageReference Include="Npgsql"/>
+        <!-- ClaimCheckStreamingBenchmarks -->
+        <ProjectReference Include="..\..\Persistence\Wolverine.ClaimCheck.SqlServer\Wolverine.ClaimCheck.SqlServer.csproj"/>
+        <ProjectReference Include="..\..\Persistence\Wolverine.ClaimCheck.Postgresql\Wolverine.ClaimCheck.Postgresql.csproj"/>
     </ItemGroup>
 
     <ItemGroup>

@@ -12,7 +12,7 @@ namespace Wolverine.Persistence;
 /// span multiple machines should use a shared object-store backend (Azure
 /// Blob, S3, etc.).
 /// </remarks>
-public class FileSystemClaimCheckStore : IClaimCheckStoreWithExpiration
+public class FileSystemClaimCheckStore : IClaimCheckStoreWithExpiration, IStreamingClaimCheckStore
 {
     private const string PayloadExtension = ".bin";
     private const string MetadataExtension = ".meta";
@@ -54,6 +54,53 @@ public class FileSystemClaimCheckStore : IClaimCheckStoreWithExpiration
         return new ClaimCheckToken(id, contentType, payload.Length);
     }
 
+    public async Task<ClaimCheckToken> StoreAsync(
+        Stream payload,
+        string contentType,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+
+        if (string.IsNullOrEmpty(contentType))
+        {
+            throw new ArgumentException("contentType must be provided", nameof(contentType));
+        }
+
+        var id = Guid.NewGuid().ToString("N");
+
+        var payloadPath = PayloadPathFor(id);
+        var metadataPath = MetadataPathFor(id);
+
+        try
+        {
+            long length;
+            var file = new FileStream(payloadPath, new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew,
+                Access = FileAccess.Write,
+                Share = FileShare.None,
+                Options = FileOptions.Asynchronous | FileOptions.SequentialScan
+            });
+
+            await using (file.ConfigureAwait(false))
+            {
+                await payload.CopyToAsync(file, cancellationToken).ConfigureAwait(false);
+                length = file.Position;
+            }
+
+            await File.WriteAllTextAsync(metadataPath, contentType, cancellationToken).ConfigureAwait(false);
+
+            return new ClaimCheckToken(id, contentType, length);
+        }
+        catch
+        {
+            // No token reaches the caller, so nobody else could ever delete what was written so far
+            deleteQuietly(payloadPath);
+            deleteQuietly(metadataPath);
+            throw;
+        }
+    }
+
     public async Task<ReadOnlyMemory<byte>> LoadAsync(
         ClaimCheckToken token,
         CancellationToken cancellationToken = default)
@@ -63,13 +110,34 @@ public class FileSystemClaimCheckStore : IClaimCheckStoreWithExpiration
         var payloadPath = PayloadPathFor(token.Id);
         if (!File.Exists(payloadPath))
         {
-            throw new FileNotFoundException(
-                $"No claim-check payload was found for id '{token.Id}' under '{Directory}'.",
-                payloadPath);
+            throw missingPayload(token, payloadPath);
         }
 
         var bytes = await File.ReadAllBytesAsync(payloadPath, cancellationToken).ConfigureAwait(false);
         return bytes;
+    }
+
+    public Task<Stream> OpenReadAsync(
+        ClaimCheckToken token,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(token);
+
+        var payloadPath = PayloadPathFor(token.Id);
+        if (!File.Exists(payloadPath))
+        {
+            throw missingPayload(token, payloadPath);
+        }
+
+        // FileShare.Delete: a payload may be deleted or swept while somebody still reads it. Without it that
+        // delete fails on Windows, where elsewhere the reader just keeps the file it has open.
+        return Task.FromResult<Stream>(new FileStream(payloadPath, new FileStreamOptions
+        {
+            Mode = FileMode.Open,
+            Access = FileAccess.Read,
+            Share = FileShare.Read | FileShare.Delete,
+            Options = FileOptions.Asynchronous | FileOptions.SequentialScan
+        }));
     }
 
     public Task DeleteAsync(ClaimCheckToken token, CancellationToken cancellationToken = default)
@@ -146,6 +214,21 @@ public class FileSystemClaimCheckStore : IClaimCheckStoreWithExpiration
         }
 
         return Task.FromResult(deleted);
+    }
+
+    private FileNotFoundException missingPayload(ClaimCheckToken token, string payloadPath)
+        => new($"No claim-check payload was found for id '{token.Id}' under '{Directory}'.", payloadPath);
+
+    private static void deleteQuietly(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // The failure being cleaned up after is the one the caller has to hear about
+        }
     }
 
     private string PayloadPathFor(string id) => Path.Combine(Directory, id + PayloadExtension);
