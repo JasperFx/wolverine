@@ -1,5 +1,6 @@
 using Wolverine;
 using Wolverine.Attributes;
+using Wolverine.Persistence;
 using Wolverine.Runtime;
 
 namespace Wolverine.Core.FSharpContracts;
@@ -314,6 +315,16 @@ public class VerboseCommandHandler
 {
     [WolverineLogging(MessageStartingLevel = Microsoft.Extensions.Logging.LogLevel.Information)]
     public void Handle(VerboseCommand command)
+    {
+    }
+}
+
+/// <summary>A message with files attached to it.</summary>
+public record FilesAttached;
+
+public class FilesAttachedHandler
+{
+    public void Handle(FilesAttached command, IMessageAttachments attachments)
     {
     }
 }

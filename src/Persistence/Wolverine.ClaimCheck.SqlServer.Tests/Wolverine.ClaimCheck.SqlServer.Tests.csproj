@@ -29,6 +29,12 @@
         <Compile Include="..\..\Servers.cs">
             <Link>Servers.cs</Link>
         </Compile>
+        <Compile Include="..\..\Testing\CoreTests\Persistence\ClaimCheck\ForwardOnlyStream.cs">
+            <Link>ForwardOnlyStream.cs</Link>
+        </Compile>
+        <Compile Include="..\..\Testing\CoreTests\Persistence\ClaimCheck\StreamingClaimCheckStoreCompliance.cs">
+            <Link>StreamingClaimCheckStoreCompliance.cs</Link>
+        </Compile>
     </ItemGroup>
 
     <ItemGroup>

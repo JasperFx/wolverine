@@ -12,7 +12,7 @@ namespace Wolverine.ClaimCheck.SqlServer;
 /// <see cref="ClaimCheckToken.Id"/> maps to the row's primary key. The sibling of
 /// <c>PostgresqlClaimCheckStore</c>.
 /// </summary>
-public class SqlServerClaimCheckStore : IClaimCheckStoreWithExpiration
+public class SqlServerClaimCheckStore : IClaimCheckStoreWithExpiration, IStreamingClaimCheckStore
 {
     // Identifiers we build DDL/DML for are validated against this so the schema/table names (which come
     // from configuration) can be safely embedded in bracket-quoted identifiers and in the dynamic SQL
@@ -134,15 +134,55 @@ public class SqlServerClaimCheckStore : IClaimCheckStoreWithExpiration
         cmd.Parameters.AddWithValue("@ct", contentType);
         cmd.Parameters.Add(new SqlParameter("@body", SqlDbType.VarBinary, -1) { Value = payload.ToArray() });
         cmd.Parameters.AddWithValue("@len", (long)payload.Length);
-        // created is always written explicitly as UTC so the expiration sweep's UTC cutoff is comparable
-        // no matter what time zone the server is running in.
-        // wall clock: this store is built in configuration, not by the container, and has no InternalsVisibleTo
-        // into Wolverine, so it cannot see the application's TimeProvider; ClaimCheckSweeper's cutoff must match
-        cmd.Parameters.Add(new SqlParameter("@created", SqlDbType.DateTime2) { Value = DateTime.UtcNow });
+        cmd.Parameters.Add(createdNow());
 
         await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
         return new ClaimCheckToken(id, contentType, payload.Length);
+    }
+
+    public async Task<ClaimCheckToken> StoreAsync(
+        Stream payload,
+        string contentType,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+
+        if (string.IsNullOrEmpty(contentType))
+        {
+            throw new ArgumentException("contentType must be provided", nameof(contentType));
+        }
+
+        await ensureProvisionedAsync(cancellationToken).ConfigureAwait(false);
+
+        var id = Guid.NewGuid().ToString("N");
+
+        await using var conn = await _connectionSource(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        // SqlClient reads a stream parameter of unlimited size as it sends it, so the length is not known until
+        // all of it has arrived. The server counts it, and the one statement is what makes the insert all or
+        // nothing when the stream fails part way.
+        cmd.CommandText =
+            $"insert into {_qualifiedTable} (id, content_type, body, length, created) output inserted.length " +
+            "values (@id, @ct, @body, datalength(@body), @created)";
+        cmd.Parameters.AddWithValue("@id", id);
+        cmd.Parameters.AddWithValue("@ct", contentType);
+        cmd.Parameters.Add(new SqlParameter("@body", SqlDbType.VarBinary, -1)
+            { Value = new CancellableSource(payload, cancellationToken) });
+        cmd.Parameters.Add(createdNow());
+
+        try
+        {
+            var length = (long)(await cmd.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
+
+            return new ClaimCheckToken(id, contentType, length);
+        }
+        catch (Exception e) when (cancellationToken.IsCancellationRequested && e is not OperationCanceledException)
+        {
+            // SqlClient reports a cancelled upload as an InvalidOperationException or a SqlException
+            throw new OperationCanceledException(
+                "Storing the claim check payload was cancelled.", e, cancellationToken);
+        }
     }
 
     public async Task<ReadOnlyMemory<byte>> LoadAsync(
@@ -161,12 +201,72 @@ public class SqlServerClaimCheckStore : IClaimCheckStoreWithExpiration
         var result = await cmd.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
         if (result is null or DBNull)
         {
-            throw new KeyNotFoundException(
-                $"No claim check payload found in {_qualifiedTable} for token id '{token.Id}'.");
+            throw missingPayload(token);
         }
 
         return (byte[])result;
     }
+
+    /// <summary>
+    /// Open a payload for reading. The stream holds a connection of its own until it is disposed.
+    /// </summary>
+    public async Task<Stream> OpenReadAsync(
+        ClaimCheckToken token,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(token);
+
+        await ensureProvisionedAsync(cancellationToken).ConfigureAwait(false);
+
+        var conn = await _connectionSource(cancellationToken).ConfigureAwait(false);
+        SqlCommand? cmd = null;
+        SqlDataReader? reader = null;
+        try
+        {
+            cmd = conn.CreateCommand();
+            cmd.CommandText = $"select body from {_qualifiedTable} where id = @id";
+            cmd.Parameters.AddWithValue("@id", token.Id);
+
+            // Without SequentialAccess the reader buffers the whole row before handing any of it over
+            reader = await cmd
+                .ExecuteReaderAsync(CommandBehavior.SequentialAccess | CommandBehavior.SingleRow, cancellationToken)
+                .ConfigureAwait(false);
+
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                throw missingPayload(token);
+            }
+
+            return new ClaimCheckReadStream(reader.GetStream(0), reader, cmd, conn);
+        }
+        catch
+        {
+            if (reader is not null)
+            {
+                await reader.DisposeAsync().ConfigureAwait(false);
+            }
+
+            if (cmd is not null)
+            {
+                await cmd.DisposeAsync().ConfigureAwait(false);
+            }
+
+            await conn.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private static SqlParameter createdNow()
+    {
+        // created is always written explicitly as UTC so the expiration sweep's UTC cutoff is comparable
+        // no matter what time zone the server is running in.
+        // wall clock: this store is built in configuration, not by the container, and has no InternalsVisibleTo
+        // into Wolverine, so it cannot see the application's TimeProvider; ClaimCheckSweeper's cutoff must match
+        return new SqlParameter("@created", SqlDbType.DateTime2) { Value = DateTime.UtcNow };
+    }
+
+    private KeyNotFoundException missingPayload(ClaimCheckToken token)
+        => new($"No claim check payload found in {_qualifiedTable} for token id '{token.Id}'.");
 
     public async Task DeleteAsync(ClaimCheckToken token, CancellationToken cancellationToken = default)
     {

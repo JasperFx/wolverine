@@ -274,6 +274,26 @@ type FaultHandler329991256(timeProvider: System.TimeProvider, inMemorySagaPersis
         }
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type FilesAttachedHandler458004904() =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, _cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        let messageAttachments = Wolverine.Persistence.MessageAttachments.For(context)
+        // The actual message body
+        let filesAttached = context.Envelope.Message :?> Wolverine.Core.FSharpContracts.FilesAttached
+
+        Wolverine.Runtime.WolverineTracing.ApplyExecutionDiagnosticTags(System.Diagnostics.Activity.Current, context.Envelope)
+        if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+            (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "Wolverine.Core.FSharpContracts.FilesAttachedHandler") |> ignore
+            (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "Wolverine.Core.FSharpContracts.FilesAttachedHandler") |> ignore
+        let filesAttachedHandler = Wolverine.Core.FSharpContracts.FilesAttachedHandler()
+        
+        // The actual message execution
+        filesAttachedHandler.Handle(filesAttached, messageAttachments)
+
+        this.RecordCauseAndEffect(context, context.Runtime.Observer, "Wolverine.Core.FSharpContracts.FilesAttachedHandler")
+        System.Threading.Tasks.Task.CompletedTask
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
 type GateHandler1696712162() =
     inherit Wolverine.Runtime.Handlers.MessageHandler()
     override this.HandleAsync(context: Wolverine.Runtime.MessageContext, _cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =

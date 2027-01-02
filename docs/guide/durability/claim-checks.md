@@ -443,6 +443,97 @@ Two limits worth knowing up front:
 
 This is a **read/consume path only** -- Wolverine does not produce MassTransit-compatible references, and
 the outbound path is unchanged by enabling it.
+
+## Streaming payloads <Badge type="tip" text="7.5" />
+
+A store can also be used directly, and for a payload too large to hold in memory it takes and returns a
+`Stream`:
+
+<<< @/../src/Testing/CoreTests/Persistence/ClaimCheck/StreamingSamples.cs#sample_streaming_claim_check_payloads
+
+These two are extension methods on `IClaimCheckStore`, so they work with any backend. What they cost
+depends on the backend:
+
+| Backend | Storing a stream | Opening one |
+| --- | --- | --- |
+| File system | A buffer at a time | A buffer at a time |
+| SQL Server | A buffer at a time | A buffer at a time, on a connection of its own |
+| PostgreSQL and Marten | A buffer at a time. A source that cannot seek goes through a temporary file first, because PostgreSQL is told the length of a value before its content | A buffer at a time, on a connection of its own |
+| Any other | The whole payload in memory | The whole payload in memory |
+
+When a source fails part way, or the store is cancelled, nothing of the payload is left behind.
+
+A `[Blob]` property of type `Stream` is still read into memory as its message is serialized, whichever
+backend you use.
+
+### Writing a streaming backend
+
+A custom `IClaimCheckStore` opts in by implementing `IStreamingClaimCheckStore`:
+
+<<< @/../src/Wolverine/Persistence/ClaimCheck/IStreamingClaimCheckStore.cs
+
+`ClaimCheckReadStream` is there for the store whose stream belongs to something else that has to be closed
+after it, such as a data reader and its connection.
+
+## Attaching files to a message <Badge type="tip" text="7.5" />
+
+`[Blob]` is for a value that is part of a message: it has a property, and the handler is given it whole. Files
+are often neither. A message may have any number of them, they have names, and a handler may want to read one
+as a stream, or not at all. Attach those to the `DeliveryOptions` the message is sent with:
+
+<<< @/../src/Testing/CoreTests/Persistence/ClaimCheck/AttachmentSamples.cs#sample_attaching_files_to_a_message
+
+The handler takes an `IMessageAttachments`:
+
+<<< @/../src/Testing/CoreTests/Persistence/ClaimCheck/AttachmentSamples.cs#sample_reading_files_attached_to_a_message
+
+Both sides need `opts.UseClaimCheck(...)` with the same store, as for `[Blob]`. How much of a file is in
+memory at once depends on the backend: see [Streaming payloads](#streaming-payloads).
+
+What to know about them:
+
+- **A file is saved when it is attached, not when the message is sent.** It is then in the store before any
+  outbox writes the message, and it is saved once however many destinations the message has. Should the message
+  never be sent, because a transaction rolled back for one, the file stays until it
+  [expires](#expiring-old-payloads) or is deleted by the `Token` that `AttachAsync` returned.
+- **Each `OpenAsync` is a new read from the start.** A handler that is retried reads the whole file again, as
+  does every other handler of the same message.
+- **Nothing is deleted when a message has been handled**, since another handler or a replay may still need it.
+  [Expire](#expiring-old-payloads) the files, or have the handler delete one through
+  `IClaimCheckStore.DeleteAsync(file.Token)` where nobody else can want it.
+- **They are always in the default store.** A file is saved before there is an envelope for
+  [a route](#per-message-per-endpoint-store-selection) to choose by. Attach through the `IClaimCheckStore` in
+  the application's container, which is that one.
+- **They work the same way on every kind of local queue and with `InvokeAsync`.** A `[Blob]` is not off-loaded
+  on a buffered local queue. An attachment is saved and read back there as anywhere else.
+- **A handler of a [batch](/guide/handlers/batching) cannot take them.** It is given many messages and could not
+  be told whose file is whose, so it fails with an `InvalidOperationException` when any of them has a file.
+- **[Message encryption](/guide/runtime/encryption) does not cover them.** It encrypts the body of a message, and
+  these are not in it. Encrypt the stream, or the store.
+
+A name can be used once on a message, is case sensitive, and can be any text. The list of files travels in one
+header, `claim-check.$attachments`, at roughly a hundred bytes a file.
+
+### Writing a file as it is saved
+
+Content that is made rather than read need not be held in memory to become a stream. Pass what writes it:
+
+<<< @/../src/Testing/CoreTests/Persistence/ClaimCheck/AttachmentSamples.cs#sample_writing_an_attachment_as_it_is_saved
+
+If the writer throws, or the save fails, nothing is kept and nothing attached.
+
+### Passing a file on
+
+A file that is in the store already can go with another message too, without being copied:
+
+<<< @/../src/Testing/CoreTests/Persistence/ClaimCheck/AttachmentSamples.cs#sample_passing_an_attachment_on
+
+### Testing a handler
+
+`MessageAttachments.For(headers, store)` makes what a handler would be given, without a host:
+
+<<< @/../src/Testing/CoreTests/Persistence/ClaimCheck/AttachmentSamples.cs#sample_testing_a_handler_with_attachments
+
 ## Expiring old payloads
 
 Nothing about a successful send tells Wolverine when the payload behind it stops being needed -- the

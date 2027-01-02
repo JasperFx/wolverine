@@ -23,4 +23,10 @@ internal static class ClaimCheckHeaders
     /// re-evaluating routes, which is what lets per-endpoint routing survive the send/receive URI change.
     /// </summary>
     public const string StoreHeaderName = Prefix + "$store";
+
+    /// <summary>
+    /// Header name listing the files attached to a message by name, in the format of <see cref="AttachmentsHeader"/>.
+    /// They are always in the default store: they are saved before there is an envelope for a route to choose by.
+    /// </summary>
+    public const string AttachmentsHeaderName = Prefix + "$attachments";
 }

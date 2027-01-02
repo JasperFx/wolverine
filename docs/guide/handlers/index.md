@@ -231,6 +231,7 @@ The first argument always has to be the message type, but after that, you can ac
 * `Envelope` from Wolverine to interrogate metadata about the current message
 * `IMessageContext` or `IMessageBus` from Wolverine scoped to the current message being handled
 * `CancellationToken` for the current message execution to check for timeouts or system shut down
+* `IMessageAttachments` for [the files attached to the message](/guide/durability/claim-checks#attaching-files-to-a-message) <Badge type="tip" text="7.5" />
 * `DateTime now` or `DateTimeOffset now` for the current time. Don't laugh, I like doing this for testability's sake. Wolverine.HTTP endpoints [support this same convention](/guide/http/endpoints#the-current-time) as of 6.28.
   <Badge type="tip" text="7.3" /> The time comes from the registered `TimeProvider`, so a test clock such as `FakeTimeProvider` controls it (see [the current time in tests](#the-current-time-in-tests)).
 
